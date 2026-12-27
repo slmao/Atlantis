@@ -33,6 +33,111 @@ enum class DiffuseGiMode : std::uint8_t {
   ProbeSurfel,
 };
 
+// Spec 0309 / ADR 0343: Hybrid Real-Time Specular GI mode.
+enum class SpecularGiMode : std::uint8_t {
+  Off = 0,
+  Hybrid = 1,
+};
+
+// Spec 0338 / ADR 0372 D1: Unified GI quality tiers controlling Surfel, Far Cascade & Specular budgets.
+enum class GiQualityTier : std::uint8_t {
+  Off = 0,
+  Low = 1,
+  Medium = 2,
+  High = 3,
+};
+
+struct GiQualityProfile {
+  DiffuseGiMode diffuseMode = DiffuseGiMode::Legacy;
+  SpecularGiMode specularMode = SpecularGiMode::Off;
+  bool farCascadeEnabled = false;
+  std::uint32_t nearProbeStride = 4U;
+  std::uint32_t farProbeStride = 8U;
+  std::uint32_t surfelMaxCount = 0U;
+  std::uint32_t surfelMaxTileEntries = 0U;
+  std::uint32_t surfelMaxUpdates = 0U;
+  std::uint32_t surfelWarmupUpdates = 0U;
+  bool surfelCosineSupplement = false;
+  std::uint32_t specularResolutionDivisor = 2U;  // 2 = half-res, 4 = quarter-res
+  std::uint32_t specularMaxSsrSteps = 24U;
+  float specularMaxRoughness = 0.60f;
+  bool specularTwoPassFilter = true;
+};
+
+[[nodiscard]] constexpr GiQualityProfile giQualityProfile(GiQualityTier tier) noexcept {
+  switch (tier) {
+    case GiQualityTier::Off:
+      return GiQualityProfile{
+          .diffuseMode = DiffuseGiMode::Legacy,
+          .specularMode = SpecularGiMode::Off,
+          .farCascadeEnabled = false,
+          .nearProbeStride = 4U,
+          .farProbeStride = 8U,
+          .surfelMaxCount = 0U,
+          .surfelMaxTileEntries = 0U,
+          .surfelMaxUpdates = 0U,
+          .surfelWarmupUpdates = 0U,
+          .surfelCosineSupplement = false,
+          .specularResolutionDivisor = 2U,
+          .specularMaxSsrSteps = 24U,
+          .specularMaxRoughness = 0.60f,
+          .specularTwoPassFilter = true,
+      };
+    case GiQualityTier::Low:
+      return GiQualityProfile{
+          .diffuseMode = DiffuseGiMode::ProbeWorld,
+          .specularMode = SpecularGiMode::Off,
+          .farCascadeEnabled = false,
+          .nearProbeStride = 4U,
+          .farProbeStride = 8U,
+          .surfelMaxCount = 0U,
+          .surfelMaxTileEntries = 0U,
+          .surfelMaxUpdates = 0U,
+          .surfelWarmupUpdates = 0U,
+          .surfelCosineSupplement = false,
+          .specularResolutionDivisor = 4U,
+          .specularMaxSsrSteps = 12U,
+          .specularMaxRoughness = 0.50f,
+          .specularTwoPassFilter = false,
+      };
+    case GiQualityTier::Medium:
+      return GiQualityProfile{
+          .diffuseMode = DiffuseGiMode::ProbeSurfel,
+          .specularMode = SpecularGiMode::Hybrid,
+          .farCascadeEnabled = true,
+          .nearProbeStride = 4U,
+          .farProbeStride = 12U,
+          .surfelMaxCount = 16384U,
+          .surfelMaxTileEntries = 131072U,
+          .surfelMaxUpdates = 2048U,
+          .surfelWarmupUpdates = 4096U,
+          .surfelCosineSupplement = true,
+          .specularResolutionDivisor = 4U,
+          .specularMaxSsrSteps = 12U,
+          .specularMaxRoughness = 0.50f,
+          .specularTwoPassFilter = false,
+      };
+    case GiQualityTier::High:
+    default:
+      return GiQualityProfile{
+          .diffuseMode = DiffuseGiMode::ProbeSurfel,
+          .specularMode = SpecularGiMode::Hybrid,
+          .farCascadeEnabled = true,
+          .nearProbeStride = 4U,
+          .farProbeStride = 8U,
+          .surfelMaxCount = 32768U,
+          .surfelMaxTileEntries = 262144U,
+          .surfelMaxUpdates = 4096U,
+          .surfelWarmupUpdates = 8160U,
+          .surfelCosineSupplement = true,
+          .specularResolutionDivisor = 2U,
+          .specularMaxSsrSteps = 24U,
+          .specularMaxRoughness = 0.60f,
+          .specularTwoPassFilter = true,
+      };
+  }
+}
+
 // Spec 0304 R4 / ADR 0339 D3: two-tier dynamic lighting change signal for ProbeWorld / ProbeHybrid / ProbeSurfel.
 enum class DiffuseGiLightingChange : std::uint8_t {
   None = 0,
@@ -499,7 +604,9 @@ struct DeferredProbeWorldGiInput {
 // Logical VRAM footprint estimate (excluding device alignment) used by budget guards and CPU tests.
 [[nodiscard]] std::uint64_t estimateProbeWorldBudgetBytes(
     rhi::Extent2D extent, const WorldProbeGridConfig& config, bool enableScreenProbe = false,
-    const WorldProbeGridConfig* farConfig = nullptr, bool enableSurfel = false) noexcept;
+    const WorldProbeGridConfig* farConfig = nullptr, bool enableSurfel = false,
+    std::uint32_t maxSurfels = kSurfelMaxCount,
+    std::uint32_t maxTileEntries = kSurfelMaxTileEntries) noexcept;
 
 // Owns GPU buffers, pipelines, and ping-pong state for ProbeWorld / ProbeHybrid GI (under kDeferredGiBudget).
 struct ProbeWorldGiResources {
@@ -583,7 +690,10 @@ struct ProbeWorldGiResources {
   bool surfelResetPending = true;
   bool surfelCosineSupplement = true;
   bool surfelFreezeSpawn = false;
+  std::uint32_t surfelMaxCount = kSurfelMaxCount;
+  std::uint32_t surfelMaxTileEntries = kSurfelMaxTileEntries;
   std::uint32_t surfelMaxUpdates = kSurfelDefaultUpdates;
+  std::uint32_t surfelWarmupUpdates = kSurfelWarmupUpdates;
   std::unique_ptr<rhi::ComputePipeline> surfelTileDepthPipeline;
   std::unique_ptr<rhi::ComputePipeline> surfelMaintainPipeline;
   std::unique_ptr<rhi::ComputePipeline> surfelTilePrefixPipeline;
@@ -637,7 +747,9 @@ struct ProbeWorldGiResources {
   [[nodiscard]] bool prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D extent,
                              const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
                              std::uint64_t maxBudgetBytes, bool enableScreenProbe = false, bool isolated = false,
-                             const WorldProbeGridConfig* farCfg = nullptr, bool enableSurfel = false);
+                             const WorldProbeGridConfig* farCfg = nullptr, bool enableSurfel = false,
+                             std::uint32_t maxSurfels = kSurfelMaxCount,
+                             std::uint32_t maxTileEntries = kSurfelMaxTileEntries);
 
   // Cornell analytical path upload (Wave 2/3).
   [[nodiscard]] bool uploadInitialState(rhi::Device& device, std::span<const std::uint32_t> bomWords,
@@ -700,12 +812,7 @@ struct ProbeWorldGiResources {
   void advanceFrame() noexcept;
 };
 
-// Spec 0309 / ADR 0343: Hybrid Real-Time Specular GI mode, debug views, GPU layouts & resources.
-enum class SpecularGiMode : std::uint8_t {
-  Off = 0,
-  Hybrid = 1,
-};
-
+// Spec 0309 / ADR 0343: Hybrid Real-Time Specular GI debug views, GPU layouts & resources.
 enum class SpecularGiDebugMode : std::uint32_t {
   Final = 0,
   SpecularGiOnly = 1,
@@ -769,9 +876,11 @@ struct DeferredSpecularGiInput {
   rhi::ResourceState currVarianceIncoming = rhi::ResourceState::Undefined;
   rhi::Extent2D halfExtent{};
   SpecularComposePush composePush{};
+  bool twoPassFilter = true;
 };
 
-[[nodiscard]] std::uint64_t estimateSpecularGiBudgetBytes(rhi::Extent2D extent) noexcept;
+[[nodiscard]] std::uint64_t estimateSpecularGiBudgetBytes(rhi::Extent2D extent,
+                                                          std::uint32_t resolutionDivisor = 2U) noexcept;
 
 struct SpecularGiResources {
   rhi::Extent2D extent{};
@@ -808,6 +917,8 @@ struct SpecularGiResources {
   SpecularComposePush lastComposePush{};
   float maxRoughness = 0.60f;
   std::uint32_t maxSsrSteps = 24U;
+  std::uint32_t resolutionDivisor = 2U;
+  bool twoPassFilter = true;
   std::uint64_t bytes = 0;
   std::string_view refusal;
 
@@ -821,7 +932,8 @@ struct SpecularGiResources {
   void retire() { *this = {}; }
 
   [[nodiscard]] bool prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D ext,
-                             std::uint64_t maxBudgetBytes, bool isolated = false);
+                             std::uint64_t maxBudgetBytes, bool isolated = false,
+                             std::uint32_t resolutionDivisor = 2U);
 
   void writeParams(const SpecularGiParamsGpu& params) noexcept;
   void applyLightingChange(DiffuseGiLightingChange change) noexcept;

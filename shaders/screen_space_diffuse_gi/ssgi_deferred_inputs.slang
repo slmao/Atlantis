@@ -9,7 +9,8 @@
 [[vk::binding(4, 0)]] Sampler2D<float4> scenePayload;
 
 bool receivesGi(float materialClass, float metallic, float depth) {
-    bool standard = materialClass == 1.0 || materialClass == 2.0 || materialClass == 4.0;
+    float baseClass = baseDeferredMaterialClass(materialClass);
+    bool standard = baseClass == 1.0 || baseClass == 2.0 || baseClass == 4.0;
     return standard && metallic <= 0.95 && isfinite(depth) && depth > 0.0 && depth <= 65000.0;
 }
 

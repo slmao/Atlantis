@@ -213,10 +213,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309/0320/0325/0332 artifact budgets:
-  // <= 64 unique vertex SPIR-Vs (+2 motion_vectors), <= 258 total graphics SPIR-Vs (+4 Wave 13 motion_vectors).
-  CHECK(uniqueVertexSpirv.size() <= 64);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 258);
+  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309/0320/0325/0332/0336/0339 artifact budgets:
+  // <= 65 unique vertex SPIR-Vs (+1 terrain array VS), <= 269 total graphics SPIR-Vs (+5 Spec 0339).
+  CHECK(uniqueVertexSpirv.size() <= 65);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 269);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -244,8 +244,9 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   // Spec 0274/0281 add projected_decal + water_surface (56 -> 58);
   // Specs 0291-0295 add 5 Android VFX shaders (vfx_particle, vfx_particle_soft, vfx_ribbon, vfx_ribbon_soft, vfx_mesh; 58 -> 63; vfx_gpu_particle stays Windows-only with vfx/gpu_sim).
   // Spec 0313 adds 2 Android terrain splat shaders (pbr_terrain_splat_ibl, pbr_terrain_splat_direct_lit; 63 -> 65; deferred/terrain_splat stays Windows-only).
+  // Spec 0339 adds 2 Android terrain array shaders (pbr_terrain_splat_array_ibl, pbr_terrain_splat_array_direct_lit; 65 -> 67; deferred/terrain_splat_array & terrain_base_blend stay desktop-only).
   const auto androidEntries = manifest.entriesInGroup("android");
-  CHECK(androidEntries.size() == 65);
+  CHECK(androidEntries.size() == 67);
   for (const auto* entry : androidEntries) {
     CHECK(entry->id.find("deferred/") == std::string::npos);
     CHECK(entry->id.find("diagnostic/") == std::string::npos);
@@ -289,6 +290,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   CHECK(manifest.find("deferred/motion_vectors_skinned") != nullptr);
   CHECK(manifest.find("deferred/motion_vectors_skinned_mask") != nullptr);
   CHECK(manifest.find("deferred/water_surface_gi") != nullptr);
+  for (const char* id : {"deferred/vfx_particle_gi", "deferred/vfx_particle_soft_gi", "deferred/vfx_ribbon_gi",
+                         "deferred/vfx_ribbon_soft_gi", "deferred/vfx_mesh_gi", "deferred/vfx_gpu_particle_gi"}) {
+    CHECK(manifest.find(id) != nullptr);
+  }
   for (const char* id : {"deferred/probe_gi/pbr_ibl", "deferred/probe_gi/local_shadow/pbr_ibl",
                          "deferred/probe_gi/pbr_direct_lit", "deferred/probe_gi/local_shadow/pbr_direct_lit"}) {
     CHECK(manifest.find(id) != nullptr);

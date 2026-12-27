@@ -91,6 +91,48 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_create_ex(&missingCatalog, &specOnForward, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
 
+  // Spec 0338 R4: C ABI v1.28 gi_quality_tier (offset 28) validation & mutual exclusion.
+  AtlantisRenderOptions badTier{};
+  badTier.struct_size = sizeof(AtlantisRenderOptions);
+  badTier.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  badTier.gi_quality_tier = 5u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &badTier, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("gi_quality_tier") != std::string::npos);
+
+  AtlantisRenderOptions tierConflictDiff{};
+  tierConflictDiff.struct_size = sizeof(AtlantisRenderOptions);
+  tierConflictDiff.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  tierConflictDiff.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_PROBE_WORLD;
+  tierConflictDiff.gi_quality_tier = ATLANTIS_GI_QUALITY_LOW;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &tierConflictDiff, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("cannot be combined") != std::string::npos);
+
+  AtlantisRenderOptions tierConflictSpec{};
+  tierConflictSpec.struct_size = sizeof(AtlantisRenderOptions);
+  tierConflictSpec.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  tierConflictSpec.specular_gi_mode = ATLANTIS_SPECULAR_GI_HYBRID;
+  tierConflictSpec.gi_quality_tier = ATLANTIS_GI_QUALITY_MEDIUM;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &tierConflictSpec, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("cannot be combined") != std::string::npos);
+
+  AtlantisRenderOptions tierOnForward{};
+  tierOnForward.struct_size = sizeof(AtlantisRenderOptions);
+  tierOnForward.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  tierOnForward.gi_quality_tier = ATLANTIS_GI_QUALITY_LOW;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &tierOnForward, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
+
+  // Prefix-size compatibility: v1.24 (16 B) and v1.26 (28 B) structs pass struct_size validation.
+  AtlantisRenderOptions v124Prefix{};
+  v124Prefix.struct_size = static_cast<uint32_t>(offsetof(AtlantisRenderOptions, flags));
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &v124Prefix, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("catalog_path") != std::string::npos);
+
+  AtlantisRenderOptions v126Prefix{};
+  v126Prefix.struct_size = static_cast<uint32_t>(offsetof(AtlantisRenderOptions, gi_quality_tier));
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &v126Prefix, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("catalog_path") != std::string::npos);
+
   AtlantisRenderOptions badRenderPath{};
   badRenderPath.struct_size = sizeof(AtlantisRenderOptions);
   badRenderPath.render_path = 99u;
@@ -2278,4 +2320,99 @@ TEST_CASE("Spec 0327 C ABI v1.26 live headless Vulkan creation, stepping, and PN
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
+}
+
+TEST_CASE("Spec 0338 C ABI v1.28 live headless Deferred GI quality tier switching (Off <-> Low <-> Medium <-> High)",
+          "[runtime_capi][gpu][headless]") {
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI GI Quality Tiers";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  // Cold-boot Deferred with GiQualityTier::Off, then cycle live across all tiers & capture PNG under Fatal-VVL.
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_OFF;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  uint32_t activeTier = 99u;
+  REQUIRE(atlantis_rt_get_gi_quality_tier(rt, &activeTier) == ATLANTIS_RESULT_OK);
+  CHECK(activeTier == ATLANTIS_GI_QUALITY_OFF);
+  CHECK(atlantis_rt_set_gi_quality_tier(rt, ATLANTIS_GI_QUALITY_DEFAULT) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_gi_quality_tier(rt, 99u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  const uint32_t sequence[] = {
+      ATLANTIS_GI_QUALITY_LOW,
+      ATLANTIS_GI_QUALITY_MEDIUM,
+      ATLANTIS_GI_QUALITY_HIGH,
+      ATLANTIS_GI_QUALITY_OFF,
+      ATLANTIS_GI_QUALITY_MEDIUM,
+  };
+  for (uint32_t tier : sequence) {
+    REQUIRE(atlantis_rt_set_gi_quality_tier(rt, tier) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_get_gi_quality_tier(rt, &activeTier) == ATLANTIS_RESULT_OK);
+    CHECK(activeTier == tier);
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  }
+
+  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_capi_gi_tiers_v128";
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+  const auto outPng = (capDir / "medium.png").generic_string();
+  uint32_t outW = 0u, outH = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, outPng.c_str(), &outW, &outH) == ATLANTIS_RESULT_OK);
+  CHECK(outW == 320u);
+  CHECK(outH == 180u);
+  CHECK(std::filesystem::file_size(outPng, ec) > 64u);
+  std::filesystem::remove_all(capDir, ec);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}
+
+TEST_CASE("Spec 0338 C ABI v1.28 Forward headless runtime refuses Low..High GI quality tiers",
+          "[runtime_capi][gpu][headless]") {
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI GI Forward Refusal";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_OFF;
+
+  AtlantisRuntime* fwd = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &fwd) == ATLANTIS_RESULT_OK);
+  REQUIRE(fwd != nullptr);
+  CHECK(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_OFF) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_LOW) == ATLANTIS_RESULT_REFUSED);
+  CHECK(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_HIGH) == ATLANTIS_RESULT_REFUSED);
+  REQUIRE(atlantis_rt_request_close(fwd) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(fwd) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(fwd);
 }

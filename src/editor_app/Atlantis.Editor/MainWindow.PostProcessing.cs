@@ -245,8 +245,13 @@ public sealed partial class MainWindow
     private Control BuildSceneRenderingCard(PostProcessingView view)
     {
         string activeRenderPath = _runtime?.Launch.RenderPath ?? _options.RenderPath ?? "forward";
-        string activeDiffuseGi = _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
-        string activeSpecularGi = _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off";
+        string? activeGiQuality = _runtime?.Launch.GiQualityTier ?? _options.GiQualityTier;
+        string activeDiffuseGi = activeGiQuality is not null
+            ? GiQualityEffectiveDiffuseMode(activeGiQuality)
+            : (_runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy");
+        string activeSpecularGi = activeGiQuality is not null
+            ? GiQualityEffectiveSpecularMode(activeGiQuality)
+            : (_runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off");
         bool isDeferred = string.Equals(activeRenderPath, "deferred", StringComparison.OrdinalIgnoreCase);
         string pathText = isDeferred ? "Deferred" : "Forward";
         var pathLabel = new TextBlock
@@ -274,14 +279,65 @@ public sealed partial class MainWindow
             "Selecting Probe Diffuse GI or Hybrid Specular GI restarts the owned Runtime in Deferred mode.\n" +
             "Reflections support IBL, Deferred Hybrid Specular GI (SSR + ROMA-2Z), and single-pane Planar Reflection.");
 
+        bool canSwitchGi = _runtime is { HasExited: false } && _worker is not null && !_referenceSessionFailed &&
+            !_leaveInProgress && !_recoveryDecision && !PlaytestActive && !_renderDocRestarting && !_renderDocBusy;
+
+        bool isCustomGi = activeGiQuality is null &&
+            (!string.Equals(activeDiffuseGi, "legacy", StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(activeSpecularGi, "off", StringComparison.OrdinalIgnoreCase));
+        string[] giQualityTiers = isCustomGi
+            ? ["off", "low", "medium", "high", "custom"]
+            : ["off", "low", "medium", "high"];
+        string effectiveGiQualityKey = isCustomGi ? "custom" : (activeGiQuality ?? "off");
+        int activeGiQualityIndex = Array.FindIndex(giQualityTiers,
+            t => string.Equals(t, effectiveGiQualityKey, StringComparison.OrdinalIgnoreCase));
+        if (activeGiQualityIndex < 0) activeGiQualityIndex = 0;
+
+        var giQualityLabel = EditorVisuals.Secondary("GI Quality");
+        giQualityLabel.VerticalAlignment = VerticalAlignment.Center;
+        var giQualityCombo = new ComboBox
+        {
+            ItemsSource = giQualityTiers.Select(FormatGiQualityLabel).ToArray(),
+            SelectedIndex = activeGiQualityIndex,
+            MinHeight = 24,
+            FontSize = 11,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsEnabled = canSwitchGi,
+        };
+        AutomationProperties.SetName(giQualityCombo, "Scene GI Quality");
+        ToolTip.SetShowOnDisabled(giQualityCombo, true);
+        ToolTip.SetTip(giQualityCombo, canSwitchGi
+            ? "Unified GI quality tier (--gi-quality off|low|medium|high) controlling Surfel budget, Far Cascade, and Specular GI resolution/passes. Changing tier restarts the Editor's Runtime while preserving camera pose."
+            : "GI quality switching requires an idle Editor-owned Runtime.");
+        bool syncingGiQualityCombo = false;
+        giQualityCombo.SelectionChanged += async (_, _) =>
+        {
+            if (syncingGiQualityCombo || giQualityCombo.SelectedIndex < 0 ||
+                giQualityCombo.SelectedIndex >= giQualityTiers.Length)
+                return;
+            string targetTier = giQualityTiers[giQualityCombo.SelectedIndex];
+            if (targetTier == "custom") return;
+            string? currentTier = _runtime?.Launch.GiQualityTier ?? _options.GiQualityTier;
+            if (string.Equals(targetTier, currentTier, StringComparison.OrdinalIgnoreCase)) return;
+            bool ok = await SwitchGiQualityTierAsync(targetTier);
+            if (!ok && !_shuttingDown)
+            {
+                syncingGiQualityCombo = true;
+                string reverted = _runtime?.Launch.GiQualityTier ?? _options.GiQualityTier ?? (isCustomGi ? "custom" : "off");
+                int revertIdx = Array.FindIndex(giQualityTiers,
+                    t => string.Equals(t, reverted, StringComparison.OrdinalIgnoreCase));
+                giQualityCombo.SelectedIndex = revertIdx >= 0 ? revertIdx : 0;
+                syncingGiQualityCombo = false;
+            }
+        };
+        var giQualityRow = EditorVisuals.Columns("Auto,*", giQualityLabel, giQualityCombo);
+
         string[] giModes = ["legacy", "probe-world", "probe-hybrid", "probe-surfel"];
         int activeGiIndex = Array.FindIndex(giModes, m => string.Equals(m, activeDiffuseGi, StringComparison.OrdinalIgnoreCase));
         if (activeGiIndex < 0) activeGiIndex = 0;
 
         var giLabel = EditorVisuals.Secondary("Diffuse GI");
         giLabel.VerticalAlignment = VerticalAlignment.Center;
-        bool canSwitchGi = _runtime is { HasExited: false } && _worker is not null && !_referenceSessionFailed &&
-            !_leaveInProgress && !_recoveryDecision && !PlaytestActive && !_renderDocRestarting && !_renderDocBusy;
         var giCombo = new ComboBox
         {
             ItemsSource = giModes.Select(FormatDiffuseGiLabel).ToArray(),
@@ -301,13 +357,19 @@ public sealed partial class MainWindow
         {
             if (syncingGiCombo || giCombo.SelectedIndex < 0 || giCombo.SelectedIndex >= giModes.Length) return;
             string targetMode = giModes[giCombo.SelectedIndex];
-            string currentMode = _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
-            if (string.Equals(targetMode, currentMode, StringComparison.OrdinalIgnoreCase)) return;
+            string? currentTier = _runtime?.Launch.GiQualityTier ?? _options.GiQualityTier;
+            string currentMode = currentTier is not null
+                ? GiQualityEffectiveDiffuseMode(currentTier)
+                : (_runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy");
+            if (string.Equals(targetMode, currentMode, StringComparison.OrdinalIgnoreCase) && currentTier is null) return;
             bool ok = await SwitchDiffuseGiModeAsync(targetMode);
             if (!ok && !_shuttingDown)
             {
                 syncingGiCombo = true;
-                string reverted = _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
+                string? revertedTier = _runtime?.Launch.GiQualityTier ?? _options.GiQualityTier;
+                string reverted = revertedTier is not null
+                    ? GiQualityEffectiveDiffuseMode(revertedTier)
+                    : (_runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy");
                 int revertIdx = Array.FindIndex(giModes, m => string.Equals(m, reverted, StringComparison.OrdinalIgnoreCase));
                 giCombo.SelectedIndex = revertIdx >= 0 ? revertIdx : 0;
                 syncingGiCombo = false;
@@ -340,13 +402,19 @@ public sealed partial class MainWindow
         {
             if (syncingSpecGiCombo || specGiCombo.SelectedIndex < 0 || specGiCombo.SelectedIndex >= specGiModes.Length) return;
             string targetMode = specGiModes[specGiCombo.SelectedIndex];
-            string currentMode = _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off";
-            if (string.Equals(targetMode, currentMode, StringComparison.OrdinalIgnoreCase)) return;
+            string? currentTier = _runtime?.Launch.GiQualityTier ?? _options.GiQualityTier;
+            string currentMode = currentTier is not null
+                ? GiQualityEffectiveSpecularMode(currentTier)
+                : (_runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off");
+            if (string.Equals(targetMode, currentMode, StringComparison.OrdinalIgnoreCase) && currentTier is null) return;
             bool ok = await SwitchSpecularGiModeAsync(targetMode);
             if (!ok && !_shuttingDown)
             {
                 syncingSpecGiCombo = true;
-                string reverted = _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off";
+                string? revertedTier = _runtime?.Launch.GiQualityTier ?? _options.GiQualityTier;
+                string reverted = revertedTier is not null
+                    ? GiQualityEffectiveSpecularMode(revertedTier)
+                    : (_runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off");
                 int revertIdx = Array.FindIndex(specGiModes, m => string.Equals(m, reverted, StringComparison.OrdinalIgnoreCase));
                 specGiCombo.SelectedIndex = revertIdx >= 0 ? revertIdx : 0;
                 syncingSpecGiCombo = false;
@@ -439,7 +507,7 @@ public sealed partial class MainWindow
         }
 
         var cardHeader = EditorVisuals.Columns("*,Auto", EditorVisuals.Heading("Scene Rendering", 14), pathPill);
-        return EditorVisuals.Group(cardHeader, EditorVisuals.Stack(8, giRow, specGiRow, envRow, new Separator(), reflBlock));
+        return EditorVisuals.Group(cardHeader, EditorVisuals.Stack(8, giQualityRow, giRow, specGiRow, envRow, new Separator(), reflBlock));
     }
 
     private void SubmitPlanarReflection(PostProcessingView view, EntityGuid targetNode, bool enable)

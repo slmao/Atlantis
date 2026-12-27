@@ -564,7 +564,8 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
   auto runFrames = [&](const SceneSurfaceCacheUpload* upload, std::vector<DrawItem>& draws, const CornellCamera& cam,
                        std::uint64_t sceneGen, int count, DiffuseGiMode diffMode, SpecularGiMode specMode,
                        SpecularGiDebugMode specDebug, const EnvironmentLighting* env,
-                       float specConstOverride = -1.0f, bool translateCamera = false) {
+                       float specConstOverride = -1.0f, bool translateCamera = false,
+                       GiQualityTier giTier = GiQualityTier::High) {
     HdrColorTarget* lastFinalHdr = nullptr;
     for (int f = 0; f < count; ++f) {
       CornellCamera frameCam = cam;
@@ -582,6 +583,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
       ViewEffectsSettings fx{};
       fx.diffuseGiMode = diffMode;
       fx.specularGiMode = specMode;
+      fx.giQualityTier = giTier;
       fx.blackSkyBackground = (env == nullptr);
       auto prep = pipeline.prepareLiveView(view, LiveViewPrepareInput{
                                                      .extent = kExt,
@@ -827,6 +829,54 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
     const auto meanAfter = regionMean(afterFlip, kExt, 50, 40, 110, 88);
     CHECK(meanAfter[0] > 0.75f);
     CHECK(meanAfter[0] > 2.0f * meanAfter[1]);
+  }
+
+  // 12. Spec 0338 R1/R2: Medium tier (quarter-res 1-pass Specular GI + 16K Surfel) vs High & Low Near-only VRAM/output.
+  {
+    auto uploadWithFar = buildRoomSurfaceCache(cfg, slabsGreenBehind, 7U, 20U);
+    const auto farCfg = WorldProbeGridConfig::bistroFar64();
+    uploadWithFar.farCascade =
+        std::make_shared<SceneSurfaceCacheUpload>(buildRoomSurfaceCache(farCfg, slabsGreenBehind, 7U, 21U));
+
+    const auto highRad = runFrames(&uploadWithFar, drawsGlossyMidBack, camFrontWall, 7U, 4,
+                                   DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                                   SpecularGiDebugMode::SpecularGiOnly, nullptr, -1.0f, false, GiQualityTier::High);
+    const std::uint64_t highDiffBytes = view.deferredLive.probeWorld.bytes;
+    const std::uint64_t highSpecBytes = view.deferredLive.specularGi.bytes;
+    CHECK(view.deferredLive.probeWorld.farCascadeEnabled);
+    CHECK(view.deferredLive.probeWorld.surfelMaxCount == 32768U);
+    CHECK(view.deferredLive.specularGi.resolutionDivisor == 2U);
+    CHECK(view.deferredLive.specularGi.twoPassFilter);
+
+    const auto medRad = runFrames(&uploadWithFar, drawsGlossyMidBack, camFrontWall, 7U, 6,
+                                  DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                                  SpecularGiDebugMode::SpecularGiOnly, nullptr, -1.0f, false, GiQualityTier::Medium);
+    const std::uint64_t medDiffBytes = view.deferredLive.probeWorld.bytes;
+    const std::uint64_t medSpecBytes = view.deferredLive.specularGi.bytes;
+    CHECK(view.deferredLive.probeWorld.farCascadeEnabled);
+    CHECK(view.deferredLive.probeWorld.surfelMaxCount == 16384U);
+    CHECK(view.deferredLive.probeWorld.surfelMaxUpdates == 2048U);
+    CHECK(view.deferredLive.specularGi.resolutionDivisor == 4U);
+    CHECK(view.deferredLive.specularGi.halfExtent.width == 40U);
+    CHECK(view.deferredLive.specularGi.halfExtent.height == 32U);
+    CHECK_FALSE(view.deferredLive.specularGi.twoPassFilter);
+    CHECK(medDiffBytes < highDiffBytes);
+    CHECK(medSpecBytes < highSpecBytes);
+    const auto meanHigh = regionMean(highRad, kExt, 50, 40, 110, 88);
+    const auto meanMed = regionMean(medRad, kExt, 50, 40, 110, 88);
+    CHECK(meanHigh[1] > 0.55f);
+    CHECK(meanMed[1] > 0.55f);
+    CHECK(meanMed[1] > 2.5f * meanMed[0]);
+
+    (void)runFrames(&uploadWithFar, drawsRoughBack, camFrontWall, 7U, 2,
+                    DiffuseGiMode::ProbeWorld, SpecularGiMode::Off,
+                    SpecularGiDebugMode::Final, nullptr, -1.0f, false, GiQualityTier::Low);
+    const std::uint64_t lowDiffBytes = view.deferredLive.probeWorld.bytes;
+    CHECK(view.deferredLive.probeWorld.ready());
+    CHECK_FALSE(view.deferredLive.probeWorld.farCascadeEnabled);
+    CHECK_FALSE(view.deferredLive.probeWorld.surfelEnabled);
+    CHECK_FALSE(view.deferredLive.specularGi.ready());
+    CHECK(lowDiffBytes < medDiffBytes);
   }
 
   view.retire();

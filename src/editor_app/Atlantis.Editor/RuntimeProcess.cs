@@ -21,6 +21,7 @@ public sealed record RuntimeLaunch(string RuntimePath, string? Scene, ulong? Par
     public string? RenderPath { get; init; }
     public string? DiffuseGiMode { get; init; }
     public string? SpecularGiMode { get; init; }
+    public string? GiQualityTier { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
     public bool AllowSceneSaveAs { get; init; }
@@ -84,6 +85,14 @@ public sealed class RuntimeProcess : IDisposable
         if (launch.SpecularGiMode is string specReq && specReq != "off" &&
             !string.Equals(launch.RenderPath, "deferred", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Non-off SpecularGiMode requires RenderPath = deferred.", nameof(launch));
+        if (launch.GiQualityTier is string giTierCheck &&
+            giTierCheck is not ("off" or "low" or "medium" or "high"))
+            throw new ArgumentException("GiQualityTier must be off, low, medium, or high.", nameof(launch));
+        if (launch.GiQualityTier is not null && (launch.DiffuseGiMode is not null || launch.SpecularGiMode is not null))
+            throw new ArgumentException("GiQualityTier may not be combined with DiffuseGiMode or SpecularGiMode.", nameof(launch));
+        if (launch.GiQualityTier is string giTierReq && giTierReq != "off" &&
+            !string.Equals(launch.RenderPath, "deferred", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Non-off GiQualityTier requires RenderPath = deferred.", nameof(launch));
 
         var args = new System.Collections.Generic.List<string>(24);
         if (launch.SceneGuid is string sceneGuid)
@@ -122,6 +131,11 @@ public sealed class RuntimeProcess : IDisposable
         {
             args.Add("--specular-gi");
             args.Add(specularGiMode);
+        }
+        if (launch.GiQualityTier is string giQualityTier)
+        {
+            args.Add("--gi-quality");
+            args.Add(giQualityTier);
         }
         args.Add("--listen");
         args.Add("0");

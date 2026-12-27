@@ -40,11 +40,12 @@ std::array<float, 16> multiply4x4(const std::array<float, 16>& a, const std::arr
 
 }  // namespace
 
-std::uint64_t estimateSpecularGiBudgetBytes(rhi::Extent2D extent) noexcept {
+std::uint64_t estimateSpecularGiBudgetBytes(rhi::Extent2D extent, std::uint32_t resolutionDivisor) noexcept {
+  const std::uint64_t div = resolutionDivisor >= 4U ? 4ULL : 2ULL;
   const std::uint64_t w = std::max<std::uint64_t>(extent.width, 1ULL);
   const std::uint64_t h = std::max<std::uint64_t>(extent.height, 1ULL);
-  const std::uint64_t hw = (w + 1ULL) / 2ULL;
-  const std::uint64_t hh = (h + 1ULL) / 2ULL;
+  const std::uint64_t hw = (w + div - 1ULL) / div;
+  const std::uint64_t hh = (h + div - 1ULL) / div;
   const std::uint64_t halfSsboBytes = hw * hh * 8ULL;                    // uint2 RGB9E5 + meta
   const std::uint64_t halfVarBytes = ((hw + 1ULL) / 2ULL) * hh * 4ULL;   // pair-packed fp16 Welford variance
   const std::uint64_t composeTargetBytes = w * h * 8ULL;                 // RGBA16F full-res HDR
@@ -54,14 +55,16 @@ std::uint64_t estimateSpecularGiBudgetBytes(rhi::Extent2D extent) noexcept {
 }
 
 bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D ext,
-                                  std::uint64_t maxBudgetBytes, bool isolated) {
+                                  std::uint64_t maxBudgetBytes, bool isolated, std::uint32_t divisor) {
   retire();
   if (ext.width == 0U || ext.height == 0U) {
     refusal = "specular-gi-extent";
     return false;
   }
   extent = ext;
-  halfExtent = {(ext.width + 1U) / 2U, (ext.height + 1U) / 2U};
+  resolutionDivisor = divisor >= 4U ? 4U : 2U;
+  halfExtent = {(ext.width + resolutionDivisor - 1U) / resolutionDivisor,
+                (ext.height + resolutionDivisor - 1U) / resolutionDivisor};
 
   const auto caps = device.computeCapabilities();
   if (!caps.supported || caps.maxPerStageDescriptorStorageBuffers < 13U ||
@@ -381,7 +384,8 @@ SpecularGiParamsGpu SpecularGiResources::makeParams(const std::array<float, 16>&
                               (colorHistoryValid ? (1U << 4U) : 0U) |
                               (resetHistoryPending ? (1U << 5U) : 0U) |
                               (hasMotionVectors ? (1U << 6U) : 0U) |
-                              (dynamicLightingFramesLeft > 0U ? (1U << 7U) : 0U);
+                              (dynamicLightingFramesLeft > 0U ? (1U << 7U) : 0U) |
+                              (resolutionDivisor >= 4U ? (1U << 8U) : 0U);
   return SpecularGiParamsGpu{
       .prevViewProj = hasPreviousViewProj ? previousViewProj : multiply4x4(proj, view),
       .prevClipFromCurrentView = prevClipFromCurrView,
@@ -398,7 +402,8 @@ SpecularGiParamsGpu SpecularGiResources::makeParams(const std::array<float, 16>&
 
 SpecularComposePush SpecularGiResources::makeComposePush(const std::array<float, 16>& proj, bool hasEnv, bool hasAo,
                                                          bool blackSky, SpecularGiDebugMode debugMode) const noexcept {
-  const std::uint32_t flags = (hasEnv ? 1U : 0U) | (hasAo ? 2U : 0U) | (blackSky ? 4U : 0U);
+  const std::uint32_t flags =
+      (hasEnv ? 1U : 0U) | (hasAo ? 2U : 0U) | (blackSky ? 4U : 0U) | (resolutionDivisor >= 4U ? 8U : 0U);
   return SpecularComposePush{
       .extentAndHalf = {extent.width, extent.height, halfExtent.width, halfExtent.height},
       .projection = {1.0f / proj[0], 1.0f / proj[5], proj[10], proj[14]},
@@ -441,6 +446,7 @@ DeferredSpecularGiInput SpecularGiResources::makeFrameInput(const SpecularCompos
                                                         : rhi::ResourceState::Undefined,
       .halfExtent = halfExtent,
       .composePush = lastComposePush,
+      .twoPassFilter = twoPassFilter,
   };
 }
 

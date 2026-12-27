@@ -46,7 +46,8 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsWaterReflectionsAndContactShadows => _abiMinor >= 25u;
     internal bool SupportsHeadlessRenderOptions => _abiMinor >= 26u;
     internal bool SupportsWaterV3 => _abiMinor >= 27u;
-    internal bool SupportsTerrainBaseBlend => _abiMinor >= 28u;
+    internal bool SupportsGiQualityTiers => _abiMinor >= 28u;
+    internal bool SupportsTerrainBaseBlend => _abiMinor >= 29u;
 
     internal static nint ActiveHandle
     {
@@ -121,10 +122,12 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             int rc;
             nint handle;
             bool requestsHeadlessOpts = options.Headless || options.HeadlessWidth != 0u || options.HeadlessHeight != 0u;
+            bool requestsGiQuality = options.GiQualityTier != GiQualityTier.Default;
             bool useExtendedCreate = options.RenderPath != RenderPath.Default ||
                                      options.DiffuseGiMode != DiffuseGiMode.Legacy ||
                                      options.SpecularGiMode != SpecularGiMode.Off ||
-                                     requestsHeadlessOpts;
+                                     requestsHeadlessOpts ||
+                                     requestsGiQuality;
             if (!useExtendedCreate)
             {
                 rc = NativeMethods.atlantis_rt_create(in cfg, out handle);
@@ -134,25 +137,28 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             else
             {
                 NativeMethods.atlantis_rt_abi_version(out uint abiMajor, out uint abiMinor, out _);
-                uint requiredMinor = requestsHeadlessOpts
-                    ? 26u
-                    : (options.SpecularGiMode != SpecularGiMode.Off
-                        ? 24u
-                        : (options.DiffuseGiMode == DiffuseGiMode.ProbeSurfel ? 22u : 18u));
+                uint requiredMinor = requestsGiQuality
+                    ? 28u
+                    : (requestsHeadlessOpts
+                        ? 26u
+                        : (options.SpecularGiMode != SpecularGiMode.Off
+                            ? 24u
+                            : (options.DiffuseGiMode == DiffuseGiMode.ProbeSurfel ? 22u : 18u)));
                 if (abiMajor != NativeMethods.ExpectedAbiMajor || abiMinor < requiredMinor)
                 {
                     return (null,
-                        $"RenderPath.{options.RenderPath} / DiffuseGiMode.{options.DiffuseGiMode} / SpecularGiMode.{options.SpecularGiMode} / Headless={options.Headless} requires atlantis_runtime_capi >= 1.{requiredMinor} (found {abiMajor}.{abiMinor}).");
+                        $"RenderPath.{options.RenderPath} / DiffuseGiMode.{options.DiffuseGiMode} / SpecularGiMode.{options.SpecularGiMode} / GiQualityTier.{options.GiQualityTier} / Headless={options.Headless} requires atlantis_runtime_capi >= 1.{requiredMinor} (found {abiMajor}.{abiMinor}).");
                 }
                 var renderOpts = new NativeRenderOptions
                 {
-                    StructSize = abiMinor >= 26u ? (uint)sizeof(NativeRenderOptions) : 16u,
+                    StructSize = abiMinor >= 28u ? (uint)sizeof(NativeRenderOptions) : (abiMinor >= 26u ? 28u : 16u),
                     RenderPath = (uint)options.RenderPath,
                     DiffuseGiMode = (uint)options.DiffuseGiMode,
                     SpecularGiMode = (uint)options.SpecularGiMode,
                     Flags = options.Headless ? NativeRenderOptionFlags.Headless : 0u,
                     HeadlessWidth = options.HeadlessWidth,
                     HeadlessHeight = options.HeadlessHeight,
+                    GiQualityTier = (uint)options.GiQualityTier,
                 };
                 rc = NativeMethods.atlantis_rt_create_ex(in cfg, in renderOpts, out handle);
                 if (rc != (int)NativeResult.Ok || handle == nint.Zero)
@@ -1245,6 +1251,21 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         int rc = NativeMethods.atlantis_rt_set_present_mode(_handle, (uint)mode);
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"SetPresentMode({mode}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal GiQualityTier GetGiQualityTier()
+    {
+        if (!SupportsGiQualityTiers || _handle == nint.Zero) return GiQualityTier.Default;
+        int rc = NativeMethods.atlantis_rt_get_gi_quality_tier(_handle, out uint raw);
+        return rc == (int)NativeResult.Ok && raw <= (uint)GiQualityTier.High ? (GiQualityTier)raw : GiQualityTier.Default;
+    }
+
+    internal bool TrySetGiQualityTier(GiQualityTier tier)
+    {
+        if (!SupportsGiQualityTiers || _handle == nint.Zero) return false;
+        if (tier < GiQualityTier.Off || tier > GiQualityTier.High) return false;
+        int rc = NativeMethods.atlantis_rt_set_gi_quality_tier(_handle, (uint)tier);
+        return rc == (int)NativeResult.Ok;
     }
 
     internal void SetGpuTimingEnabled(bool enabled)

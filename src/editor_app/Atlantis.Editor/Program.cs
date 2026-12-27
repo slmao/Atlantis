@@ -37,8 +37,10 @@ using System.Collections.Generic;
 using System.IO;
 using Atlantis.Animation.Authoring;
 using Atlantis.Editor.AnimationEditor;
+using Atlantis.Editor.MaterialEditor;
 using Atlantis.Editor.Model;
 using Atlantis.Editor.Model.AnimationEditor;
+using Atlantis.Editor.Model.MaterialEditor;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Editor.Model.VfxEditor;
 using Atlantis.Editor.UiEditor;
@@ -77,7 +79,10 @@ public static class Program
         bool VfxMode = false,
         bool VfxSmoke = false,
         string? VfxTarget = null,
-        VfxWorkspaceMode VfxInitialMode = VfxWorkspaceMode.Author);
+        VfxWorkspaceMode VfxInitialMode = VfxWorkspaceMode.Author,
+        bool MaterialMode = false,
+        bool MaterialSmoke = false,
+        string? MaterialTarget = null);
 
     internal static ParsedArgs ParseArgs(string[] args, string? defaultRuntime = null, string? processPath = null)
     {
@@ -94,6 +99,7 @@ public static class Program
         string? renderPath = null;
         string? diffuseGiMode = null;
         string? specularGiMode = null;
+        string? giQualityTier = null;
         string? savedCheckout = null, savedCMake = null;
         int measureFrames = 0;
         bool allowSceneSaveAs = false;
@@ -117,6 +123,9 @@ public static class Program
         bool vfxSmoke = false;
         string? vfxTarget = null;
         VfxWorkspaceMode vfxInitialMode = VfxWorkspaceMode.Author;
+        bool materialMode = false;
+        bool materialSmoke = false;
+        string? materialTarget = null;
         string? attach = null;
         int drive = 0;
         bool exitAfter = false;
@@ -196,6 +205,12 @@ public static class Program
                     specularGiMode = Next();
                     if (specularGiMode is not ("off" or "hybrid"))
                         return Err("--specular-gi accepts off or hybrid");
+                    break;
+                case "--gi-quality":
+                    if (giQualityTier is not null || i + 1 >= args.Length) return Err("--gi-quality accepts one value");
+                    giQualityTier = Next();
+                    if (giQualityTier is not ("off" or "low" or "medium" or "high"))
+                        return Err("--gi-quality accepts off, low, medium, or high");
                     break;
                 case "--allow-scene-save-as": allowSceneSaveAs = true; break;
                 case "--project-assets": projectAssets = true; break;
@@ -294,8 +309,24 @@ public static class Program
                     vfxMode = true;
                     vfxSmoke = true;
                     break;
+                case "--material":
+                    materialMode = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        materialTarget = args[++i];
+                    break;
+                case "--material-smoke":
+                    materialMode = true;
+                    materialSmoke = true;
+                    break;
                 default: return Err("unknown argument " + arg);
             }
+        }
+
+        if (materialMode)
+        {
+            return new(null, null, outPath, sessionPath, 0, false, false, scene, "",
+                MaterialMode: true, MaterialSmoke: materialSmoke,
+                MaterialTarget: materialTarget is null ? null : Path.GetFullPath(materialTarget));
         }
 
         if (vfxMode)
@@ -373,6 +404,12 @@ public static class Program
             return Err("--specular-gi requires an Editor-owned Runtime");
         if (specularGiMode is not null && specularGiMode != "off" && renderPath != "deferred")
             return Err("--specular-gi " + specularGiMode + " requires --render-path deferred");
+        if (giQualityTier is not null && (attach is not null || smoke || measureEdit || measureFrames > 0))
+            return Err("--gi-quality requires an Editor-owned Runtime");
+        if (giQualityTier is not null && (diffuseGiMode is not null || specularGiMode is not null))
+            return Err("--gi-quality may not be combined with --diffuse-gi or --specular-gi");
+        if (giQualityTier is not null && giQualityTier != "off" && renderPath != "deferred")
+            return Err("--gi-quality " + giQualityTier + " requires --render-path deferred");
         if (assetGeneration is not null && (assetBuildProfile is null ||
             !Atlantis.Gameplay.AssetGuid.TryParse(assetGeneration, out var generation) || generation.IsNil))
             return Err("--asset-generation requires a canonical GUID and --asset-build-profile");
@@ -425,6 +462,7 @@ public static class Program
             RenderPath = renderPath,
             DiffuseGiMode = diffuseGiMode,
             SpecularGiMode = specularGiMode,
+            GiQualityTier = giQualityTier,
             AssetBuildProfile = assetBuildProfile is null ? null : Path.GetFullPath(assetBuildProfile),
             AssetGeneration = assetGeneration,
             AllowSceneSaveAs = allowSceneSaveAs,
@@ -490,6 +528,12 @@ public static class Program
                 .UsePlatformDetect()
                 .StartWithClassicDesktopLifetime(Array.Empty<string>());
         }
+        if (parsed.MaterialMode)
+        {
+            return AppBuilder.Configure(() => new MaterialStudioApplication(parsed.MaterialTarget, parsed.MaterialSmoke))
+                .UsePlatformDetect()
+                .StartWithClassicDesktopLifetime(Array.Empty<string>());
+        }
 
         return AppBuilder.Configure(() => new EditorApplication(parsed.Options!))
             .UsePlatformDetect()
@@ -502,7 +546,7 @@ public static class Program
         Console.Error.WriteLine(
             "usage: Atlantis.Editor [--project <dir-or-manifest> [--project-cli <exe>]] [--runtime <exe>]\n" +
             "                       [--scene <name> | --scene-guid <guid> | --catalog <path> --scene-guid <guid> [--catalog-source <path> --assets-root <dir>]]\n" +
-            "                       [--render-path forward|deferred] [--diffuse-gi legacy|probe-world|probe-hybrid|probe-surfel] [--specular-gi off|hybrid] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
+            "                       [--render-path forward|deferred] [--diffuse-gi legacy|probe-world|probe-hybrid|probe-surfel] [--specular-gi off|hybrid] [--gi-quality off|low|medium|high] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
             "                       [--saved-scene-checkout <absolute path> --saved-scene-cmake <absolute exe>]\n" +
             "       Atlantis.Editor --smoke [--runtime <exe>] [--scene <name>] [--out <file>]\n" +
             "       Atlantis.Editor --measure-edit [--runtime <exe>] [--scene <name>] [--out <file>]\n" +
@@ -885,6 +929,56 @@ public sealed class VfxEditorApplication : Application
                     win.SwitchWorkspaceMode(VfxWorkspaceMode.Audit);
                     ws.RunLocalTemplateAudit();
                     win.SwitchWorkspaceMode(VfxWorkspaceMode.Author);
+                    Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
+                };
+            }
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+
+// Standalone Material Studio launch (--material / --material-smoke) without Vulkan runtime (Spec 0337 R3).
+public sealed class MaterialStudioApplication : Application
+{
+    private readonly string? _target;
+    private readonly bool _smoke;
+
+    public MaterialStudioApplication(string? target, bool smoke)
+    {
+        _target = target;
+        _smoke = smoke;
+    }
+
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        EditorVisuals.Install(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var model = new MaterialStudioWorkspaceModel();
+            var root = MaterialStudioWorkspaceModel.DiscoverRoot(null, null, null, _target, _target);
+            model.ConfigureWorkspace(root);
+            if (!string.IsNullOrWhiteSpace(_target) && File.Exists(_target) &&
+                _target.EndsWith(".material.txt", StringComparison.OrdinalIgnoreCase))
+                model.OpenFile(_target);
+            else
+                model.NewMaterial("studio_material");
+
+            var win = new MaterialStudioWindow(model);
+            desktop.MainWindow = win;
+            if (_smoke)
+            {
+                win.Opened += (_, _) =>
+                {
+                    model.ApplyPreset(MaterialPresets.All[1]);
+                    model.ApplyPreset(MaterialPresets.All[2]);
+                    model.ApplyEdit(d => d.WithAlphaMode(MaterialAlphaState.Mask));
+                    model.Undo();
+                    model.Redo();
                     Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
                 };
             }

@@ -402,6 +402,12 @@ internal static unsafe partial class NativeMethods
     internal static partial int atlantis_rt_release_water_texture(nint runtime, uint handle);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_gi_quality_tier(nint runtime, uint giQualityTier);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_gi_quality_tier(nint runtime, out uint outGiQualityTier);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_terrain_base_blend(nint runtime, in NativeTerrainBaseBlendV1 config);
 
     [LibraryImport(LibraryName)]

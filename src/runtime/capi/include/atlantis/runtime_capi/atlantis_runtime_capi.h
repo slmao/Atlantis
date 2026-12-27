@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 28u
+#define ATLANTIS_CAPI_VERSION_MINOR 29u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -564,6 +564,15 @@ typedef enum AtlantisSpecularGiMode {
   ATLANTIS_SPECULAR_GI_HYBRID = 1
 } AtlantisSpecularGiMode;
 
+/* Unified GI quality tier preset C ABI v1.28 enum (Spec 0338 / ADR 0372 D2). */
+typedef enum AtlantisGiQualityTier {
+  ATLANTIS_GI_QUALITY_DEFAULT = 0,
+  ATLANTIS_GI_QUALITY_OFF = 1,
+  ATLANTIS_GI_QUALITY_LOW = 2,
+  ATLANTIS_GI_QUALITY_MEDIUM = 3,
+  ATLANTIS_GI_QUALITY_HIGH = 4
+} AtlantisGiQualityTier;
+
 /* Additive AtlantisRenderOptions::flags bits (C ABI v1.26, Spec 0327 / ADR 0361 D4). */
 #define ATLANTIS_RENDER_OPTION_HEADLESS (1u << 0)
 
@@ -575,6 +584,7 @@ typedef struct AtlantisRenderOptions {
   uint32_t flags;            /* ATLANTIS_RENDER_OPTION_* bitmask (v1.26; 0 = windowed) */
   uint32_t headless_width;   /* 0 = default 1280 when headless (v1.26) */
   uint32_t headless_height;  /* 0 = default 720 when headless (v1.26) */
+  uint32_t gi_quality_tier;  /* AtlantisGiQualityTier (v1.28; 0 = Default / explicit modes) */
 } AtlantisRenderOptions;
 
 ATLANTIS_CAPI_API void atlantis_rt_abi_version(uint32_t* out_major, uint32_t* out_minor, uint32_t* out_patch);
@@ -978,7 +988,11 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_register_water_texture_rgba8(AtlantisRunti
                                                                    uint32_t flags, uint32_t* out_handle);
 ATLANTIS_CAPI_API int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt, uint32_t handle);
 
-/* Spec 0336 / ADR 0370 (ABI v1.28): Deferred mesh-to-terrain base blending. */
+/* Live GI quality tier switching & query C ABI v1.28 hooks (Spec 0338 / ADR 0372 D2). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_gi_quality_tier(AtlantisRuntime* rt, uint32_t gi_quality_tier);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_quality_tier(const AtlantisRuntime* rt, uint32_t* out_gi_quality_tier);
+
+/* Spec 0339 / ADR 0373 (ABI v1.29): Deferred mesh-to-terrain base blending. */
 typedef struct AtlantisTerrainBaseBlendV1 {
   uint32_t struct_size;
   float bounds_min_xz[2];

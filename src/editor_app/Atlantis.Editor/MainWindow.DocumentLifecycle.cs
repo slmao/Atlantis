@@ -114,8 +114,13 @@ public sealed partial class MainWindow
         UpdateStatusActions(false);
 
         _statusApplyDivider = EditorVisuals.Divider(14);
-        var left = EditorVisuals.Columns("Auto,Auto,Auto,Auto,*",
-            _connectionBadge, EditorVisuals.Divider(14), docGroup, _statusApplyDivider, _applyBand);
+        _statusEditToast.FontSize = 11;
+        _statusEditToast.Foreground = EditorVisuals.Subtle;
+        _statusEditToast.VerticalAlignment = VerticalAlignment.Center;
+        _statusEditToast.Margin = new Thickness(8, 0, 4, 0);
+        _statusEditToast.Bind(TextBlock.TextProperty, _editLine.GetObservable(TextBlock.TextProperty));
+        var left = EditorVisuals.Columns("Auto,Auto,Auto,Auto,Auto,*",
+            _connectionBadge, EditorVisuals.Divider(14), docGroup, _statusApplyDivider, _applyBand, _statusEditToast);
         var right = WorkspaceRow(tasksToggle, diagnosticsToggle);
         right.Margin = new Thickness(8, 0, 0, 0);
         var rail = EditorVisuals.Columns("*,Auto", left, right);

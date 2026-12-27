@@ -80,22 +80,38 @@ namespace {
 [[nodiscard]] std::uint32_t recordBlendSpriteSpan(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                   const VfxRenderInput& vfx,
                                                   std::span<const VfxBlendParticleRef> particles,
-                                                  rhi::Pipeline& defaultPipeline, std::size_t beginIdx,
-                                                  std::size_t endIdx, const rhi::Texture* depthTarget) {
+                                                  rhi::Pipeline& defaultPipeline, rhi::Pipeline* defaultGiPipeline,
+                                                  std::size_t beginIdx, std::size_t endIdx,
+                                                  const rhi::Texture* depthTarget, rhi::Buffer* giProbeParams,
+                                                  rhi::Buffer* giProbeSlots) {
   if (beginIdx >= endIdx || endIdx > particles.size()) return 0U;
+
+  const bool giAvailable = giProbeParams != nullptr && giProbeSlots != nullptr;
+  auto resolvePipe = [&](const VfxBlendParticleRef& entry, bool& outUseGi) -> rhi::Pipeline* {
+    if (giAvailable) {
+      if (rhi::Pipeline* giPipe = entry.giPipeline != nullptr ? entry.giPipeline : defaultGiPipeline) {
+        outUseGi = true;
+        return giPipe;
+      }
+    }
+    outUseGi = false;
+    return entry.pipeline != nullptr ? entry.pipeline : &defaultPipeline;
+  };
 
   std::uint32_t draws = 0U;
   std::size_t cursor = beginIdx;
   while (cursor < endIdx) {
     const auto& head = particles[cursor];
-    rhi::Pipeline& pipeline = head.pipeline != nullptr ? *head.pipeline : defaultPipeline;
+    bool headUseGi = false;
+    rhi::Pipeline& pipeline = *resolvePipe(head, headUseGi);
     const rhi::SampledTexture& texture = head.texture != nullptr ? *head.texture : vfx.defaultWhiteTexture;
     const rhi::Sampler& sampler = head.sampler != nullptr ? *head.sampler : vfx.defaultSampler;
 
     std::size_t runEnd = cursor + 1U;
     while (runEnd < endIdx) {
       const auto& next = particles[runEnd];
-      const rhi::Pipeline* nextPipe = next.pipeline != nullptr ? next.pipeline : &defaultPipeline;
+      bool nextUseGi = false;
+      const rhi::Pipeline* nextPipe = resolvePipe(next, nextUseGi);
       const rhi::SampledTexture* nextTex = next.texture != nullptr ? next.texture : &vfx.defaultWhiteTexture;
       const rhi::Sampler* nextSamp = next.sampler != nullptr ? next.sampler : &vfx.defaultSampler;
       if (nextPipe != &pipeline || nextTex != &texture || nextSamp != &sampler ||
@@ -125,6 +141,10 @@ namespace {
       ATLANTIS_CHECK(vfx.depthSampler != nullptr);
       commandList.bindDepthTexture(2U, *depthTarget, *vfx.depthSampler);
     }
+    if (headUseGi) {
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, *giProbeParams);
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, *giProbeSlots);
+    }
     commandList.pushConstant(&push, sizeof(push));
     commandList.drawIndexedInstanced(kVfxQuadIndexCount, static_cast<std::uint32_t>(runEnd - cursor), 0U, 0,
                                      head.instanceIndex);
@@ -137,13 +157,18 @@ namespace {
 [[nodiscard]] std::uint32_t recordAdditiveSpriteSpan(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                      const VfxRenderInput& vfx,
                                                      std::span<const VfxAdditiveBatch> batches,
-                                                     rhi::Pipeline& defaultPipeline, const rhi::Texture* depthTarget) {
+                                                     rhi::Pipeline& defaultPipeline, rhi::Pipeline* defaultGiPipeline,
+                                                     const rhi::Texture* depthTarget, rhi::Buffer* giProbeParams,
+                                                     rhi::Buffer* giProbeSlots) {
   if (batches.empty()) return 0U;
 
+  const bool giAvailable = giProbeParams != nullptr && giProbeSlots != nullptr;
   std::uint32_t draws = 0U;
   for (const auto& batch : batches) {
     if (batch.instanceCount == 0U) continue;
-    rhi::Pipeline& pipeline = batch.pipeline != nullptr ? *batch.pipeline : defaultPipeline;
+    rhi::Pipeline* giPipe = giAvailable ? (batch.giPipeline != nullptr ? batch.giPipeline : defaultGiPipeline) : nullptr;
+    const bool useGi = giPipe != nullptr;
+    rhi::Pipeline& pipeline = useGi ? *giPipe : (batch.pipeline != nullptr ? *batch.pipeline : defaultPipeline);
     const rhi::SampledTexture& texture = batch.texture != nullptr ? *batch.texture : vfx.defaultWhiteTexture;
     const rhi::Sampler& sampler = batch.sampler != nullptr ? *batch.sampler : vfx.defaultSampler;
     const VfxParticlePushConstants push{
@@ -164,6 +189,10 @@ namespace {
       ATLANTIS_CHECK(vfx.depthSampler != nullptr);
       commandList.bindDepthTexture(2U, *depthTarget, *vfx.depthSampler);
     }
+    if (useGi) {
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, *giProbeParams);
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, *giProbeSlots);
+    }
     commandList.pushConstant(&push, sizeof(push));
     commandList.drawIndexedInstanced(kVfxQuadIndexCount, batch.instanceCount, 0U, 0, batch.firstInstance);
     ++draws;
@@ -174,15 +203,19 @@ namespace {
 [[nodiscard]] std::uint32_t recordRibbonSpan(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                              const VfxRenderInput& vfx, std::span<const VfxRibbonBatch> batches,
                                              std::size_t beginIdx, std::size_t endIdx,
-                                             const rhi::Texture* depthTarget) {
+                                             const rhi::Texture* depthTarget, rhi::Buffer* giProbeParams,
+                                             rhi::Buffer* giProbeSlots) {
   if (beginIdx >= endIdx || endIdx > batches.size() || vfx.ribbonVertexBuffer == nullptr ||
       vfx.ribbonIndexBuffer == nullptr) {
     return 0U;
   }
+  const bool giAvailable = giProbeParams != nullptr && giProbeSlots != nullptr;
   std::uint32_t draws = 0U;
   for (std::size_t i = beginIdx; i < endIdx; ++i) {
     const auto& batch = batches[i];
     if (batch.indexCount == 0U || batch.pipeline == nullptr) continue;
+    const bool useGi = giAvailable && batch.giPipeline != nullptr;
+    rhi::Pipeline& pipeline = useGi ? *batch.giPipeline : *batch.pipeline;
     const rhi::SampledTexture& texture = batch.texture != nullptr ? *batch.texture : vfx.defaultWhiteTexture;
     const rhi::Sampler& sampler = batch.sampler != nullptr ? *batch.sampler : vfx.defaultSampler;
     const VfxRibbonPushConstants push{
@@ -193,7 +226,7 @@ namespace {
         .lightingInfluence = batch.lightingInfluence,
         .fogInfluence = batch.fogInfluence,
     };
-    commandList.bindPipeline(*batch.pipeline);
+    commandList.bindPipeline(pipeline);
     commandList.bindVertexBuffer(*vfx.ribbonVertexBuffer);
     commandList.bindIndexBuffer(*vfx.ribbonIndexBuffer);
     commandList.bindUniformBuffer(cameraUniformBuffer);
@@ -201,6 +234,10 @@ namespace {
     if (depthTarget != nullptr) {
       ATLANTIS_CHECK(vfx.depthSampler != nullptr);
       commandList.bindDepthTexture(2U, *depthTarget, *vfx.depthSampler);
+    }
+    if (useGi) {
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, *giProbeParams);
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, *giProbeSlots);
     }
     commandList.pushConstant(&push, sizeof(push));
     commandList.drawIndexed(batch.indexCount, batch.firstIndex, 0);
@@ -212,36 +249,46 @@ namespace {
 }  // namespace
 
 std::uint32_t recordVfxBlendRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                  const VfxRenderInput& vfx, std::size_t beginIdx, std::size_t endIdx) {
+                                  const VfxRenderInput& vfx, std::size_t beginIdx, std::size_t endIdx,
+                                  rhi::Buffer* giProbeParams, rhi::Buffer* giProbeSlots) {
   return recordBlendSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.blendParticles, vfx.blendPipeline,
-                               beginIdx, endIdx, nullptr);
+                               vfx.blendGiPipeline, beginIdx, endIdx, nullptr, giProbeParams, giProbeSlots);
 }
 
 std::uint32_t recordVfxAdditiveBatches(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                       const VfxRenderInput& vfx) {
+                                       const VfxRenderInput& vfx, rhi::Buffer* giProbeParams,
+                                       rhi::Buffer* giProbeSlots) {
   std::uint32_t draws = recordAdditiveSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.additiveBatches,
-                                                 vfx.additivePipeline, nullptr);
+                                                 vfx.additivePipeline, vfx.additiveGiPipeline, nullptr, giProbeParams,
+                                                 giProbeSlots);
   draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.additiveRibbonBatches,
-                            0U, vfx.additiveRibbonBatches.size(), nullptr);
-  draws += recordVfxMeshBatches(commandList, cameraUniformBuffer, vfx, vfx.additiveMeshBatches);
+                            0U, vfx.additiveRibbonBatches.size(), nullptr, giProbeParams, giProbeSlots);
+  draws += recordVfxMeshBatches(commandList, cameraUniformBuffer, vfx, vfx.additiveMeshBatches, giProbeParams,
+                                giProbeSlots);
   return draws;
 }
 
 std::uint32_t recordVfxRibbonRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                    const VfxRenderInput& vfx, std::span<const VfxRibbonBatch> batches,
-                                   std::size_t beginIdx, std::size_t endIdx) {
-  return recordRibbonSpan(commandList, cameraUniformBuffer, vfx, batches, beginIdx, endIdx, nullptr);
+                                   std::size_t beginIdx, std::size_t endIdx, rhi::Buffer* giProbeParams,
+                                   rhi::Buffer* giProbeSlots) {
+  return recordRibbonSpan(commandList, cameraUniformBuffer, vfx, batches, beginIdx, endIdx, nullptr, giProbeParams,
+                          giProbeSlots);
 }
 
 std::uint32_t recordVfxMeshBatches(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                   const VfxRenderInput& vfx, std::span<const VfxMeshBatch> batches) {
+                                   const VfxRenderInput& vfx, std::span<const VfxMeshBatch> batches,
+                                   rhi::Buffer* giProbeParams, rhi::Buffer* giProbeSlots) {
   if (batches.empty() || vfx.meshInstanceBuffer == nullptr) return 0U;
+  const bool giAvailable = giProbeParams != nullptr && giProbeSlots != nullptr;
   std::uint32_t draws = 0U;
   for (const auto& batch : batches) {
     if (batch.instanceCount == 0U || batch.indexCount == 0U || batch.pipeline == nullptr ||
         batch.vertexBuffer == nullptr || batch.indexBuffer == nullptr) {
       continue;
     }
+    const bool useGi = giAvailable && batch.giPipeline != nullptr;
+    rhi::Pipeline& pipeline = useGi ? *batch.giPipeline : *batch.pipeline;
     const rhi::SampledTexture& texture = batch.texture != nullptr ? *batch.texture : vfx.defaultWhiteTexture;
     const rhi::Sampler& sampler = batch.sampler != nullptr ? *batch.sampler : vfx.defaultSampler;
     const VfxMeshPushConstants push{
@@ -252,12 +299,16 @@ std::uint32_t recordVfxMeshBatches(rhi::CommandList& commandList, rhi::Buffer& c
         .lightingInfluence = batch.lightingInfluence,
         .fogInfluence = batch.fogInfluence,
     };
-    commandList.bindPipeline(*batch.pipeline);
+    commandList.bindPipeline(pipeline);
     commandList.bindVertexBuffer(*batch.vertexBuffer);
     commandList.bindInstanceBuffer(*vfx.meshInstanceBuffer);
     commandList.bindIndexBuffer(*batch.indexBuffer);
     commandList.bindUniformBuffer(cameraUniformBuffer);
     commandList.bindTexture(1U, texture, sampler);
+    if (useGi) {
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, *giProbeParams);
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, *giProbeSlots);
+    }
     commandList.pushConstant(&push, sizeof(push));
     commandList.drawIndexedInstanced(batch.indexCount, batch.instanceCount, 0U, 0, batch.firstInstance);
     ++draws;
@@ -266,7 +317,8 @@ std::uint32_t recordVfxMeshBatches(rhi::CommandList& commandList, rhi::Buffer& c
 }
 
 std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                const rhi::Texture& depthTarget, const VfxRenderInput& vfx) {
+                                const rhi::Texture& depthTarget, const VfxRenderInput& vfx,
+                                rhi::Buffer* giProbeParams, rhi::Buffer* giProbeSlots) {
   ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "recordVfxSoftPass(): depthTarget must be sampleable");
   std::uint32_t draws = 0U;
 
@@ -279,11 +331,12 @@ std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& came
     if (ribbonIdx >= ribbonCount) {
       ATLANTIS_CHECK(vfx.softBlendPipeline != nullptr);
       draws += recordBlendSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.softBlendParticles,
-                                     *vfx.softBlendPipeline, spriteIdx, spriteCount, &depthTarget);
+                                     *vfx.softBlendPipeline, vfx.softBlendGiPipeline, spriteIdx, spriteCount,
+                                     &depthTarget, giProbeParams, giProbeSlots);
       spriteIdx = spriteCount;
     } else if (spriteIdx >= spriteCount) {
       draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.softBlendRibbonBatches,
-                                ribbonIdx, ribbonCount, &depthTarget);
+                                ribbonIdx, ribbonCount, &depthTarget, giProbeParams, giProbeSlots);
       ribbonIdx = ribbonCount;
     } else if (vfx.softBlendParticles[spriteIdx].sortDistanceSq >=
                vfx.softBlendRibbonBatches[ribbonIdx].sortDistanceSq) {
@@ -294,11 +347,12 @@ std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& came
       }
       ATLANTIS_CHECK(vfx.softBlendPipeline != nullptr);
       draws += recordBlendSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.softBlendParticles,
-                                     *vfx.softBlendPipeline, spriteIdx, runEnd, &depthTarget);
+                                     *vfx.softBlendPipeline, vfx.softBlendGiPipeline, spriteIdx, runEnd,
+                                     &depthTarget, giProbeParams, giProbeSlots);
       spriteIdx = runEnd;
     } else {
       draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.softBlendRibbonBatches,
-                                ribbonIdx, ribbonIdx + 1U, &depthTarget);
+                                ribbonIdx, ribbonIdx + 1U, &depthTarget, giProbeParams, giProbeSlots);
       ++ribbonIdx;
     }
   }
@@ -307,11 +361,12 @@ std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& came
   if (!vfx.softAdditiveBatches.empty()) {
     ATLANTIS_CHECK(vfx.softAdditivePipeline != nullptr);
     draws += recordAdditiveSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.softAdditiveBatches,
-                                      *vfx.softAdditivePipeline, &depthTarget);
+                                      *vfx.softAdditivePipeline, vfx.softAdditiveGiPipeline, &depthTarget,
+                                      giProbeParams, giProbeSlots);
   }
   if (!vfx.softAdditiveRibbonBatches.empty()) {
     draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.softAdditiveRibbonBatches,
-                              0U, vfx.softAdditiveRibbonBatches.size(), &depthTarget);
+                              0U, vfx.softAdditiveRibbonBatches.size(), &depthTarget, giProbeParams, giProbeSlots);
   }
   return draws;
 }
@@ -342,17 +397,26 @@ void recordVfxGpuSimPass(rhi::CommandList& commandList, rhi::Buffer& cameraUnifo
 }
 
 std::uint32_t recordVfxGpuDrawPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                   const VfxRenderInput& vfx) {
+                                   const VfxRenderInput& vfx, rhi::Buffer* giProbeParams,
+                                   rhi::Buffer* giProbeSlots) {
   if (!vfx.hasGpuComputeVfx()) return 0U;
+  const bool giAvailable = giProbeParams != nullptr && giProbeSlots != nullptr;
   std::uint32_t draws = 0U;
   // Draw PremultipliedAlpha batches first, then Additive batches.
   for (int passPhase = 0; passPhase < 2; ++passPhase) {
     const bool wantPremult = passPhase == 0;
     for (const auto& batch : vfx.gpuBatches) {
       if (batch.slotCapacity == 0U || batch.premultipliedAlpha != wantPremult) continue;
-      rhi::Pipeline* pipe = batch.pipeline != nullptr
-                                ? batch.pipeline
-                                : (wantPremult ? vfx.gpuBlendPipeline : vfx.gpuAdditivePipeline);
+      rhi::Pipeline* giPipe = giAvailable
+                                  ? (batch.giPipeline != nullptr
+                                         ? batch.giPipeline
+                                         : (wantPremult ? vfx.gpuBlendGiPipeline : vfx.gpuAdditiveGiPipeline))
+                                  : nullptr;
+      const bool useGi = giPipe != nullptr;
+      rhi::Pipeline* pipe =
+          useGi ? giPipe
+                : (batch.pipeline != nullptr ? batch.pipeline
+                                             : (wantPremult ? vfx.gpuBlendPipeline : vfx.gpuAdditivePipeline));
       if (pipe == nullptr) continue;
       const rhi::SampledTexture& texture = batch.texture != nullptr ? *batch.texture : vfx.defaultWhiteTexture;
       const rhi::Sampler& sampler = batch.sampler != nullptr ? *batch.sampler : vfx.defaultSampler;
@@ -370,6 +434,10 @@ std::uint32_t recordVfxGpuDrawPass(rhi::CommandList& commandList, rhi::Buffer& c
       commandList.bindUniformBuffer(cameraUniformBuffer);
       commandList.bindTexture(1U, texture, sampler);
       commandList.bindStorageBuffer(*vfx.gpuInstanceBuffer);
+      if (useGi) {
+        commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, *giProbeParams);
+        commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, *giProbeSlots);
+      }
       commandList.pushConstant(&push, sizeof(push));
       commandList.drawIndexedIndirect(
           *vfx.gpuIndirectBuffer,

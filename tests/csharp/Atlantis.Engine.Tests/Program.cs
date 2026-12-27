@@ -8867,6 +8867,43 @@ internal static class Program
         ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, "requires RenderPath.Deferred");
 
+        // Spec 0338 R5: GiQualityTier defaults, enum ordinals, mutual exclusion, and Deferred gating.
+        Assert(defaults.GiQualityTier == GiQualityTier.Default, "expected default GiQualityTier.Default");
+        Assert((uint)GiQualityTier.Default == 0u && (uint)GiQualityTier.Off == 1u &&
+               (uint)GiQualityTier.Low == 2u && (uint)GiQualityTier.Medium == 3u && (uint)GiQualityTier.High == 4u,
+            "GiQualityTier ordinal mismatch");
+        Assert(EmptyRenderDiagnostics.Instance.ActiveGiQualityTier == GiQualityTier.Default &&
+               !EmptyRenderDiagnostics.Instance.SetGiQualityTier(GiQualityTier.Medium),
+            "EmptyRenderDiagnostics GiQualityTier defaults");
+        void ExpectTierFailure(RenderPath rp, DiffuseGiMode gi, SpecularGiMode specGi, GiQualityTier tier,
+                               string expectedSubstring)
+        {
+            var opts = new GameHostOptions
+            {
+                CatalogPath = "nonexistent_catalog.txt",
+                SceneGuid = validScene,
+                RenderPath = rp,
+                DiffuseGiMode = gi,
+                SpecularGiMode = specGi,
+                GiQualityTier = tier,
+            };
+            using var err = new StringWriter();
+            int rc = GameHost.Run(module, opts, err);
+            Assert(rc == GameHost.ExitInitOrConfigError, $"expected ExitInitOrConfigError for tier={tier}, got {rc}");
+            Assert(err.ToString().Contains(expectedSubstring, StringComparison.Ordinal),
+                $"expected '{expectedSubstring}' in error for tier={tier}, got: {err}");
+        }
+        ExpectTierFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, SpecularGiMode.Off, (GiQualityTier)5u,
+            "Invalid options.GiQualityTier");
+        ExpectTierFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low,
+            "requires RenderPath.Deferred");
+        ExpectTierFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.High,
+            "requires RenderPath.Deferred");
+        ExpectTierFailure(RenderPath.Deferred, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, GiQualityTier.Low,
+            "cannot be combined");
+        ExpectTierFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, GiQualityTier.Medium,
+            "cannot be combined");
+
         // Spec 0327 R8: Headless GameHostOptions defaults and early invalid-config rejection.
         Assert(!defaults.Headless && defaults.HeadlessWidth == 0u && defaults.HeadlessHeight == 0u,
             "expected default Headless=false and 0x0 dimensions");

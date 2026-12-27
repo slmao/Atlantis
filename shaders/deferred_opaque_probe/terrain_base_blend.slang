@@ -69,9 +69,9 @@ float2 sampleTerrainHeightAndMask(float2 uv) {
 float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     int3 address = int3(int2(position.xy), 0);
     float4 payload = payloadImage.Load(address);
-    uint clsRaw = uint(payload.a + 0.5);
+    float baseClass = baseDeferredMaterialClass(payload.a);
     // Skip sky (0), unlit (3), and terrain pixels (bit 3 set).
-    if (clsRaw == 0u || (clsRaw & 8u) != 0u || (clsRaw & 7u) == 3u) {
+    if (payload.a == 0.0 || isDeferredTerrainClass(payload.a) || baseClass == 3.0) {
         discard;
     }
 

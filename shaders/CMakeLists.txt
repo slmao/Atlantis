@@ -1481,6 +1481,70 @@ if(ATLANTIS_HOST_DESKTOP)
       "${_atlantis_common_wind}"
     GROUPS windows_deferred runtime
   )
+
+  # Spec 0336 / ADR 0370 D3: Wave 14B VFX WorldProbe GI (+6 fragment-only desktop variants, b10/b11 Frag RO SSBOs).
+  set(_vfx_gi_deps
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
+    "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/vfx_particle_gi NAME deferred_vfx_particle_gi SUBDIR vfx_particle
+    SOURCE "${_atlantis_shader_src_root}/vfx_particle/vfx_particle.slang"
+    VERTEX_ID vfx_particle
+    DEFINES ATLANTIS_VFX_GI=1
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1 FRAGMENT_PUSH_BYTES 32 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_vfx_gi_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/vfx_particle_soft_gi NAME deferred_vfx_particle_soft_gi SUBDIR vfx_particle_soft
+    SOURCE "${_atlantis_shader_src_root}/vfx_particle_soft/vfx_particle_soft.slang"
+    VERTEX_ID vfx_particle_soft
+    DEFINES ATLANTIS_VFX_GI=1
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 32 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_vfx_gi_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/vfx_ribbon_gi NAME deferred_vfx_ribbon_gi SUBDIR vfx_ribbon
+    SOURCE "${_atlantis_shader_src_root}/vfx_ribbon/vfx_ribbon.slang"
+    VERTEX_ID vfx_ribbon
+    DEFINES ATLANTIS_VFX_GI=1
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1 FRAGMENT_PUSH_BYTES 32 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_vfx_gi_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/vfx_ribbon_soft_gi NAME deferred_vfx_ribbon_soft_gi SUBDIR vfx_ribbon_soft
+    SOURCE "${_atlantis_shader_src_root}/vfx_ribbon_soft/vfx_ribbon_soft.slang"
+    VERTEX_ID vfx_ribbon_soft
+    DEFINES ATLANTIS_VFX_GI=1
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 32 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_vfx_gi_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/vfx_mesh_gi NAME deferred_vfx_mesh_gi SUBDIR vfx_mesh
+    SOURCE "${_atlantis_shader_src_root}/vfx_mesh/vfx_mesh.slang"
+    VERTEX_ID vfx_mesh
+    DEFINES ATLANTIS_VFX_GI=1
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1 FRAGMENT_PUSH_BYTES 32 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_vfx_gi_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/vfx_gpu_particle_gi NAME deferred_vfx_gpu_particle_gi SUBDIR vfx_gpu
+    SOURCE "${_atlantis_shader_src_root}/vfx_gpu/vfx_gpu_particle.slang"
+    VERTEX_ID vfx_gpu_particle
+    DEFINES ATLANTIS_VFX_GI=1
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1 FRAGMENT_PUSH_BYTES 32 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_vfx_gi_deps}
+    GROUPS windows_deferred runtime
+  )
   foreach(spec IN LISTS _atlantis_pbr_variants)
     string(REPLACE "|" ";" fields "${spec}")
     list(GET fields 0 stem)

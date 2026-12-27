@@ -46,8 +46,8 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     }
 
     float hwDepth = sceneDepth.Load(addr);
-    uint matClass = uint(scenePayload.Load(addr).a + 0.5) & 7u;
-    bool validMat = (matClass == 1u || matClass == 2u || matClass == 4u);
+    float matClass = baseDeferredMaterialClass(scenePayload.Load(addr).a);
+    bool validMat = (matClass == 1.0 || matClass == 2.0 || matClass == 4.0);
     if (hwDepth >= 1.0 || !validMat) {
         return (debugMode != 0u) ? float4(0.0, 0.0, 0.0, 1.0) : base;
     }
@@ -66,8 +66,9 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     // plus grazing-rim nearest-valid fallback to avoid sky-IBL dark rings on curved silhouettes.
     int2 ext = int2(push.extentAndHalf.xy);
     int2 halfExt = int2(push.extentAndHalf.zw);
-    int2 tapOff = specTraceSubpixelOffset(roughness, push.flagsAndDebug.z);
-    float2 hf = (float2(px) + 0.5) * 0.5 - 0.5;
+    int scale = ((push.flagsAndDebug.x & 8u) != 0u) ? 4 : 2;
+    int2 tapOff = specTraceSubpixelOffset(roughness, push.flagsAndDebug.z, scale);
+    float2 hf = (float2(px) + 0.5) / float(scale) - 0.5;
     int2 h0 = int2(floor(hf));
     float2 hFrac = saturate(hf - float2(h0));
 
@@ -91,7 +92,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             UnpackedSpecSample s = unpackSpecSample(packed);
             if (s.confidence <= 0.005) continue;
 
-            int2 tapFull = min(hp * 2 + tapOff, ext - 1);
+            int2 tapFull = min(hp * scale + tapOff, ext - 1);
             float tHwZ = sceneDepth.Load(int3(tapFull, 0));
             if (tHwZ >= 1.0) continue;
             float4 tShading = sceneShading.Load(int3(tapFull, 0));
@@ -168,7 +169,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     uint flags = push.flagsAndDebug.x;
     bool hasEnv = (flags & 1u) != 0u;
     bool hasAo = (flags & 2u) != 0u;
-    bool hasIbl = hasEnv && (matClass == 2u || matClass == 4u);
+    bool hasIbl = hasEnv && (matClass == 2.0 || matClass == 4.0);
 
     float3 specAlbedo;
     float3 oldSpecIbl = float3(0.0);
@@ -181,7 +182,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         float lod = evaluatePbrEnvironmentMipLevel(roughness, 8.0);
         float3 dominantDir = evaluatePbrSpecularDominantDirection(worldN, worldV, roughness);
         oldSpecIbl = environmentSampler.SampleLevel(dominantDir, lod).rgb * specAlbedo;
-        if (hasAo && matClass == 2u) {
+        if (hasAo && matClass == 2.0) {
             float aoVis = visibilitySampler.Load(addr).r;
             specularVis = min(matVis, evaluatePbrSpecularOcclusion(ndotv, aoVis, roughness));
         }

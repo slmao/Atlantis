@@ -207,6 +207,7 @@ public sealed partial class MainWindow
         if (_activeInspectorFlyout?.IsOpen == true) _activeInspectorFlyout.Hide();
         _activeInspectorFlyout = null;
         CloseSceneFileModal();
+        CloseCommandPalette();
         CloseHierarchyContextMenu();
     }
 
@@ -393,11 +394,20 @@ public sealed partial class MainWindow
         }
         BindMarquee();
 
+        var speedChip = new Button { Content = "1×", MinHeight = 26, MinWidth = 34, Padding = new Thickness(6, 2), FontSize = 11.5 };
+        speedChip.Classes.Add("workspace-command");
+        AutomationProperties.SetName(speedChip, "Camera speed");
+        ToolTip.SetTip(speedChip, "Cycle camera navigation speed (0.5× / 1× / 2×)");
+        void SyncSpeedChip() => speedChip.Content = _navigationSpeed.SelectedIndex switch { 0 => "0.5×", 2 => "2×", _ => "1×" };
+        speedChip.Click += (_, _) => _navigationSpeed.SelectedIndex = (_navigationSpeed.SelectedIndex + 1) % 3;
+        _navigationSpeed.SelectionChanged += (_, _) => SyncSpeedChip();
+        SyncSpeedChip();
+
         var divider = EditorVisuals.Divider(18);
         var tools = new WrapPanel { VerticalAlignment = VerticalAlignment.Center,
             Children = { modeSegment, spaceSegment, _snapToggle, divider, _focusSelection, _isolateViewport, _vfxPreviewToggle } };
         var views = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
-            Children = { _resetCamera } };
+            Children = { speedChip, _resetCamera } };
         var bar = new Border
         {
             Background = EditorVisuals.Header,
@@ -698,6 +708,7 @@ public sealed partial class MainWindow
             RenderPath = _options.RenderPath,
             DiffuseGiMode = _options.DiffuseGiMode,
             SpecularGiMode = _options.SpecularGiMode,
+            GiQualityTier = _options.GiQualityTier,
             AssetBuildProfile = _options.AssetBuildProfile, AssetGeneration = _options.AssetGeneration,
             AllowSceneSaveAs = _options.AllowSceneSaveAs,
             AllowPrefabRegistration = _options.AllowPrefabRegistration,
@@ -966,6 +977,7 @@ public sealed partial class MainWindow
         Key.X => EditorShortcutKey.X,
         Key.V => EditorShortcutKey.V,
         Key.F => EditorShortcutKey.F,
+        Key.K => EditorShortcutKey.K,
         Key.Z => EditorShortcutKey.Z,
         Key.Y => EditorShortcutKey.Y,
         Key.Delete => EditorShortcutKey.Delete,
@@ -987,7 +999,7 @@ public sealed partial class MainWindow
 
     private EditorShortcutContext CurrentShortcutContext() => new(
         PlaytestActive: PlaytestActive,
-        ModalOrLeaveActive: SyncOperations().IsModalOrLeaveActive(),
+        ModalOrLeaveActive: SyncOperations().IsModalOrLeaveActive() || _commandPaletteOpen,
         MenuOpen: _activeWorkspaceMenu is not null || _hierarchyContextMenuOpen ||
                   _snapSettingsFlyout?.IsOpen == true ||
                   _activeInspectorFlyout?.IsOpen == true ||
@@ -1062,7 +1074,10 @@ public sealed partial class MainWindow
                 ExecuteWorkspaceRedo();
                 return true;
             case EditorShortcutCommand.Cancel:
-                return CancelAxisScrub() || CancelGizmoGesture() || CancelMarquee() || CancelAlignment() || CancelGroupGesture() || CancelViewportNavigation();
+                return CancelAxisScrub() || CancelScalarScrub() || CancelGizmoGesture() || CancelMarquee() || CancelAlignment() || CancelGroupGesture() || CancelViewportNavigation();
+            case EditorShortcutCommand.CommandPalette:
+                OpenCommandPalette();
+                return true;
             default:
                 return false;
         }

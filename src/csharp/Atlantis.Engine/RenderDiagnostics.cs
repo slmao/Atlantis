@@ -34,6 +34,16 @@ public enum SpecularGiMode : uint
     Hybrid = 1u,
 }
 
+// Unified GI quality tier preset mirroring AtlantisGiQualityTier (Spec 0338 / C ABI v1.28).
+public enum GiQualityTier : uint
+{
+    Default = 0u,
+    Off = 1u,
+    Low = 2u,
+    Medium = 3u,
+    High = 4u,
+}
+
 // Plain-data per-frame main-view render telemetry snapshot (Spec 0243 R2/R4, 0 B steady-state query).
 public readonly record struct RenderFrameStats(
     ulong FrameIndex,
@@ -61,7 +71,7 @@ public readonly record struct RenderFrameStats(
         false, false, 0.0f, 0.0f, 0.0f, null);
 }
 
-// Live render diagnostics, present-mode switching, and in-process PNG frame capture (Spec 0243 R4).
+// Live render diagnostics, present-mode/GI-tier switching, and in-process PNG frame capture (Specs 0243/0338).
 public interface IRenderDiagnostics
 {
     RenderFrameStats LastFrameStats { get; }
@@ -69,6 +79,8 @@ public interface IRenderDiagnostics
     void SetPresentMode(PresentMode mode);
     bool CaptureFramePng(string outputPath, out uint width, out uint height);
     bool CaptureFramePng(string outputPath) => CaptureFramePng(outputPath, out _, out _);
+    GiQualityTier ActiveGiQualityTier => GiQualityTier.Default;
+    bool SetGiQualityTier(GiQualityTier tier) => false;
 }
 
 public sealed class EmptyRenderDiagnostics : IRenderDiagnostics
@@ -79,6 +91,8 @@ public sealed class EmptyRenderDiagnostics : IRenderDiagnostics
     public RenderFrameStats LastFrameStats => RenderFrameStats.Empty;
     public PresentMode PreferredPresentMode => PresentMode.Fifo;
     public void SetPresentMode(PresentMode mode) { }
+    public GiQualityTier ActiveGiQualityTier => GiQualityTier.Default;
+    public bool SetGiQualityTier(GiQualityTier tier) => false;
     public bool CaptureFramePng(string outputPath, out uint width, out uint height)
     {
         width = 0u;

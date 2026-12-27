@@ -244,6 +244,28 @@ public sealed partial class MainWindow
         _ => "Off (IBL Only)",
     };
 
+    internal static string FormatGiQualityLabel(string? tier) => tier switch
+    {
+        "off" => "Off (IBL Only)",
+        "low" => "Low (WorldProbe Near)",
+        "medium" => "Medium (Surfel 16K + Spec 1/4)",
+        "high" => "High (Surfel 32K + Spec 1/2)",
+        _ => "Custom",
+    };
+
+    internal static string GiQualityEffectiveDiffuseMode(string? tier) => tier switch
+    {
+        "low" => "probe-world",
+        "medium" or "high" => "probe-surfel",
+        _ => "legacy",
+    };
+
+    internal static string GiQualityEffectiveSpecularMode(string? tier) => tier switch
+    {
+        "medium" or "high" => "hybrid",
+        _ => "off",
+    };
+
     private async Task<bool> RestartRuntimeWithRenderDocAsync(EditorWorker origin, EditorCamera? savedCamera) =>
         await RestartOwnedRuntimeAsync(
             origin,
@@ -261,10 +283,18 @@ public sealed partial class MainWindow
         return await RestartOwnedRuntimeAsync(
             origin,
             savedCamera,
-            launch => launch with
+            launch =>
             {
-                RenderPath = normalized != "legacy" ? "deferred" : launch.RenderPath,
-                DiffuseGiMode = normalized,
+                string? preservedSpec = launch.SpecularGiMode ??
+                    (launch.GiQualityTier is not null ? GiQualityEffectiveSpecularMode(launch.GiQualityTier) : null);
+                bool needsDeferred = normalized != "legacy" || string.Equals(preservedSpec, "hybrid", StringComparison.OrdinalIgnoreCase);
+                return launch with
+                {
+                    RenderPath = needsDeferred ? "deferred" : launch.RenderPath,
+                    DiffuseGiMode = normalized,
+                    SpecularGiMode = preservedSpec,
+                    GiQualityTier = null,
+                };
             },
             $"Restarting Runtime with Diffuse GI ({label})…",
             "Could not switch Diffuse GI: ",
@@ -280,8 +310,11 @@ public sealed partial class MainWindow
         {
             return false;
         }
-        string active = _runtime.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
-        if (string.Equals(active, targetMode, StringComparison.OrdinalIgnoreCase)) return true;
+        string? activeTier = _runtime.Launch.GiQualityTier ?? _options.GiQualityTier;
+        string active = activeTier is not null
+            ? GiQualityEffectiveDiffuseMode(activeTier)
+            : (_runtime.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy");
+        if (string.Equals(active, targetMode, StringComparison.OrdinalIgnoreCase) && activeTier is null) return true;
 
         EditorCamera? savedCamera = _sceneProjection is null && _cameraInitialized ? _camera.Copy() : null;
         string label = FormatDiffuseGiLabel(targetMode);
@@ -305,10 +338,18 @@ public sealed partial class MainWindow
         return await RestartOwnedRuntimeAsync(
             origin,
             savedCamera,
-            launch => launch with
+            launch =>
             {
-                RenderPath = normalized != "off" ? "deferred" : launch.RenderPath,
-                SpecularGiMode = normalized,
+                string? preservedDiff = launch.DiffuseGiMode ??
+                    (launch.GiQualityTier is not null ? GiQualityEffectiveDiffuseMode(launch.GiQualityTier) : null);
+                bool needsDeferred = normalized != "off" || (preservedDiff is not null && preservedDiff != "legacy");
+                return launch with
+                {
+                    RenderPath = needsDeferred ? "deferred" : launch.RenderPath,
+                    DiffuseGiMode = preservedDiff,
+                    SpecularGiMode = normalized,
+                    GiQualityTier = null,
+                };
             },
             $"Restarting Runtime with Specular GI ({label})…",
             "Could not switch Specular GI: ",
@@ -324,8 +365,11 @@ public sealed partial class MainWindow
         {
             return false;
         }
-        string active = _runtime.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off";
-        if (string.Equals(active, targetMode, StringComparison.OrdinalIgnoreCase)) return true;
+        string? activeTier = _runtime.Launch.GiQualityTier ?? _options.GiQualityTier;
+        string active = activeTier is not null
+            ? GiQualityEffectiveSpecularMode(activeTier)
+            : (_runtime.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off");
+        if (string.Equals(active, targetMode, StringComparison.OrdinalIgnoreCase) && activeTier is null) return true;
 
         EditorCamera? savedCamera = _sceneProjection is null && _cameraInitialized ? _camera.Copy() : null;
         string label = FormatSpecularGiLabel(targetMode);
@@ -339,6 +383,81 @@ public sealed partial class MainWindow
                 return restarted;
             },
             restartConsequence: $"Restarting the Runtime with Specular GI ({label}) replaces the running session.");
+        return restarted;
+    }
+
+    private async Task<bool> RestartRuntimeWithGiQualityAsync(EditorWorker origin, EditorCamera? savedCamera, string targetTier)
+    {
+        string normalized = targetTier is ("off" or "low" or "medium" or "high") ? targetTier : "off";
+        string label = FormatGiQualityLabel(normalized);
+        return await RestartOwnedRuntimeAsync(
+            origin,
+            savedCamera,
+            launch => launch with
+            {
+                RenderPath = normalized != "off" ? "deferred" : launch.RenderPath,
+                DiffuseGiMode = null,
+                SpecularGiMode = null,
+                GiQualityTier = normalized,
+            },
+            $"Restarting Runtime with GI Quality ({label})…",
+            "Could not switch GI Quality: ",
+            "gi-quality",
+            requireRenderDocReady: false);
+    }
+
+    internal async Task<bool> SwitchGiQualityTierAsync(string targetTier)
+    {
+        if (_runtime is not { HasExited: false } || _worker is null || _shuttingDown ||
+            _referenceSessionFailed || _leaveInProgress || _recoveryDecision || PlaytestActive ||
+            _renderDocRestarting || _renderDocBusy)
+        {
+            return false;
+        }
+        if (targetTier is not ("off" or "low" or "medium" or "high")) return false;
+        string? active = _runtime.Launch.GiQualityTier ?? _options.GiQualityTier;
+        if (string.Equals(active, targetTier, StringComparison.OrdinalIgnoreCase)) return true;
+
+        EditorCamera? savedCamera = _sceneProjection is null && _cameraInitialized ? _camera.Copy() : null;
+        string label = FormatGiQualityLabel(targetTier);
+        bool restarted = false;
+        await AskToLeave(
+            reopen: false,
+            transfer: null,
+            onRenderDocRestart: async origin =>
+            {
+                restarted = await RestartRuntimeWithGiQualityAsync(origin, savedCamera, targetTier);
+                return restarted;
+            },
+            restartConsequence: $"Restarting the Runtime with GI Quality ({label}) replaces the running session.");
+        return restarted;
+    }
+
+    internal async Task<bool> ReloadRuntimeAfterAssetCookAsync(string progressMessage)
+    {
+        if (_runtime is not { HasExited: false } || _worker is null || _shuttingDown ||
+            _referenceSessionFailed || _leaveInProgress || _recoveryDecision || PlaytestActive ||
+            _renderDocRestarting || _renderDocBusy)
+            return false;
+
+        EditorCamera? savedCamera = _sceneProjection is null && _cameraInitialized ? _camera.Copy() : null;
+        bool restarted = false;
+        await AskToLeave(
+            reopen: false,
+            transfer: null,
+            onRenderDocRestart: async origin =>
+            {
+                restarted = await RestartOwnedRuntimeAsync(
+                    origin,
+                    savedCamera,
+                    launch => launch,
+                    progressMessage,
+                    "Could not reload Runtime: ",
+                    "material-reload",
+                    requireRenderDocReady: false);
+                return restarted;
+            },
+            restartConsequence: "Reloading the Runtime refreshes cooked materials and textures in the Viewport.");
         return restarted;
     }
 

@@ -217,6 +217,7 @@ struct ViewEffectsSettings {
   bool screenSpaceDiffuseGi = false;
   DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy;
   SpecularGiMode specularGiMode = SpecularGiMode::Off;
+  GiQualityTier giQualityTier = GiQualityTier::High;
   ViewDepthOfFieldSettings depthOfField{};
   float lookLutStrength = 0.0f;
   const rhi::SampledTexture* lookLutTexture = nullptr;
@@ -470,6 +471,7 @@ struct DeferredKey {
   bool gi = false;
   DiffuseGiMode giMode = DiffuseGiMode::Legacy;
   SpecularGiMode specularGiMode = SpecularGiMode::Off;
+  GiQualityTier giQualityTier = GiQualityTier::High;
   bool giSurfaceCache = false;
   std::uint32_t giRomaResolution = 0;
   std::string_view refusal;

@@ -156,7 +156,8 @@ internal sealed partial class SavedSceneWorkspace
 
     internal HereStart StartHere(SavedSceneBuild expected, SavedSceneIdentity? recent, string runtimePath, ulong parent,
         bool projectAssets, bool allowPrefabRegistration, CancellationToken cancellation, string? renderPath = null,
-        bool enableRenderDoc = false, string? diffuseGiMode = null, string? specularGiMode = null)
+        bool enableRenderDoc = false, string? diffuseGiMode = null, string? specularGiMode = null,
+        string? giQualityTier = null)
     {
         using var held = _store.Lease();
         var slot = _store.Snapshot();
@@ -185,6 +186,7 @@ internal sealed partial class SavedSceneWorkspace
                 RenderPath = renderPath,
                 DiffuseGiMode = diffuseGiMode,
                 SpecularGiMode = specularGiMode,
+                GiQualityTier = giQualityTier,
                 ProjectAssets = projectAssets,
                 AllowPrefabRegistration = allowPrefabRegistration,
                 EnableRenderDoc = enableRenderDoc,

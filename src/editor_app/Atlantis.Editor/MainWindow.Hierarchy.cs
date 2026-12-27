@@ -59,8 +59,32 @@ public sealed partial class MainWindow
         bool hidden = _viewportMembership is { } m && !m.Visible(row.Node);
         if (hidden) label.Opacity = 0.55;
 
-        var branch = EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, EditorVisuals.Subtle, 11);
-        branch.Opacity = _hierarchyBranches.Contains(row.Node) ? 1 : 0;
+        bool hasChildren = _hierarchyBranches.Contains(row.Node);
+        bool collapsed = hasChildren && !_hierarchyFilter.Active && _hierarchyFold.IsCollapsed(row.Node);
+        Control branch;
+        if (hasChildren && !_hierarchyFilter.Active)
+        {
+            EntityGuid branchNode = row.Node;
+            var foldBtn = new Button
+            {
+                Focusable = false,
+                Width = 14, Height = 16, MinWidth = 14, MinHeight = 16,
+                Padding = new Thickness(0),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Content = EditorVisuals.WorkspaceIcon(collapsed ? EditorVisuals.ChevronRight : EditorVisuals.Branch, EditorVisuals.Subtle, 10.5),
+            };
+            foldBtn.Classes.Add("hierarchy-fold-toggle");
+            AutomationProperties.SetName(foldBtn, (collapsed ? "Expand " : "Collapse ") + display.VisibleText);
+            foldBtn.Click += (_, e) => { e.Handled = true; ToggleHierarchyFold(branchNode); };
+            branch = foldBtn;
+        }
+        else
+        {
+            var icon = EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, EditorVisuals.Subtle, 10.5);
+            icon.Opacity = hasChildren ? 1 : 0;
+            branch = icon;
+        }
         var (iconPath, tint) = NodeTypeGlyph(row.Node, row);
         var typeIcon = EditorVisuals.WorkspaceIcon(iconPath, tint, 13.5);
         if (hidden) typeIcon.Opacity = 0.55;
@@ -158,6 +182,8 @@ public sealed partial class MainWindow
             return;
         }
         ++_pickRequest;
+        if (hit is EntityGuid picked && _hierarchyFold.ExpandAncestors(picked, _hierarchyPathRows))
+            ProjectHierarchy();
         if (explicitVisit) RecordExplicitSelection();
         PublishSelection(scroll);
     }
@@ -170,6 +196,8 @@ public sealed partial class MainWindow
         _selection.Select(node);
         _hierarchyAnchor = node;
         _hierarchyFocusNode = node;
+        if (node is EntityGuid id && _hierarchyFold.ExpandAncestors(id, _hierarchyPathRows))
+            ProjectHierarchy();
         if (explicitVisit) RecordExplicitSelection();
         PublishSelection(scroll);
     }
@@ -182,7 +210,8 @@ public sealed partial class MainWindow
         {
             var selected = _entities.SelectedItems!;
             selected.Clear();
-            foreach (HierarchyRow row in _hierarchyProjection.Rows.Where(row => _selection.Nodes.Contains(row.Node)))
+            var displayed = _entities.ItemsSource as IEnumerable<HierarchyRow> ?? _hierarchyProjection.Rows;
+            foreach (HierarchyRow row in displayed.Where(row => _selection.Nodes.Contains(row.Node)))
                 selected.Add(row);
             if (scroll && selected.Count == 1 && selected[0] is object item) _entities.ScrollIntoView(item);
         }
@@ -617,13 +646,16 @@ public sealed partial class MainWindow
     private static ListBoxItem? HierarchyItem(object? source) =>
         source is ListBoxItem item ? item : (source as Visual)?.FindAncestorOfType<ListBoxItem>();
 
+    private static bool IsHierarchyFoldButton(object? source) =>
+        (source as Button ?? (source as Visual)?.FindAncestorOfType<Button>())?.Classes.Contains("hierarchy-fold-toggle") == true;
+
     private void OnHierarchyPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         _hierarchyPress = null;
         var props = e.GetCurrentPoint(_entities).Properties;
         if (props.IsRightButtonPressed)
         {
-            if (HierarchyResultButton(e.Source) is not null) return;
+            if (HierarchyResultButton(e.Source) is not null || IsHierarchyFoldButton(e.Source)) return;
             if (PlaytestActive || _leaveInProgress || _recoveryDecision ||
                 _hierarchyDrag is not null || _assetDrag is not null)
                 return;
@@ -643,7 +675,7 @@ public sealed partial class MainWindow
         }
         if (!props.IsLeftButtonPressed ||
             HierarchyItem(e.Source) is not { DataContext: HierarchyRow row } item) return;
-        if (HierarchyResultButton(e.Source) is not null) return;
+        if (HierarchyResultButton(e.Source) is not null || IsHierarchyFoldButton(e.Source)) return;
         if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
         {
             bool additive = (e.KeyModifiers & KeyModifiers.Control) != 0;
@@ -974,6 +1006,23 @@ public sealed partial class MainWindow
         _workspaceMenus.Add((_hierarchyFilterButton, filterPopup));
         WireWorkspaceMenu(_hierarchyFilterButton, filterPopup, filterPanel);
 
+        var searchClearBtn = new Button
+        {
+            Focusable = false,
+            Width = 20, Height = 20, MinWidth = 20, MinHeight = 20,
+            Padding = new Thickness(0),
+            Content = EditorVisuals.WorkspaceIcon(EditorVisuals.Clear, EditorVisuals.Subtle, 11),
+            IsVisible = !string.IsNullOrEmpty(_hierarchySearch.Text),
+        };
+        searchClearBtn.Classes.Add("workspace-command");
+        AutomationProperties.SetName(searchClearBtn, "Clear hierarchy search");
+        ToolTip.SetTip(searchClearBtn, "Clear search");
+        searchClearBtn.Click += (_, _) => { _hierarchySearch.Text = ""; _hierarchySearch.Focus(); };
+        _hierarchySearch.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBox.TextProperty)
+                searchClearBtn.IsVisible = !string.IsNullOrEmpty(_hierarchySearch.Text);
+        };
         var searchIcon = EditorVisuals.WorkspaceIcon(EditorVisuals.Search, EditorVisuals.Subtle, 14);
         searchIcon.Margin = new Thickness(0, 0, 4, 0);
         var searchShell = new Border
@@ -985,7 +1034,7 @@ public sealed partial class MainWindow
             BorderBrush = EditorVisuals.Line,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(5),
-            Child = EditorVisuals.Columns("Auto,*,Auto", searchIcon, _hierarchySearch, _hierarchyFilterButton),
+            Child = EditorVisuals.Columns("Auto,*,Auto,Auto", searchIcon, _hierarchySearch, searchClearBtn, _hierarchyFilterButton),
         };
         _hierarchySearch.GotFocus += (_, _) => searchShell.BorderBrush = EditorVisuals.AccentFill;
         _hierarchySearch.LostFocus += (_, _) => searchShell.BorderBrush = EditorVisuals.Line;
@@ -1145,23 +1194,44 @@ public sealed partial class MainWindow
         return top is null ? null : new HierarchyScrollAnchor(_hierarchyProjection.Rows, top);
     }
 
+    private void ToggleHierarchyFold(EntityGuid node)
+    {
+        _hierarchyFold.Toggle(node);
+        ProjectHierarchy();
+    }
+
+    private void CollapseAllHierarchy()
+    {
+        _hierarchyFold.CollapseAll(_hierarchyRows);
+        ProjectHierarchy();
+    }
+
+    private void ExpandAllHierarchy()
+    {
+        _hierarchyFold.ExpandAll();
+        ProjectHierarchy();
+    }
+
     private void ProjectHierarchy(HierarchyScrollAnchor? anchor = null, HierarchyRow? reveal = null)
     {
         long intent = ++_hierarchyScrollIntent;
         _hierarchyProjection = _hierarchyFilter.Project(_hierarchyRows);
         _hierarchyBranches = _hierarchyProjection.Rows.Select(row => row.Parent).OfType<EntityGuid>().ToHashSet();
         _hierarchyPathRows = _hierarchyRows.ToDictionary(row => row.Node);
+        _hierarchyFold.Prune(_hierarchyRows);
+        if (reveal is not null) _hierarchyFold.ExpandAncestors(reveal.Node, _hierarchyPathRows);
+        var displayedRows = _hierarchyFold.Apply(_hierarchyProjection.Rows, _hierarchyFilter.Active);
         RefreshInspectorParentPath();
         _syncingSelection = true;
         try
         {
-            _entities.ItemsSource = _hierarchyProjection.Rows;
+            _entities.ItemsSource = displayedRows;
             SyncHierarchySelection(scroll: false);
         }
         finally { _syncingSelection = false; }
         if (HasHiddenSelection() && _groupGrab is not null) CancelGroupGesture();
         UpdateHierarchyActions();
-        HierarchyRow? target = reveal ?? anchor?.Restore(_hierarchyProjection.Rows);
+        HierarchyRow? target = reveal ?? anchor?.Restore(displayedRows);
         if (target is not null) ScheduleHierarchyScroll(target, intent, reveal is not null);
     }
 
@@ -1254,6 +1324,7 @@ public sealed partial class MainWindow
         _hierarchyHasLightMetadata = false;
         ++_lightSelectionRequest;
         _hierarchyRows = Array.Empty<HierarchyRow>();
+        _hierarchyFold.ExpandAll();
         _hierarchyAnchor = null;
         _hierarchyFocusNode = null;
         _updatingHierarchyControls = true;

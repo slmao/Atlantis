@@ -148,6 +148,11 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
   if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl) {
     constants.materialClass = excludesAmbientOcclusion ? 4.0f : 2.0f;
   }
+  if (material.mirrorBackfaceNormal()) {
+    constants.materialClass = (constants.materialClass == 1.0f) ? 5.0f
+                            : (constants.materialClass == 2.0f) ? 6.0f
+                                                                : 7.0f;
+  }
   std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();
   constants.windAmplitude = item.windAmplitude;
@@ -190,6 +195,11 @@ void recordOpaqueMaterialBatch(rhi::CommandList& commands, rhi::Buffer& camera, 
   constants.materialClass = 1.0f;
   if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl) {
     constants.materialClass = excludesAmbientOcclusion ? 4.0f : 2.0f;
+  }
+  if (material.mirrorBackfaceNormal()) {
+    constants.materialClass = (constants.materialClass == 1.0f) ? 5.0f
+                            : (constants.materialClass == 2.0f) ? 6.0f
+                                                                : 7.0f;
   }
   std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();
@@ -917,13 +927,15 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
     ao = view.deferredAoDraws.depthMode;
   }
   const bool wantsDof = effects.depthOfField.active;
+  const GiQualityProfile giProfile = giQualityProfile(effects.giQualityTier);
   const bool wantsProbeHybrid = effects.diffuseGiMode == DiffuseGiMode::ProbeHybrid;
   const bool wantsProbeSurfel = effects.diffuseGiMode == DiffuseGiMode::ProbeSurfel;
   const bool wantsProbeGi = effects.diffuseGiMode == DiffuseGiMode::ProbeWorld || wantsProbeHybrid || wantsProbeSurfel;
   const bool wantsSpecularGi = effects.specularGiMode == SpecularGiMode::Hybrid;
   const bool wantsGi = (effects.screenSpaceDiffuseGi && !wantsProbeGi) || wantsProbeGi;
   const bool hasSurfaceCache = wantsProbeGi && diffuseGiSurfaceCache != nullptr && !diffuseGiSurfaceCache->bomWords.empty();
-  const bool hasFarCascade = hasSurfaceCache && diffuseGiSurfaceCache->farCascade != nullptr &&
+  const bool hasFarCascade = hasSurfaceCache && giProfile.farCascadeEnabled &&
+                             diffuseGiSurfaceCache->farCascade != nullptr &&
                              !diffuseGiSurfaceCache->farCascade->bomWords.empty();
   const std::uint32_t giRomaKey =
       hasSurfaceCache ? (diffuseGiSurfaceCache->config.romaResolution |
@@ -940,6 +952,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
                         wantsGi,
                         effects.diffuseGiMode,
                         effects.specularGiMode,
+                        effects.giQualityTier,
                         hasSurfaceCache,
                         giRomaKey,
                         refusal};
@@ -1036,15 +1049,28 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       const auto room = sharedBytes < kDeferredExtendedPeakBudget ? (kDeferredExtendedPeakBudget - sharedBytes) : 0ULL;
       const WorldProbeGridConfig cfg = hasSurfaceCache ? diffuseGiSurfaceCache->config : WorldProbeGridConfig{};
       const WorldProbeGridConfig* farCfg = hasFarCascade ? &diffuseGiSurfaceCache->farCascade->config : nullptr;
+      const std::uint32_t maxSurfels = giProfile.surfelMaxCount > 0U ? giProfile.surfelMaxCount : kSurfelMaxCount;
+      const std::uint32_t maxTileEntries =
+          giProfile.surfelMaxTileEntries > 0U ? giProfile.surfelMaxTileEntries : kSurfelMaxTileEntries;
       if (candidate.probeWorld.prepare(*device_, shaders_, extent, cfg, lighting, ao != DeferredAoDepth::None, room,
-                                       wantsProbeHybrid, false, farCfg, wantsProbeSurfel)) {
+                                       wantsProbeHybrid, false, farCfg, wantsProbeSurfel, maxSurfels,
+                                       maxTileEntries)) {
+        candidate.probeWorld.staggeredStride = giProfile.nearProbeStride;
+        candidate.probeWorld.farStaggeredStride = giProfile.farProbeStride;
+        candidate.probeWorld.surfelMaxUpdates =
+            giProfile.surfelMaxUpdates > 0U ? giProfile.surfelMaxUpdates : kSurfelDefaultUpdates;
+        candidate.probeWorld.surfelWarmupUpdates =
+            giProfile.surfelWarmupUpdates > 0U ? giProfile.surfelWarmupUpdates : kSurfelWarmupUpdates;
+        candidate.probeWorld.surfelCosineSupplement =
+            giProfile.surfelCosineSupplement || effects.giQualityTier == GiQualityTier::High;
         preparationPeak = std::max(preparationPeak, sharedBytes + candidate.probeWorld.bytes);
       }
-      ATLANTIS_LOG_INFO("Deferred {} GI preparation gi_bytes={} peak_bytes={} surface_cache={} far_cascade={} reason={}",
-                        wantsProbeSurfel ? "ProbeSurfel" : (wantsProbeHybrid ? "ProbeHybrid" : "ProbeWorld"),
-                        candidate.probeWorld.bytes, preparationPeak,
-                        hasSurfaceCache ? "on" : "off", hasFarCascade ? "on" : "off",
-                        candidate.probeWorld.refusal.empty() ? "ready" : candidate.probeWorld.refusal);
+      ATLANTIS_LOG_INFO(
+          "Deferred {} GI preparation gi_bytes={} peak_bytes={} surface_cache={} far_cascade={} surfels={} reason={}",
+          wantsProbeSurfel ? "ProbeSurfel" : (wantsProbeHybrid ? "ProbeHybrid" : "ProbeWorld"),
+          candidate.probeWorld.bytes, preparationPeak, hasSurfaceCache ? "on" : "off", hasFarCascade ? "on" : "off",
+          wantsProbeSurfel ? candidate.probeWorld.surfelMaxCount : 0U,
+          candidate.probeWorld.refusal.empty() ? "ready" : candidate.probeWorld.refusal);
     } else if (refusal.empty() && wantsGi) {
       if (supportsDeferredGi(items)) {
         view.depthTexture.reset();
@@ -1064,11 +1090,15 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       const auto usedBytes = sharedBytes + candidateDof.colorBytes + candidate.gi.bytes + candidate.probeWorld.bytes;
       const auto specCap = kDeferredExtendedPeakBudget + kDeferredSpecularGiBudget;
       const auto room = usedBytes < specCap ? std::min(kDeferredSpecularGiBudget, specCap - usedBytes) : 0ULL;
-      if (candidate.specularGi.prepare(*device_, shaders_, extent, room, false)) {
+      if (candidate.specularGi.prepare(*device_, shaders_, extent, room, false, giProfile.specularResolutionDivisor)) {
+        candidate.specularGi.maxSsrSteps = giProfile.specularMaxSsrSteps;
+        candidate.specularGi.maxRoughness = giProfile.specularMaxRoughness;
+        candidate.specularGi.twoPassFilter = giProfile.specularTwoPassFilter;
         preparationPeak = std::max(preparationPeak, usedBytes + candidate.specularGi.bytes);
       }
-      ATLANTIS_LOG_INFO("Deferred SpecularGI preparation spec_bytes={} peak_bytes={} reason={}",
-                        candidate.specularGi.bytes, preparationPeak,
+      ATLANTIS_LOG_INFO("Deferred SpecularGI preparation spec_bytes={} peak_bytes={} div={} passes={} reason={}",
+                        candidate.specularGi.bytes, preparationPeak, candidate.specularGi.resolutionDivisor,
+                        candidate.specularGi.twoPassFilter ? 2U : 1U,
                         candidate.specularGi.refusal.empty() ? "ready" : candidate.specularGi.refusal);
     }
     if (refusal.empty()) {

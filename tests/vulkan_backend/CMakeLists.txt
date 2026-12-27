@@ -103,6 +103,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   contact_shadow_gpu_tests.cpp
   mesh_lod_gpu_tests.cpp
   vfx_particle_gpu_tests.cpp
+  foliage_vfx_fog_gi_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests

@@ -994,30 +994,39 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       const bool depthWillBeSampleable =
           sceneScreenshot ? (scratch->deferred.depth ? scratch->deferred.depth->isSampleable() : vfxHost_.needsSampleableDepth())
                           : (captureTemporalDepth != nullptr);
+      const bool vfxProbeGi = sceneScreenshot && scratch->deferred.probeWorld.ready();
 #else
       const bool depthWillBeSampleable = (captureTemporalDepth != nullptr);
+      const bool vfxProbeGi = false;
 #endif
-      if (auto v = vfxHost_.prepareForFrame(*device_, variantCam.worldPosition, vfxClip, extent, depthWillBeSampleable)) {
+      if (auto v = vfxHost_.prepareForFrame(*device_, variantCam.worldPosition, vfxClip, extent, depthWillBeSampleable,
+                                            nullptr, vfxProbeGi)) {
         captureLookVfx.emplace(*v);
         add(&v->blendPipeline);
         add(&v->additivePipeline);
+        add(v->blendGiPipeline);
+        add(v->additiveGiPipeline);
         add(v->softCopyPipeline);
         add(v->softBlendPipeline);
         add(v->softAdditivePipeline);
+        add(v->softBlendGiPipeline);
+        add(v->softAdditiveGiPipeline);
         add(v->gpuCopyPipeline);
         add(v->gpuBlendPipeline);
         add(v->gpuAdditivePipeline);
-        for (const auto& b : v->blendParticles) add(b.pipeline);
-        for (const auto& b : v->additiveBatches) add(b.pipeline);
-        for (const auto& b : v->softBlendParticles) add(b.pipeline);
-        for (const auto& b : v->softAdditiveBatches) add(b.pipeline);
-        for (const auto& b : v->blendRibbonBatches) add(b.pipeline);
-        for (const auto& b : v->additiveRibbonBatches) add(b.pipeline);
-        for (const auto& b : v->softBlendRibbonBatches) add(b.pipeline);
-        for (const auto& b : v->softAdditiveRibbonBatches) add(b.pipeline);
-        for (const auto& b : v->blendMeshBatches) add(b.pipeline);
-        for (const auto& b : v->additiveMeshBatches) add(b.pipeline);
-        for (const auto& b : v->gpuBatches) add(b.pipeline);
+        add(v->gpuBlendGiPipeline);
+        add(v->gpuAdditiveGiPipeline);
+        for (const auto& b : v->blendParticles) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->additiveBatches) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->softBlendParticles) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->softAdditiveBatches) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->blendRibbonBatches) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->additiveRibbonBatches) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->softBlendRibbonBatches) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->softAdditiveRibbonBatches) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->blendMeshBatches) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->additiveMeshBatches) { add(b.pipeline); add(b.giPipeline); }
+        for (const auto& b : v->gpuBatches) { add(b.pipeline); add(b.giPipeline); }
       }
     }
     if (rhi::Buffer* skinPalette = animationHost_.jointPaletteBuffer();
@@ -2316,7 +2325,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                          lightHost_.contactShadows().lengthMeters,
                                          lightHost_.contactShadows().thicknessMeters,
                                          lightHost_.contactShadows().distanceScale,
-                                     }),
+                                     },
+                                     giQualityTier_.value_or(GiQualityTier::High)),
         .hasEnvironment = captureHasEnv,
         .hasDirectionalLight = hasDirectionalLight,
         .localShadowLight = toRendererLocalShadowLight(lighting.value()),
@@ -2449,7 +2459,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     if (vfxHost_.hasVisibleParticles()) {
       const bool sampleableGiDepth = liveView_.depthTexture && liveView_.depthTexture->isSampleable();
       if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
-                                            prepared.primaryFrustumClip, extent, sampleableGiDepth)) {
+                                            prepared.primaryFrustumClip, extent, sampleableGiDepth, nullptr,
+                                            prepared.deferredHasProbeWorldGi)) {
         captureGiVfx.emplace(*v);
       }
     }
