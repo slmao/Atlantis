@@ -1716,10 +1716,14 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
              : std::array<float, 3>{0.0f, 0.0f, 0.0f};
   const std::array<float, 3> farHe =
       hasFar ? diffuseGiSurfaceCache_->farCascade->config.effectiveHalfExtents() : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+  const float nearVoxelH =
+      (2.0f * diffuseGiSurfaceCache_->config.maxHalfExtent()) /
+      static_cast<float>(std::max(diffuseGiSurfaceCache_->config.romaResolution, 1U));
+  const float nearMoveThreshold = std::clamp(nearVoxelH, 0.08f, 0.25f);
   const StaticVoxelMeshMap* extraMeshes = pickGeometryRetained_ ? &pickGeometry_ : &diffuseGiExtraMeshes_;
   auto synced = detail::syncDynamicVoxelScene(*diffuseGiVoxelCache_, diffuseGiSyncScratch_, activeCenter, activeHe,
                                               hasFar ? &farCenter : nullptr, hasFar ? &farHe : nullptr, extraMeshes,
-                                              &diffuseGiSeenScratch_, 0.25f, 1.0f);
+                                              &diffuseGiSeenScratch_, nearMoveThreshold, 1.0f);
   if (synced.nextCache && (synced.nearDirty || synced.farDirty)) {
     diffuseGiVoxelCache_ = std::move(synced.nextCache);
     if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();

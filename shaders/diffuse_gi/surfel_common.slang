@@ -52,12 +52,14 @@ static const uint kMetaTileOverflowCount = 12u;
 static const uint kMetaFreeStackBase = 16u;
 static const uint kMetaUpdateQueueBase = 16u + kSurfelMaxCount;
 
-// SurfelGpu::geomAndState.y flag bits (bits[24..31] = attached dynamic rigid-body slot in [0..255], Spec 0326).
+// SurfelGpu::geomAndState.y flag bits (bits[8..14] = samples 0..64, bit 15 = nearDynamic, bits[24..31] = bodySlot).
 static const uint kSurfelFlagActive = 1u;
 static const uint kSurfelFlagDirty = 2u;
 static const uint kSurfelFlagVisible = 4u;
 static const uint kSurfelFlagHasValidIrr = 8u;
 static const uint kSurfelFlagCosineMode = 16u;
+static const uint kSurfelSampleMask = 0x7Fu;
+static const uint kSurfelFlagNearDynamic = 1u << 15u;
 
 // Spec 0326 / ADR 0360: Dynamic rigid-body Surfel attachment constants & 128-byte table entry.
 static const uint kSurfelMaxDynamicBodies = 255u;
@@ -150,6 +152,32 @@ uint findTightestDynamicBody(StructuredBuffer<SurfelDynamicBodyGpu> dynamicBodie
         }
     }
     return bestSlot;
+}
+
+bool isPointNearDynamicBody(StructuredBuffer<SurfelDynamicBodyGpu> dynamicBodies, uint maxSlot,
+                            float3 worldPos, float marginMeters, bool includeSettledActive,
+                            out bool outAnyMoved) {
+    outAnyMoved = false;
+    bool isNear = false;
+    [loop]
+    for (uint slot = 1u; slot <= maxSlot; ++slot) {
+        SurfelDynamicBodyGpu body = dynamicBodies[slot];
+        uint bFlags = asuint(body.localBoundsMinAndFlags.w);
+        if ((bFlags & kSurfelBodyFlagActive) == 0u) continue;
+        bool moved = (bFlags & (kSurfelBodyFlagMoved | kSurfelBodyFlagNewlyPromoted | kSurfelBodyFlagRecycled)) != 0u;
+        if (moved) outAnyMoved = true;
+        if (!moved && !includeSettledActive) continue;
+        float3 bMin = body.localBoundsMinAndFlags.xyz;
+        float3 bMax = body.localBoundsMaxAndMoveMag.xyz;
+        float3 lp = transformPoint3x4(body.worldToLocalRow0, body.worldToLocalRow1, body.worldToLocalRow2, worldPos);
+        float3 pad = float3(length(body.worldToLocalRow0.xyz),
+                            length(body.worldToLocalRow1.xyz),
+                            length(body.worldToLocalRow2.xyz)) * marginMeters;
+        if (all(lp >= (bMin - pad)) && all(lp <= (bMax + pad))) {
+            isNear = true;
+        }
+    }
+    return isNear;
 }
 
 // 64-byte persistent world-space Surfel (4 x uint4 for coalesced fragment/compute access).

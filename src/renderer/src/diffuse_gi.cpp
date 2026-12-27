@@ -1433,6 +1433,7 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
     if (nearCarryOver) {
       pendingCarryOverRefresh = true;
       pendingScrollShift = scrollShift;
+      worldProbeFastFrames = std::max(worldProbeFastFrames, 4U);
     } else {
       pendingCarryOverRefresh = false;
       pendingScrollShift = {0, 0, 0};
