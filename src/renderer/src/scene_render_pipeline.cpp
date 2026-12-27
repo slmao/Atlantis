@@ -1350,7 +1350,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
         deferredSpecularGi ? &*deferredSpecularGi : nullptr,
         blendGi,
         deferredMotion ? &*deferredMotion : nullptr,
-        deferredTerrainBlend ? &*deferredTerrainBlend : nullptr});
+        deferredTerrainBlend ? &*deferredTerrainBlend : nullptr,
+        bindings.foliageScatter});
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
@@ -1433,6 +1434,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
           (transientPoolCount >= (deferredInput != nullptr ? 4U : 2U))
               ? std::span<rhi::HdrColorTarget* const>(transientPoolSlots.data(), transientPoolCount)
               : std::span<rhi::HdrColorTarget* const>{},
+      .foliageScatter = bindings.foliageScatter,
   });
 }
 

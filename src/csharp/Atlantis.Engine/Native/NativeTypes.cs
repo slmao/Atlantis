@@ -1232,3 +1232,74 @@ internal unsafe struct NativeTerrainBaseBlendV1
     public byte* HeightMaskRgba8;
     public byte* AlbedoSrgbRgba8;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeFoliageSpeciesV1
+{
+    public float WidthMeters;
+    public float HeightMinMeters;
+    public float HeightMaxMeters;
+    public float FadeStartMeters;
+    public float MaxDistanceMeters;
+    public float WindAmplitude;
+    public float RootTerrainBlend;
+    public float DensityScale;
+    public float BaseColorR;
+    public float BaseColorG;
+    public float BaseColorB;
+    public float TipColorR;
+    public float TipColorG;
+    public float TipColorB;
+    public float Roughness;
+    public uint BladeStyle;
+
+    public static NativeFoliageSpeciesV1 From(in FoliageSpecies s) => new()
+    {
+        WidthMeters = s.WidthMeters,
+        HeightMinMeters = s.HeightMinMeters,
+        HeightMaxMeters = s.HeightMaxMeters,
+        FadeStartMeters = s.FadeStartMeters,
+        MaxDistanceMeters = s.MaxDistanceMeters,
+        WindAmplitude = s.WindAmplitude,
+        RootTerrainBlend = s.RootTerrainBlend,
+        DensityScale = s.DensityScale,
+        BaseColorR = s.BaseColorLinear.X,
+        BaseColorG = s.BaseColorLinear.Y,
+        BaseColorB = s.BaseColorLinear.Z,
+        TipColorR = s.TipColorLinear.X,
+        TipColorG = s.TipColorLinear.Y,
+        TipColorB = s.TipColorLinear.Z,
+        Roughness = s.Roughness,
+        BladeStyle = (uint)s.BladeStyle,
+    };
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeFoliageFieldV1
+{
+    public uint StructSize;
+    public float BoundsMinX;
+    public float BoundsMinZ;
+    public float BoundsMaxX;
+    public float BoundsMaxZ;
+    public float HeightMinY;
+    public float HeightMaxY;
+    public float GridSpacingMeters;
+    public uint GridHalfCells;
+    public uint MaxInstances;
+    public float GlobalDensity;
+    public float NormalUpBias;
+    public float RootAo;
+    public float WindScale;
+    public uint Seed;
+    public uint Width;
+    public uint Height;
+    public uint Reserved;
+    public NativeFoliageSpeciesV1 Species0;
+    public NativeFoliageSpeciesV1 Species1;
+    public NativeFoliageSpeciesV1 Species2;
+    public NativeFoliageSpeciesV1 Species3;
+    public byte* HeightMaskRgba8;
+    public byte* DensityRgba8;
+    public byte* GroundAlbedoSrgbRgba8;
+}

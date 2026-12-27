@@ -1170,6 +1170,15 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     if (const auto* tbArt = sh.findArtifact("deferred/terrain_base_blend")) {
       terrainBlendHost_.setShaderPaths(tbArt->vertexSpirv.string(), tbArt->fragmentSpirv.string());
     }
+    if (const auto* fCull = sh.findComputeArtifact("foliage_scatter/cull");
+        const auto* fDef = sh.findArtifact("foliage_scatter/deferred")) {
+      const auto* fFwd = sh.findArtifact("foliage_scatter/forward");
+      if (fCull != nullptr && fDef != nullptr) {
+        foliageFieldHost_.setShaderPaths(
+            fCull->string(), fDef->vertexSpirv.string(), fDef->fragmentSpirv.string(),
+            fFwd != nullptr ? fFwd->fragmentSpirv.string() : std::string{});
+      }
+    }
   }
   if (!config.shaderManifestPath.empty()) {
     if (auto manifest = atlantis::shader_system::loadShaderManifest(config.shaderManifestPath); manifest.isOk()) {
@@ -1630,6 +1639,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     decalHost_.clearDecals();
     waterHost_.clearWaterSurfaces();
     terrainBlendHost_.clearBaseBlend();
+    foliageFieldHost_.clearFoliageField();
     vfxEntityAttachments_.clear();
     vfxHost_.setSceneGeneration(sceneGeneration_ + 1U);
     windHost_.clearAll();
@@ -3066,6 +3076,12 @@ void RuntimeApplication::runFrame() {
   const std::optional<renderer::DeferredTerrainBaseBlendInput> preparedTerrainBlend =
       (prepared.deferredActive && terrainBlendHost_.hasBaseBlend()) ? terrainBlendHost_.prepareForFrame(*device_)
                                                                     : std::nullopt;
+  const std::optional<renderer::DeferredFoliageScatterInput> preparedFoliage =
+      foliageFieldHost_.hasFoliageField()
+          ? foliageFieldHost_.prepareForFrame(*device_, prepared.unjitteredCamera.view,
+                                              prepared.unjitteredCamera.projection,
+                                              prepared.unjitteredCamera.worldPosition)
+          : std::nullopt;
   commandList->beginFrameTiming();
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->recordLiveView(
       liveView_, prepared, *commandList, overlay_ ? overlayViewportTarget() : *target,
@@ -3101,6 +3117,7 @@ void RuntimeApplication::runFrame() {
           .vfxParticles = preparedVfx ? &*preparedVfx : nullptr,
           .wind = windHost_.isWindActive() ? std::optional(windHost_.toFrameWindParams()) : std::nullopt,
           .terrainBaseBlend = preparedTerrainBlend ? &*preparedTerrainBlend : nullptr,
+          .foliageScatter = preparedFoliage ? &*preparedFoliage : nullptr,
       });
   lodHost_.recordFrameStats(sceneEnd.stats);
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
@@ -4275,6 +4292,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   audioHost_.shutdown();
   waterHost_.releaseGpuResources(device_.get());
   terrainBlendHost_.releaseGpuResources(device_.get());
+  foliageFieldHost_.releaseGpuResources(device_.get());
   decalHost_.releaseGpuResources(device_.get());
   vfxHost_.releaseGpuResources(device_.get());
   uiRenderHost_.releaseGpuResources(device_.get());
@@ -4520,6 +4538,17 @@ bool RuntimeApplication::setTerrainBaseBlend(const TerrainBaseBlendConfig& confi
 void RuntimeApplication::clearTerrainBaseBlend() noexcept { terrainBlendHost_.clearBaseBlend(); }
 
 bool RuntimeApplication::hasTerrainBaseBlend() const noexcept { return terrainBlendHost_.hasBaseBlend(); }
+
+bool RuntimeApplication::setFoliageField(const FoliageFieldConfig& config,
+                                         std::span<const std::uint8_t> heightMaskRgba8,
+                                         std::span<const std::uint8_t> densityRgba8,
+                                         std::span<const std::uint8_t> groundAlbedoSrgbRgba8) {
+  return foliageFieldHost_.setFoliageField(config, heightMaskRgba8, densityRgba8, groundAlbedoSrgbRgba8);
+}
+
+void RuntimeApplication::clearFoliageField() noexcept { foliageFieldHost_.clearFoliageField(); }
+
+bool RuntimeApplication::hasFoliageField() const noexcept { return foliageFieldHost_.hasFoliageField(); }
 
 Result<std::monostate, EntityLifecycleError> RuntimeApplication::registerMeshLodGroup(
     const MeshLodGroupRegistration& registration) {

@@ -41,6 +41,7 @@
 #include <atlantis/runtime/ui_render_host.h>
 #include <atlantis/runtime/water_host.h>
 #include <atlantis/runtime/terrain_blend_host.h>
+#include <atlantis/runtime/foliage_field_host.h>
 #include <atlantis/runtime/wind_host.h>
 #include <atlantis/runtime/environment_realization.h>
 #include <atlantis/runtime/exit_reason.h>
@@ -540,6 +541,13 @@ class RuntimeApplication {
                                          std::span<const std::uint8_t> albedoSrgbRgba8);
   void clearTerrainBaseBlend() noexcept;
   [[nodiscard]] bool hasTerrainBaseBlend() const noexcept;
+  // GPU-instanced procedural multi-blade foliage scatter (Spec 0341 R4 / ADR 0375).
+  [[nodiscard]] bool setFoliageField(const FoliageFieldConfig& config,
+                                     std::span<const std::uint8_t> heightMaskRgba8,
+                                     std::span<const std::uint8_t> densityRgba8,
+                                     std::span<const std::uint8_t> groundAlbedoSrgbRgba8);
+  void clearFoliageField() noexcept;
+  [[nodiscard]] bool hasFoliageField() const noexcept;
   // Renderer-native MeshLodGroup registry (Spec 0283 R3 / ADR 0320 D3).
   [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> registerMeshLodGroup(
       const MeshLodGroupRegistration& registration);
@@ -789,6 +797,7 @@ class RuntimeApplication {
   DecalHost decalHost_;
   WaterHost waterHost_;
   TerrainBlendHost terrainBlendHost_;
+  FoliageFieldHost foliageFieldHost_;
   LodHost lodHost_;
   struct VfxEntityAttachment {
     std::uint64_t instanceHandle = 0U;

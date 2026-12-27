@@ -2467,6 +2467,12 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     const std::optional<renderer::DeferredTerrainBaseBlendInput> captureGiTerrainBlend =
         (prepared.deferredActive && terrainBlendHost_.hasBaseBlend()) ? terrainBlendHost_.prepareForFrame(*device_)
                                                                       : std::nullopt;
+    const std::optional<renderer::DeferredFoliageScatterInput> captureGiFoliage =
+        foliageFieldHost_.hasFoliageField()
+            ? foliageFieldHost_.prepareForFrame(*device_, prepared.unjitteredCamera.view,
+                                                prepared.unjitteredCamera.projection,
+                                                prepared.unjitteredCamera.worldPosition)
+            : std::nullopt;
     const auto sceneEnd = renderPipeline_->recordLiveView(
         liveView_, prepared, *commandList.value(), *target,
         renderer::LiveViewRecordBindings{
@@ -2493,6 +2499,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
             .vfxParticles = captureGiVfx ? &*captureGiVfx : nullptr,
             .wind = screenshotFrameWind,
             .terrainBaseBlend = captureGiTerrainBlend ? &*captureGiTerrainBlend : nullptr,
+            .foliageScatter = captureGiFoliage ? &*captureGiFoliage : nullptr,
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(
@@ -2827,6 +2834,11 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       captureInstancing = renderPipeline_->prepareInstancing(liveView_, capturePrepared, captureBindings);
     }
   }
+  const std::optional<renderer::DeferredFoliageScatterInput> captureForwardFoliage =
+      foliageFieldHost_.hasFoliageField()
+          ? foliageFieldHost_.prepareForFrame(*device_, camera.value().view, camera.value().projection,
+                                              cameraWorldPosition)
+          : std::nullopt;
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->renderer().drawFrame(
       *commandList.value(), renderer::FrameRenderParams{
       .colorTarget = *target,
@@ -2873,6 +2885,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                        : std::nullopt,
       .vfxParticles = captureForwardVfx ? &*captureForwardVfx : nullptr,
       .wind = screenshotFrameWind,
+      .foliageScatter = captureForwardFoliage ? &*captureForwardFoliage : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

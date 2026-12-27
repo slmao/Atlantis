@@ -23,6 +23,7 @@ add_library(atlantis_runtime_host STATIC
   src/decal_host.cpp
   src/water_host.cpp
   src/terrain_blend_host.cpp
+  src/foliage_field_host.cpp
   src/lod_host.cpp
   src/vfx_evaluator.cpp
   src/vfx_host.cpp

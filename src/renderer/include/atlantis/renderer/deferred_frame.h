@@ -11,6 +11,7 @@
 
 namespace atlantis::rhi {
 class Buffer;
+class ComputePipeline;
 class HdrColorTarget;
 class Pipeline;
 class SampledTexture;
@@ -209,6 +210,69 @@ struct DeferredTerrainBaseBlendInput {
   TerrainBaseBlendPushConstants constants{};
 };
 
+// Spec 0341 / ADR 0375: GPU-instanced procedural multi-blade foliage scatter structs & RenderGraph input.
+struct FoliageSpeciesGpu {
+  std::array<float, 4> sizeAndFade{};           // width, heightMin, heightMax, fadeStart
+  std::array<float, 4> rangeAndWind{};          // maxDistance, windAmplitude, rootTerrainBlend, densityScale
+  std::array<float, 4> baseColorAndStyle{};     // baseRgbLinear, bladeStyle (0..3)
+  std::array<float, 4> tipColorAndRoughness{};  // tipRgbLinear, roughness
+};
+static_assert(sizeof(FoliageSpeciesGpu) == 64);
+
+struct FoliageFieldUniformGpu {
+  std::array<float, 16> viewProj{};
+  std::array<float, 4> boundsMinMaxXZ{};    // minX, minZ, maxX, maxZ
+  std::array<float, 4> heightAndGrid{};     // heightMinY, heightMaxY, gridSpacing, gridHalfCells
+  std::array<float, 4> cameraAndOriginX{};  // camX, camY, camZ, originCellX
+  std::array<float, 4> originZAndLimits{};  // originCellZ, maxInstances, globalDensity, indexCount
+  std::array<float, 4> extraParams{};       // seed, minHeightFade, 0, 0
+  std::array<FoliageSpeciesGpu, 4> species{};
+};
+static_assert(sizeof(FoliageFieldUniformGpu) == 400);
+
+struct FoliageInstanceGpu {
+  std::array<float, 3> worldPos{};
+  float yaw = 0.0f;
+  std::uint32_t sizePacked = 0;
+  std::uint32_t rootColorRgba8 = 0;
+  std::uint32_t tipColorRgba8 = 0;
+  std::uint32_t styleMetaPacked = 0;
+};
+static_assert(sizeof(FoliageInstanceGpu) == 32);
+
+struct FoliageDrawIndexedIndirectCommand {
+  std::uint32_t indexCount = 0;
+  std::uint32_t instanceCount = 0;
+  std::uint32_t firstIndex = 0;
+  std::int32_t vertexOffset = 0;
+  std::uint32_t firstInstance = 0;
+};
+static_assert(sizeof(FoliageDrawIndexedIndirectCommand) == 20);
+
+struct FoliageScatterPushConstants {
+  std::array<float, 4> shadingParams{6.0f, 0.65f, 0.42f, 1.0f};
+  std::array<float, 4> forwardSunDir{0.4f, 0.8f, 0.4f, 2.5f};
+};
+static_assert(sizeof(FoliageScatterPushConstants) == 32);
+
+struct DeferredFoliageScatterInput {
+  rhi::ComputePipeline& cullPipeline;
+  rhi::Pipeline& deferredPipeline;
+  rhi::Pipeline* forwardPipeline = nullptr;
+  rhi::Buffer& fieldUniformBuffer;
+  rhi::SampledTexture& heightMaskMap;
+  rhi::SampledTexture& densityMap;
+  rhi::SampledTexture& groundAlbedoMap;
+  rhi::Sampler& linearSampler;
+  rhi::Buffer& instanceBuffer;
+  rhi::Buffer& indirectBuffer;
+  rhi::Buffer& tuftVertexBuffer;
+  rhi::Buffer& tuftIndexBuffer;
+  std::uint32_t dispatchGroupsX = 1;
+  std::uint32_t dispatchGroupsY = 1;
+  FoliageScatterPushConstants pushConstants{};
+};
+
 // Borrowed per-frame view into a prepared Deferred G-buffer and resolve state.
 // Renderer borrows these only during RenderGraph recording on the frame thread.
 struct DeferredFrameInput {
@@ -229,6 +293,8 @@ struct DeferredFrameInput {
   const DeferredMotionVectorsInput* motionVectors = nullptr;
   // Spec 0336 / ADR 0370: optional pre-resolve mesh-to-terrain base blending pass (0 B extra RT).
   const DeferredTerrainBaseBlendInput* terrainBaseBlend = nullptr;
+  // Spec 0341 / ADR 0375: optional compute-culled procedural multi-blade foliage scatter (1 indirect draw).
+  const DeferredFoliageScatterInput* foliageScatter = nullptr;
 };
 
 }  // namespace atlantis::renderer

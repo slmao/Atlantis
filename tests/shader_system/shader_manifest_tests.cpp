@@ -213,10 +213,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309/0320/0325/0332/0336/0339 artifact budgets:
-  // <= 65 unique vertex SPIR-Vs (+1 terrain array VS), <= 269 total graphics SPIR-Vs (+5 Spec 0339).
-  CHECK(uniqueVertexSpirv.size() <= 65);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 269);
+  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309/0320/0325/0332/0336/0339/0340 artifact budgets:
+  // <= 66 unique vertex SPIR-Vs (+1 foliage scatter VS), <= 272 total graphics SPIR-Vs (+3 Spec 0340).
+  CHECK(uniqueVertexSpirv.size() <= 66);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 272);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -264,7 +264,7 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueComputeSpirv.insert(entry.computeSpirv);
   }
   CHECK(manifest.computeEntriesInGroup("android").empty());
-  CHECK(uniqueComputeSpirv.size() <= 18);
+  CHECK(uniqueComputeSpirv.size() <= 19);
 #ifdef _WIN32
   CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/roma_rotate") != nullptr);

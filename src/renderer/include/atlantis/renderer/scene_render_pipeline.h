@@ -800,6 +800,8 @@ struct LiveViewRecordBindings {
   std::optional<FrameWindParams> wind = std::nullopt;
   // Spec 0336 / ADR 0370: optional pre-resolve Deferred mesh-to-terrain base blend input.
   const DeferredTerrainBaseBlendInput* terrainBaseBlend = nullptr;
+  // Spec 0341 / ADR 0375: optional GPU-instanced procedural foliage scatter input.
+  const DeferredFoliageScatterInput* foliageScatter = nullptr;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).
