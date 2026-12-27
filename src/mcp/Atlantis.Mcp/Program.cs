@@ -12,6 +12,7 @@
 using System;
 using System.Threading.Tasks;
 using Atlantis.Animation.Authoring;
+using Atlantis.Experiment.Authoring;
 using Atlantis.Gameplay.Remote;
 using Atlantis.Ui.Authoring;
 using Atlantis.Vfx.Authoring;
@@ -39,6 +40,7 @@ internal static class Program
         string? vfxCatalogPath = null;
         bool vfxAllowWrites = false;
         bool vfxAllowSave = false;
+        string? experimentWorkspacePath = null;
         for (int i = 0; i < args.Length; ++i)
         {
             if (args[i] == "--session" && i + 1 < args.Length) path = args[++i];
@@ -55,12 +57,14 @@ internal static class Program
             else if (args[i] == "--vfx-catalog" && i + 1 < args.Length) vfxCatalogPath = args[++i];
             else if (args[i] == "--vfx-allow-writes") vfxAllowWrites = true;
             else if (args[i] == "--vfx-allow-save") vfxAllowSave = true;
+            else if (args[i] == "--experiment-workspace" && i + 1 < args.Length) experimentWorkspacePath = args[++i];
         }
 
         bool hasUiMode = !string.IsNullOrWhiteSpace(uiSessionPath) || !string.IsNullOrWhiteSpace(uiDirPath);
         bool hasAnimMode = !string.IsNullOrWhiteSpace(animSessionPath) || !string.IsNullOrWhiteSpace(animDirPath);
         bool hasVfxMode = !string.IsNullOrWhiteSpace(vfxSessionPath) || !string.IsNullOrWhiteSpace(vfxDirPath);
-        bool hasRuntimeMode = !string.IsNullOrWhiteSpace(path) || (!hasUiMode && !hasAnimMode && !hasVfxMode);
+        bool hasExperimentMode = !string.IsNullOrWhiteSpace(experimentWorkspacePath);
+        bool hasRuntimeMode = !string.IsNullOrWhiteSpace(path) || (!hasUiMode && !hasAnimMode && !hasVfxMode && !hasExperimentMode);
 
         IUiMcpBackend? uiBackend = null;
         UiToolRegistry? uiRegistry = null;
@@ -129,6 +133,27 @@ internal static class Program
             }
         }
         using IVfxMcpBackend? ownedVfxBackend = vfxBackend;
+
+        ExperimentToolRegistry? experimentRegistry = null;
+        if (hasExperimentMode)
+        {
+            try
+            {
+                var ws = new ExperimentWorkspace(experimentWorkspacePath!);
+                var st = ws.GetStatus();
+                if (!st.Ok)
+                {
+                    Console.Error.WriteLine("atlantis-mcp: Experiment workspace failed: " + st.Message);
+                    return 3;
+                }
+                experimentRegistry = new ExperimentToolRegistry(ws);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("atlantis-mcp: Experiment workspace failed: " + e.Message);
+                return 3;
+            }
+        }
 
         RemoteSession? connection = null;
         ToolRegistry? registry = null;
@@ -203,6 +228,9 @@ internal static class Program
 
         if (vfxRegistry is not null)
             vfxRegistry.Wire(options);
+
+        if (experimentRegistry is not null)
+            experimentRegistry.Wire(options);
 
         await using McpServer server = McpServer.Create(new StdioServerTransport("atlantis-mcp", logs), options, logs);
         await server.RunAsync();

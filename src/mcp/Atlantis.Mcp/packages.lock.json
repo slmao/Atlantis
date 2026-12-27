@@ -102,6 +102,12 @@
       "atlantis.animation.authoring": {
         "type": "Project"
       },
+      "atlantis.experiment.authoring": {
+        "type": "Project",
+        "dependencies": {
+          "Atlantis.Gameplay": "[1.0.0, )"
+        }
+      },
       "atlantis.gameplay": {
         "type": "Project"
       },
