@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>TidefrontOracle</RootNamespace>
+    <AssemblyName>TidefrontOracle</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../src/csharp/Atlantis.Engine/Atlantis.Engine.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Engine.Generators/Atlantis.Engine.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <Compile Include="../../../examples/csharp/Tidefront/src/GameLogic/TidefrontComponents.cs" Link="GameLogic/TidefrontComponents.cs" />
+    <Compile Include="../../../examples/csharp/Tidefront/src/GameLogic/TidefrontLevel.cs" Link="GameLogic/TidefrontLevel.cs" />
+    <Compile Include="../../../examples/csharp/Tidefront/src/GameLogic/TidefrontWaves.cs" Link="GameLogic/TidefrontWaves.cs" />
+    <Compile Include="../../../examples/csharp/Tidefront/src/GameLogic/TidefrontPolicies.cs" Link="GameLogic/TidefrontPolicies.cs" />
+    <Compile Include="../../../examples/csharp/Tidefront/src/GameLogic/TidefrontSemanticTrace.cs" Link="GameLogic/TidefrontSemanticTrace.cs" />
+    <Compile Include="../../../examples/csharp/Tidefront/src/GameLogic/TidefrontModule.cs" Link="GameLogic/TidefrontModule.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,50 @@
+{
+  "schema": "tidefront.protection/1",
+  "policyVersion": 1,
+  "sceneGuid": "32800000-0000-4000-8000-000000000001",
+  "protectedEntities": [
+    {
+      "entityGuid": "32800000-0000-4000-8000-000000000201",
+      "label": "turret_0",
+      "locks": ["transform", "delete", "ancestors", "components"],
+      "expectedWorldPosition": [-10.0, 0.8, -6.5]
+    },
+    {
+      "entityGuid": "32800000-0000-4000-8000-000000000202",
+      "label": "turret_1",
+      "locks": ["transform", "delete", "ancestors", "components"],
+      "expectedWorldPosition": [-10.0, 0.8, -2.2]
+    },
+    {
+      "entityGuid": "32800000-0000-4000-8000-000000000203",
+      "label": "turret_2",
+      "locks": ["transform", "delete", "ancestors", "components"],
+      "expectedWorldPosition": [-10.0, 0.8, 2.2]
+    },
+    {
+      "entityGuid": "32800000-0000-4000-8000-000000000204",
+      "label": "turret_3",
+      "locks": ["transform", "delete", "ancestors", "components"],
+      "expectedWorldPosition": [-10.0, 0.8, 6.5]
+    }
+  ],
+  "writableEntities": [
+    {
+      "entityGuid": "32800000-0000-4000-8000-000000000301",
+      "label": "buoy_north",
+      "allowedFields": ["position", "rotation", "scale"]
+    },
+    {
+      "entityGuid": "32800000-0000-4000-8000-000000000302",
+      "label": "buoy_south",
+      "allowedFields": ["position", "rotation", "scale"]
+    }
+  ],
+  "protectedWaveIds": ["wave_1", "wave_2"],
+  "editableWindow": {
+    "waveId": "wave_3",
+    "startTick": 2400,
+    "endTick": 3600,
+    "allowedSpawnFields": ["atTick", "groupId"]
+  }
+}
