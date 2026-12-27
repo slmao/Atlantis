@@ -2104,8 +2104,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             }
           }
           rhi::Pipeline* instPipeline =
-              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr && instancing &&
-               index < instancing->mainPipelinesByDrawItem.size())
+              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr &&
+               !item.hasEmissiveOverride && instancing && index < instancing->mainPipelinesByDrawItem.size())
                   ? instancing->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (instPipeline != nullptr) {
@@ -2113,7 +2113,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             while (runEnd < drawOrder.size()) {
               const auto nextIdx = drawOrder[runEnd];
               const auto& nextItem = drawItems[nextIdx];
-              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
+              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr || nextItem.hasEmissiveOverride) break;
               if (nextItem.material->pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) break;
               const bool nextExcluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[nextIdx];
               if (nextExcluded != excluded) break;
@@ -2173,8 +2173,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             }
           }
           rhi::Pipeline* instPipeline =
-              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr && instancing &&
-               index < instancing->mainPipelinesByDrawItem.size())
+              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr &&
+               !item.hasEmissiveOverride && instancing && index < instancing->mainPipelinesByDrawItem.size())
                   ? instancing->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (instPipeline != nullptr) {
@@ -2182,7 +2182,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             while (runEnd < drawOrder.size()) {
               const auto nextIdx = drawOrder[runEnd];
               const auto& nextItem = drawItems[nextIdx];
-              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
+              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr || nextItem.hasEmissiveOverride) break;
               if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
                   nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
                   nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) break;

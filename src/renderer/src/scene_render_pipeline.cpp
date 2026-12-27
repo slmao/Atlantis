@@ -805,7 +805,11 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   const auto fallbackAoRoom = fallbackPeak - std::min(retainedEffects + view.diffuseGi.imageBytes, fallbackPeak);
   bool changedTemporalAo = false;
 
-  if (input.effects.ambientOcclusion && !(input.enableDeferredPath && deferredFrame)) {
+  const bool forwardProbeWorldRequested =
+      !(input.enableDeferredPath && deferredFrame) && input.effects.diffuseGiMode == DiffuseGiMode::ProbeWorld &&
+      input.diffuseGiSurfaceCache != nullptr && !input.diffuseGiSurfaceCache->bomWords.empty();
+
+  if (input.effects.ambientOcclusion && !(input.enableDeferredPath && deferredFrame) && !forwardProbeWorldRequested) {
     if (auto prepared = prepareAmbientOcclusion(
             view.ambientOcclusion, view.ambientOcclusionDraws, input.drawItems, out.beautyCamera, input.extent,
             out.localShadow.has_value(), false,
@@ -845,7 +849,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       }
     }
   }
-  if (!input.effects.ambientOcclusion && (view.ambientOcclusion.depth || view.ambientOcclusion.unavailable)) {
+  if ((!input.effects.ambientOcclusion || forwardProbeWorldRequested) &&
+      (view.ambientOcclusion.depth || view.ambientOcclusion.unavailable)) {
     view.ambientOcclusion.retire();
     view.ambientOcclusionDraws = {};
   }
@@ -858,7 +863,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     fallbackGiBudget.maxBytes = kDeferredExtendedPeakBudget - std::min(retained, kDeferredExtendedPeakBudget);
     giLimit = &fallbackGiBudget;
   }
-  if (input.effects.screenSpaceDiffuseGi && !(input.enableDeferredPath && deferredFrame)) {
+  if (input.effects.screenSpaceDiffuseGi && !(input.enableDeferredPath && deferredFrame) &&
+      !forwardProbeWorldRequested) {
     if (auto prepared = prepareDiffuseGi(
             view.diffuseGi, view.diffuseGiDraws, view.depthTexture, input.drawItems, out.beautyCamera, input.extent,
             out.ambientOcclusion ? &*out.ambientOcclusion : nullptr, out.localShadow.has_value(),
@@ -887,7 +893,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       }
     }
   }
-  if (!input.effects.screenSpaceDiffuseGi && (view.diffuseGi.images[0] || view.diffuseGi.unavailable)) {
+  if ((!input.effects.screenSpaceDiffuseGi || forwardProbeWorldRequested) &&
+      (view.diffuseGi.images[0] || view.diffuseGi.unavailable)) {
     view.diffuseGi = {};
     view.diffuseGiDraws.clear();
   }
