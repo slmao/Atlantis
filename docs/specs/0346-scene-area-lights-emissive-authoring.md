@@ -4,7 +4,7 @@
 - **Date:** 2026-12-28
 - **Author:** AI Agent
 - **Joint Human Review:** Approved (owner, 2026-12-28; joint Spec 0346 + ADR 0380 + Plan 0346 sign-off authorizing implementation through verification and review-ready PR)
-- **Related:** [ADR 0380](../adr/0380-scene-authored-area-lights-emissive-override-and-editor-mcp-loop.md), [Plan 0346](../plans/0346-scene-area-lights-emissive-authoring.md), [Spec 0340](0340-incremental-dynamic-surface-cache-and-emissive-gi.md), [Spec 0342](0342-area-lights-emissive-cards-and-surfel-bent-normal.md), [Spec 0049](0049-scene-semantic-schema.md), [Spec 0065](0065-authoring-document-and-connection.md)
+- **Related:** [ADR 0380](../adr/0380-scene-authored-area-lights-emissive-override-and-editor-mcp-loop.md), [Plan 0346](../plans/0346-scene-area-lights-emissive-authoring.md), [Spec 0340](0340-incremental-dynamic-surface-cache-and-emissive-gi.md), [Spec 0342](0342-area-lights-emissive-cards-and-surfel-bent-normal.md), [Spec 0049](0049-schema-driven-authoring-scene.md), [Spec 0065](0065-authoring-data-layer.md)
 
 ## Problem
 
