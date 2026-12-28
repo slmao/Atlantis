@@ -12,6 +12,7 @@
 add_library(atlantis_asset_cooker_lib STATIC
   cook_command.cpp
   dds_parser.cpp
+  physics_cook_command.cpp
   texture_processing.cpp
 )
 
@@ -35,6 +36,14 @@ target_link_libraries(atlantis_asset_cooker_lib
     Bc7Enc::Bc7Enc
     AstcEnc::AstcEnc
 )
+
+# Spec 0350 R3 / ADR 0384 D2: privately link CPU-only Atlantis::Physics for derived offline .aphysshape cooking.
+if(ATLANTIS_ENABLE_PHYSICS_JOLT)
+  target_compile_definitions(atlantis_asset_cooker_lib PRIVATE ATLANTIS_COOKER_HAS_PHYSICS=1)
+  target_link_libraries(atlantis_asset_cooker_lib PRIVATE Atlantis::Physics)
+else()
+  target_compile_definitions(atlantis_asset_cooker_lib PRIVATE ATLANTIS_COOKER_HAS_PHYSICS=0)
+endif()
 
 # Plan 0015 Section D7/D2 (V27): real, compile-time enum-exhaustiveness
 # protection for sceneCookErrorMessage()'s own no-default switch over

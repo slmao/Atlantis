@@ -12,6 +12,7 @@ add_executable(atlantis_asset_cooker_command_tests
   catalog_cook_command_tests.cpp
   catalog_fragment_tests.cpp
   assemble_catalog_command_tests.cpp
+  physics_cook_command_tests.cpp
 )
 
 target_link_libraries(atlantis_asset_cooker_command_tests

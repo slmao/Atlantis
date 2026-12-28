@@ -414,20 +414,45 @@ public sealed class HeadlessWorldView : IWorldView, IEntityLifecycleBackend
 
     public int EntityCount => _entities.Count;
 
-    public EntityRef SeedEntity(EntityGuid entity, TransformData transform, bool active = true, bool isActiveCamera = false)
+    public EntityRef SeedEntity(
+        EntityGuid entity,
+        TransformData transform,
+        bool active = true,
+        bool isActiveCamera = false,
+        EntityGuid? parent = null)
     {
         if (entity.IsNil) throw new ArgumentException("Entity GUID must be non-nil.", nameof(entity));
+        EntityGuid pGuid = parent is { IsNil: false } pv ? pv : default;
         if (_entities.TryGetValue(entity, out EntityState existing))
         {
             existing.Transform = transform;
             existing.Active = active;
             existing.IsActiveCamera = isActiveCamera;
+            if (parent.HasValue) existing.Parent = pGuid;
             _entities[entity] = existing;
             return new EntityRef(entity, existing.Generation);
         }
         ulong gen = _nextGeneration++;
-        _entities[entity] = new EntityState(transform, gen, active, null, null, isActiveCamera);
+        _entities[entity] = new EntityState(transform, gen, active, null, null, isActiveCamera, pGuid);
         return new EntityRef(entity, gen);
+    }
+
+    public void SetParent(EntityGuid entity, EntityGuid? parent)
+    {
+        if (entity.IsNil || !_entities.TryGetValue(entity, out EntityState st)) return;
+        st.Parent = parent is { IsNil: false } pv ? pv : default;
+        _entities[entity] = st;
+    }
+
+    public bool TryGetParent(EntityGuid entity, out EntityGuid parent)
+    {
+        if (_entities.TryGetValue(entity, out EntityState st) && !st.Parent.IsNil && _entities.ContainsKey(st.Parent))
+        {
+            parent = st.Parent;
+            return true;
+        }
+        parent = default;
+        return false;
     }
 
     public void ResetForScene() => _entities.Clear();
@@ -540,8 +565,9 @@ public sealed class HeadlessWorldView : IWorldView, IEntityLifecycleBackend
         public AssetGuid? MeshAsset;
         public AssetGuid? MaterialAsset;
         public bool IsActiveCamera;
+        public EntityGuid Parent;
 
-        public EntityState(TransformData transform, ulong generation, bool active, AssetGuid? meshAsset, AssetGuid? materialAsset, bool isActiveCamera)
+        public EntityState(TransformData transform, ulong generation, bool active, AssetGuid? meshAsset, AssetGuid? materialAsset, bool isActiveCamera, EntityGuid parent = default)
         {
             Transform = transform;
             Generation = generation;
@@ -549,6 +575,7 @@ public sealed class HeadlessWorldView : IWorldView, IEntityLifecycleBackend
             MeshAsset = meshAsset;
             MaterialAsset = materialAsset;
             IsActiveCamera = isActiveCamera;
+            Parent = parent;
         }
     }
 }

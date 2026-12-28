@@ -1117,6 +1117,11 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   environmentData_ = std::move(loadedEnvironment);
   animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
   if (!outcome.parentLinks.empty()) {
+    for (const auto& link : outcome.parentLinks) {
+      if (const auto it = entityLifecycle_.find(link.childGuid); it != entityLifecycle_.end()) {
+        it->second.parentGuid = link.parentGuid;
+      }
+    }
     animationHost_.registerSceneHierarchy(*scene_, outcome.parentLinks);
   }
   if (!outcome.rigCandidates.empty()) {
@@ -1657,6 +1662,11 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   for (auto& [id, texture] : outcome.newTextures) textureDataMap_.emplace(id, std::move(texture));
   animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
   if (const auto parentLinks = collectSceneParentLinks(scene); !parentLinks.empty()) {
+    for (const auto& link : parentLinks) {
+      if (const auto it = entityLifecycle_.find(link.childGuid); it != entityLifecycle_.end()) {
+        it->second.parentGuid = link.parentGuid;
+      }
+    }
     animationHost_.registerSceneHierarchy(*scene_, parentLinks);
   }
   if (const auto rigCandidates = collectSceneRigCandidates(scene); !rigCandidates.empty()) {
@@ -5263,6 +5273,17 @@ std::optional<bool> RuntimeApplication::isEntityActive(
   const auto it = entityLifecycle_.find(guid);
   if (it == entityLifecycle_.end()) return true;
   return !inactiveEntities_.contains(it->second.entityId);
+}
+
+std::optional<atlantis::asset_system::EntityGuid> RuntimeApplication::entityParent(
+    const atlantis::asset_system::EntityGuid& guid) const noexcept {
+  if (!worldAccess_ || !scene_ || !worldAccess_->findEntity(guid)) return std::nullopt;
+  const auto it = entityLifecycle_.find(guid);
+  if (it == entityLifecycle_.end() || it->second.parentGuid == atlantis::asset_system::EntityGuid{}) {
+    return std::nullopt;
+  }
+  if (!worldAccess_->findEntity(it->second.parentGuid)) return std::nullopt;
+  return it->second.parentGuid;
 }
 
 Result<std::monostate, EntityLifecycleError> RuntimeApplication::setEntityActive(

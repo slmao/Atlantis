@@ -13,7 +13,7 @@ internal interface IPhysics3DTickHost
     void ExecutePhysics3DStepIfPending();
 }
 
-// Pure-managed zero-allocation-steady-state host bridging IPhysics3DView to NativePhysicsBridge (Specs 0344 & 0348).
+// Pure-managed zero-allocation-steady-state host bridging IPhysics3DView to NativePhysicsBridge (Specs 0344, 0348 & 0350).
 internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 {
     private static int s_nextManagedWorldId;
@@ -26,8 +26,16 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public bool CreatedInNative;
         public bool SyncTransformToWorld;
         public Physics3DMotionType MotionType;
+        public Vector3 LocalScale;
         public NativePhysicsBodyHandle NativeHandle;
         public Physics3DBodyState CachedState;
+    }
+
+    private struct ShapeEntry
+    {
+        public uint Generation;
+        public bool Occupied;
+        public NativePhysicsShapeHandle NativeHandle;
     }
 
     private struct PendingCommand
@@ -35,7 +43,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public uint Kind;
         public uint ManagedSlot;
         public uint ManagedGeneration;
-        public NativePhysicsCommandV2 NativeCmd;
+        public NativePhysicsCommandV3 NativeCmd;
     }
 
     private struct RetiredHandleEntry
@@ -53,15 +61,32 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     private int _freeSlotCount;
     private int[] _nativeSlotToManaged = new int[64];
 
+    private ShapeEntry[] _shapeEntries = new ShapeEntry[32];
+    private int _shapeEntryCount;
+    private int[] _freeShapeSlots = new int[32];
+    private int _freeShapeSlotCount;
+
+    private readonly System.Collections.Generic.List<Physics3DBodyHandle> _syncedSceneBodies = new();
+    private readonly System.Collections.Generic.List<Physics3DShapeHandle> _syncedSceneShapes = new();
+
     private PendingCommand[] _pending = new PendingCommand[64];
     private int _pendingCount;
-    private NativePhysicsCommandV2[] _flushCmdScratch = new NativePhysicsCommandV2[64];
+    private NativePhysicsCommandV3[] _flushCmdV3Scratch = new NativePhysicsCommandV3[64];
+    private NativePhysicsCommandV2[] _flushCmdV2Scratch = new NativePhysicsCommandV2[64];
     private NativePhysicsBodyHandle[] _flushHandleScratch = new NativePhysicsBodyHandle[64];
     private int[] _flushPendingIdxScratch = new int[64];
     private int[] _destroySlotsScratch = new int[64];
     private int _destroySlotsCount;
     private RetiredHandleEntry[] _retiredHandles = new RetiredHandleEntry[16];
     private int _retiredHandleCount;
+
+    private NativeDebugLine[] _nativeDebugLineScratch = Array.Empty<NativeDebugLine>();
+    private Physics3DDebugLine[] _managedDebugLineScratch = Array.Empty<Physics3DDebugLine>();
+    private bool _debugDrawEnabled;
+    private bool _debugDrawPreviouslySubmitted;
+    private Physics3DDebugDrawFlags _debugDrawFlags = Physics3DDebugDrawFlags.All;
+    private uint _debugDrawMaxSegments = 65536u;
+    internal string? DefaultShapesManifestPath { get; set; }
 
     private NativePhysicsBodyState[] _nativeStateScratch = new NativePhysicsBodyState[64];
     private Physics3DBodyState[] _changedStates = new Physics3DBodyState[64];
@@ -117,6 +142,21 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     }
 
     public bool IsEnabled => !_disposed && _bridge is not null;
+    public bool DebugDrawEnabled
+    {
+        get => _debugDrawEnabled;
+        set => _debugDrawEnabled = value;
+    }
+    public Physics3DDebugDrawFlags DebugDrawFlags
+    {
+        get => _debugDrawFlags;
+        set => _debugDrawFlags = value;
+    }
+    public uint DebugDrawMaxSegments
+    {
+        get => _debugDrawMaxSegments;
+        set => _debugDrawMaxSegments = value;
+    }
     public ReadOnlySpan<Physics3DBodyState> LastChangedBodies => _changedStates.AsSpan(0, _changedCount);
     public ReadOnlySpan<PhysicsContactEvent> LastContactEvents => _contactEvents.AsSpan(0, _contactEventCount);
     public ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents => _triggerEvents.AsSpan(0, _triggerEventCount);
@@ -151,6 +191,10 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _sceneGeneration++;
         _entryCount = 0;
         _freeSlotCount = 0;
+        _shapeEntryCount = 0;
+        _freeShapeSlotCount = 0;
+        _syncedSceneBodies.Clear();
+        _syncedSceneShapes.Clear();
         _pendingCount = 0;
         _changedCount = 0;
         _contactEventCount = 0;
@@ -227,9 +271,17 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         return CreateBody(in bodyDesc);
     }
 
-    public Physics3DBodyHandle CreateBody(in Body3DCreateDesc desc)
+    public Physics3DBodyHandle CreateBody(in Body3DCreateDesc desc) => CreateBodyWithLocalScale(in desc, Vector3.One);
+
+    internal Physics3DBodyHandle CreateBodyWithLocalScale(in Body3DCreateDesc desc, Vector3 authoredLocalScale)
     {
         EnsureLive();
+        NativePhysicsShapeHandle nativeShape = default;
+        if (desc.ShapeHandle.IsValid)
+        {
+            nativeShape = ResolveValidShape(desc.ShapeHandle).NativeHandle;
+        }
+
         int slot = AllocateManagedSlot();
         ref BodyEntry e = ref _entries[slot];
         e.Generation = (e.Generation == 0u || e.Generation == uint.MaxValue) ? 1u : (e.Generation + 1u);
@@ -238,6 +290,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         e.CreatedInNative = false;
         e.SyncTransformToWorld = desc.SyncTransformToWorld;
         e.MotionType = desc.MotionType;
+        e.LocalScale = authoredLocalScale == default ? Vector3.One : authoredLocalScale;
         e.NativeHandle = default;
 
         var handle = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation);
@@ -251,12 +304,13 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         if (desc.Enabled) flags |= NativePhysicsConstants.FlagEnabled;
         if (desc.IsTrigger) flags |= NativePhysicsConstants.FlagIsTrigger;
 
-        var cmd = new NativePhysicsCommandV2
+        var cmd = new NativePhysicsCommandV3
         {
-            StructSize = 184u,
+            StructSize = 216u,
             Kind = NativePhysicsConstants.CmdCreateBody,
             EntityGuid = NativeGuid.FromEntity(desc.Entity.Guid),
             EntityGeneration = desc.Entity.Generation,
+            ShapeHandle = nativeShape,
             MotionType = (byte)desc.MotionType,
             ShapeKind = (byte)desc.ShapeKind,
             MotionQuality = (byte)desc.MotionQuality,
@@ -278,6 +332,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             RotY = rot.Y,
             RotZ = rot.Z,
             RotW = rot.W,
+            LocalCenterX = desc.LocalCenter.X,
+            LocalCenterY = desc.LocalCenter.Y,
+            LocalCenterZ = desc.LocalCenter.Z,
             ShapeParam0 = desc.ShapeParams.X,
             ShapeParam1 = desc.ShapeParams.Y,
             ShapeParam2 = desc.ShapeParams.Z,
@@ -291,9 +348,158 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             AngVelY = desc.AngularVelocity.Y,
             AngVelZ = desc.AngularVelocity.Z,
             Reserved = 0u,
+            Reserved2 = 0u,
         };
         Enqueue(NativePhysicsConstants.CmdCreateBody, (uint)slot, e.Generation, in cmd);
         return handle;
+    }
+
+    public Physics3DShapeHandle CreateShapeFromBlob(ReadOnlySpan<byte> blob)
+    {
+        if (!TryCreateShapeFromBlob(blob, out Physics3DShapeHandle handle, out string? error))
+            throw new InvalidOperationException(error ?? "Failed to create Physics3D shape from blob.");
+        return handle;
+    }
+
+    public bool TryCreateShapeFromBlob(ReadOnlySpan<byte> blob, out Physics3DShapeHandle handle, out string? error)
+    {
+        EnsureLive();
+        if (!_bridge!.TryCreateShapeFromBlob(blob, out NativePhysicsShapeHandle nativeHandle, out error))
+        {
+            handle = default;
+            return false;
+        }
+        int slot = AllocateShapeSlot();
+        ref ShapeEntry s = ref _shapeEntries[slot];
+        s.Generation = (s.Generation == 0u || s.Generation == uint.MaxValue) ? 1u : (s.Generation + 1u);
+        s.Occupied = true;
+        s.NativeHandle = nativeHandle;
+        handle = new Physics3DShapeHandle(_managedWorldId, (uint)slot, s.Generation);
+        return true;
+    }
+
+    public void DestroyShape(Physics3DShapeHandle handle)
+    {
+        EnsureLive();
+        ref ShapeEntry s = ref ResolveValidShape(handle);
+        NativePhysicsShapeHandle native = s.NativeHandle;
+        s.Occupied = false;
+        s.NativeHandle = default;
+        if (_freeShapeSlotCount == _freeShapeSlots.Length)
+            Array.Resize(ref _freeShapeSlots, _freeShapeSlots.Length * 2);
+        _freeShapeSlots[_freeShapeSlotCount++] = (int)handle.Slot;
+        _bridge!.DestroyShape(native);
+    }
+
+    public bool TryCookCompoundShape(ReadOnlySpan<Physics3DSubShapeDesc> children, out byte[] blob, out string? error)
+    {
+        EnsureLive();
+        return NativePhysicsBridge.TryCookCompoundShape(children, out blob, out error);
+    }
+
+    public int ExtractDebugLines(
+        Span<Physics3DDebugLine> outLines,
+        out int requiredLines,
+        Physics3DDebugDrawFlags flags = Physics3DDebugDrawFlags.All,
+        uint maxSegments = 65536u)
+    {
+        EnsureLive();
+        FlushInitialCommands();
+        if (outLines.Length > _nativeDebugLineScratch.Length)
+            _nativeDebugLineScratch = new NativeDebugLine[Math.Max(outLines.Length, Math.Max(64, _nativeDebugLineScratch.Length * 2))];
+
+        int count = _bridge!.ExtractDebugLines(
+            (uint)flags,
+            maxSegments,
+            outLines.IsEmpty ? Span<NativeDebugLine>.Empty : _nativeDebugLineScratch.AsSpan(0, outLines.Length),
+            out requiredLines);
+        if (count <= 0) return count;
+
+        for (int i = 0; i < count; ++i)
+        {
+            ref readonly NativeDebugLine nl = ref _nativeDebugLineScratch[i];
+            outLines[i] = new Physics3DDebugLine(
+                new Vector3(nl.AX, nl.AY, nl.AZ),
+                new Vector3(nl.BX, nl.BY, nl.BZ),
+                new Vector4(nl.R, nl.G, nl.B, nl.A));
+        }
+        return count;
+    }
+
+    internal void FlushDebugLinesIfNeeded(NativeRuntimeBridge runtimeBridge)
+    {
+        if (_disposed || _bridge is null || !runtimeBridge.SupportsPhysicsP2) return;
+        if (!_debugDrawEnabled)
+        {
+            if (_debugDrawPreviouslySubmitted)
+            {
+                _debugDrawPreviouslySubmitted = false;
+                runtimeBridge.SetDebugLines(ReadOnlySpan<Physics3DDebugLine>.Empty);
+            }
+            return;
+        }
+
+        int cap = (int)Math.Clamp(_debugDrawMaxSegments, 64u, 65536u);
+        if (_managedDebugLineScratch.Length < cap) _managedDebugLineScratch = new Physics3DDebugLine[cap];
+        int count = ExtractDebugLines(_managedDebugLineScratch.AsSpan(0, cap), out int req, _debugDrawFlags, _debugDrawMaxSegments);
+        if (count < 0 && req > _managedDebugLineScratch.Length && req <= 65536)
+        {
+            _managedDebugLineScratch = new Physics3DDebugLine[req];
+            count = ExtractDebugLines(_managedDebugLineScratch.AsSpan(0, req), out _, _debugDrawFlags, _debugDrawMaxSegments);
+        }
+        if (count >= 0)
+        {
+            runtimeBridge.SetDebugLines(_managedDebugLineScratch.AsSpan(0, count));
+            _debugDrawPreviouslySubmitted = count > 0;
+        }
+    }
+
+    public Physics3DSceneSyncResult SyncFromScene(
+        IWorldView world,
+        ComponentStore components,
+        string? physicsShapesManifestPath = null)
+    {
+        EnsureLive();
+        ArgumentNullException.ThrowIfNull(world);
+        ArgumentNullException.ThrowIfNull(components);
+        string? resolvedManifest = string.IsNullOrWhiteSpace(physicsShapesManifestPath)
+            ? DefaultShapesManifestPath
+            : physicsShapesManifestPath;
+        return Physics3DSceneSync.SyncIntoHost(this, world, components, resolvedManifest);
+    }
+
+    internal Physics3DSceneSyncResult CommitSyncedScene(
+        System.Collections.Generic.List<Physics3DSceneSync.PreparedBodyPlan> plans,
+        System.Collections.Generic.List<Physics3DShapeHandle> newShapes)
+    {
+        // Destroy previously synced scene bodies & shapes only after the new scene passed all validation & loading.
+        for (int i = 0; i < _syncedSceneBodies.Count; ++i)
+        {
+            Physics3DBodyHandle oldBody = _syncedSceneBodies[i];
+            if (TryGetBodyState(oldBody, out _)) DestroyBody(oldBody);
+        }
+        _syncedSceneBodies.Clear();
+        FlushInitialCommands();
+
+        for (int i = 0; i < _syncedSceneShapes.Count; ++i)
+        {
+            Physics3DShapeHandle oldShape = _syncedSceneShapes[i];
+            if (IsShapeLive(oldShape)) DestroyShape(oldShape);
+        }
+        _syncedSceneShapes.Clear();
+
+        var entityMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DBodyHandle>(plans.Count);
+        for (int i = 0; i < plans.Count; ++i)
+        {
+            Physics3DSceneSync.PreparedBodyPlan p = plans[i];
+            Body3DCreateDesc bodyDesc = p.Desc;
+            Physics3DBodyHandle h = CreateBodyWithLocalScale(in bodyDesc, p.AuthoredLocalScale);
+            _syncedSceneBodies.Add(h);
+            entityMap[p.Entity] = h;
+        }
+        _syncedSceneShapes.AddRange(newShapes);
+        FlushInitialCommands();
+        return new Physics3DSceneSyncResult(true, Array.Empty<Physics3DSceneDiagnostic>(), plans.Count, newShapes.Count, entityMap);
     }
 
     public void DestroyBody(Physics3DBodyHandle handle)
@@ -303,9 +509,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         if (e.PendingDestroy) throw new InvalidOperationException("Body is already queued for destruction.");
         e.PendingDestroy = true;
 
-        var cmd = new NativePhysicsCommandV2
+        var cmd = new NativePhysicsCommandV3
         {
-            StructSize = 184u,
+            StructSize = 216u,
             Kind = NativePhysicsConstants.CmdDestroyBody,
         };
         Enqueue(NativePhysicsConstants.CmdDestroyBody, handle.Slot, handle.Generation, in cmd);
@@ -317,9 +523,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         ref BodyEntry e = ref ResolveValidEntry(handle);
         if (e.PendingDestroy) throw new InvalidOperationException("Cannot modify a body queued for destruction.");
 
-        var cmd = new NativePhysicsCommandV2
+        var cmd = new NativePhysicsCommandV3
         {
-            StructSize = 184u,
+            StructSize = 216u,
             Kind = NativePhysicsConstants.CmdSetBodyEnabled,
             Flags = enabled ? NativePhysicsConstants.FlagEnabled : (byte)0,
         };
@@ -332,9 +538,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         ref BodyEntry e = ref ResolveValidEntry(handle);
         if (e.PendingDestroy) throw new InvalidOperationException("Cannot apply impulse to a body queued for destruction.");
 
-        var cmd = new NativePhysicsCommandV2
+        var cmd = new NativePhysicsCommandV3
         {
-            StructSize = 184u,
+            StructSize = 216u,
             Kind = NativePhysicsConstants.CmdAddImpulse,
             VecParamX = impulse.X,
             VecParamY = impulse.Y,
@@ -349,9 +555,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         ref BodyEntry e = ref ResolveValidEntry(handle);
         if (e.PendingDestroy) throw new InvalidOperationException("Cannot apply force to a body queued for destruction.");
 
-        var cmd = new NativePhysicsCommandV2
+        var cmd = new NativePhysicsCommandV3
         {
-            StructSize = 184u,
+            StructSize = 216u,
             Kind = NativePhysicsConstants.CmdAddForce,
             VecParamX = force.X,
             VecParamY = force.Y,
@@ -382,9 +588,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             ang = angularVelocity.Value;
         }
 
-        var cmd = new NativePhysicsCommandV2
+        var cmd = new NativePhysicsCommandV3
         {
-            StructSize = 184u,
+            StructSize = 216u,
             Kind = NativePhysicsConstants.CmdSetVelocity,
             Flags = flags,
             LinVelX = lin.X,
@@ -404,9 +610,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         if (e.PendingDestroy) throw new InvalidOperationException("Cannot move a body queued for destruction.");
 
         Quaternion rot = targetRotation == default ? Quaternion.Identity : targetRotation;
-        var cmd = new NativePhysicsCommandV2
+        var cmd = new NativePhysicsCommandV3
         {
-            StructSize = 184u,
+            StructSize = 216u,
             Kind = NativePhysicsConstants.CmdMoveKinematic,
             PosX = targetPosition.X,
             PosY = targetPosition.Y,
@@ -426,9 +632,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         if (e.PendingDestroy) throw new InvalidOperationException("Cannot teleport a body queued for destruction.");
 
         Quaternion rot = rotation == default ? Quaternion.Identity : rotation;
-        var cmd = new NativePhysicsCommandV2
+        var cmd = new NativePhysicsCommandV3
         {
-            StructSize = 184u,
+            StructSize = 216u,
             Kind = NativePhysicsConstants.CmdTeleport,
             Flags = clearVelocity ? NativePhysicsConstants.FlagClearVelocity : (byte)0,
             PosX = position.X,
@@ -675,7 +881,16 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             if (entry.SyncTransformToWorld && !entity.Guid.IsNil)
             {
                 _syncGuids[syncCount] = entity.Guid;
-                _syncTransforms[syncCount] = new TransformData(pos, Physics3DMath.QuaternionToAdr0050Euler(rot), Vector3.One);
+                if (world.TryGetParent(entity.Guid, out EntityGuid parentGuid) && !parentGuid.IsNil &&
+                    world.TryGetWorldMatrix(parentGuid, out Matrix4x4 parentWorld))
+                {
+                    Physics3DTransformMath.TryWorldPoseToParentLocal(
+                        pos, rot, in parentWorld, entry.LocalScale, out _syncTransforms[syncCount]);
+                }
+                else
+                {
+                    _syncTransforms[syncCount] = new TransformData(pos, Physics3DMath.QuaternionToAdr0050Euler(rot), entry.LocalScale);
+                }
                 syncCount++;
             }
         }
@@ -753,7 +968,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                         break;
                     }
                     EnsureFlushScratch(sliceCount + 1);
-                    NativePhysicsCommandV2 nativeCmd = pc.NativeCmd;
+                    NativePhysicsCommandV3 nativeCmd = pc.NativeCmd;
                     if (!isCreate)
                     {
                         nativeCmd.Handle = _entries[pc.ManagedSlot].NativeHandle;
@@ -762,7 +977,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                     {
                         hasCreates = true;
                     }
-                    _flushCmdScratch[sliceCount] = nativeCmd;
+                    _flushCmdV3Scratch[sliceCount] = nativeCmd;
                     _flushPendingIdxScratch[sliceCount] = cursor;
                     sliceCount++;
                     cursor++;
@@ -773,9 +988,22 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                     throw new InvalidOperationException("Physics3D command targets a body handle that was never created.");
                 }
 
-                _bridge!.ApplyCommandsV2(
-                    _flushCmdScratch.AsSpan(0, sliceCount),
-                    hasCreates ? _flushHandleScratch.AsSpan(0, sliceCount) : Span<NativePhysicsBodyHandle>.Empty);
+                if (_bridge!.SupportsP2)
+                {
+                    _bridge.ApplyCommandsV3(
+                        _flushCmdV3Scratch.AsSpan(0, sliceCount),
+                        hasCreates ? _flushHandleScratch.AsSpan(0, sliceCount) : Span<NativePhysicsBodyHandle>.Empty);
+                }
+                else
+                {
+                    for (int i = 0; i < sliceCount; ++i)
+                    {
+                        _flushCmdV2Scratch[i] = DowngradeToV2(in _flushCmdV3Scratch[i]);
+                    }
+                    _bridge.ApplyCommandsV2(
+                        _flushCmdV2Scratch.AsSpan(0, sliceCount),
+                        hasCreates ? _flushHandleScratch.AsSpan(0, sliceCount) : Span<NativePhysicsBodyHandle>.Empty);
+                }
 
                 for (int i = 0; i < sliceCount; ++i)
                 {
@@ -858,7 +1086,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         return default;
     }
 
-    private void Enqueue(uint kind, uint slot, uint gen, in NativePhysicsCommandV2 nativeCmd)
+    private void Enqueue(uint kind, uint slot, uint gen, in NativePhysicsCommandV3 nativeCmd)
     {
         if (_pendingCount == _pending.Length) Array.Resize(ref _pending, _pending.Length * 2);
         _pending[_pendingCount++] = new PendingCommand
@@ -877,11 +1105,79 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         return _entryCount++;
     }
 
+    private int AllocateShapeSlot()
+    {
+        if (_freeShapeSlotCount > 0) return _freeShapeSlots[--_freeShapeSlotCount];
+        if (_shapeEntryCount == _shapeEntries.Length) Array.Resize(ref _shapeEntries, _shapeEntries.Length * 2);
+        return _shapeEntryCount++;
+    }
+
+    private bool IsShapeLive(Physics3DShapeHandle handle) =>
+        handle.WorldId == _managedWorldId && handle.Generation != 0u && handle.Slot < (uint)_shapeEntryCount &&
+        _shapeEntries[handle.Slot].Occupied && _shapeEntries[handle.Slot].Generation == handle.Generation;
+
+    private ref ShapeEntry ResolveValidShape(Physics3DShapeHandle handle)
+    {
+        if (handle.WorldId != _managedWorldId || handle.Generation == 0u || handle.Slot >= (uint)_shapeEntryCount)
+            throw new ArgumentException($"Invalid or stale Physics3DShapeHandle ({handle}).", nameof(handle));
+        ref ShapeEntry s = ref _shapeEntries[handle.Slot];
+        if (!s.Occupied || s.Generation != handle.Generation)
+            throw new ArgumentException($"Invalid or stale Physics3DShapeHandle ({handle}).", nameof(handle));
+        return ref s;
+    }
+
+    private static NativePhysicsCommandV2 DowngradeToV2(in NativePhysicsCommandV3 v3) => new()
+    {
+        StructSize = 184u,
+        Kind = v3.Kind,
+        Handle = v3.Handle,
+        EntityGuid = v3.EntityGuid,
+        EntityGeneration = v3.EntityGeneration,
+        MotionType = v3.MotionType,
+        ShapeKind = v3.ShapeKind,
+        MotionQuality = v3.MotionQuality,
+        Flags = v3.Flags,
+        LayerBits = v3.LayerBits,
+        CollisionMask = v3.CollisionMask,
+        TagId = v3.TagId,
+        ColliderId = v3.ColliderId,
+        Mass = v3.Mass,
+        GravityFactor = v3.GravityFactor,
+        Friction = v3.Friction,
+        Restitution = v3.Restitution,
+        LinearDamping = v3.LinearDamping,
+        AngularDamping = v3.AngularDamping,
+        PosX = v3.PosX,
+        PosY = v3.PosY,
+        PosZ = v3.PosZ,
+        RotX = v3.RotX,
+        RotY = v3.RotY,
+        RotZ = v3.RotZ,
+        RotW = v3.RotW,
+        ShapeParam0 = v3.ShapeParam0,
+        ShapeParam1 = v3.ShapeParam1,
+        ShapeParam2 = v3.ShapeParam2,
+        ScaleX = v3.ScaleX,
+        ScaleY = v3.ScaleY,
+        ScaleZ = v3.ScaleZ,
+        LinVelX = v3.LinVelX,
+        LinVelY = v3.LinVelY,
+        LinVelZ = v3.LinVelZ,
+        AngVelX = v3.AngVelX,
+        AngVelY = v3.AngVelY,
+        AngVelZ = v3.AngVelZ,
+        VecParamX = v3.VecParamX,
+        VecParamY = v3.VecParamY,
+        VecParamZ = v3.VecParamZ,
+        Reserved = 0u,
+    };
+
     private void EnsureFlushScratch(int needed)
     {
-        if (_flushCmdScratch.Length >= needed) return;
-        int next = Math.Max(needed, _flushCmdScratch.Length * 2);
-        Array.Resize(ref _flushCmdScratch, next);
+        if (_flushCmdV3Scratch.Length >= needed) return;
+        int next = Math.Max(needed, _flushCmdV3Scratch.Length * 2);
+        Array.Resize(ref _flushCmdV3Scratch, next);
+        Array.Resize(ref _flushCmdV2Scratch, next);
         Array.Resize(ref _flushHandleScratch, next);
         Array.Resize(ref _flushPendingIdxScratch, next);
     }

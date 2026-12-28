@@ -179,12 +179,56 @@ public static class GameplayComponentsCodec
         string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, StringComparison.Ordinal) &&
         fieldName is "AutoPlay" or "Loop" or "FollowRotation" or "Enabled";
 
+    public static bool IsBuiltInPhysics3DFlag(string componentTypeName, string fieldName) =>
+        (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, StringComparison.Ordinal) &&
+         fieldName is "AllowSleep" or "SyncTransformToWorld") ||
+        ((string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInBoxCollider3DTypeName, StringComparison.Ordinal) ||
+          string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInSphereCollider3DTypeName, StringComparison.Ordinal) ||
+          string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInCapsuleCollider3DTypeName, StringComparison.Ordinal) ||
+          string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName, StringComparison.Ordinal)) &&
+         fieldName is "IsTrigger" or "Enabled") ||
+        (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName, StringComparison.Ordinal) &&
+         fieldName == "Enabled");
+
+    public static bool TryGetBuiltInPhysics3DEnumChoices(
+        string componentTypeName, string fieldName, out (byte Value, string Label)[] choices)
+    {
+        if (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, StringComparison.Ordinal))
+        {
+            if (fieldName == "MotionType")
+            {
+                choices = [(0, "Static"), (1, "Dynamic"), (2, "Kinematic")];
+                return true;
+            }
+            if (fieldName == "MotionQuality")
+            {
+                choices = [(0, "Discrete"), (1, "LinearCast (CCD)")];
+                return true;
+            }
+        }
+        else if (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName, StringComparison.Ordinal) &&
+                 fieldName == "ShapeMode")
+        {
+            choices = [(0, "StaticTriangleMesh"), (1, "ConvexHull")];
+            return true;
+        }
+        choices = Array.Empty<(byte, string)>();
+        return false;
+    }
+
     public static GameplayComponentData CreateDefaultComponent(GameplayComponentSchema schema, EntityGuid ownerEntity)
     {
         var fields = new Dictionary<string, GameplayFieldValue>(schema.Fields.Count, StringComparer.Ordinal);
         bool isBox = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName, StringComparison.Ordinal);
         bool isTrig = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName, StringComparison.Ordinal);
         bool isVfx = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, StringComparison.Ordinal);
+        bool isPhysMat3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInPhysicsMaterial3DTypeName, StringComparison.Ordinal);
+        bool isRb3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, StringComparison.Ordinal);
+        bool isBox3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInBoxCollider3DTypeName, StringComparison.Ordinal);
+        bool isSphere3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInSphereCollider3DTypeName, StringComparison.Ordinal);
+        bool isCapsule3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInCapsuleCollider3DTypeName, StringComparison.Ordinal);
+        bool isMesh3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName, StringComparison.Ordinal);
+        bool isHf3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName, StringComparison.Ordinal);
 
         foreach (GameplayFieldSchema f in schema.Fields)
         {
@@ -204,6 +248,29 @@ public static class GameplayComponentsCodec
                 if (f.Name == "Scale") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.0); continue; }
                 if (f.Name is "AutoPlay" or "Loop" or "Enabled") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 1UL); continue; }
                 if (f.Name == "FollowRotation") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 0UL); continue; }
+            }
+            else if (isPhysMat3D || isRb3D)
+            {
+                if (f.Name == "Mass") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.0); continue; }
+                if (f.Name == "MotionType") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 1UL); continue; }
+                if (f.Name is "AllowSleep" or "SyncTransformToWorld") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 1UL); continue; }
+                if (f.Name == "Friction") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.5); continue; }
+                if (f.Name is "LinearDamping" or "AngularDamping") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.05); continue; }
+                if (f.Name == "GravityFactor") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.0); continue; }
+            }
+            else if (isBox3D || isSphere3D || isCapsule3D || isMesh3D || isHf3D)
+            {
+                if (f.Name == "HalfExtents") { fields[f.Name] = GameplayFieldValue.FromVector(GameplayFieldKind.Vector3, new Vector4(0.5f, 0.5f, 0.5f, 0)); continue; }
+                if (f.Name == "Radius") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.5); continue; }
+                if (f.Name == "HalfHeight") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.5); continue; }
+                if (f.Name == "ConvexHullMaxError") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.05); continue; }
+                if (f.Name == "SimplifyTargetRatio") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.0); continue; }
+                if (f.Name == "Scale" && isHf3D) { fields[f.Name] = GameplayFieldValue.FromVector(GameplayFieldKind.Vector3, new Vector4(10.0f, 5.0f, 10.0f, 0)); continue; }
+                if (f.Name == "SampleCount" && isHf3D) { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 16UL); continue; }
+                if (f.Name == "BlockSize" && isHf3D) { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 2UL); continue; }
+                if (f.Name == "LayerBits") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 1UL); continue; }
+                if (f.Name == "CollisionMask") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 0xFFFFFFFFUL); continue; }
+                if (f.Name == "Enabled") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 1UL); continue; }
             }
 
             fields[f.Name] = kind switch
@@ -608,10 +675,111 @@ public static class GameplayComponentsCodec
                             diags.Add(new("GSC005", entStr, comp.TypeName, flag, $"{cPtr}/fields/{flag}", $"Field '{flag}' must be 0 or 1."));
                     }
                 }
+                else
+                {
+                    ValidateBuiltInPhysics3DComponent(comp, entStr, cPtr, diags);
+                }
             }
         }
 
         return diags;
+    }
+
+    private static void ValidateBuiltInPhysics3DComponent(
+        GameplayComponentData comp, string entStr, string cPtr, List<GameplayComponentValidationDiagnostic> diags)
+    {
+        void CheckFlag(string name)
+        {
+            if (comp.Fields.TryGetValue(name, out GameplayFieldValue v) && v.UIntValue > 1UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, name, $"{cPtr}/fields/{name}", $"Field '{name}' must be 0 or 1."));
+        }
+        void CheckNonNeg(string name)
+        {
+            if (comp.Fields.TryGetValue(name, out GameplayFieldValue v) && (!double.IsFinite(v.FloatValue) || v.FloatValue < 0.0))
+                diags.Add(new("GSC005", entStr, comp.TypeName, name, $"{cPtr}/fields/{name}", $"Field '{name}' must be a finite non-negative number."));
+        }
+        void CheckPos(string name)
+        {
+            if (comp.Fields.TryGetValue(name, out GameplayFieldValue v) && (!double.IsFinite(v.FloatValue) || v.FloatValue <= 0.0))
+                diags.Add(new("GSC005", entStr, comp.TypeName, name, $"{cPtr}/fields/{name}", $"Field '{name}' must be a finite positive number."));
+        }
+        void CheckPosVec3(string name)
+        {
+            if (comp.Fields.TryGetValue(name, out GameplayFieldValue v) &&
+                (!float.IsFinite(v.VectorValue.X) || !float.IsFinite(v.VectorValue.Y) || !float.IsFinite(v.VectorValue.Z) ||
+                 v.VectorValue.X <= 0.0f || v.VectorValue.Y <= 0.0f || v.VectorValue.Z <= 0.0f))
+            {
+                diags.Add(new("GSC005", entStr, comp.TypeName, name, $"{cPtr}/fields/{name}", $"Field '{name}' must have strictly positive finite components."));
+            }
+        }
+
+        if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInPhysicsMaterial3DTypeName, StringComparison.Ordinal))
+        {
+            CheckNonNeg("Friction");
+            CheckNonNeg("Restitution");
+            CheckNonNeg("LinearDamping");
+            CheckNonNeg("AngularDamping");
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, StringComparison.Ordinal))
+        {
+            ulong mt = comp.Fields.TryGetValue("MotionType", out GameplayFieldValue mtv) ? mtv.UIntValue : 0UL;
+            if (mt > 2UL) diags.Add(new("GSC005", entStr, comp.TypeName, "MotionType", $"{cPtr}/fields/MotionType", "MotionType must be 0, 1, or 2."));
+            if (comp.Fields.TryGetValue("MotionQuality", out GameplayFieldValue mqv) && mqv.UIntValue > 1UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "MotionQuality", $"{cPtr}/fields/MotionQuality", "MotionQuality must be 0 or 1."));
+            CheckFlag("AllowSleep");
+            CheckFlag("SyncTransformToWorld");
+            if (mt == 1UL) CheckPos("Mass"); else CheckNonNeg("Mass");
+            CheckNonNeg("Friction");
+            CheckNonNeg("Restitution");
+            CheckNonNeg("LinearDamping");
+            CheckNonNeg("AngularDamping");
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInBoxCollider3DTypeName, StringComparison.Ordinal))
+        {
+            CheckPosVec3("HalfExtents");
+            CheckFlag("IsTrigger");
+            CheckFlag("Enabled");
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInSphereCollider3DTypeName, StringComparison.Ordinal))
+        {
+            CheckPos("Radius");
+            CheckFlag("IsTrigger");
+            CheckFlag("Enabled");
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInCapsuleCollider3DTypeName, StringComparison.Ordinal))
+        {
+            CheckPos("Radius");
+            CheckPos("HalfHeight");
+            CheckFlag("IsTrigger");
+            CheckFlag("Enabled");
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName, StringComparison.Ordinal))
+        {
+            if (comp.Fields.TryGetValue("ShapeMode", out GameplayFieldValue smv) && smv.UIntValue > 1UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "ShapeMode", $"{cPtr}/fields/ShapeMode", "ShapeMode must be 0 (StaticTriangleMesh) or 1 (ConvexHull)."));
+            CheckFlag("IsTrigger");
+            CheckFlag("Enabled");
+            CheckNonNeg("ConvexHullMaxError");
+            if (comp.Fields.TryGetValue("SimplifyTargetRatio", out GameplayFieldValue srv) &&
+                (!double.IsFinite(srv.FloatValue) || srv.FloatValue <= 0.0 || srv.FloatValue > 1.0))
+            {
+                diags.Add(new("GSC005", entStr, comp.TypeName, "SimplifyTargetRatio", $"{cPtr}/fields/SimplifyTargetRatio", "SimplifyTargetRatio must be in (0, 1]."));
+            }
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName, StringComparison.Ordinal))
+        {
+            CheckPosVec3("Scale");
+            CheckFlag("Enabled");
+            ulong blockSize = comp.Fields.TryGetValue("BlockSize", out GameplayFieldValue bsv) ? bsv.UIntValue : 2UL;
+            if (blockSize < 2UL || blockSize > 8UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "BlockSize", $"{cPtr}/fields/BlockSize", "BlockSize must be in [2, 8]."));
+            if (comp.Fields.TryGetValue("SampleCount", out GameplayFieldValue scv) && scv.UIntValue > 0UL &&
+                blockSize >= 2UL && blockSize <= 8UL &&
+                (scv.UIntValue < blockSize * 2UL || (scv.UIntValue % blockSize) != 0UL))
+            {
+                diags.Add(new("GSC005", entStr, comp.TypeName, "SampleCount", $"{cPtr}/fields/SampleCount", "SampleCount must be 0 (auto) or a multiple of BlockSize >= 2 * BlockSize."));
+            }
+        }
     }
 
     // Deterministic canonical UTF-8 JSON matching Atlantis.Engine.SceneComponents.WriteCanonicalJson byte-for-byte.

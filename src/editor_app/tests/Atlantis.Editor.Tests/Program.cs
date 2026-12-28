@@ -274,6 +274,8 @@ public static partial class Program
             SceneEditorUxChecks();
             // Spec 0349 (P1-B): Experiment Review Studio headless model, protection overlays, Accept/Rollback & Web bridge.
             ExperimentReviewChecks(repo);
+            // Spec 0350 T7d: Zero-Jolt 3D physics built-in Inspector authoring, Undo/Redo, Save/Reload & wireframes.
+            PhysicsColliderEditorChecks(repo);
         }
         catch (Exception e)
         {

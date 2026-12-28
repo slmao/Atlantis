@@ -185,12 +185,19 @@ public sealed class SceneComponentBinderRegistry
     }
 }
 
-// Built-in pure-value engine component layouts, schema merging, and reflection-free binders (Spec 0221 R1/R2).
+// Built-in pure-value engine component layouts, schema merging, and reflection-free binders (Specs 0221, 0314 & 0350).
 public static class BuiltInComponents
 {
     public const string BoxColliderTypeName = "Atlantis.Engine.BoxCollider";
     public const string TriggerBoxTypeName = "Atlantis.Engine.TriggerBox";
     public const string VfxEmitterTypeName = "Atlantis.Engine.VfxEmitter";
+    public const string PhysicsMaterial3DTypeName = "Atlantis.Engine.PhysicsMaterial3D";
+    public const string Rigidbody3DTypeName = "Atlantis.Engine.Rigidbody3D";
+    public const string BoxCollider3DTypeName = "Atlantis.Engine.BoxCollider3D";
+    public const string SphereCollider3DTypeName = "Atlantis.Engine.SphereCollider3D";
+    public const string CapsuleCollider3DTypeName = "Atlantis.Engine.CapsuleCollider3D";
+    public const string MeshCollider3DTypeName = "Atlantis.Engine.MeshCollider3D";
+    public const string HeightFieldCollider3DTypeName = "Atlantis.Engine.HeightFieldCollider3D";
 
     public static ComponentLayoutDescriptor BoxColliderLayout { get; } = ComponentLayout.ComputeC11Layout(
         BoxColliderTypeName,
@@ -231,8 +238,123 @@ public static class BuiltInComponents
             new("Enabled", ComponentFieldKind.UInt8, 1, 1),
         });
 
+    public static ComponentLayoutDescriptor PhysicsMaterial3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        PhysicsMaterial3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("Friction", ComponentFieldKind.Float32, 4, 4),
+            new("Restitution", ComponentFieldKind.Float32, 4, 4),
+            new("LinearDamping", ComponentFieldKind.Float32, 4, 4),
+            new("AngularDamping", ComponentFieldKind.Float32, 4, 4),
+            new("GravityFactor", ComponentFieldKind.Float32, 4, 4),
+        });
+
+    public static ComponentLayoutDescriptor Rigidbody3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        Rigidbody3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("Mass", ComponentFieldKind.Float32, 4, 4),
+            new("MotionType", ComponentFieldKind.UInt8, 1, 1),
+            new("MotionQuality", ComponentFieldKind.UInt8, 1, 1),
+            new("AllowSleep", ComponentFieldKind.UInt8, 1, 1),
+            new("SyncTransformToWorld", ComponentFieldKind.UInt8, 1, 1),
+            new("Friction", ComponentFieldKind.Float32, 4, 4),
+            new("Restitution", ComponentFieldKind.Float32, 4, 4),
+            new("LinearDamping", ComponentFieldKind.Float32, 4, 4),
+            new("AngularDamping", ComponentFieldKind.Float32, 4, 4),
+            new("GravityFactor", ComponentFieldKind.Float32, 4, 4),
+        });
+
+    public static ComponentLayoutDescriptor BoxCollider3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        BoxCollider3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("LocalCenter", ComponentFieldKind.Vector3, 12, 4),
+            new("HalfExtents", ComponentFieldKind.Vector3, 12, 4),
+            new("LayerBits", ComponentFieldKind.UInt32, 4, 4),
+            new("CollisionMask", ComponentFieldKind.UInt32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("ColliderId", ComponentFieldKind.UInt32, 4, 4),
+            new("IsTrigger", ComponentFieldKind.UInt8, 1, 1),
+            new("Enabled", ComponentFieldKind.UInt8, 1, 1),
+        });
+
+    public static ComponentLayoutDescriptor SphereCollider3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        SphereCollider3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("LocalCenter", ComponentFieldKind.Vector3, 12, 4),
+            new("Radius", ComponentFieldKind.Float32, 4, 4),
+            new("LayerBits", ComponentFieldKind.UInt32, 4, 4),
+            new("CollisionMask", ComponentFieldKind.UInt32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("ColliderId", ComponentFieldKind.UInt32, 4, 4),
+            new("IsTrigger", ComponentFieldKind.UInt8, 1, 1),
+            new("Enabled", ComponentFieldKind.UInt8, 1, 1),
+        });
+
+    public static ComponentLayoutDescriptor CapsuleCollider3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        CapsuleCollider3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("LocalCenter", ComponentFieldKind.Vector3, 12, 4),
+            new("Radius", ComponentFieldKind.Float32, 4, 4),
+            new("HalfHeight", ComponentFieldKind.Float32, 4, 4),
+            new("LayerBits", ComponentFieldKind.UInt32, 4, 4),
+            new("CollisionMask", ComponentFieldKind.UInt32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("ColliderId", ComponentFieldKind.UInt32, 4, 4),
+            new("IsTrigger", ComponentFieldKind.UInt8, 1, 1),
+            new("Enabled", ComponentFieldKind.UInt8, 1, 1),
+        });
+
+    public static ComponentLayoutDescriptor MeshCollider3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        MeshCollider3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("SourceMeshAsset", ComponentFieldKind.AssetGuid, 16, 4),
+            new("LocalCenter", ComponentFieldKind.Vector3, 12, 4),
+            new("ShapeMode", ComponentFieldKind.UInt8, 1, 1),
+            new("IsTrigger", ComponentFieldKind.UInt8, 1, 1),
+            new("Enabled", ComponentFieldKind.UInt8, 1, 1),
+            new("ConvexHullMaxError", ComponentFieldKind.Float32, 4, 4),
+            new("SimplifyTargetRatio", ComponentFieldKind.Float32, 4, 4),
+            new("LayerBits", ComponentFieldKind.UInt32, 4, 4),
+            new("CollisionMask", ComponentFieldKind.UInt32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("ColliderId", ComponentFieldKind.UInt32, 4, 4),
+        });
+
+    public static ComponentLayoutDescriptor HeightFieldCollider3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        HeightFieldCollider3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("HeightMapAsset", ComponentFieldKind.AssetGuid, 16, 4),
+            new("LocalCenter", ComponentFieldKind.Vector3, 12, 4),
+            new("Scale", ComponentFieldKind.Vector3, 12, 4),
+            new("SampleCount", ComponentFieldKind.UInt32, 4, 4),
+            new("BlockSize", ComponentFieldKind.UInt32, 4, 4),
+            new("LayerBits", ComponentFieldKind.UInt32, 4, 4),
+            new("CollisionMask", ComponentFieldKind.UInt32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("ColliderId", ComponentFieldKind.UInt32, 4, 4),
+            new("Enabled", ComponentFieldKind.UInt8, 1, 1),
+        });
+
     public static IReadOnlyList<ComponentLayoutDescriptor> Layouts { get; } =
-        new[] { BoxColliderLayout, TriggerBoxLayout, VfxEmitterLayout };
+        new[]
+        {
+            BoxColliderLayout,
+            BoxCollider3DLayout,
+            CapsuleCollider3DLayout,
+            HeightFieldCollider3DLayout,
+            MeshCollider3DLayout,
+            PhysicsMaterial3DLayout,
+            Rigidbody3DLayout,
+            SphereCollider3DLayout,
+            TriggerBoxLayout,
+            VfxEmitterLayout,
+        };
 
     public static GameplaySchemaDocument SchemaDocument { get; } =
         new(ComponentLayout.SchemaId, Layouts);
@@ -242,6 +364,13 @@ public static class BuiltInComponents
         ComponentLayout.VerifyLayout<BoxCollider>(BoxColliderLayout);
         ComponentLayout.VerifyLayout<TriggerBox>(TriggerBoxLayout);
         ComponentLayout.VerifyLayout<VfxEmitter>(VfxEmitterLayout);
+        ComponentLayout.VerifyLayout<PhysicsMaterial3D>(PhysicsMaterial3DLayout);
+        ComponentLayout.VerifyLayout<Rigidbody3D>(Rigidbody3DLayout);
+        ComponentLayout.VerifyLayout<BoxCollider3D>(BoxCollider3DLayout);
+        ComponentLayout.VerifyLayout<SphereCollider3D>(SphereCollider3DLayout);
+        ComponentLayout.VerifyLayout<CapsuleCollider3D>(CapsuleCollider3DLayout);
+        ComponentLayout.VerifyLayout<MeshCollider3D>(MeshCollider3DLayout);
+        ComponentLayout.VerifyLayout<HeightFieldCollider3D>(HeightFieldCollider3DLayout);
     }
 
     public static void RegisterAll(SceneComponentBinderRegistry registry)
@@ -253,6 +382,20 @@ public static class BuiltInComponents
             registry.Register(TriggerBoxLayout, BindTriggerBox);
         if (!registry.TryGet(VfxEmitterTypeName, out _, out _))
             registry.Register(VfxEmitterLayout, BindVfxEmitter);
+        if (!registry.TryGet(PhysicsMaterial3DTypeName, out _, out _))
+            registry.Register(PhysicsMaterial3DLayout, BindPhysicsMaterial3D);
+        if (!registry.TryGet(Rigidbody3DTypeName, out _, out _))
+            registry.Register(Rigidbody3DLayout, BindRigidbody3D);
+        if (!registry.TryGet(BoxCollider3DTypeName, out _, out _))
+            registry.Register(BoxCollider3DLayout, BindBoxCollider3D);
+        if (!registry.TryGet(SphereCollider3DTypeName, out _, out _))
+            registry.Register(SphereCollider3DLayout, BindSphereCollider3D);
+        if (!registry.TryGet(CapsuleCollider3DTypeName, out _, out _))
+            registry.Register(CapsuleCollider3DLayout, BindCapsuleCollider3D);
+        if (!registry.TryGet(MeshCollider3DTypeName, out _, out _))
+            registry.Register(MeshCollider3DLayout, BindMeshCollider3D);
+        if (!registry.TryGet(HeightFieldCollider3DTypeName, out _, out _))
+            registry.Register(HeightFieldCollider3DLayout, BindHeightFieldCollider3D);
     }
 
     public static SceneComponentBinderRegistry CreateDefaultRegistry()
@@ -352,13 +495,130 @@ public static class BuiltInComponents
         };
         target.Set(entity, in value);
     }
+
+    private static void BindPhysicsMaterial3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new PhysicsMaterial3D
+        {
+            Friction = fields.ReadFloat32("Friction"),
+            Restitution = fields.ReadFloat32("Restitution"),
+            LinearDamping = fields.ReadFloat32("LinearDamping"),
+            AngularDamping = fields.ReadFloat32("AngularDamping"),
+            GravityFactor = fields.ReadFloat32("GravityFactor"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindRigidbody3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new Rigidbody3D
+        {
+            Mass = fields.ReadFloat32("Mass"),
+            MotionType = fields.ReadUInt8("MotionType"),
+            MotionQuality = fields.ReadUInt8("MotionQuality"),
+            AllowSleep = fields.ReadUInt8("AllowSleep"),
+            SyncTransformToWorld = fields.ReadUInt8("SyncTransformToWorld"),
+            Friction = fields.ReadFloat32("Friction"),
+            Restitution = fields.ReadFloat32("Restitution"),
+            LinearDamping = fields.ReadFloat32("LinearDamping"),
+            AngularDamping = fields.ReadFloat32("AngularDamping"),
+            GravityFactor = fields.ReadFloat32("GravityFactor"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindBoxCollider3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new BoxCollider3D
+        {
+            LocalCenter = fields.ReadVector3("LocalCenter"),
+            HalfExtents = fields.ReadVector3("HalfExtents"),
+            LayerBits = fields.ReadUInt32("LayerBits"),
+            CollisionMask = fields.ReadUInt32("CollisionMask"),
+            TagId = fields.ReadUInt32("TagId"),
+            ColliderId = fields.ReadUInt32("ColliderId"),
+            IsTrigger = fields.ReadUInt8("IsTrigger"),
+            Enabled = fields.ReadUInt8("Enabled"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindSphereCollider3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new SphereCollider3D
+        {
+            LocalCenter = fields.ReadVector3("LocalCenter"),
+            Radius = fields.ReadFloat32("Radius"),
+            LayerBits = fields.ReadUInt32("LayerBits"),
+            CollisionMask = fields.ReadUInt32("CollisionMask"),
+            TagId = fields.ReadUInt32("TagId"),
+            ColliderId = fields.ReadUInt32("ColliderId"),
+            IsTrigger = fields.ReadUInt8("IsTrigger"),
+            Enabled = fields.ReadUInt8("Enabled"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindCapsuleCollider3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new CapsuleCollider3D
+        {
+            LocalCenter = fields.ReadVector3("LocalCenter"),
+            Radius = fields.ReadFloat32("Radius"),
+            HalfHeight = fields.ReadFloat32("HalfHeight"),
+            LayerBits = fields.ReadUInt32("LayerBits"),
+            CollisionMask = fields.ReadUInt32("CollisionMask"),
+            TagId = fields.ReadUInt32("TagId"),
+            ColliderId = fields.ReadUInt32("ColliderId"),
+            IsTrigger = fields.ReadUInt8("IsTrigger"),
+            Enabled = fields.ReadUInt8("Enabled"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindMeshCollider3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new MeshCollider3D
+        {
+            SourceMeshAsset = fields.ReadAssetGuid("SourceMeshAsset"),
+            LocalCenter = fields.ReadVector3("LocalCenter"),
+            ShapeMode = fields.ReadUInt8("ShapeMode"),
+            IsTrigger = fields.ReadUInt8("IsTrigger"),
+            Enabled = fields.ReadUInt8("Enabled"),
+            ConvexHullMaxError = fields.ReadFloat32("ConvexHullMaxError"),
+            SimplifyTargetRatio = fields.ReadFloat32("SimplifyTargetRatio"),
+            LayerBits = fields.ReadUInt32("LayerBits"),
+            CollisionMask = fields.ReadUInt32("CollisionMask"),
+            TagId = fields.ReadUInt32("TagId"),
+            ColliderId = fields.ReadUInt32("ColliderId"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindHeightFieldCollider3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new HeightFieldCollider3D
+        {
+            HeightMapAsset = fields.ReadAssetGuid("HeightMapAsset"),
+            LocalCenter = fields.ReadVector3("LocalCenter"),
+            Scale = fields.ReadVector3("Scale"),
+            SampleCount = fields.ReadUInt32("SampleCount"),
+            BlockSize = fields.ReadUInt32("BlockSize"),
+            LayerBits = fields.ReadUInt32("LayerBits"),
+            CollisionMask = fields.ReadUInt32("CollisionMask"),
+            TagId = fields.ReadUInt32("TagId"),
+            ColliderId = fields.ReadUInt32("ColliderId"),
+            Enabled = fields.ReadUInt8("Enabled"),
+        };
+        target.Set(entity, in value);
+    }
 }
 
 public sealed record SceneComponentInstance(string TypeName, IReadOnlyDictionary<string, SceneComponentFieldValue> Fields);
 public sealed record SceneEntityComponents(EntityGuid EntityGuid, IReadOnlyList<SceneComponentInstance> Components);
 public sealed record SceneComponentsDocument(AssetGuid SceneGuid, IReadOnlyList<SceneEntityComponents> Entities);
 
-public sealed record SceneManifestEntityEntry(EntityGuid Guid, TransformData InitialTransform);
+public sealed record SceneManifestEntityEntry(EntityGuid Guid, TransformData InitialTransform, EntityGuid? Parent = null);
 
 public sealed record SceneComponentsManifestScene(
     AssetGuid SceneGuid,
@@ -640,7 +900,12 @@ public static class SceneComponents
             for (int ei = 0; ei < ents.Count; ++ei)
             {
                 SceneManifestEntityEntry e = ents[ei];
-                sb.Append("        {\"guid\": \"").Append(e.Guid.ToString().ToLowerInvariant()).Append("\", \"position\": [");
+                sb.Append("        {\"guid\": \"").Append(e.Guid.ToString().ToLowerInvariant()).Append("\", ");
+                if (e.Parent is { IsNil: false } parentGuid)
+                {
+                    sb.Append("\"parent\": \"").Append(parentGuid.ToString().ToLowerInvariant()).Append("\", ");
+                }
+                sb.Append("\"position\": [");
                 AppendFloat3(sb, e.InitialTransform.Position);
                 sb.Append("], \"rotation\": [");
                 AppendFloat3(sb, e.InitialTransform.EulerAnglesRadians);
@@ -691,10 +956,16 @@ public static class SceneComponents
             foreach (JsonElement eEl in sEl.GetProperty("entities").EnumerateArray())
             {
                 EntityGuid eg = EntityGuid.Parse(eEl.GetProperty("guid").GetString()!);
+                EntityGuid? parentGuid = null;
+                if (eEl.TryGetProperty("parent", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String)
+                {
+                    string? pStr = pEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(pStr)) parentGuid = EntityGuid.Parse(pStr);
+                }
                 Vector3 pos = ReadVec3(eEl.GetProperty("position"));
                 Vector3 rot = ReadVec3(eEl.GetProperty("rotation"));
                 Vector3 scl = ReadVec3(eEl.GetProperty("scale"));
-                ents.Add(new SceneManifestEntityEntry(eg, new TransformData(pos, rot, scl)));
+                ents.Add(new SceneManifestEntityEntry(eg, new TransformData(pos, rot, scl), parentGuid));
             }
             scenes.Add(new SceneComponentsManifestScene(sceneGuid, cPath, cHash, ents));
         }
@@ -880,6 +1151,7 @@ public static class SceneComponents
         public readonly bool HasUnsupportedFields;
         public readonly bool IsBuiltInPhysics;
         public readonly bool IsBuiltInVfx;
+        public readonly bool IsBuiltInPhysics3D;
         public readonly int LocalHalfExtentsIndex = -1;
         public readonly int InheritScaleIndex = -1;
         public readonly int InheritRotationIndex = -1;
@@ -899,6 +1171,13 @@ public static class SceneComponents
             Binder = binder;
             IsBuiltInPhysics = TypeName == BuiltInComponents.BoxColliderTypeName || TypeName == BuiltInComponents.TriggerBoxTypeName;
             IsBuiltInVfx = TypeName == BuiltInComponents.VfxEmitterTypeName;
+            IsBuiltInPhysics3D = TypeName == BuiltInComponents.PhysicsMaterial3DTypeName ||
+                                 TypeName == BuiltInComponents.Rigidbody3DTypeName ||
+                                 TypeName == BuiltInComponents.BoxCollider3DTypeName ||
+                                 TypeName == BuiltInComponents.SphereCollider3DTypeName ||
+                                 TypeName == BuiltInComponents.CapsuleCollider3DTypeName ||
+                                 TypeName == BuiltInComponents.MeshCollider3DTypeName ||
+                                 TypeName == BuiltInComponents.HeightFieldCollider3DTypeName;
             int n = layout.Fields.Count;
             Fields = new ComponentFieldDescriptor[n];
             FieldNames = new string[n];
@@ -1909,8 +2188,148 @@ public static class SceneComponents
             ValidateBinaryFlagIndexed(targetValues, plan.FollowRotationIndex, seenLo, seenOverflow, "FollowRotation", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
             ValidateBinaryFlagIndexed(targetValues, plan.EnabledIndex, seenLo, seenOverflow, "Enabled", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
         }
+        else if (plan.IsBuiltInPhysics3D)
+        {
+            ValidateBuiltInPhysics3DFields(plan, targetValues, seenLo, seenOverflow, logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, ei, ci, diags);
+        }
 
         return targetValues;
+    }
+
+    private static void ValidateBuiltInPhysics3DFields(
+        SchemaTypePlan plan,
+        SceneComponentFieldValue[] values,
+        ulong seenLo,
+        bool[]? seenOverflow,
+        string path,
+        string? scene,
+        EntityGuid entityGuid,
+        bool validEntityGuid,
+        ref string? entityStr,
+        int ei,
+        int ci,
+        List<SceneComponentDiagnostic> diags)
+    {
+        bool TryReadSeen(string name, out SceneComponentFieldValue val)
+        {
+            if (plan.TryGetFieldIndex(name, out int idx) && IsSeen(idx, seenLo, seenOverflow))
+            {
+                val = values[idx];
+                return true;
+            }
+            val = default;
+            return false;
+        }
+
+        string? localEntityStr = entityStr;
+        void AddErr(string field, string msg)
+        {
+            diags.Add(Diag("GSC005", path, scene, validEntityGuid ? (localEntityStr ??= entityGuid.ToString()) : null,
+                plan.TypeName, FieldPtr(ei, ci, field), msg));
+        }
+
+        void CheckFlag(string field)
+        {
+            if (TryReadSeen(field, out var v) && v.Kind == ComponentFieldKind.UInt8 && v.UIntValue > 1UL)
+                AddErr(field, $"Field '{field}' must be 0 or 1.");
+        }
+
+        void CheckNonNegativeFloat(string field)
+        {
+            if (TryReadSeen(field, out var v) && v.Kind == ComponentFieldKind.Float32 && (!double.IsFinite(v.FloatValue) || v.FloatValue < 0.0))
+                AddErr(field, $"Field '{field}' must be a finite non-negative number.");
+        }
+
+        void CheckPositiveFloat(string field)
+        {
+            if (TryReadSeen(field, out var v) && v.Kind == ComponentFieldKind.Float32 && (!double.IsFinite(v.FloatValue) || v.FloatValue <= 0.0))
+                AddErr(field, $"Field '{field}' must be a finite positive number.");
+        }
+
+        void CheckPositiveVec3(string field)
+        {
+            if (TryReadSeen(field, out var v) && v.Kind == ComponentFieldKind.Vector3 &&
+                (!float.IsFinite(v.VectorValue.X) || !float.IsFinite(v.VectorValue.Y) || !float.IsFinite(v.VectorValue.Z) ||
+                 v.VectorValue.X <= 0.0f || v.VectorValue.Y <= 0.0f || v.VectorValue.Z <= 0.0f))
+            {
+                AddErr(field, $"Field '{field}' must have strictly positive finite components.");
+            }
+        }
+
+        if (plan.TypeName == BuiltInComponents.PhysicsMaterial3DTypeName)
+        {
+            CheckNonNegativeFloat("Friction");
+            CheckNonNegativeFloat("Restitution");
+            CheckNonNegativeFloat("LinearDamping");
+            CheckNonNegativeFloat("AngularDamping");
+        }
+        else if (plan.TypeName == BuiltInComponents.Rigidbody3DTypeName)
+        {
+            ulong motionType = 0UL;
+            if (TryReadSeen("MotionType", out var mt) && mt.Kind == ComponentFieldKind.UInt8)
+            {
+                motionType = mt.UIntValue;
+                if (motionType > 2UL) AddErr("MotionType", "Field 'MotionType' must be 0 (Static), 1 (Dynamic), or 2 (Kinematic).");
+            }
+            if (TryReadSeen("MotionQuality", out var mq) && mq.Kind == ComponentFieldKind.UInt8 && mq.UIntValue > 1UL)
+                AddErr("MotionQuality", "Field 'MotionQuality' must be 0 (Discrete) or 1 (LinearCast).");
+            CheckFlag("AllowSleep");
+            CheckFlag("SyncTransformToWorld");
+            if (motionType == 1UL) CheckPositiveFloat("Mass"); else CheckNonNegativeFloat("Mass");
+            CheckNonNegativeFloat("Friction");
+            CheckNonNegativeFloat("Restitution");
+            CheckNonNegativeFloat("LinearDamping");
+            CheckNonNegativeFloat("AngularDamping");
+        }
+        else if (plan.TypeName == BuiltInComponents.BoxCollider3DTypeName)
+        {
+            CheckPositiveVec3("HalfExtents");
+            CheckFlag("IsTrigger");
+            CheckFlag("Enabled");
+        }
+        else if (plan.TypeName == BuiltInComponents.SphereCollider3DTypeName)
+        {
+            CheckPositiveFloat("Radius");
+            CheckFlag("IsTrigger");
+            CheckFlag("Enabled");
+        }
+        else if (plan.TypeName == BuiltInComponents.CapsuleCollider3DTypeName)
+        {
+            CheckPositiveFloat("Radius");
+            CheckPositiveFloat("HalfHeight");
+            CheckFlag("IsTrigger");
+            CheckFlag("Enabled");
+        }
+        else if (plan.TypeName == BuiltInComponents.MeshCollider3DTypeName)
+        {
+            if (TryReadSeen("ShapeMode", out var sm) && sm.Kind == ComponentFieldKind.UInt8 && sm.UIntValue > 1UL)
+                AddErr("ShapeMode", "Field 'ShapeMode' must be 0 (StaticTriangleMesh) or 1 (ConvexHull).");
+            CheckFlag("IsTrigger");
+            CheckFlag("Enabled");
+            CheckNonNegativeFloat("ConvexHullMaxError");
+            if (TryReadSeen("SimplifyTargetRatio", out var sr) && sr.Kind == ComponentFieldKind.Float32 &&
+                (!double.IsFinite(sr.FloatValue) || sr.FloatValue <= 0.0 || sr.FloatValue > 1.0))
+            {
+                AddErr("SimplifyTargetRatio", "Field 'SimplifyTargetRatio' must be in (0, 1].");
+            }
+        }
+        else if (plan.TypeName == BuiltInComponents.HeightFieldCollider3DTypeName)
+        {
+            CheckPositiveVec3("Scale");
+            CheckFlag("Enabled");
+            ulong blockSize = 2UL;
+            if (TryReadSeen("BlockSize", out var bs) && bs.Kind == ComponentFieldKind.UInt32)
+            {
+                blockSize = bs.UIntValue;
+                if (blockSize < 2UL || blockSize > 8UL) AddErr("BlockSize", "Field 'BlockSize' must be in [2, 8].");
+            }
+            if (TryReadSeen("SampleCount", out var sc) && sc.Kind == ComponentFieldKind.UInt32 && sc.UIntValue > 0UL)
+            {
+                if (blockSize >= 2UL && blockSize <= 8UL && (sc.UIntValue < blockSize * 2UL || (sc.UIntValue % blockSize) != 0UL))
+                    AddErr("SampleCount", "Field 'SampleCount' must be 0 (auto) or a multiple of BlockSize >= 2 * BlockSize.");
+            }
+        }
+        entityStr = localEntityStr;
     }
 
     private static bool IsSeen(int idx, ulong seenLo, bool[]? seenOverflow) =>

@@ -78,6 +78,13 @@ public static class GameplaySchemaInspectorModel
     public const string BuiltInBoxColliderTypeName = "Atlantis.Engine.BoxCollider";
     public const string BuiltInTriggerBoxTypeName = "Atlantis.Engine.TriggerBox";
     public const string BuiltInVfxEmitterTypeName = "Atlantis.Engine.VfxEmitter";
+    public const string BuiltInPhysicsMaterial3DTypeName = "Atlantis.Engine.PhysicsMaterial3D";
+    public const string BuiltInRigidbody3DTypeName = "Atlantis.Engine.Rigidbody3D";
+    public const string BuiltInBoxCollider3DTypeName = "Atlantis.Engine.BoxCollider3D";
+    public const string BuiltInSphereCollider3DTypeName = "Atlantis.Engine.SphereCollider3D";
+    public const string BuiltInCapsuleCollider3DTypeName = "Atlantis.Engine.CapsuleCollider3D";
+    public const string BuiltInMeshCollider3DTypeName = "Atlantis.Engine.MeshCollider3D";
+    public const string BuiltInHeightFieldCollider3DTypeName = "Atlantis.Engine.HeightFieldCollider3D";
 
     public static ulong ComputeTypeId(string fullTypeName)
     {
@@ -139,8 +146,138 @@ public static class GameplaySchemaInspectorModel
             new("Enabled", "UInt8", 39, 1, 1),
         });
 
+    // Contract-matched built-in 3D physics component layouts (Spec 0350 R2 / ADR 0384 D1).
+    public static GameplayComponentSchema BuiltInPhysicsMaterial3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInPhysicsMaterial3DTypeName,
+        sizeBytes: 20,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("Friction", "Float32", 0, 4, 4),
+            new("Restitution", "Float32", 4, 4, 4),
+            new("LinearDamping", "Float32", 8, 4, 4),
+            new("AngularDamping", "Float32", 12, 4, 4),
+            new("GravityFactor", "Float32", 16, 4, 4),
+        });
+
+    public static GameplayComponentSchema BuiltInRigidbody3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInRigidbody3DTypeName,
+        sizeBytes: 28,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("Mass", "Float32", 0, 4, 4),
+            new("MotionType", "UInt8", 4, 1, 1),
+            new("MotionQuality", "UInt8", 5, 1, 1),
+            new("AllowSleep", "UInt8", 6, 1, 1),
+            new("SyncTransformToWorld", "UInt8", 7, 1, 1),
+            new("Friction", "Float32", 8, 4, 4),
+            new("Restitution", "Float32", 12, 4, 4),
+            new("LinearDamping", "Float32", 16, 4, 4),
+            new("AngularDamping", "Float32", 20, 4, 4),
+            new("GravityFactor", "Float32", 24, 4, 4),
+        });
+
+    public static GameplayComponentSchema BuiltInBoxCollider3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInBoxCollider3DTypeName,
+        sizeBytes: 44,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("LocalCenter", "Vector3", 0, 12, 4),
+            new("HalfExtents", "Vector3", 12, 12, 4),
+            new("LayerBits", "UInt32", 24, 4, 4),
+            new("CollisionMask", "UInt32", 28, 4, 4),
+            new("TagId", "UInt32", 32, 4, 4),
+            new("ColliderId", "UInt32", 36, 4, 4),
+            new("IsTrigger", "UInt8", 40, 1, 1),
+            new("Enabled", "UInt8", 41, 1, 1),
+        });
+
+    public static GameplayComponentSchema BuiltInSphereCollider3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInSphereCollider3DTypeName,
+        sizeBytes: 36,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("LocalCenter", "Vector3", 0, 12, 4),
+            new("Radius", "Float32", 12, 4, 4),
+            new("LayerBits", "UInt32", 16, 4, 4),
+            new("CollisionMask", "UInt32", 20, 4, 4),
+            new("TagId", "UInt32", 24, 4, 4),
+            new("ColliderId", "UInt32", 28, 4, 4),
+            new("IsTrigger", "UInt8", 32, 1, 1),
+            new("Enabled", "UInt8", 33, 1, 1),
+        });
+
+    public static GameplayComponentSchema BuiltInCapsuleCollider3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInCapsuleCollider3DTypeName,
+        sizeBytes: 40,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("LocalCenter", "Vector3", 0, 12, 4),
+            new("Radius", "Float32", 12, 4, 4),
+            new("HalfHeight", "Float32", 16, 4, 4),
+            new("LayerBits", "UInt32", 20, 4, 4),
+            new("CollisionMask", "UInt32", 24, 4, 4),
+            new("TagId", "UInt32", 28, 4, 4),
+            new("ColliderId", "UInt32", 32, 4, 4),
+            new("IsTrigger", "UInt8", 36, 1, 1),
+            new("Enabled", "UInt8", 37, 1, 1),
+        });
+
+    public static GameplayComponentSchema BuiltInMeshCollider3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInMeshCollider3DTypeName,
+        sizeBytes: 56,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("SourceMeshAsset", "AssetGuid", 0, 16, 4),
+            new("LocalCenter", "Vector3", 16, 12, 4),
+            new("ShapeMode", "UInt8", 28, 1, 1),
+            new("IsTrigger", "UInt8", 29, 1, 1),
+            new("Enabled", "UInt8", 30, 1, 1),
+            new("ConvexHullMaxError", "Float32", 32, 4, 4),
+            new("SimplifyTargetRatio", "Float32", 36, 4, 4),
+            new("LayerBits", "UInt32", 40, 4, 4),
+            new("CollisionMask", "UInt32", 44, 4, 4),
+            new("TagId", "UInt32", 48, 4, 4),
+            new("ColliderId", "UInt32", 52, 4, 4),
+        });
+
+    public static GameplayComponentSchema BuiltInHeightFieldCollider3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInHeightFieldCollider3DTypeName,
+        sizeBytes: 68,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("HeightMapAsset", "AssetGuid", 0, 16, 4),
+            new("LocalCenter", "Vector3", 16, 12, 4),
+            new("Scale", "Vector3", 28, 12, 4),
+            new("SampleCount", "UInt32", 40, 4, 4),
+            new("BlockSize", "UInt32", 44, 4, 4),
+            new("LayerBits", "UInt32", 48, 4, 4),
+            new("CollisionMask", "UInt32", 52, 4, 4),
+            new("TagId", "UInt32", 56, 4, 4),
+            new("ColliderId", "UInt32", 60, 4, 4),
+            new("Enabled", "UInt8", 64, 1, 1),
+        });
+
     public static IReadOnlyList<GameplayComponentSchema> BuiltInComponents { get; } =
-        new[] { BuiltInBoxColliderSchema, BuiltInTriggerBoxSchema, BuiltInVfxEmitterSchema };
+        new[]
+        {
+            BuiltInBoxColliderSchema,
+            BuiltInBoxCollider3DSchema,
+            BuiltInCapsuleCollider3DSchema,
+            BuiltInHeightFieldCollider3DSchema,
+            BuiltInMeshCollider3DSchema,
+            BuiltInPhysicsMaterial3DSchema,
+            BuiltInRigidbody3DSchema,
+            BuiltInSphereCollider3DSchema,
+            BuiltInTriggerBoxSchema,
+            BuiltInVfxEmitterSchema,
+        };
 
     public static bool IsFieldKindPersistable(string kind) =>
         GameplayComponentsCodec.TryParseKind(kind, out GameplayFieldKind parsed) && parsed != GameplayFieldKind.Struct;

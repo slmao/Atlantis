@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 36u
+#define ATLANTIS_CAPI_VERSION_MINOR 37u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1125,7 +1125,11 @@ typedef enum AtlantisPhysicsMotionType {
 typedef enum AtlantisPhysicsShapeKind {
   ATLANTIS_PHYSICS_SHAPE_BOX = 1,
   ATLANTIS_PHYSICS_SHAPE_SPHERE = 2,
-  ATLANTIS_PHYSICS_SHAPE_CAPSULE = 3
+  ATLANTIS_PHYSICS_SHAPE_CAPSULE = 3,
+  ATLANTIS_PHYSICS_SHAPE_CONVEX_HULL = 4,
+  ATLANTIS_PHYSICS_SHAPE_TRIANGLE_MESH = 5,
+  ATLANTIS_PHYSICS_SHAPE_HEIGHT_FIELD = 6,
+  ATLANTIS_PHYSICS_SHAPE_COMPOUND = 7
 } AtlantisPhysicsShapeKind;
 
 typedef enum AtlantisPhysicsMotionQuality {
@@ -1391,6 +1395,129 @@ typedef struct AtlantisVolumetricFogV1 {
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_volumetric_fog(AtlantisRuntime* rt,
                                                          const AtlantisVolumetricFogV1* settings);
 ATLANTIS_CAPI_API int32_t atlantis_rt_clear_volumetric_fog(AtlantisRuntime* rt);
+
+/* Additive 3D Physics P2 Complex Shapes, Offline Cooking & Debug Lines C ABI (v1.37, Spec 0350 R4 / ADR 0384 D4). */
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_SOLID_BODIES (1u << 0)
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_TRIGGERS (1u << 1)
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_SLEEPING (1u << 2)
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_CENTER_OF_MASS (1u << 3)
+
+typedef struct AtlantisPhysicsShapeHandle {
+  uint32_t world_id;
+  uint32_t slot;
+  uint32_t generation;
+  uint32_t reserved;
+} AtlantisPhysicsShapeHandle;
+
+typedef struct AtlantisPhysicsSubShapeDescV1 {
+  uint32_t struct_size;
+  uint32_t shape_kind;
+  uint32_t sub_collider_id;
+  uint32_t cooked_blob_size;
+  const uint8_t* cooked_blob;
+  float local_position[3];
+  float local_rotation[4];
+  float local_scale[3];
+  float shape_params[3];
+  uint32_t reserved;
+} AtlantisPhysicsSubShapeDescV1;
+
+typedef struct AtlantisPhysicsShapeCookDescV1 {
+  uint32_t struct_size;
+  uint32_t shape_kind;
+  uint32_t vertex_float_count;
+  uint32_t index_count;
+  uint32_t height_sample_count;
+  uint32_t height_block_size;
+  uint32_t compound_child_count;
+  uint32_t reserved;
+  const float* vertices_xyz;
+  const uint32_t* indices;
+  const float* height_samples;
+  const AtlantisPhysicsSubShapeDescV1* compound_children;
+  float height_offset[3];
+  float height_scale[3];
+  float convex_hull_max_error;
+  float simplify_target_ratio;
+  uint8_t source_content_sha256[32];
+  uint8_t config_sha256[32];
+} AtlantisPhysicsShapeCookDescV1;
+
+typedef struct AtlantisPhysicsCommandV3 {
+  uint32_t struct_size;
+  uint32_t kind;
+  AtlantisPhysicsBodyHandle handle;
+  AtlantisGuid entity_guid;
+  uint64_t entity_generation;
+  AtlantisPhysicsShapeHandle shape_handle;
+  uint8_t motion_type;
+  uint8_t shape_kind;
+  uint8_t motion_quality;
+  uint8_t flags;
+  uint32_t layer_bits;
+  uint32_t collision_mask;
+  uint32_t tag_id;
+  uint32_t collider_id;
+  float mass;
+  float gravity_factor;
+  float friction;
+  float restitution;
+  float linear_damping;
+  float angular_damping;
+  float position[3];
+  float rotation[4];
+  float local_center[3];
+  float shape_params[3];
+  float scale[3];
+  float linear_velocity[3];
+  float angular_velocity[3];
+  float vector_param[3];
+  uint32_t reserved;
+  uint32_t reserved2;
+} AtlantisPhysicsCommandV3;
+
+typedef struct AtlantisPhysicsDebugDrawOptionsV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  uint32_t max_segments;
+  uint32_t reserved;
+} AtlantisPhysicsDebugDrawOptionsV1;
+
+typedef struct AtlantisDebugLineV1 {
+  float a[3];
+  float b[3];
+  float color[4];
+} AtlantisDebugLineV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_cook_shape(const AtlantisPhysicsShapeCookDescV1* desc,
+                                                      uint8_t* out_blob,
+                                                      uint32_t capacity,
+                                                      uint32_t* out_size,
+                                                      uint32_t* out_required);
+ATLANTIS_CAPI_API int32_t atlantis_physics_shape_create_from_blob(AtlantisPhysicsWorld* world,
+                                                                  const uint8_t* blob,
+                                                                  uint32_t blob_size,
+                                                                  AtlantisPhysicsShapeHandle* out_shape);
+ATLANTIS_CAPI_API int32_t atlantis_physics_shape_destroy(AtlantisPhysicsWorld* world,
+                                                         AtlantisPhysicsShapeHandle shape);
+ATLANTIS_CAPI_API int32_t atlantis_physics_apply_commands_v3(AtlantisPhysicsWorld* world,
+                                                             const AtlantisPhysicsCommandV3* commands,
+                                                             uint32_t count,
+                                                             AtlantisPhysicsBodyHandle* out_handles,
+                                                             uint32_t* out_failed_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_extract_debug_lines(const AtlantisPhysicsWorld* world,
+                                                               const AtlantisPhysicsDebugDrawOptionsV1* options,
+                                                               AtlantisDebugLineV1* out_lines,
+                                                               uint32_t capacity,
+                                                               uint32_t* out_count,
+                                                               uint32_t* out_required);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_debug_lines(AtlantisRuntime* rt,
+                                                      const AtlantisDebugLineV1* lines,
+                                                      uint32_t count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_parent(const AtlantisRuntime* rt,
+                                                        const AtlantisGuid* guid,
+                                                        uint8_t* out_has_parent,
+                                                        AtlantisGuid* out_parent_guid);
 
 #ifdef __cplusplus
 }

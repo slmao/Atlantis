@@ -191,6 +191,16 @@ public static class GameHost
                 return ExitInitOrConfigError;
             }
             physics3D = pHost;
+            if (!string.IsNullOrWhiteSpace(options.CatalogPath))
+            {
+                string? catDir = Path.GetDirectoryName(Path.GetFullPath(options.CatalogPath));
+                if (!string.IsNullOrWhiteSpace(catDir))
+                {
+                    string shapeManifestCandidate = Path.Combine(catDir, "physics_shapes_manifest.json");
+                    if (File.Exists(shapeManifestCandidate))
+                        physics3D.DefaultShapesManifestPath = shapeManifestCandidate;
+                }
+            }
         }
 
         var (bridge, createError) = NativeRuntimeBridge.Create(options);
@@ -473,6 +483,7 @@ public static class GameHost
                     water.FlushIfDirty();
                     vfx.FlushIfDirty();
                     lights.FlushIfDirty();
+                    physics3D?.FlushDebugLinesIfNeeded(bridge);
                     nativeFrameTicks += bridge.RunFrameTimed();
                     RenderFrameStats frameStats = bridge.GetRenderStats();
                     diagnostics.UpdateCachedStats(in frameStats);
@@ -881,6 +892,28 @@ public static class GameHost
                     NativeRuntimeBridge.Log(NativeLogLevel.Error, msg);
                     continue;
                 }
+
+                // Validate target scene P2 physics hierarchy, transforms & cooked .aphysshape blobs BEFORE native swap (Spec 0350 R2).
+                if (componentsManifest is not null && componentsManifest.TryGetScene(target, out SceneComponentsManifestScene targetSceneEntry))
+                {
+                    IReadOnlyList<Physics3DSceneDiagnostic> physDiags = Physics3DSceneSync.ValidateTransitionScene(
+                        preparedPhysics!, targetSceneEntry, preparedStore, physics3D.DefaultShapesManifestPath);
+                    if (physDiags.Count > 0)
+                    {
+                        preparedPhysics!.Dispose();
+                        string summary = $"[Atlantis.GameHost] Physics3D scene validation failed ({previous} -> {target}); keeping current scene.";
+                        err.WriteLine(summary);
+                        NativeRuntimeBridge.Log(NativeLogLevel.Error, summary);
+                        for (int di = 0; di < physDiags.Count; ++di)
+                        {
+                            Physics3DSceneDiagnostic pd = physDiags[di];
+                            string detail = $"[Atlantis.GameHost] [{pd.Code}] entity={pd.Entity} component={pd.Component}: {pd.Message}";
+                            err.WriteLine(detail);
+                            NativeRuntimeBridge.Log(NativeLogLevel.Error, detail);
+                        }
+                        continue;
+                    }
+                }
             }
 
             // Step 2: Native transactional scene swap; discard prepared state on failure so old scene + physics stay intact.
@@ -966,6 +999,7 @@ public static class GameHost
         public bool IsActive(EntityRef entity) => IsAlive(entity) && _bridge.IsEntityActive(entity.Guid);
         public void SetEntityEmissive(EntityGuid entity, Vector3? linearRgb) => _bridge.SetEntityEmissive(entity, linearRgb);
         public Vector3? GetEntityEmissive(EntityGuid entity) => _bridge.GetEntityEmissive(entity);
+        public bool TryGetParent(EntityGuid entity, out EntityGuid parent) => _bridge.TryGetEntityParent(entity, out parent);
         bool IEntityLifecycleBackend.SupportsBatchLifecycle => true;
         void IEntityLifecycleBackend.ExecuteLifecycleBatch(ReadOnlySpan<LifecycleBatchItem> items, Span<byte> outApplied) =>
             _bridge.ExecuteLifecycleBatch(items, outApplied);

@@ -292,10 +292,16 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
         var container = new StackPanel { Spacing = 2 };
         Control editorControl;
         if ((GameplayComponentsCodec.IsBuiltInPhysicsFlag(typeName, fs.Name) ||
-             GameplayComponentsCodec.IsBuiltInVfxFlag(typeName, fs.Name)) &&
+             GameplayComponentsCodec.IsBuiltInVfxFlag(typeName, fs.Name) ||
+             GameplayComponentsCodec.IsBuiltInPhysics3DFlag(typeName, fs.Name)) &&
             value.Kind == GameplayFieldKind.UInt8)
         {
             editorControl = BuildFlagCheckBox(typeName, fs.Name, value);
+        }
+        else if (GameplayComponentsCodec.TryGetBuiltInPhysics3DEnumChoices(typeName, fs.Name, out (byte Value, string Label)[] enumChoices) &&
+                 value.Kind == GameplayFieldKind.UInt8)
+        {
+            editorControl = BuildEnumComboBox(typeName, fs.Name, value, enumChoices);
         }
         else if (string.Equals(typeName, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, StringComparison.Ordinal) &&
                  fs.Name == "EffectAsset" && value.Kind == GameplayFieldKind.AssetGuid)
@@ -343,6 +349,40 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
                 _onSetField(typeName, fieldName, GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, next));
         };
         return cb;
+    }
+
+    private Control BuildEnumComboBox(
+        string typeName, string fieldName, GameplayFieldValue value, (byte Value, string Label)[] choices)
+    {
+        var labels = choices.Select(c => c.Label).ToArray();
+        int selectedIndex = 0;
+        for (int i = 0; i < choices.Length; ++i)
+        {
+            if (choices[i].Value == (byte)value.UIntValue) { selectedIndex = i; break; }
+        }
+        var combo = new ComboBox
+        {
+            ItemsSource = labels,
+            SelectedIndex = selectedIndex,
+            IsEnabled = !_readOnlyUi,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 26,
+            MinHeight = 26,
+            FontSize = 12,
+        };
+        AutomationProperties.SetName(combo, $"{typeName}.{fieldName}");
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (_readOnlyUi) return;
+            int idx = combo.SelectedIndex;
+            if (idx >= 0 && idx < choices.Length)
+            {
+                ulong next = choices[idx].Value;
+                if (next != value.UIntValue)
+                    _onSetField(typeName, fieldName, GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, next));
+            }
+        };
+        return combo;
     }
 
     private Control BuildVfxAssetPicker(string typeName, string fieldName, GameplayFieldValue value)

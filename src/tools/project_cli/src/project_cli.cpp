@@ -764,6 +764,44 @@ struct ComponentCliResult {
   return false;
 }
 
+// Offline derived Jolt shape cooking step wired into build/run/test/publish (Spec 0350 R3 / ADR 0384 D2).
+[[nodiscard]] atlantis::Result<bool, std::string> runPhysicsShapesCook(
+    const fs::path& sdkRoot,
+    const pm::SdkManifest& sdk,
+    const fs::path& projectRoot,
+    const fs::path& stageRoot,
+    const fs::path& cookedDir,
+    CookCacheMode cacheMode) {
+  using R = atlantis::Result<bool, std::string>;
+  std::error_code ec;
+  const fs::path compManifest = cookedDir / "scene_components_manifest.json";
+  const fs::path catalogPath = cookedDir / "asset_catalog.txt";
+  if (!fs::is_regular_file(compManifest, ec) || !fs::is_regular_file(catalogPath, ec)) {
+    return R::Ok(true);
+  }
+  const fs::path cookerExe = sdkRoot / fs::path(sdk.tools.assetCooker);
+  if (!fs::is_regular_file(cookerExe, ec)) {
+    return R::Err("SDK asset_cooker not found for cook-physics: " + cookerExe.generic_string());
+  }
+  std::vector<std::string> args = {
+      "--kind=cook-physics",
+      "--catalog=" + catalogPath.generic_string(),
+      "--components-manifest=" + compManifest.generic_string(),
+      "--stage-root=" + stageRoot.generic_string(),
+      "--output-dir=" + (cookedDir / "physics_shapes").generic_string(),
+      "--manifest-out=" + (cookedDir / "physics_shapes_manifest.json").generic_string(),
+      "--project-root=" + projectRoot.generic_string(),
+  };
+  if (cacheMode == CookCacheMode::ForceRecookAndStamp) args.push_back("--force");
+  const auto proc = detail::runChildProcess(cookerExe.string(), args, projectRoot, {}, true);
+  if (!proc.started) return R::Err("failed to launch atlantis_asset_cooker cook-physics: " + proc.launchError);
+  if (proc.exitCode != 0) {
+    return R::Err("atlantis_asset_cooker cook-physics failed (exit " + std::to_string(proc.exitCode) + "): " +
+                  proc.output);
+  }
+  return R::Ok(true);
+}
+
 [[nodiscard]] bool hasProjectUiAssets(const fs::path& projectRoot) {
   std::error_code ec;
   return fs::is_directory(projectRoot / "assets" / "ui", ec);
@@ -2626,6 +2664,11 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       return finishBuild(false, cooked.value().assetCount, "component validation failed: " + detail);
     }
     report.componentsCached = compRes.value().cached;
+    if (auto physRes = runPhysicsShapesCook(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, stageRoot, cookedDir, cacheMode);
+        physRes.isErr()) {
+      report.diagnostics.push_back(ScriptDiagnostic{"physics", "error", "PHYS", physRes.error(), "", 0, 0, physRes.error()});
+      return finishBuild(false, cooked.value().assetCount, physRes.error());
+    }
 
     if (hasProjectUiAssets(ctx.projectRoot)) {
       const auto uiStart = Clock::now();
@@ -2732,6 +2775,14 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         return kExitCommandFailed;
       }
       report.componentsCached = compRes.value().cached;
+      if (auto physRes = runPhysicsShapesCook(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, stageRoot, cookedDir, cacheMode);
+          physRes.isErr()) {
+        report.totalMs = elapsedMs(totalStart);
+        report.diagnostics.push_back(ScriptDiagnostic{"physics", "error", "PHYS", physRes.error(), "", 0, 0, physRes.error()});
+        writeIterationReportIfRequested(command, report);
+        err << "atlantis_project: " << physRes.error() << '\n';
+        return kExitCommandFailed;
+      }
     }
     if (!command.skipBuild && hasProjectUiAssets(ctx.projectRoot)) {
       const auto uiStart = Clock::now();
@@ -2986,6 +3037,14 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         return kExitCommandFailed;
       }
       report.componentsCached = compRes.value().cached;
+      if (auto physRes = runPhysicsShapesCook(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, stageRoot, cookedDir, cacheMode);
+          physRes.isErr()) {
+        allOk = false;
+        report.diagnostics.push_back(ScriptDiagnostic{"physics", "error", "PHYS", physRes.error(), "", 0, 0, physRes.error()});
+        stages.push_back({"physics", false, physRes.error()});
+        emitSummary();
+        return kExitCommandFailed;
+      }
     }
     if (hasProjectUiAssets(ctx.projectRoot)) {
       const auto uiStart = Clock::now();
@@ -3178,6 +3237,11 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       if (compRes.isErr() || !compRes.value().ok) {
         return failPublish("component validation failed: " +
                            (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray));
+      }
+      if (auto physRes = runPhysicsShapesCook(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, assetsBundle,
+                                              assetsBundle / "cooked", CookCacheMode::FreshNoStamp);
+          physRes.isErr()) {
+        return failPublish("android publish physics shape cook failed: " + physRes.error());
       }
 
       // 3. Stage Android-group shaders, fallback assets, optional audio, and package_manifest.json.
@@ -3440,6 +3504,11 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     if (compRes.isErr() || !compRes.value().ok) {
       return failPublish("component validation failed: " +
                          (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray));
+    }
+    if (auto physRes = runPhysicsShapesCook(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, stagingDir,
+                                            stagingDir / "cooked", CookCacheMode::FreshNoStamp);
+        physRes.isErr()) {
+      return failPublish("publish physics shape cook failed: " + physRes.error());
     }
 
     // 3. Stage native C ABI library, shaders, fallback assets, and project/package manifests.

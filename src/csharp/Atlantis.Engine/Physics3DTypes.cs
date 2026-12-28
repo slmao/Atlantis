@@ -4,7 +4,7 @@ using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
 
-// Pure-managed public 3D physics types and interfaces backed by Jolt Physics via C ABI v1.34/v1.35 (Specs 0344 & 0348).
+// Pure-managed public 3D physics types and interfaces backed by Jolt Physics via C ABI v1.34/v1.35/v1.36 (Specs 0344, 0348 & 0350).
 
 public enum Physics3DMotionType : byte
 {
@@ -18,6 +18,10 @@ public enum Physics3DShapeKind : byte
     Box = 1,
     Sphere = 2,
     Capsule = 3,
+    ConvexHull = 4,
+    TriangleMesh = 5,
+    HeightField = 6,
+    Compound = 7,
 }
 
 public enum Physics3DMotionQuality : byte
@@ -65,6 +69,66 @@ public enum Physics3DEventPhase : byte
 public readonly record struct Physics3DBodyHandle(uint WorldId, uint Slot, uint Generation)
 {
     public bool IsValid => WorldId != 0u && Generation != 0u;
+}
+
+public readonly record struct Physics3DShapeHandle(uint WorldId, uint Slot, uint Generation)
+{
+    public bool IsValid => WorldId != 0u && Generation != 0u;
+}
+
+[Flags]
+public enum Physics3DDebugDrawFlags : uint
+{
+    None = 0u,
+    SolidBodies = 1u << 0,
+    Triggers = 1u << 1,
+    Sleeping = 1u << 2,
+    CenterOfMass = 1u << 3,
+    All = SolidBodies | Triggers | Sleeping | CenterOfMass,
+}
+
+public readonly record struct Physics3DDebugLine(Vector3 A, Vector3 B, Vector4 Color);
+
+public struct Physics3DSubShapeDesc
+{
+    public Physics3DShapeKind ShapeKind;
+    public uint SubColliderId;
+    public Vector3 LocalPosition;
+    public Quaternion LocalRotation;
+    public Vector3 LocalScale;
+    public Vector3 ShapeParams;
+    public byte[]? CookedBlob;
+}
+
+public sealed record Physics3DSceneDiagnostic(
+    string Code,
+    EntityGuid Entity,
+    string Component,
+    string Message);
+
+public sealed class Physics3DSceneSyncResult
+{
+    public Physics3DSceneSyncResult(
+        bool isOk,
+        System.Collections.Generic.IReadOnlyList<Physics3DSceneDiagnostic> diagnostics,
+        int createdBodies,
+        int loadedShapes,
+        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DBodyHandle>? entityBodies = null)
+    {
+        IsOk = isOk;
+        Diagnostics = diagnostics;
+        CreatedBodies = createdBodies;
+        LoadedShapes = loadedShapes;
+        EntityBodies = entityBodies ?? s_emptyBodies;
+    }
+
+    private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DBodyHandle> s_emptyBodies = new();
+
+    public bool IsOk { get; }
+    public System.Collections.Generic.IReadOnlyList<Physics3DSceneDiagnostic> Diagnostics { get; }
+    public int CreatedBodies { get; }
+    public int LoadedShapes { get; }
+    public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DBodyHandle> EntityBodies { get; }
 }
 
 public sealed class Physics3DWorldConfig
@@ -143,7 +207,7 @@ public struct BoxBodyCreateDesc
     };
 }
 
-// P1 unified 3D body creation descriptor supporting Box/Sphere/Capsule, Kinematic, CCD, 32-bit layers, and Triggers (Spec 0348 R1-R5).
+// P1/P2 unified 3D body creation descriptor supporting primitive & complex shapes, LocalCenter, positive scale, Kinematic, CCD, 32-bit layers, and Triggers (Specs 0348 & 0350).
 public struct Body3DCreateDesc
 {
     public EntityRef Entity;
@@ -152,8 +216,10 @@ public struct Body3DCreateDesc
     public Physics3DMotionQuality MotionQuality;
     public Vector3 Position;
     public Quaternion Rotation;
+    public Vector3 LocalCenter;
     // Box: HalfExtents; Sphere: (Radius, 0, 0); Capsule: (Radius, HalfHeight, 0).
     public Vector3 ShapeParams;
+    public Physics3DShapeHandle ShapeHandle;
     public Vector3 Scale;
     public Vector3 LinearVelocity;
     public Vector3 AngularVelocity;
@@ -174,10 +240,12 @@ public struct Body3DCreateDesc
         Quaternion? rotation = null,
         Rigidbody3D? rigidbody = null,
         EntityRef entity = default,
-        PhysicsMaterial3D? staticMaterial = null) =>
-        Build(Physics3DShapeKind.Box, collider.HalfExtents, collider.LayerBits, collider.CollisionMask,
-            collider.TagId, collider.ColliderId, collider.IsTrigger != 0, collider.Enabled != 0,
-            position, rotation, rigidbody, entity, staticMaterial);
+        PhysicsMaterial3D? staticMaterial = null,
+        Vector3? scale = null) =>
+        Build(Physics3DShapeKind.Box, collider.LocalCenter, collider.HalfExtents, default,
+            collider.LayerBits, collider.CollisionMask, collider.TagId, collider.ColliderId,
+            collider.IsTrigger != 0, collider.Enabled != 0,
+            position, rotation, scale, rigidbody, entity, staticMaterial);
 
     public static Body3DCreateDesc FromSphere(
         in SphereCollider3D collider,
@@ -185,10 +253,12 @@ public struct Body3DCreateDesc
         Quaternion? rotation = null,
         Rigidbody3D? rigidbody = null,
         EntityRef entity = default,
-        PhysicsMaterial3D? staticMaterial = null) =>
-        Build(Physics3DShapeKind.Sphere, new Vector3(collider.Radius, 0.0f, 0.0f), collider.LayerBits,
-            collider.CollisionMask, collider.TagId, collider.ColliderId, collider.IsTrigger != 0, collider.Enabled != 0,
-            position, rotation, rigidbody, entity, staticMaterial);
+        PhysicsMaterial3D? staticMaterial = null,
+        Vector3? scale = null) =>
+        Build(Physics3DShapeKind.Sphere, collider.LocalCenter, new Vector3(collider.Radius, 0.0f, 0.0f), default,
+            collider.LayerBits, collider.CollisionMask, collider.TagId, collider.ColliderId,
+            collider.IsTrigger != 0, collider.Enabled != 0,
+            position, rotation, scale, rigidbody, entity, staticMaterial);
 
     public static Body3DCreateDesc FromCapsule(
         in CapsuleCollider3D collider,
@@ -196,14 +266,37 @@ public struct Body3DCreateDesc
         Quaternion? rotation = null,
         Rigidbody3D? rigidbody = null,
         EntityRef entity = default,
-        PhysicsMaterial3D? staticMaterial = null) =>
-        Build(Physics3DShapeKind.Capsule, new Vector3(collider.Radius, collider.HalfHeight, 0.0f), collider.LayerBits,
-            collider.CollisionMask, collider.TagId, collider.ColliderId, collider.IsTrigger != 0, collider.Enabled != 0,
-            position, rotation, rigidbody, entity, staticMaterial);
+        PhysicsMaterial3D? staticMaterial = null,
+        Vector3? scale = null) =>
+        Build(Physics3DShapeKind.Capsule, collider.LocalCenter, new Vector3(collider.Radius, collider.HalfHeight, 0.0f), default,
+            collider.LayerBits, collider.CollisionMask, collider.TagId, collider.ColliderId,
+            collider.IsTrigger != 0, collider.Enabled != 0,
+            position, rotation, scale, rigidbody, entity, staticMaterial);
+
+    public static Body3DCreateDesc FromShape(
+        Physics3DShapeKind shapeKind,
+        Physics3DShapeHandle shapeHandle,
+        Vector3 position,
+        Quaternion? rotation = null,
+        Vector3? scale = null,
+        Vector3 localCenter = default,
+        Rigidbody3D? rigidbody = null,
+        EntityRef entity = default,
+        PhysicsMaterial3D? staticMaterial = null,
+        uint layerBits = PhysicsLayers.World,
+        uint collisionMask = PhysicsLayers.All,
+        bool isTrigger = false,
+        uint tagId = 0u,
+        uint colliderId = 0u,
+        bool enabled = true) =>
+        Build(shapeKind, localCenter, Vector3.Zero, shapeHandle, layerBits, collisionMask, tagId, colliderId,
+            isTrigger, enabled, position, rotation, scale, rigidbody, entity, staticMaterial);
 
     private static Body3DCreateDesc Build(
         Physics3DShapeKind shapeKind,
+        Vector3 localCenter,
         Vector3 shapeParams,
+        Physics3DShapeHandle shapeHandle,
         uint layerBits,
         uint collisionMask,
         uint tagId,
@@ -212,6 +305,7 @@ public struct Body3DCreateDesc
         bool enabled,
         Vector3 position,
         Quaternion? rotation,
+        Vector3? scale,
         Rigidbody3D? rigidbody,
         EntityRef entity,
         PhysicsMaterial3D? staticMaterial)
@@ -226,8 +320,10 @@ public struct Body3DCreateDesc
             MotionQuality = hasRb ? (Physics3DMotionQuality)rb.MotionQuality : Physics3DMotionQuality.Discrete,
             Position = position,
             Rotation = rotation ?? Quaternion.Identity,
+            LocalCenter = localCenter,
             ShapeParams = shapeParams,
-            Scale = Vector3.One,
+            ShapeHandle = shapeHandle,
+            Scale = scale ?? Vector3.One,
             Mass = hasRb ? rb.Mass : 0.0f,
             Material = hasRb ? rb.Material : (staticMaterial ?? PhysicsMaterial3D.Default),
             LayerBits = layerBits == 0u ? PhysicsLayers.World : layerBits,
@@ -580,6 +676,24 @@ public interface IPhysics3DView
 
     ReadOnlySpan<PhysicsContactEvent> LastContactEvents { get; }
     ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents { get; }
+
+    // P2 complex shapes, scene-component hierarchy sync & runtime debug wireframes (Spec 0350 R1-R6)
+    bool DebugDrawEnabled { get; set; }
+    Physics3DDebugDrawFlags DebugDrawFlags { get; set; }
+    uint DebugDrawMaxSegments { get; set; }
+    Physics3DShapeHandle CreateShapeFromBlob(ReadOnlySpan<byte> blob);
+    bool TryCreateShapeFromBlob(ReadOnlySpan<byte> blob, out Physics3DShapeHandle handle, out string? error);
+    void DestroyShape(Physics3DShapeHandle handle);
+    bool TryCookCompoundShape(ReadOnlySpan<Physics3DSubShapeDesc> children, out byte[] blob, out string? error);
+    int ExtractDebugLines(
+        Span<Physics3DDebugLine> outLines,
+        out int requiredLines,
+        Physics3DDebugDrawFlags flags = Physics3DDebugDrawFlags.All,
+        uint maxSegments = 65536u);
+    Physics3DSceneSyncResult SyncFromScene(
+        IWorldView world,
+        ComponentStore components,
+        string? physicsShapesManifestPath = null);
 }
 
 // Opt-in module contract activating Jolt 3D physics identically in Live and ReplayRunner (Spec 0344 R4 / ADR 0378 D4).
@@ -653,6 +767,9 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
     private DisabledPhysics3DView() { }
 
     public bool IsEnabled => false;
+    public bool DebugDrawEnabled { get => false; set { } }
+    public Physics3DDebugDrawFlags DebugDrawFlags { get => Physics3DDebugDrawFlags.All; set { } }
+    public uint DebugDrawMaxSegments { get => 65536u; set { } }
     public ReadOnlySpan<Physics3DBodyState> LastChangedBodies => ReadOnlySpan<Physics3DBodyState>.Empty;
     public ReadOnlySpan<PhysicsContactEvent> LastContactEvents => ReadOnlySpan<PhysicsContactEvent>.Empty;
     public ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents => ReadOnlySpan<PhysicsTriggerEvent>.Empty;
@@ -666,6 +783,30 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
     public void SetVelocity(Physics3DBodyHandle handle, Vector3? linearVelocity = null, Vector3? angularVelocity = null) => throw NotEnabled();
     public void MoveKinematic(Physics3DBodyHandle handle, Vector3 targetPosition, Quaternion targetRotation) => throw NotEnabled();
     public void Teleport(Physics3DBodyHandle handle, Vector3 position, Quaternion rotation, bool clearVelocity = false) => throw NotEnabled();
+
+    public Physics3DShapeHandle CreateShapeFromBlob(ReadOnlySpan<byte> blob) => throw NotEnabled();
+    public bool TryCreateShapeFromBlob(ReadOnlySpan<byte> blob, out Physics3DShapeHandle handle, out string? error)
+    {
+        handle = default;
+        error = "Physics3D is not enabled.";
+        return false;
+    }
+    public void DestroyShape(Physics3DShapeHandle handle) => throw NotEnabled();
+    public bool TryCookCompoundShape(ReadOnlySpan<Physics3DSubShapeDesc> children, out byte[] blob, out string? error)
+    {
+        blob = Array.Empty<byte>();
+        error = "Physics3D is not enabled.";
+        return false;
+    }
+    public int ExtractDebugLines(
+        Span<Physics3DDebugLine> outLines,
+        out int requiredLines,
+        Physics3DDebugDrawFlags flags = Physics3DDebugDrawFlags.All,
+        uint maxSegments = 65536u) => throw NotEnabled();
+    public Physics3DSceneSyncResult SyncFromScene(
+        IWorldView world,
+        ComponentStore components,
+        string? physicsShapesManifestPath = null) => throw NotEnabled();
 
     public int ExecuteQueries(
         ReadOnlySpan<Physics3DQueryDesc> queries,

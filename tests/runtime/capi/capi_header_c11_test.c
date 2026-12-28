@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 35u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 37u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -326,6 +326,22 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisVolumetricFogV1, flags) != 76u) return 302;
   CAPI_REQUIRE_FN(atlantis_rt_set_volumetric_fog, 303);
   CAPI_REQUIRE_FN(atlantis_rt_clear_volumetric_fog, 304);
+  if (sizeof(AtlantisPhysicsShapeHandle) != 16u) return 305;
+  if (sizeof(AtlantisPhysicsCommandV3) != 216u) return 306;
+  if (offsetof(AtlantisPhysicsCommandV3, shape_handle) != 48u) return 307;
+  if (offsetof(AtlantisPhysicsCommandV3, local_center) != 136u) return 308;
+  if (offsetof(AtlantisPhysicsCommandV3, scale) != 160u) return 309;
+  if (sizeof(AtlantisPhysicsDebugDrawOptionsV1) != 16u) return 310;
+  if (sizeof(AtlantisDebugLineV1) != 40u) return 311;
+  if (offsetof(AtlantisPhysicsShapeCookDescV1, source_content_sha256) !=
+      offsetof(AtlantisPhysicsShapeCookDescV1, simplify_target_ratio) + 4u) return 312;
+  CAPI_REQUIRE_FN(atlantis_physics_cook_shape, 313);
+  CAPI_REQUIRE_FN(atlantis_physics_shape_create_from_blob, 314);
+  CAPI_REQUIRE_FN(atlantis_physics_shape_destroy, 315);
+  CAPI_REQUIRE_FN(atlantis_physics_apply_commands_v3, 316);
+  CAPI_REQUIRE_FN(atlantis_physics_extract_debug_lines, 317);
+  CAPI_REQUIRE_FN(atlantis_rt_set_debug_lines, 318);
+  CAPI_REQUIRE_FN(atlantis_rt_get_entity_parent, 319);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

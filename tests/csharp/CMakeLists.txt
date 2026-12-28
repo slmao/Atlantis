@@ -196,7 +196,7 @@ if(ATLANTIS_CSHARP_ENABLED)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:atlantis_runtime_capi>"
         "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/$<TARGET_FILE_NAME:atlantis_runtime_capi>"
-      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
+      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_csharp_components_cli atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
       COMMENT "Staging $<TARGET_FILE_NAME:atlantis_runtime_capi> for Atlantis.Engine.Tests")
     foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-ui-batches live-render-diagnostics live-lights-and-wind live-save-scene live-entity-lifecycle live-query-scheduler-events live-behaviour-profiler live-playtest-trace-polish live-touch-lifecycle)
@@ -297,6 +297,23 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine physics3d-p1-gameplay-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    # Spec 0350 R6-R7: P2 T7c built-in scene sync, offline cook-physics caching/invalidation, PHYS201-PHYS206, rollback,
+    # explicit legacy migration, RenderGraph debug lines (Fatal VVL), and Live vs zero-GPU parity.
+    add_test(NAME "csharp: engine physics3d-p2-scene-and-cooking"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p2-scene-and-cooking
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --components-cli "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}")
+    set_tests_properties("csharp: engine physics3d-p2-scene-and-cooking" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 240)
+
+    add_test(NAME "csharp: engine physics3d-p2-level-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p2-level-live
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --components-cli "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine physics3d-p2-level-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 
   # Spec 0328 (P0-A): Tidefront vertical slice verification oracle (Static, Tier A, FI-01..FI-10, Tier B1/B2).

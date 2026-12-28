@@ -344,6 +344,7 @@ public sealed partial class MainWindow
         EditorVisuals.WorkspaceGlyph(_resetCamera, EditorVisuals.Camera);
         ConfigureRenderDocButton();
         ConfigureVfxPreviewToggle();
+        ConfigurePhysicsColliderToggle();
         var viewActions = EditorVisuals.Stack(3);
         var surfaceActions = EditorVisuals.Stack(3);
         var moreActions = EditorVisuals.Stack(3);
@@ -405,7 +406,7 @@ public sealed partial class MainWindow
 
         var divider = EditorVisuals.Divider(18);
         var tools = new WrapPanel { VerticalAlignment = VerticalAlignment.Center,
-            Children = { modeSegment, spaceSegment, _snapToggle, divider, _focusSelection, _isolateViewport, _vfxPreviewToggle } };
+            Children = { modeSegment, spaceSegment, _snapToggle, divider, _focusSelection, _isolateViewport, _vfxPreviewToggle, _physicsColliderToggle } };
         var views = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
             Children = { speedChip, _resetCamera } };
         var bar = new Border

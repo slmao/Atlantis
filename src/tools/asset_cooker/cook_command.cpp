@@ -1,6 +1,7 @@
 #include "cook_command.h"
 #include "dds_parser.h"
 #include "guid_mint.h"
+#include "physics_cook_command.h"
 #include "texture_processing.h"
 
 #include <atlantis/asset_system/asset_catalog.h>
@@ -448,6 +449,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
     case AssetKind::MintGuid:
     case AssetKind::Lookup:
     case AssetKind::AssembleCatalog:
+    case AssetKind::CookPhysics:
       break;
   }
   return {};
@@ -1825,6 +1827,8 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
         request.kind = AssetKind::Lookup;
       } else if (*kind == "assemble-catalog") {
         request.kind = AssetKind::AssembleCatalog;
+      } else if (*kind == "cook-physics") {
+        request.kind = AssetKind::CookPhysics;
       } else {
         err << "atlantis_asset_cooker: unrecognized --kind value: " << *kind << "\n";
         sawUnrecognized = true;
@@ -1878,6 +1882,16 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
       request.managedGltfSealPath = *seal;
     } else if (auto catalogPath = valueAfterEquals(arg, "--catalog=")) {
       request.catalogPath = *catalogPath;
+    } else if (auto compManifest = valueAfterEquals(arg, "--components-manifest=")) {
+      request.componentsManifestPath = *compManifest;
+    } else if (auto stageRoot = valueAfterEquals(arg, "--stage-root=")) {
+      request.stageRoot = *stageRoot;
+    } else if (auto manifestOut = valueAfterEquals(arg, "--manifest-out=")) {
+      request.manifestOutPath = *manifestOut;
+    } else if (auto projectRoot = valueAfterEquals(arg, "--project-root=")) {
+      request.projectRoot = *projectRoot;
+    } else if (arg == "--force") {
+      request.forceRecook = true;
     } else if (auto fragmentList = valueAfterEquals(arg, "--fragment-list=")) {
       request.fragmentListPath = *fragmentList;
     } else if (auto outPath = valueAfterEquals(arg, "--out=")) {
@@ -1915,6 +1929,9 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
   } else if (request.kind == AssetKind::AssembleCatalog) {
     haveRequiredFlags = !request.catalogSourcePath.empty() && !request.declarationsPath.empty() &&
                         !request.fragmentListPath.empty() && !request.outPath.empty();
+  } else if (request.kind == AssetKind::CookPhysics) {
+    haveRequiredFlags = !request.catalogPath.empty() && !request.componentsManifestPath.empty() &&
+                        !request.stageRoot.empty() && sawOutputDir && !request.manifestOutPath.empty();
   } else if (request.kind == AssetKind::CookManifest) {
     haveRequiredFlags = !request.importDir.empty() && !request.cookedDir.empty() && !request.contentParent.empty();
   } else if (request.kind == AssetKind::TextureArray) {
@@ -1950,8 +1967,8 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
   // Plan 0047 P12: likewise the imported record's source.
   if (!request.managedGltfSealPath.empty() &&
       (request.kind != AssetKind::CookManifest || source != CookArgumentSource::CommandLine)) return false;
-  if (!request.catalogPath.empty() && request.kind != AssetKind::Lookup) {
-    err << "atlantis_asset_cooker: --catalog= is accepted only with --kind=lookup\n";
+  if (!request.catalogPath.empty() && request.kind != AssetKind::Lookup && request.kind != AssetKind::CookPhysics) {
+    err << "atlantis_asset_cooker: --catalog= is accepted only with --kind=lookup or --kind=cook-physics\n";
     return false;
   }
   const auto managedMaterial = request.kind == AssetKind::Material && source == CookArgumentSource::CommandLine
@@ -2006,6 +2023,8 @@ int runCookCommand(const CookCommandRequest& request) {
       return runLookupMode(request);
     case AssetKind::AssembleCatalog:
       return runAssembleCatalogMode(request);
+    case AssetKind::CookPhysics:
+      return runCookPhysicsMode(request);
   }
   return runCookMeshMode(request);
 }

@@ -37,6 +37,7 @@ enum class AssetKind {
   MintGuid,
   Lookup,
   AssembleCatalog,
+  CookPhysics,
 };
 
 // Plan 0012 Section D4: cook mode cooks exactly one asset from sourcePath
@@ -107,8 +108,15 @@ struct CookCommandRequest {
   std::string outPath;
   std::vector<std::pair<std::string, std::string>> closures;
 
-  // Plan 0047 M4: --kind=lookup against a cooked catalog.
+  // Plan 0047 M4: --kind=lookup against a cooked catalog (also used by --kind=cook-physics).
   std::string catalogPath;
+
+  // Spec 0350 R3: --kind=cook-physics inputs and outputs.
+  std::string componentsManifestPath;
+  std::string stageRoot;
+  std::string manifestOutPath;
+  std::string projectRoot;
+  bool forceRecook = false;
 };
 
 // Parses one cooker argument vector (argv without the program name) into
