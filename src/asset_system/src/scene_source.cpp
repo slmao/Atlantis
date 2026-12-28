@@ -46,6 +46,7 @@ constexpr std::string_view kShadowPcfVersionLine = "atlantis_scene_source_versio
 constexpr std::string_view kLensVersionLine = "atlantis_scene_source_version: 24";
 constexpr std::string_view kAmbientOcclusionParamsVersionLine = "atlantis_scene_source_version: 25";
 constexpr std::string_view kShadowCascadesVersionLine = "atlantis_scene_source_version: 26";
+constexpr std::string_view kAreaLightEmissiveVersionLine = "atlantis_scene_source_version: 27";
 constexpr std::string_view kVignettePrefix = "vignette=";
 constexpr std::string_view kChromaticAberrationPrefix = "chromatic_aberration=";
 constexpr std::string_view kAmbientOcclusionParamsPrefix = "ambient_occlusion_params=";
@@ -125,6 +126,13 @@ constexpr std::string_view kIntensityPrefix = "intensity=";
 constexpr std::string_view kRangePrefix = "range=";
 constexpr std::string_view kDirectionalToken = "directional";
 constexpr std::string_view kPointToken = "point";
+constexpr std::string_view kAreaToken = "area";
+constexpr std::string_view kAreaSizePrefix = "area_size=";
+constexpr std::string_view kAreaTwoSidedToken = "area_two_sided=1";
+constexpr std::string_view kAreaModePrefix = "area_mode=";
+constexpr std::string_view kAreaModeGiOnlyToken = "gi_only";
+constexpr std::string_view kAreaModeDirectOnlyToken = "direct_only";
+constexpr std::string_view kEmissiveOverridePrefix = "emissive_override=";
 
 // mesh_source.cpp's own established helpers, duplicated here rather
 // than shared -- both source files keep these file-local (anonymous
@@ -230,13 +238,16 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kShadowCoverageVersionLine && lines[lineIndex] != kBlackSkyVersionLine &&
                                   lines[lineIndex] != kShadowPcfVersionLine && lines[lineIndex] != kLensVersionLine &&
                                   lines[lineIndex] != kAmbientOcclusionParamsVersionLine &&
-                                  lines[lineIndex] != kShadowCascadesVersionLine)) {
+                                  lines[lineIndex] != kShadowCascadesVersionLine &&
+                                  lines[lineIndex] != kAreaLightEmissiveVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
+  const bool requiresAreaLightEmissive = lines[lineIndex] == kAreaLightEmissiveVersionLine;
+  const bool supportsAreaLightEmissive = requiresAreaLightEmissive;
   const bool requiresShadowCascades = lines[lineIndex] == kShadowCascadesVersionLine;
-  const bool supportsShadowCascades = requiresShadowCascades;
+  const bool supportsShadowCascades = supportsAreaLightEmissive || requiresShadowCascades;
   const bool requiresAmbientOcclusionParams = lines[lineIndex] == kAmbientOcclusionParamsVersionLine;
   const bool supportsAmbientOcclusionParams = supportsShadowCascades || requiresAmbientOcclusionParams;
   const bool requiresLens = lines[lineIndex] == kLensVersionLine;
@@ -533,14 +544,31 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     if (tokens.size() != 11 && tokens.size() != 12 && tokens.size() != 13 && tokens.size() != 14 &&
         tokens.size() != 15 && tokens.size() != 16 && tokens.size() != 17 &&
         !(supportsLocalShadow && tokens.size() == 18) && !(supportsShadowPcf && tokens.size() == 19) &&
-        !(supportsShadowCascades && tokens.size() == 20)) {
+        !(supportsShadowCascades && tokens.size() == 20) && !(supportsAreaLightEmissive && tokens.size() == 21)) {
       return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
     }
 
     ParsedSceneNode node;
-    if (supportsPlanarReflection && tokens.size() == 14 && tokens.back() == kPlanarReflectionToken) {
+    if (supportsPlanarReflection &&
+        (tokens.size() == 14 || (supportsAreaLightEmissive && tokens.size() == 18)) &&
+        tokens.back() == kPlanarReflectionToken) {
       node.planarReflection = true;
       tokens.pop_back();
+    }
+    if (supportsAreaLightEmissive && (tokens.size() == 16 || tokens.size() == 17) &&
+        tokens[11].starts_with(kMeshPrefix) && hasPrefix(tokens[tokens.size() - 4], kEmissiveOverridePrefix)) {
+      const std::size_t base = tokens.size() - 4;
+      const std::string_view mode = tokens[base].substr(kEmissiveOverridePrefix.size());
+      if (mode != "0" && mode != "1") return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      DecodedRenderableEmissive em;
+      em.enabled = mode == "1";
+      if (!parseFloatToken(tokens[base + 1], em.colorR) || !parseFloatToken(tokens[base + 2], em.colorG) ||
+          !parseFloatToken(tokens[base + 3], em.colorB)) {
+        return ResultT::Err(SceneSourceParseError::MalformedNumber);
+      }
+      if (!em.isValid() || em.isDefault()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      node.emissiveOverride = em;
+      tokens.resize(base);
     }
     node.entityGuid = entityGuid;
     node.name = std::move(name);
@@ -640,14 +668,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       }
       node.camera = camera;
     } else if (tokens.size() == 16 || tokens.size() == 17 || (supportsLocalShadow && tokens.size() == 18) ||
-               (supportsShadowPcf && tokens.size() == 19) || (supportsShadowCascades && tokens.size() == 20)) {
-      // Spec 0019 D3/P3: light=<directional|point> color=<r> <g> <b>
-      // intensity=<f> [range=<f>]. Value-domain checks (finite, [0,1]
-      // color, non-negative intensity, positive range) are grammar-level
-      // here, reusing InvalidComponentGroup -- the identical *kind* of
-      // defect the wrong-prefix checks below already represent (Spec
-      // 0019 D3's own "a distinct grammar-level error" framing, D11's
-      // own reuse list).
+               (supportsShadowPcf && tokens.size() == 19) || (supportsShadowCascades && tokens.size() == 20) ||
+               (supportsAreaLightEmissive && tokens.size() == 21)) {
+      // Spec 0019 D3/P3 & Spec 0346 R1: light=<directional|point|area> color=<r> <g> <b> intensity=<f> ...
       if (tokens[11].substr(0, kLightPrefix.size()) != kLightPrefix) {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       }
@@ -657,6 +680,8 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         light.kind = DecodedLightKind::Directional;
       } else if (kindToken == kPointToken) {
         light.kind = DecodedLightKind::Point;
+      } else if (supportsAreaLightEmissive && kindToken == kAreaToken) {
+        light.kind = DecodedLightKind::Area;
       } else {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       }
@@ -694,6 +719,38 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         if (tokens[17] != kLocalShadowToken) return ResultT::Err(SceneSourceParseError::InvalidLocalShadowSelection);
         light.castLocalShadow = true;
       }
+      if (light.kind == DecodedLightKind::Area) {
+        if (tokens.size() < 19 || tokens.size() > 21) {
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        }
+        if (!tokens[17].starts_with(kAreaSizePrefix)) {
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        }
+        if (!consumePrefixedFloat(tokens[17], kAreaSizePrefix, light.areaWidth) ||
+            !parseFloatToken(tokens[18], light.areaHeight)) {
+          return ResultT::Err(SceneSourceParseError::MalformedNumber);
+        }
+        if (!std::isfinite(light.areaWidth) || light.areaWidth <= 0.0f || !std::isfinite(light.areaHeight) ||
+            light.areaHeight <= 0.0f) {
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        }
+        std::size_t next = 19;
+        if (next < tokens.size() && tokens[next] == kAreaTwoSidedToken) {
+          light.areaTwoSided = true;
+          ++next;
+        }
+        if (next < tokens.size() && tokens[next].starts_with(kAreaModePrefix)) {
+          const std::string_view mode = tokens[next++].substr(kAreaModePrefix.size());
+          if (mode == kAreaModeGiOnlyToken) {
+            light.areaMode = DecodedAreaEmissionMode::GiOnly;
+          } else if (mode == kAreaModeDirectOnlyToken) {
+            light.areaMode = DecodedAreaEmissionMode::DirectOnly;
+          } else {
+            return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+          }
+        }
+        if (next != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      }
 
       if (tokens[12].substr(0, kColorPrefix.size()) != kColorPrefix) {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
@@ -723,7 +780,7 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       }
       light.intensity = intensity;
 
-      if (kindToken == kPointToken) {
+      if (light.kind == DecodedLightKind::Point || light.kind == DecodedLightKind::Area) {
         float range = 0.0f;
         if (!consumePrefixedFloat(tokens[16], kRangePrefix, range)) {
           return ResultT::Err(SceneSourceParseError::MalformedNumber);
@@ -814,17 +871,20 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   // checks take precedence" ordering throughout.
   std::uint32_t directionalCount = 0;
   std::uint32_t pointCount = 0;
+  std::uint32_t areaCount = 0;
   std::uint32_t localShadowCount = 0;
   for (const ParsedSceneNode& n : parsed.nodes) {
     if (!n.light.has_value()) continue;
     if (n.light->castLocalShadow) ++localShadowCount;
     if (n.light->kind == DecodedLightKind::Directional) {
       ++directionalCount;
-    } else {
+    } else if (n.light->kind == DecodedLightKind::Point) {
       ++pointCount;
+    } else {
+      ++areaCount;
     }
   }
-  if (directionalCount > 1 || pointCount > kMaxPointLightsPerScene) {
+  if (directionalCount > 1 || pointCount > kMaxPointLightsPerScene || areaCount > kMaxAreaLightsPerScene) {
     return ResultT::Err(SceneSourceParseError::TooManyLights);
   }
   if (std::ranges::count_if(parsed.nodes, [](const auto& node) { return node.planarReflection; }) > 1)
@@ -845,6 +905,11 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         return node.light && node.light->shadowCascadeDistance != 0.0f;
       }))
     return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+  if (requiresAreaLightEmissive && !std::ranges::any_of(parsed.nodes, [](const auto& node) {
+        return (node.light && node.light->kind == DecodedLightKind::Area) ||
+               (node.meshAsset && !node.emissiveOverride.isDefault());
+      }))
+    return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
   if (localShadowCount > 1) return ResultT::Err(SceneSourceParseError::InvalidLocalShadowSelection);
 
   if (lineIndex != lines.size()) return ResultT::Err(SceneSourceParseError::TrailingContent);
@@ -855,6 +920,11 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
   if (std::ranges::any_of(source.nodes, [](const auto& node) {
+        return (node.light && node.light->kind == DecodedLightKind::Area) ||
+               (node.meshAsset && !node.emissiveOverride.isDefault());
+      }))
+    out += kAreaLightEmissiveVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) {
         return node.light && node.light->shadowCascadeDistance != 0.0f;
       }))
     out += kShadowCascadesVersionLine;
@@ -957,6 +1027,12 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
         out += ' ';
         out += std::string(kMaterialPrefix) + toString(*node.materialAsset);
       }
+      if (!node.emissiveOverride.isDefault()) {
+        out += ' ';
+        out += std::string(kEmissiveOverridePrefix) + (node.emissiveOverride.enabled ? "1" : "0") + ' ' +
+               formatFloat(node.emissiveOverride.colorR) + ' ' + formatFloat(node.emissiveOverride.colorG) + ' ' +
+               formatFloat(node.emissiveOverride.colorB);
+      }
     } else if (node.camera.has_value()) {
       out += ' ';
       out += std::string(kCameraFovYPrefix) + formatFloat(node.camera->fovYRadians) + ' ' +
@@ -1019,15 +1095,32 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
       out += ' ';
       out += std::string(kLightPrefix) +
              (node.light->kind == DecodedLightKind::Directional ? std::string(kDirectionalToken)
-                                                                  : std::string(kPointToken));
+              : node.light->kind == DecodedLightKind::Point     ? std::string(kPointToken)
+                                                                : std::string(kAreaToken));
       out += ' ';
       out += std::string(kColorPrefix) + formatFloat(node.light->colorR) + ' ' + formatFloat(node.light->colorG) + ' ' +
              formatFloat(node.light->colorB);
       out += ' ';
       out += std::string(kIntensityPrefix) + formatFloat(node.light->intensity);
-      if (node.light->kind == DecodedLightKind::Point) {
+      if (node.light->kind == DecodedLightKind::Point || node.light->kind == DecodedLightKind::Area) {
         out += ' ';
         out += std::string(kRangePrefix) + formatFloat(node.light->range);
+      }
+      if (node.light->kind == DecodedLightKind::Area) {
+        out += ' ';
+        out += std::string(kAreaSizePrefix) + formatFloat(node.light->areaWidth) + ' ' +
+               formatFloat(node.light->areaHeight);
+        if (node.light->areaTwoSided) {
+          out += ' ';
+          out += kAreaTwoSidedToken;
+        }
+        if (node.light->areaMode == DecodedAreaEmissionMode::GiOnly) {
+          out += ' ';
+          out += std::string(kAreaModePrefix) + std::string(kAreaModeGiOnlyToken);
+        } else if (node.light->areaMode == DecodedAreaEmissionMode::DirectOnly) {
+          out += ' ';
+          out += std::string(kAreaModePrefix) + std::string(kAreaModeDirectOnlyToken);
+        }
       }
       if (node.light->shadowDepthOffset != 0.0f) {
         out += ' ';

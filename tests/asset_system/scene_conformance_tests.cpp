@@ -178,7 +178,10 @@ struct Cooked {
       v.renderable = as::DecodedRenderable{
           as::assetKey(n.renderable->meshAsset),
           n.renderable->materialAsset.has_value() ? std::optional<as::AssetId>(as::assetKey(*n.renderable->materialAsset))
-                                                  : std::nullopt};
+                                                  : std::nullopt,
+          as::DecodedRenderableEmissive{n.renderable->emissiveOverride == scene::EmissiveOverrideSwitch::On,
+                                        n.renderable->emissiveColor[0], n.renderable->emissiveColor[1],
+                                        n.renderable->emissiveColor[2]}};
     }
     if (n.renderable && n.renderable->planarReflection == scene::PlanarReflectionSwitch::On) {
       v.planarReflection = true;
@@ -186,11 +189,14 @@ struct Cooked {
     }
     if (n.light.has_value()) {
       const auto& l = *n.light;
-      v.light = as::DecodedLight{l.kind == scene::LightKind::Point ? as::DecodedLightKind::Point
-                                                                   : as::DecodedLightKind::Directional,
-                                 l.color[0], l.color[1], l.color[2], l.intensity, l.range,
+      const as::DecodedLightKind kind = l.kind == scene::LightKind::Point ? as::DecodedLightKind::Point
+                                        : l.kind == scene::LightKind::Area ? as::DecodedLightKind::Area
+                                                                           : as::DecodedLightKind::Directional;
+      v.light = as::DecodedLight{kind, l.color[0], l.color[1], l.color[2], l.intensity, l.range,
                                  l.castLocalShadow == scene::LocalShadowSwitch::On, l.shadowDepthOffset, l.shadowWidth,
-                                 l.shadowPcf == scene::ShadowPcfSwitch::On, l.shadowCascadeDistance};
+                                 l.shadowPcf == scene::ShadowPcfSwitch::On, l.shadowCascadeDistance, l.areaWidth,
+                                 l.areaHeight, l.areaTwoSided == scene::AreaTwoSidedSwitch::On,
+                                 static_cast<as::DecodedAreaEmissionMode>(l.areaMode)};
       if (v.light->castLocalShadow) out.localShadowLightIndex = out.nodes.size();
     }
     out.nodes.push_back(v);
@@ -237,14 +243,20 @@ struct Cooked {
 }
 
 [[nodiscard]] bool same(const as::DecodedRenderable& a, const as::DecodedRenderable& b) {
-  return a.meshAsset == b.meshAsset && a.materialAsset == b.materialAsset;
+  return a.meshAsset == b.meshAsset && a.materialAsset == b.materialAsset &&
+         a.emissiveOverride.enabled == b.emissiveOverride.enabled &&
+         same(a.emissiveOverride.colorR, b.emissiveOverride.colorR) &&
+         same(a.emissiveOverride.colorG, b.emissiveOverride.colorG) &&
+         same(a.emissiveOverride.colorB, b.emissiveOverride.colorB);
 }
 
 [[nodiscard]] bool same(const as::DecodedLight& a, const as::DecodedLight& b) {
   return a.kind == b.kind && same(a.colorR, b.colorR) && same(a.colorG, b.colorG) && same(a.colorB, b.colorB) &&
          same(a.intensity, b.intensity) && same(a.range, b.range) && a.castLocalShadow == b.castLocalShadow &&
          same(a.shadowDepthOffset, b.shadowDepthOffset) && same(a.shadowWidth, b.shadowWidth) &&
-         a.shadowPcf == b.shadowPcf && same(a.shadowCascadeDistance, b.shadowCascadeDistance);
+         a.shadowPcf == b.shadowPcf && same(a.shadowCascadeDistance, b.shadowCascadeDistance) &&
+         same(a.areaWidth, b.areaWidth) && same(a.areaHeight, b.areaHeight) && a.areaTwoSided == b.areaTwoSided &&
+         a.areaMode == b.areaMode;
 }
 
 template <typename T>
@@ -542,12 +554,57 @@ struct FieldCase {
           }, {}},
       FieldCase{kL, "castLocalShadow", kLightNode, 0, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kLightNode].light->castLocalShadow = scene::LocalShadowSwitch::On; }, {}},
+      FieldCase{kL, "areaWidth", kLightNode, as::kSceneArtifactNodeRecordSizeBytes, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kLightNode].light->areaWidth = v; },
+          [](scene::AuthoringScene& s) {
+            auto& light = *s.nodes[kLightNode].light;
+            light.kind = scene::LightKind::Area;
+            light.areaWidth = 2.0f;
+            light.areaHeight = 1.0f;
+          }, lightGroup},
+      FieldCase{kL, "areaHeight", kLightNode, as::kSceneArtifactNodeRecordSizeBytes + 4, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kLightNode].light->areaHeight = v; },
+          [](scene::AuthoringScene& s) {
+            auto& light = *s.nodes[kLightNode].light;
+            light.kind = scene::LightKind::Area;
+            light.areaWidth = 2.0f;
+            light.areaHeight = 1.5f;
+          }, lightGroup},
+      FieldCase{kL, "areaTwoSided", kLightNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) {
+            auto& light = *s.nodes[kLightNode].light;
+            light.kind = scene::LightKind::Area;
+            light.areaWidth = 2.0f;
+            light.areaHeight = 1.0f;
+            light.areaTwoSided = scene::AreaTwoSidedSwitch::On;
+          }, {}},
+      FieldCase{kL, "areaMode", kLightNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) {
+            auto& light = *s.nodes[kLightNode].light;
+            light.kind = scene::LightKind::Area;
+            light.areaWidth = 2.0f;
+            light.areaHeight = 1.0f;
+            light.areaMode = scene::AreaEmissionMode::GiOnly;
+          }, {}},
       FieldCase{kR, "meshAsset", kMeshNode, 96, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kMeshNode].renderable->meshAsset = asset(4); }, {}},
       FieldCase{kR, "planarReflection", kMeshNode, 0, 0, nullptr,
           [](scene::AuthoringScene& s) {
             s.nodes[kMeshNode].renderable->planarReflection = scene::PlanarReflectionSwitch::On;
           }, {}},
+      FieldCase{kR, "emissiveOverride", kMeshNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) {
+            s.nodes[kMeshNode].renderable->emissiveOverride = scene::EmissiveOverrideSwitch::On;
+            s.nodes[kMeshNode].renderable->emissiveColor = {2.0f, 1.0f, 0.5f};
+          }, {}},
+      FieldCase{kR, "emissiveColor", kMeshNode, as::kSceneArtifactNodeRecordSizeBytes + 4, 3,
+          [](scene::AuthoringScene& s, std::size_t c, float v) {
+            s.nodes[kMeshNode].renderable->emissiveColor[c] = v;
+          },
+          [](scene::AuthoringScene& s) {
+            s.nodes[kMeshNode].renderable->emissiveOverride = scene::EmissiveOverrideSwitch::On;
+            s.nodes[kMeshNode].renderable->emissiveColor = {4.0f, 0.5f, 8.0f};
+          }, lightGroup},
       FieldCase{kR, "materialAsset", kMeshNode, 108, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kMeshNode].renderable->materialAsset = asset(5); }, {}},
   };
@@ -1099,6 +1156,8 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
     const bool caField =
         c.owner == "asset_system::scene::CameraLens" && c.field == "chromaticAberrationIntensity";
     const bool aoParamsField = c.owner == "asset_system::scene::CameraAmbientOcclusion";
+    const bool areaField = c.field == "areaWidth" || c.field == "areaHeight";
+    const bool emissiveColorField = c.field == "emissiveColor";
     auto prepared = base;
     if (gradeField) prepared.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
     if (coverageField) {
@@ -1109,6 +1168,17 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
     }
     if (cascadeField) {
       c.perturb(prepared);
+    }
+    if (areaField) {
+      auto& light = *prepared.nodes[kLightNode].light;
+      light.kind = scene::LightKind::Area;
+      light.range = 6.0f;
+      light.areaWidth = 2.0f;
+      light.areaHeight = 1.0f;
+    }
+    if (emissiveColorField) {
+      prepared.nodes[kMeshNode].renderable->emissiveOverride = scene::EmissiveOverrideSwitch::On;
+      prepared.nodes[kMeshNode].renderable->emissiveColor = {2.0f, 1.0f, 0.5f};
     }
     if (lookStrength) prepared.nodes[kCameraNode].camera->lookLutAsset = asset(6);
     if (dofField) prepared.nodes[kCameraNode].camera->depthOfField.mode = scene::DepthOfFieldSwitch::On;
@@ -1123,15 +1193,16 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       prepared.nodes[kCameraNode].camera->ambientOcclusionParams.radius = 4.0f;
       prepared.nodes[kCameraNode].camera->ambientOcclusionParams.maxRadiusPixels = 96.0f;
     }
-    const bool extended =
-        gradeField || coverageField || cascadeField || lookStrength || dofField || vignetteField || caField || aoParamsField;
+    const bool extended = gradeField || coverageField || cascadeField || lookStrength || dofField || vignetteField ||
+                          caField || aoParamsField || areaField || emissiveColorField;
     const auto extendedArtifact = extended ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
     for (const Probe& p : probes) {
       const bool accepted = p.accepted &&
                             !(gradeField && ((c.field == "lower" && p.value == 1.0f) ||
                                              (c.field == "upper" && p.value == 0.0f))) &&
                             !(c.field == "vignetteSmoothness" && p.value == 0.0f) &&
-                            !(aoParamsField && c.field == "intensity" && p.value == 0.0f);
+                            !(aoParamsField && c.field == "intensity" && p.value == 0.0f) &&
+                            !(areaField && p.value == 0.0f);
       INFO("value " << p.value << " component " << p.component);
       REQUIRE(c.set != nullptr);
       // Source side.
@@ -1147,7 +1218,8 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       // Decode side: the same value patched into a valid artifact.
       auto bytes = extended ? extendedArtifact : baseCooked.artifact;
       const std::size_t recordExtension = gradeField ? 16 : coverageField ? 8 : cascadeField ? 4 : lookStrength ? 20
-                                        : dofField ? 13 : vignetteField ? 13 : caField ? 4 : aoParamsField ? 12 : 0;
+                                        : dofField ? 13 : vignetteField ? 13 : caField ? 4 : aoParamsField ? 12
+                                        : (areaField || emissiveColorField) ? 16 : 0;
       const auto offset = recordOffset(c.node, c.artifactOffset + 4 * p.component) + recordExtension * c.node;
       putF32(bytes, offset, p.value);
       const auto decoded = as::decodeSceneArtifact(bytes);
@@ -1437,6 +1509,60 @@ struct ConstraintCase {
                    parseFails(SceneSourceParseError::InvalidLocalShadowSelection), std::move(bytes),
                    SceneArtifactDecodeError::NonFiniteValue});
   }
+  {  // AreaLightExtentsMatchKind: Area light with zero width in both source and v24 artifact.
+    auto area = base;
+    auto& light = *area.nodes[kLightNode].light;
+    light.kind = scene::LightKind::Area;
+    light.range = 6.0f;
+    light.areaWidth = 2.0f;
+    light.areaHeight = 1.0f;
+    auto bytes = cook(textOf(area)).artifact;
+    REQUIRE_FALSE(bytes.empty());
+    putF32(bytes, recordOffset(kLightNode, as::kSceneArtifactNodeRecordSizeBytes) + 16 * kLightNode, 0.0f);
+    light.areaWidth = 0.0f;
+    out.push_back({Constraint::AreaLightExtentsMatchKind, textOf(area),
+                   parseFails(SceneSourceParseError::InvalidComponentGroup), std::move(bytes),
+                   SceneArtifactDecodeError::NonFiniteValue});
+  }
+  {  // MaxAreaLights: kMaxAreaLightsPerScene + 1 Area lights.
+    auto makeArea = [](std::uint8_t guid) {
+      scene::AuthoringNode n;
+      n.guid = entity(guid);
+      scene::Light l;
+      l.kind = scene::LightKind::Area;
+      l.color = {1.0f, 0.9f, 0.8f};
+      l.intensity = 4.0f;
+      l.range = 8.0f;
+      l.areaWidth = 2.0f;
+      l.areaHeight = 1.0f;
+      n.light = l;
+      return n;
+    };
+    scene::AuthoringScene s = base;
+    scene::AuthoringScene valid = base;
+    for (std::uint32_t i = 0; i < as::kMaxAreaLightsPerScene; ++i) {
+      s.nodes.push_back(makeArea(static_cast<std::uint8_t>(120 + i)));
+      valid.nodes.push_back(makeArea(static_cast<std::uint8_t>(120 + i)));
+    }
+    s.nodes.push_back(makeArea(220));
+    scene::AuthoringNode plain;
+    plain.guid = entity(221);
+    valid.nodes.push_back(plain);
+    auto bytes = cook(textOf(valid)).artifact;
+    REQUIRE_FALSE(bytes.empty());
+    const std::size_t extra = valid.nodes.size() - 1;
+    const std::size_t strideExt = 16;
+    const std::size_t baseOff = as::kSceneArtifactHeaderSizeBytes + extra * (as::kSceneArtifactNodeRecordSizeBytes + strideExt);
+    putU32(bytes, baseOff + kHasLight, 1);
+    putU32(bytes, baseOff + kLightKind, 2);
+    putF32(bytes, baseOff + kLightColor, 0.5f);
+    putF32(bytes, baseOff + kLightIntensity, 1.0f);
+    putF32(bytes, baseOff + kLightRange, 4.0f);
+    putF32(bytes, baseOff + as::kSceneArtifactNodeRecordSizeBytes, 2.0f);
+    putF32(bytes, baseOff + as::kSceneArtifactNodeRecordSizeBytes + 4, 1.0f);
+    out.push_back({Constraint::MaxAreaLights, textOf(s), parseFails(SceneSourceParseError::TooManyLights),
+                   std::move(bytes), SceneArtifactDecodeError::TooManyLights});
+  }
   return out;
 }
 
@@ -1484,4 +1610,78 @@ TEST_CASE("conformance: a directional light with a range is rejected on both sid
   const auto decoded = as::decodeSceneArtifact(bytes);
   REQUIRE(decoded.isErr());
   CHECK(decoded.error() == as::SceneArtifactDecodeError::NonFiniteValue);
+}
+
+TEST_CASE("conformance: area lights and per-node emissive overrides select v27/v24, round-trip, and validate",
+          "[asset_system][scene][conformance][spec0346]") {
+  for (const bool withCascades : {false, true}) {
+    auto document = baseScene();
+    if (withCascades) {
+      scene::AuthoringNode sun;
+      sun.guid = entity(90);
+      scene::Light dl;
+      dl.kind = scene::LightKind::Directional;
+      dl.range = 0.0f;
+      dl.shadowPcf = scene::ShadowPcfSwitch::On;
+      dl.shadowCascadeDistance = 150.0f;
+      sun.light = dl;
+      document.nodes.push_back(sun);
+    }
+    const auto original = textOf(document);
+    const auto offBytes = cook(original).artifact;
+
+    auto& light = *document.nodes[kLightNode].light;
+    light.kind = scene::LightKind::Area;
+    light.range = 10.0f;
+    light.areaWidth = 2.5f;
+    light.areaHeight = 1.25f;
+    light.areaTwoSided = scene::AreaTwoSidedSwitch::On;
+    light.areaMode = scene::AreaEmissionMode::GiOnly;
+    auto& rend = *document.nodes[kMeshNode].renderable;
+    rend.emissiveOverride = scene::EmissiveOverrideSwitch::On;
+    rend.emissiveColor = {12.0f, 3.5f, 0.5f};
+
+    const auto text = textOf(document);
+    REQUIRE(text.starts_with("atlantis_scene_source_version: 27\n"));
+    CHECK(text.find("light=area ") != std::string::npos);
+    CHECK(text.find("area_size=2.5 1.25 area_two_sided=1 area_mode=gi_only") != std::string::npos);
+    CHECK(text.find("emissive_override=1 12 3.5 0.5") != std::string::npos);
+    CHECK(authoringOf(text) == document);
+
+    auto bytes = cook(text).artifact;
+    REQUIRE(bytes.size() > as::kSceneArtifactHeaderSizeBytes);
+    CHECK(bytes[4] == std::byte{24});
+    const auto decoded = as::decodeSceneArtifact(bytes);
+    REQUIRE(decoded.isOk());
+    CHECK(decoded.value().nodes[kLightNode].light->kind == as::DecodedLightKind::Area);
+    CHECK(decoded.value().nodes[kLightNode].light->areaWidth == 2.5f);
+    CHECK(decoded.value().nodes[kLightNode].light->areaHeight == 1.25f);
+    CHECK(decoded.value().nodes[kLightNode].light->areaTwoSided);
+    CHECK(decoded.value().nodes[kLightNode].light->areaMode == as::DecodedAreaEmissionMode::GiOnly);
+    CHECK(decoded.value().nodes[kMeshNode].renderable->emissiveOverride.enabled);
+    CHECK(decoded.value().nodes[kMeshNode].renderable->emissiveOverride.colorR == 12.0f);
+    CHECK(decoded.value().nodes[kMeshNode].renderable->emissiveOverride.colorG == 3.5f);
+    CHECK(decoded.value().nodes[kMeshNode].renderable->emissiveOverride.colorB == 0.5f);
+
+    // Older source version rejects v27 tokens.
+    auto older = text;
+    replaceOnce(older, "version: 27", "version: 26");
+    CHECK(as::parseSceneSource(older).isErr());
+    // Truncated v24 artifact rejected.
+    auto truncated = bytes;
+    truncated.pop_back();
+    CHECK(as::decodeSceneArtifact(truncated).isErr());
+
+    // Reverting restores exact legacy source and artifact bytes.
+    light.kind = scene::LightKind::Point;
+    light.range = 4.0f;
+    light.areaWidth = 0.0f;
+    light.areaHeight = 0.0f;
+    light.areaTwoSided = scene::AreaTwoSidedSwitch::Off;
+    light.areaMode = scene::AreaEmissionMode::DirectAndGi;
+    rend.emissiveOverride = scene::EmissiveOverrideSwitch::Off;
+    rend.emissiveColor = {0.0f, 0.0f, 0.0f};
+    CHECK(textOf(document) == original);
+    CHECK(cook(textOf(document)).artifact == offBytes);
+  }
 }

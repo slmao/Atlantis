@@ -58,8 +58,10 @@ void expectAligned(std::string_view worldName, std::string_view sceneName) {
           name == "screenSpaceDiffuseGi" || name == "lookLutAsset" || name == "lookLutStrength";
     if (worldName == "world::Light")
       return name == "castLocalShadow" || name == "shadowDepthOffset" || name == "shadowWidth" || name == "shadowPcf" ||
-             name == "shadowCascadeDistance";
-    return worldName == "world::Renderable" && name == "planarReflection";
+             name == "shadowCascadeDistance" || name == "areaWidth" || name == "areaHeight" ||
+             name == "areaTwoSided" || name == "areaMode";
+    return worldName == "world::Renderable" &&
+           (name == "planarReflection" || name == "emissiveOverride" || name == "emissiveColor");
   };
   for (const auto& w : world.fields) {
     while (sceneIndex < scene.fields.size() && sceneOnly(scene.fields[sceneIndex].name)) ++sceneIndex;

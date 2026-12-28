@@ -579,7 +579,12 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool shadowCascades = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.light && node.light->shadowCascadeDistance != 0.0f;
   });
-  const auto sourceSchema = shadowCascades ? kSceneShadowCascadesSourceVersion
+  const bool areaLightsOrEmissive = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return (node.light && node.light->kind == DecodedLightKind::Area) ||
+           (node.meshAsset && !node.emissiveOverride.isDefault());
+  });
+  const auto sourceSchema = areaLightsOrEmissive ? kSceneAreaLightEmissiveSourceVersion
+                          : shadowCascades ? kSceneShadowCascadesSourceVersion
                           : ambientOcclusionParams ? kSceneAmbientOcclusionParamsSourceVersion
                           : cameraLens ? kSceneLensSourceVersion
                           : shadowPcf ? kSceneShadowPcfSourceVersion
@@ -592,7 +597,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
       : shadowGrade ? kSceneShadowGradeSourceVersion : planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.value().blackSkyBackground, shadowPcf, cameraLens, ambientOcclusionParams, shadowCascades),
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.value().blackSkyBackground, shadowPcf, cameraLens, ambientOcclusionParams, shadowCascades, areaLightsOrEmissive),
                          sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;

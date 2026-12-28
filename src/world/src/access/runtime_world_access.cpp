@@ -151,7 +151,9 @@ constexpr schema::FieldId kLightKindField = schema::fieldId("world::Light", "kin
 // keeps extraction within its limits.
 template <WorldStateView V>
 [[nodiscard]] bool lightFits(const V& view, LightKind kind, const atlantis::asset_system::EntityGuid& entity) {
-  const std::uint32_t limit = kind == LightKind::Directional ? kMaxDirectionalLights : kMaxPointLights;
+  const std::uint32_t limit = kind == LightKind::Directional ? kMaxDirectionalLights
+                              : kind == LightKind::Point     ? kMaxPointLights
+                                                             : kMaxAreaLights;
   return view.lightCount(kind, entity) + 1 <= limit;
 }
 
@@ -252,8 +254,8 @@ struct ShadowEntity {
   bool activeCamera = false;
 };
 
-// Light + WorldMatrix holders by LightKind (Directional, Point).
-using LightCounts = std::array<std::uint32_t, 2>;
+// Light + WorldMatrix holders by LightKind (Directional, Point, Area).
+using LightCounts = std::array<std::uint32_t, 3>;
 
 [[nodiscard]] std::size_t lightSlot(LightKind kind) { return static_cast<std::size_t>(kind); }
 

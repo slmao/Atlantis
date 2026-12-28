@@ -186,31 +186,55 @@ class GuidIndex {
     case scene::Constraint::LightRangeMatchesKind:
       for (const auto& node : document.nodes) {
         if (!node.light.has_value()) continue;
-        const bool point = node.light->kind == scene::LightKind::Point;
-        if (point ? !(node.light->range > 0.0f) : node.light->range != 0.0f) return ac::Error::LightRangeMatchesKind;
+        const bool needsRange =
+            node.light->kind == scene::LightKind::Point || node.light->kind == scene::LightKind::Area;
+        if (needsRange ? !(node.light->range > 0.0f) : node.light->range != 0.0f) {
+          return ac::Error::LightRangeMatchesKind;
+        }
       }
       return std::nullopt;
     case scene::Constraint::DirectionalShadowPcf:
       for (const auto& node : document.nodes)
-        if (node.light && node.light->kind == scene::LightKind::Point &&
+        if (node.light && node.light->kind != scene::LightKind::Directional &&
             node.light->shadowPcf != scene::ShadowPcfSwitch::Off)
           return ac::Error::FieldOutOfDomain;
       return std::nullopt;
     case scene::Constraint::DirectionalShadowCascadeDistance:
       for (const auto& node : document.nodes)
-        if (node.light && node.light->kind == scene::LightKind::Point && node.light->shadowCascadeDistance != 0.0f)
+        if (node.light && node.light->kind != scene::LightKind::Directional &&
+            node.light->shadowCascadeDistance != 0.0f)
           return ac::Error::FieldOutOfDomain;
       return std::nullopt;
     case scene::Constraint::DirectionalShadowWidth:
       for (const auto& node : document.nodes)
-        if (node.light && node.light->kind == scene::LightKind::Point && node.light->shadowWidth != 16.0f)
+        if (node.light && node.light->kind != scene::LightKind::Directional && node.light->shadowWidth != 16.0f)
           return ac::Error::FieldOutOfDomain;
       return std::nullopt;
     case scene::Constraint::DirectionalShadowDepthOffset:
       for (const auto& node : document.nodes)
-        if (node.light && node.light->kind == scene::LightKind::Point && node.light->shadowDepthOffset != 0.0f)
+        if (node.light && node.light->kind != scene::LightKind::Directional && node.light->shadowDepthOffset != 0.0f)
           return ac::Error::FieldOutOfDomain;
       return std::nullopt;
+    case scene::Constraint::AreaLightExtentsMatchKind:
+      for (const auto& node : document.nodes) {
+        if (!node.light) continue;
+        const bool isArea = node.light->kind == scene::LightKind::Area;
+        const bool valid = isArea
+            ? (std::isfinite(node.light->areaWidth) && node.light->areaWidth > 0.0f &&
+               std::isfinite(node.light->areaHeight) && node.light->areaHeight > 0.0f)
+            : (node.light->areaWidth == 0.0f && node.light->areaHeight == 0.0f &&
+               node.light->areaTwoSided == scene::AreaTwoSidedSwitch::Off &&
+               node.light->areaMode == scene::AreaEmissionMode::DirectAndGi);
+        if (!valid) return ac::Error::FieldOutOfDomain;
+      }
+      return std::nullopt;
+    case scene::Constraint::MaxAreaLights: {
+      const auto count = std::count_if(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
+        return node.light && node.light->kind == scene::LightKind::Area;
+      });
+      if (static_cast<std::uint64_t>(count) > rule.limit) return ac::Error::FieldOutOfDomain;
+      return std::nullopt;
+    }
     case scene::Constraint::ShadowGradeRange:
       for (const auto& node : document.nodes)
         if (node.camera && !(node.camera->shadowGrade.lower < node.camera->shadowGrade.upper))

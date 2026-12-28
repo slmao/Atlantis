@@ -199,12 +199,15 @@ TEST_CASE("world access validation: a field not flagged Editable is refused", "[
 TEST_CASE("world access validation: the light limits are the scene schema's and extraction's", "[world][access]") {
   std::uint32_t directional = 0;
   std::uint32_t point = 0;
+  std::uint32_t area = 0;
   for (const auto& rule : atlantis::asset_system::scene::sceneSchema().constraints) {
     if (rule.id == atlantis::asset_system::scene::Constraint::MaxDirectionalLights) directional = rule.limit;
     if (rule.id == atlantis::asset_system::scene::Constraint::MaxPointLights) point = rule.limit;
+    if (rule.id == atlantis::asset_system::scene::Constraint::MaxAreaLights) area = rule.limit;
   }
   CHECK(access::kMaxDirectionalLights == directional);
   CHECK(access::kMaxPointLights == point);
+  CHECK(access::kMaxAreaLights == area);
 }
 
 TEST_CASE("world access validation: a second Directional light is refused where it would become visible to "
@@ -264,6 +267,38 @@ TEST_CASE("world access validation: a 65th Point light is refused (J1)", "[world
     if (light.kind == LightKind::Point) ++points;
   });
   CHECK(points == access::kMaxPointLights);
+}
+
+TEST_CASE("world access validation: a 17th Area light is refused (Spec 0346)", "[world][access]") {
+  const ValidatedSceneData scene = cookAndDecodeScene(kSceneSource);
+  atlantis::world::BakedScene baked = atlantis::world::bakeScene(scene);
+  access::RuntimeWorldAccess boundary(baked);
+  using namespace atlantis::world;
+  for (std::uint32_t i = 0; i < access::kMaxAreaLights; ++i) {
+    const EntityGuid g = newGuid(2000 + i);
+    boundary.submit(access::CreateEntity{g});
+    boundary.submit(access::AddComponent{g, typeOf<Light>()});
+    boundary.submit(set(g, typeOf<Light>(), field("world::Light", "kind"), access::EnumValue{2}));
+    boundary.submit(access::AddComponent{g, typeOf<WorldMatrix>()});
+    REQUIRE(boundary.applyPending().failures.empty());
+  }
+
+  const EntityGuid extra = newGuid(3000);
+  boundary.submit(access::CreateEntity{extra});
+  boundary.submit(access::AddComponent{extra, typeOf<Light>()});
+  boundary.submit(set(extra, typeOf<Light>(), field("world::Light", "kind"), access::EnumValue{2}));
+  CHECK(boundary.applyPending().failures.empty());
+  CHECK(refusal(boundary, access::AddComponent{extra, typeOf<WorldMatrix>()}) ==
+        access::AccessError::LightLimitExceeded);
+
+  CHECK(refusal(boundary, set(scene.entityGuid(kPointNode), typeOf<Light>(), field("world::Light", "kind"),
+                              access::EnumValue{2})) == access::AccessError::LightLimitExceeded);
+
+  std::uint32_t areas = 0;
+  baked.world.query<const Light, const WorldMatrix>([&](ecs::EntityId, const Light& light, const WorldMatrix&) {
+    if (light.kind == LightKind::Area) ++areas;
+  });
+  CHECK(areas == access::kMaxAreaLights);
 }
 
 TEST_CASE("world access validation: the active camera and its Camera/WorldMatrix are protected (J3)",

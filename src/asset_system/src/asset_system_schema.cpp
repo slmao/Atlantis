@@ -190,8 +190,11 @@ constexpr std::string_view kSceneRenderable = "asset_system::scene::Renderable";
 constexpr std::string_view kSceneLight = "asset_system::scene::Light";
 constexpr std::string_view kSceneLightKind = "asset_system::scene::LightKind";
 constexpr std::string_view kPlanarReflectionSwitch = "asset_system::scene::PlanarReflectionSwitch";
+constexpr std::string_view kEmissiveOverrideSwitch = "asset_system::scene::EmissiveOverrideSwitch";
 constexpr std::string_view kLocalShadowSwitch = "asset_system::scene::LocalShadowSwitch";
 constexpr std::string_view kShadowPcfSwitch = "asset_system::scene::ShadowPcfSwitch";
+constexpr std::string_view kAreaTwoSidedSwitch = "asset_system::scene::AreaTwoSidedSwitch";
+constexpr std::string_view kAreaEmissionMode = "asset_system::scene::AreaEmissionMode";
 
 constexpr std::array kSceneTransformFields{
     primitive(kSceneTransform, "localPosition", PrimitiveKind::Vec3Float32, kData,
@@ -298,6 +301,10 @@ constexpr std::array kSceneRenderableFields{
               offsetof(scene::Renderable, materialAsset), "material"),
     enumField(kSceneRenderable, "planarReflection", kPlanarReflectionSwitch,
               offsetof(scene::Renderable, planarReflection)),
+    enumField(kSceneRenderable, "emissiveOverride", kEmissiveOverrideSwitch,
+              offsetof(scene::Renderable, emissiveOverride)),
+    primitive(kSceneRenderable, "emissiveColor", PrimitiveKind::Vec3Float32, kData,
+              offsetof(scene::Renderable, emissiveColor)),
 };
 
 constexpr std::array kSceneLightFields{
@@ -311,11 +318,32 @@ constexpr std::array kSceneLightFields{
     enumField(kSceneLight, "shadowPcf", kShadowPcfSwitch, offsetof(scene::Light, shadowPcf)),
     primitive(kSceneLight, "shadowCascadeDistance", PrimitiveKind::Float32, kData,
               offsetof(scene::Light, shadowCascadeDistance)),
+    primitive(kSceneLight, "areaWidth", PrimitiveKind::Float32, kData, offsetof(scene::Light, areaWidth)),
+    primitive(kSceneLight, "areaHeight", PrimitiveKind::Float32, kData, offsetof(scene::Light, areaHeight)),
+    enumField(kSceneLight, "areaTwoSided", kAreaTwoSidedSwitch, offsetof(scene::Light, areaTwoSided)),
+    enumField(kSceneLight, "areaMode", kAreaEmissionMode, offsetof(scene::Light, areaMode)),
 };
 
 constexpr std::array kSceneLightKindConstants{
     constant("Directional", scene::LightKind::Directional),
     constant("Point", scene::LightKind::Point),
+    constant("Area", scene::LightKind::Area),
+};
+
+constexpr std::array kAreaTwoSidedSwitchConstants{
+    constant("Off", scene::AreaTwoSidedSwitch::Off),
+    constant("On", scene::AreaTwoSidedSwitch::On),
+};
+
+constexpr std::array kAreaEmissionModeConstants{
+    constant("DirectAndGi", scene::AreaEmissionMode::DirectAndGi),
+    constant("GiOnly", scene::AreaEmissionMode::GiOnly),
+    constant("DirectOnly", scene::AreaEmissionMode::DirectOnly),
+};
+
+constexpr std::array kEmissiveOverrideSwitchConstants{
+    constant("Off", scene::EmissiveOverrideSwitch::Off),
+    constant("On", scene::EmissiveOverrideSwitch::On),
 };
 
 constexpr std::array kPlanarReflectionSwitchConstants{
@@ -354,11 +382,14 @@ constexpr std::array kAssetSystemSchema{
     enumType(kScreenSpaceDiffuseGiSwitch, kScreenSpaceDiffuseGiConstants),
     structType(kSceneCameraFog, kSceneCameraFogFields),
     structType(kSceneCameraBloom, kSceneCameraBloomFields),
-    structType(kSceneRenderable, kSceneRenderableFields, 2),
-    structType(kSceneLight, kSceneLightFields, 5),
+    structType(kSceneRenderable, kSceneRenderableFields, 3),
+    structType(kSceneLight, kSceneLightFields, 6),
     enumType(kSceneLightKind, kSceneLightKindConstants),
+    enumType(kAreaTwoSidedSwitch, kAreaTwoSidedSwitchConstants),
+    enumType(kAreaEmissionMode, kAreaEmissionModeConstants),
     enumType(kLocalShadowSwitch, kLocalShadowSwitchConstants),
     enumType(kPlanarReflectionSwitch, kPlanarReflectionSwitchConstants),
+    enumType(kEmissiveOverrideSwitch, kEmissiveOverrideSwitchConstants),
     enumType(kMirrorSwitch, kMirrorConstants),
     enumType(kShadowPcfSwitch, kShadowPcfSwitchConstants),
     enumType(kTerrainTilingSpace, kTerrainTilingSpaceConstants),

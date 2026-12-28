@@ -92,6 +92,14 @@ public static partial class Program
         var both = allLights.Project(SceneMarkers.Rows(tree, doc.Schema, kinds));
         Check(both.SameMatchingLights(both.MatchingLights) && !both.SameMatchingLights(pointRows.MatchingLights) &&
             !allLights.EquivalentTo(points), "Light matching is ordered and scoped to the current filter");
+        doc.SubmitTransaction([new Atlantis.Gameplay.Authoring.SetProperty(kindAddress, PropertyValue.FromEnum(2))]);
+        var areaKinds = SceneMarkers.ReadLightKinds(doc, tree)!;
+        var areaFilter = new HierarchyFilter(null, FakeDocument.Light, HierarchyLightKind.Area);
+        var areaRows = areaFilter.Project(SceneMarkers.Rows(tree, doc.Schema, areaKinds));
+        Check(areaKinds[sibling] == HierarchyLightKind.Area &&
+            areaRows.MatchingLights.Select(row => row.Node).SequenceEqual([sibling]),
+            "Area light kind is read from schema and filtered independently");
+        doc.SubmitTransaction([new Atlantis.Gameplay.Authoring.SetProperty(kindAddress, PropertyValue.FromEnum(1))]);
         Change(new NodeNameChanged(sibling, ""));
         Check(new HierarchyFilter(null, null, HierarchyLightKind.Point).Project(SceneMarkers.Rows(tree, doc.Schema, kinds))
             .MatchingLights.Single().Name == "", "Unnamed lights match by their authoring kind");

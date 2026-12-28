@@ -174,6 +174,7 @@ public static class SceneMarkers
         var constants = document.Schema.FirstOrDefault(t => t.Id == field.Type && t.Kind == TypeKind.Enum)?.Constants;
         var directional = constants?.FirstOrDefault(c => c.Name == "Directional");
         var point = constants?.FirstOrDefault(c => c.Name == "Point");
+        var area = constants?.FirstOrDefault(c => c.Name == "Area");
         if (directional is null || point is null || directional.Value == point.Value) return null;
 
         var addresses = tree.Order.Where(node => tree.ComponentsOf(node).Contains(light.Id))
@@ -185,7 +186,8 @@ public static class SceneMarkers
             HierarchyLightKind? kind = null;
             if (i < values.Count && values[i] is PropertyValue value && value.TryGetEnum(out long member))
                 kind = member == directional.Value ? HierarchyLightKind.Directional :
-                       member == point.Value ? HierarchyLightKind.Point : null;
+                       member == point.Value ? HierarchyLightKind.Point :
+                       area is not null && member == area.Value ? HierarchyLightKind.Area : null;
             kinds.Add(addresses[i].Node, kind);
         }
         return kinds;
