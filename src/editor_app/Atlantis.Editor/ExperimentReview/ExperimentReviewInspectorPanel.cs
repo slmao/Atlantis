@@ -133,7 +133,7 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
             SetVec3(_sclBoxes, _currentNode.LocalTrs.Scale);
         }
 
-        _diffSummary.Text = FormatDiff(model.SelectedDiffOverlay);
+        _diffSummary.Text = FormatDiff(model.SelectedDiffOverlay, model.Diagnostics);
         UpdateEditButtons();
     }
 
@@ -165,14 +165,23 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
         HumanCommitRequested?.Invoke(_currentNode.EntityGuid, p, r, s);
     }
 
-    private static string FormatDiff(WebDiffOverlayDocument? diff)
+    private static string FormatDiff(WebDiffOverlayDocument? diff, Atlantis.Experiment.Authoring.WorkspaceDiagnosticsReport? diag)
     {
-        if (diff is null) return "Inspecting active snapshot (select a candidate or historical version to view deltas).";
-        var lines = new System.Collections.Generic.List<string>
+        var lines = new System.Collections.Generic.List<string>();
+        if (diag is not null)
         {
-            $"Base v{diff.CompareBaseVersion?.ToString(CultureInfo.InvariantCulture) ?? "?"} -> Target",
-            $"Changed entities: {diff.ChangedEntities.Count}",
-        };
+            var sa = diag.ScheduleAnalysis;
+            string minB = sa.MinInteriorBreatherTicks.HasValue ? $"{sa.MinInteriorBreatherTicks.Value}t" : "n/a";
+            lines.Add($"Schedule [{sa.GroupId} {sa.WindowStartTick}..{sa.WindowEndTick}): pulses={sa.PulseCount}, peak={sa.PeakConcurrentActive}@{sa.PeakTick}t, minBreather={minB}");
+            if (diag.RebaseDiff is { } rb)
+                lines.Add($"Stale Rebase: {rb.CompactSummary}");
+        }
+        if (diff is null)
+        {
+            if (lines.Count == 0) return "Inspecting active snapshot (select a candidate or historical version to view deltas).";
+            return string.Join("\n", lines);
+        }
+        lines.Add($"Base v{diff.CompareBaseVersion?.ToString(CultureInfo.InvariantCulture) ?? "?"} -> Target | Changed entities: {diff.ChangedEntities.Count}");
         foreach (WebEntityDiff ed in diff.ChangedEntities)
         {
             string bPos = string.Join(", ", ed.BeforeTrs.Position.Select(static v => v.ToString("0.###", CultureInfo.InvariantCulture)));
@@ -181,13 +190,13 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
         }
         if (diff.WaveDiff is { } wd)
         {
-            lines.Add($"Moved spawns: {wd.MovedSpawns.Count}");
-            lines.Add($"Pulses before: [{string.Join(", ", wd.BeforePulseTicks)}]");
-            lines.Add($"Pulses after:  [{string.Join(", ", wd.AfterPulseTicks)}]");
+            lines.Add($"Moved items: {wd.MovedSpawns.Count}");
+            lines.Add($"Ticks before: [{string.Join(", ", wd.BeforePulseTicks)}]");
+            lines.Add($"Ticks after:  [{string.Join(", ", wd.AfterPulseTicks)}]");
         }
         else
         {
-            lines.Add("Wave schedule: unchanged");
+            lines.Add("Schedule: unchanged");
         }
         return string.Join("\n", lines);
     }

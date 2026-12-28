@@ -59,6 +59,7 @@ public static class Program
                 "publish-active" => Emit(Open(opts).PublishActiveWindows(Req(opts, "--out"), Req(opts, "--sdk"), !flags.Contains("--skip-replay")), asJson),
                 "export-web" => RunExportWeb(opts, asJson),
                 "import-web-intent" => RunImportWebIntent(opts, flags, asJson),
+                "diagnose" => RunDiagnose(opts, asJson),
                 _ => UsageError($"Unknown command '{cmd}'."),
             };
         }
@@ -153,6 +154,13 @@ public static class Program
         return Emit(WebIntentImporter.ProposeFromIntent(ws, parsed.Data!), asJson);
     }
 
+    private static int RunDiagnose(Dictionary<string, string> opts, bool asJson)
+    {
+        int? sinceVer = OptInt(opts, "--since");
+        opts.TryGetValue("--candidate", out string? candId);
+        return Emit(Open(opts).DiagnoseWorkspace(sinceVer, candId), asJson);
+    }
+
     private static ExperimentWorkspace Open(Dictionary<string, string> opts) => new(Req(opts, "--workspace"));
 
     private static JsonDocument LoadPatchJson(Dictionary<string, string> opts)
@@ -216,7 +224,7 @@ public static class Program
     private static void PrintUsage()
     {
         Console.WriteLine("usage: Atlantis.Experiment.Cli <command> [options] [--json]");
-        Console.WriteLine("commands: init | status | describe | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent");
+        Console.WriteLine("commands: init | status | describe | diagnose | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent");
     }
 
     private sealed class UsageException(string message) : Exception(message);

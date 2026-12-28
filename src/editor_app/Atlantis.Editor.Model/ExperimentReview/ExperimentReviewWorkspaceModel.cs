@@ -31,6 +31,7 @@ public sealed class ExperimentReviewWorkspaceModel
     public WebObjectMapDocument? InspectedObjectMap { get; private set; }
     public WebDiffOverlayDocument? SelectedDiffOverlay { get; private set; }
     public ExperimentProtectionOverlayModel? ProtectionOverlay { get; private set; }
+    public WorkspaceDiagnosticsReport? Diagnostics { get; private set; }
 
     public string LastActionCode { get; private set; } = "OK";
     public string LastActionMessage { get; private set; } = "No experiment workspace open.";
@@ -334,6 +335,10 @@ public sealed class ExperimentReviewWorkspaceModel
         InspectedObjectMap = targetInspect.ObjectMap;
         SelectedDiffOverlay = targetInspect.DiffOverlay;
         ProtectionOverlay = BuildProtectionOverlay(InspectedObjectMap, baselineMap, SelectedDiffOverlay, targetInspect.LockedCount, targetInspect.WritableCount);
+        var diagRes = _workspace.DiagnoseWorkspace(
+            sinceVersion: SelectedCandidate is { IsStale: true } stale ? stale.Manifest.BaseVersion : null,
+            candidateId: SelectedCandidateId);
+        Diagnostics = diagRes.Ok ? diagRes.Data : null;
 
         if (SelectedEntityGuid is not null && GetSelectedEntityNode() is null)
             SelectedEntityGuid = null;

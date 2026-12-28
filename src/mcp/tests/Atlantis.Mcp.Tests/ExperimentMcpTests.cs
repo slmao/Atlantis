@@ -12,7 +12,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Atlantis.Mcp.Tests;
 
-// Spec 0331 R5/R7 (EX-08) + Spec 0347 R5: real stdio MCP client tests proving exact 9-tool surface and CLI error/receipt parity.
+// Spec 0331 R5/R7 (EX-08) + Spec 0347 R5 + Spec 0351 R3: real stdio MCP client tests proving exact 10-tool surface and CLI parity.
 internal static class ExperimentMcpTests
 {
     private const string Turret0Guid = "32800000-0000-4000-8000-000000000201";
@@ -24,6 +24,7 @@ internal static class ExperimentMcpTests
     [
         "experiment.accept",
         "experiment.describe_scope",
+        "experiment.diagnose",
         "experiment.export_web",
         "experiment.import_web_intent",
         "experiment.propose_combined",
@@ -56,11 +57,11 @@ internal static class ExperimentMcpTests
                 Arguments = [hostDll, "--experiment-workspace", wsDir],
             }), cancellationToken: cts.Token);
 
-            // 1. Exact closed 9-tool experiment.* list; never exposes human-edit or protection writes.
+            // 1. Exact closed 10-tool experiment.* list; never exposes human-edit or protection writes.
             var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
             string[] names = tools.Select(static t => t.Name).Order().ToArray();
             Check(names.SequenceEqual(ExpectedTools.Order()),
-                $"tools/list exposes exact 9 experiment.* tools, got [{string.Join(", ", names)}]");
+                $"tools/list exposes exact 10 experiment.* tools, got [{string.Join(", ", names)}]");
             Check(!names.Any(static n => n.Contains("human", StringComparison.OrdinalIgnoreCase) || n.Contains("protection", StringComparison.OrdinalIgnoreCase)),
                 "human-edit and protection writes never exposed to MCP");
 
@@ -236,7 +237,15 @@ internal static class ExperimentMcpTests
                 try { if (Directory.Exists(exportOut)) Directory.Delete(exportOut, recursive: true); } catch { }
             }
 
-            Console.WriteLine($"Experiment MCP (EX-08 + P1-A): {passed} checks passed, 0 failed");
+            // 7. Spec 0351 R3: read-only experiment.diagnose returns schedule occupancy + rebaseDiff since v3 human edit.
+            JsonElement diagRes = await CallJson(client, "experiment.diagnose", """{"sinceVersion":3}""", cts.Token);
+            Check(diagRes.GetProperty("ok").GetBoolean()
+                && diagRes.GetProperty("data").GetProperty("activeVersion").GetInt32() == 4
+                && diagRes.GetProperty("data").GetProperty("scheduleAnalysis").GetProperty("groupId").GetString() == "wave_3"
+                && diagRes.GetProperty("data").GetProperty("rebaseDiff").GetProperty("changedEntities").GetArrayLength() == 1,
+                "experiment.diagnose reports schedule analysis and v3->v4 human edit rebaseDiff");
+
+            Console.WriteLine($"Experiment MCP (EX-08 + P1-A + P1-C): {passed} checks passed, 0 failed");
             return 0;
         }
         catch (Exception ex)
