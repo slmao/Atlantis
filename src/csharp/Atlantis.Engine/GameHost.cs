@@ -295,6 +295,7 @@ public static class GameHost
                 if (!scenes.HasPendingTransition) commands.Flush(world, components);
                 ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
                     physics3D, options.SdkRoot, componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
+                if (exitCode == ExitOk && !context.ExitRequested) physics3D?.FlushInitialCommands();
             }
             catch (Exception ex)
             {
@@ -912,7 +913,11 @@ public static class GameHost
                 var transition = new SceneTransitionInfo(previous, scenes.CurrentSceneGuid, scenes.SceneGeneration, kind);
                 module.OnSceneLoaded(context, transition);
                 bridge.ApplyWorldCommands();
-                if (!scenes.HasPendingTransition) commands.Flush(world, components);
+                if (!scenes.HasPendingTransition)
+                {
+                    commands.Flush(world, components);
+                    physics3D?.FlushInitialCommands();
+                }
             }
             catch (Exception ex)
             {

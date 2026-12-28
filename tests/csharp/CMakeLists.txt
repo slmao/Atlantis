@@ -279,6 +279,24 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine physics3d-playground-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    # Spec 0348 R6: P1 T6d managed layout/queries, zero-GPU determinism + 0 B/tick alloc, and Live Vulkan Fatal-VVL parity.
+    add_test(NAME "csharp: engine physics3d-p1-layout-and-queries"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p1-layout-and-queries)
+    set_tests_properties("csharp: engine physics3d-p1-layout-and-queries" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 180)
+
+    add_test(NAME "csharp: engine physics3d-p1-gameplay-headless"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p1-gameplay-headless)
+    set_tests_properties("csharp: engine physics3d-p1-gameplay-headless" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 180)
+
+    add_test(NAME "csharp: engine physics3d-p1-gameplay-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p1-gameplay-live
+              --catalog "${ATLANTIS_ASSET_CATALOG_PATH}"
+              --scene-guid "${ATLANTIS_integrated_showcase_demo_scene_GUID}"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine physics3d-p1-gameplay-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 
   # Spec 0328 (P0-A): Tidefront vertical slice verification oracle (Static, Tier A, FI-01..FI-10, Tier B1/B2).

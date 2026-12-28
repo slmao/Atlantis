@@ -12,7 +12,7 @@ namespace atlantis::physics {
 // Reports whether native Jolt Physics support was compiled into this binary.
 [[nodiscard]] bool isPhysicsBackendAvailable() noexcept;
 
-// Independent deterministic 3D physics world backed privately by Jolt Physics (ADR 0378 D2).
+// Independent deterministic 3D physics world backed privately by Jolt Physics (ADR 0378 D2, ADR 0382).
 // All calls on a given PhysicsWorld instance must execute on its owning thread.
 class PhysicsWorld {
  public:
@@ -28,9 +28,15 @@ class PhysicsWorld {
   [[nodiscard]] std::uint32_t worldId() const noexcept;
   [[nodiscard]] const PhysicsWorldConfig& config() const noexcept;
 
-  // Atomically pre-validates all commands before mutating world state; writes minted handles to outHandles when non-empty.
+  // P0 atomic command batch (preserved verbatim for C ABI v1.34).
   [[nodiscard]] Result<std::uint32_t, PhysicsError> applyCommands(
       std::span<const PhysicsCommand> commands,
+      std::span<BodyHandle> outHandles = {},
+      std::uint32_t* outFailedIndex = nullptr);
+
+  // P1 atomic command batch supporting Kinematic, Sphere/Capsule, 32-bit filtering, CCD, AddForce, SetVelocity, MoveKinematic.
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> applyCommandsV2(
+      std::span<const PhysicsCommandV2> commands,
       std::span<BodyHandle> outHandles = {},
       std::uint32_t* outFailedIndex = nullptr);
 
@@ -41,6 +47,18 @@ class PhysicsWorld {
   [[nodiscard]] Result<std::uint32_t, PhysicsError> readChanges(
       std::span<BodyState> outStates,
       std::uint32_t* outRequired = nullptr) const;
+
+  // Copies deterministic Exit-before-Enter sorted contact & trigger events from the latest step without re-simulating.
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> readEvents(
+      std::span<PhysicsEvent> outEvents,
+      std::uint32_t* outRequired = nullptr) const;
+
+  // Executes deterministic batched spatial queries (Raycast, Overlap, ShapeCast); returns BufferTooSmall with *outRequiredHits if undersized.
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> queryBatch(
+      std::span<const PhysicsQuery> queries,
+      std::span<PhysicsQueryHit> outHits,
+      std::span<PhysicsQueryRange> outRanges = {},
+      std::uint32_t* outRequiredHits = nullptr) const;
 
   [[nodiscard]] PhysicsWorldStats stats() const noexcept;
 

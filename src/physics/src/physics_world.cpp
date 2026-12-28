@@ -1,14 +1,20 @@
 #include <atlantis/physics/physics_world.h>
 
+#include "contact_reconciler.h"
 #include "jolt_runtime.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -17,8 +23,22 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionGroup.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #endif
@@ -35,6 +55,16 @@ std::atomic<std::uint32_t> g_nextWorldId{1u};
 
 [[nodiscard]] bool isFinite4(const std::array<float, 4>& v) noexcept {
   return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]);
+}
+
+[[nodiscard]] bool tryNormalizeVec3(const std::array<float, 3>& v, std::array<float, 3>& out) noexcept {
+  if (!isFinite3(v)) return false;
+  const double lenSq = static_cast<double>(v[0]) * v[0] + static_cast<double>(v[1]) * v[1] +
+                       static_cast<double>(v[2]) * v[2];
+  if (!(lenSq > 1e-12)) return false;
+  const double invLen = 1.0 / std::sqrt(lenSq);
+  out = {static_cast<float>(v[0] * invLen), static_cast<float>(v[1] * invLen), static_cast<float>(v[2] * invLen)};
+  return true;
 }
 
 [[nodiscard]] bool tryNormalizeQuat(const std::array<float, 4>& q, std::array<float, 4>& out) noexcept {
@@ -54,12 +84,34 @@ std::atomic<std::uint32_t> g_nextWorldId{1u};
   return std::fabs(s[0] - 1.0f) <= kEps && std::fabs(s[1] - 1.0f) <= kEps && std::fabs(s[2] - 1.0f) <= kEps;
 }
 
+[[nodiscard]] bool isValidShapeParams(ShapeKind kind, const std::array<float, 3>& params) noexcept {
+  switch (kind) {
+    case ShapeKind::Box:
+      return isFinite3(params) && params[0] > 0.0f && params[1] > 0.0f && params[2] > 0.0f;
+    case ShapeKind::Sphere:
+      return std::isfinite(params[0]) && params[0] > 0.0f;
+    case ShapeKind::Capsule:
+      return std::isfinite(params[0]) && params[0] > 0.0f && std::isfinite(params[1]) && params[1] > 0.0f;
+  }
+  return false;
+}
+
+[[nodiscard]] bool queryHitLess(const PhysicsQueryHit& lhs, const PhysicsQueryHit& rhs) noexcept {
+  if (lhs.distance != rhs.distance) return lhs.distance < rhs.distance;
+  const int e = detail::compareEntityRef(lhs.entity, rhs.entity);
+  if (e != 0) return e < 0;
+  return std::tie(lhs.body.slot, lhs.body.generation, lhs.colliderId, lhs.subShapeId) <
+         std::tie(rhs.body.slot, rhs.body.generation, rhs.colliderId, rhs.subShapeId);
+}
+
 #if ATLANTIS_PHYSICS_HAS_JOLT
 
+// Explicit 3-ObjectLayer / 2-BroadPhaseLayer mapping (Spec 0348 R2 / ADR 0382 D1).
 namespace layers {
-static constexpr JPH::ObjectLayer kNonMoving = 0u;
+static constexpr JPH::ObjectLayer kStaticSolid = 0u;
 static constexpr JPH::ObjectLayer kMoving = 1u;
-static constexpr JPH::ObjectLayer kNumLayers = 2u;
+static constexpr JPH::ObjectLayer kStaticSensor = 2u;
+static constexpr JPH::ObjectLayer kNumLayers = 3u;
 }  // namespace layers
 
 namespace broadphase_layers {
@@ -68,31 +120,33 @@ static constexpr JPH::BroadPhaseLayer kMoving(1u);
 static constexpr JPH::uint kNumLayers = 2u;
 }  // namespace broadphase_layers
 
-class P0ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
+class P1ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
  public:
   bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
     switch (a) {
-      case layers::kNonMoving:
+      case layers::kStaticSolid:
+      case layers::kStaticSensor:
         return b == layers::kMoving;
       case layers::kMoving:
-        return b == layers::kNonMoving || b == layers::kMoving;
+        return b == layers::kStaticSolid || b == layers::kMoving || b == layers::kStaticSensor;
       default:
         return false;
     }
   }
 };
 
-class P0BroadPhaseLayerInterface final : public JPH::BroadPhaseLayerInterface {
+class P1BroadPhaseLayerInterface final : public JPH::BroadPhaseLayerInterface {
  public:
-  P0BroadPhaseLayerInterface() {
-    map_[layers::kNonMoving] = broadphase_layers::kNonMoving;
+  P1BroadPhaseLayerInterface() {
+    map_[layers::kStaticSolid] = broadphase_layers::kNonMoving;
     map_[layers::kMoving] = broadphase_layers::kMoving;
+    map_[layers::kStaticSensor] = broadphase_layers::kNonMoving;
   }
 
   JPH::uint GetNumBroadPhaseLayers() const override { return broadphase_layers::kNumLayers; }
 
   JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override {
-    return map_[layer < layers::kNumLayers ? layer : layers::kNonMoving];
+    return map_[layer < layers::kNumLayers ? layer : layers::kStaticSolid];
   }
 
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
@@ -112,11 +166,12 @@ class P0BroadPhaseLayerInterface final : public JPH::BroadPhaseLayerInterface {
   JPH::BroadPhaseLayer map_[layers::kNumLayers];
 };
 
-class P0ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayerFilter {
+class P1ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayerFilter {
  public:
   bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override {
     switch (a) {
-      case layers::kNonMoving:
+      case layers::kStaticSolid:
+      case layers::kStaticSensor:
         return b == broadphase_layers::kMoving;
       case layers::kMoving:
         return true;
@@ -125,6 +180,119 @@ class P0ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLaye
     }
   }
 };
+
+// Full 32-bit symmetric (layerBits, collisionMask) filter stored in JPH::CollisionGroup (ADR 0382 D1).
+class BitmaskGroupFilter final : public JPH::GroupFilter {
+ public:
+  JPH_OVERRIDE_NEW_DELETE
+
+  bool CanCollide(const JPH::CollisionGroup& a, const JPH::CollisionGroup& b) const override {
+    const std::uint32_t layerA = a.GetGroupID();
+    const std::uint32_t maskA = a.GetSubGroupID();
+    const std::uint32_t layerB = b.GetGroupID();
+    const std::uint32_t maskB = b.GetSubGroupID();
+    return ((layerA & maskB) != 0u) && ((layerB & maskA) != 0u);
+  }
+};
+
+// Non-reentrant native ContactListener collecting raw POD contact snapshots only (Spec 0348 R4 / ADR 0382 D3).
+class P1ContactListener final : public JPH::ContactListener {
+ public:
+  void clearStepBuffers() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    addedAndPersisted_.clear();
+    removed_.clear();
+  }
+
+  void OnContactAdded(const JPH::Body& inBody1,
+                      const JPH::Body& inBody2,
+                      const JPH::ContactManifold& inManifold,
+                      JPH::ContactSettings& ioSettings) override {
+    recordContact(inBody1, inBody2, inManifold, ioSettings);
+  }
+
+  void OnContactPersisted(const JPH::Body& inBody1,
+                          const JPH::Body& inBody2,
+                          const JPH::ContactManifold& inManifold,
+                          JPH::ContactSettings& ioSettings) override {
+    recordContact(inBody1, inBody2, inManifold, ioSettings);
+  }
+
+  void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override {
+    detail::RawContactRemoval rem{};
+    rem.bodyId1 = inSubShapePair.GetBody1ID().GetIndexAndSequenceNumber();
+    rem.bodyId2 = inSubShapePair.GetBody2ID().GetIndexAndSequenceNumber();
+    rem.subShapeId1 = inSubShapePair.GetSubShapeID1().GetValue();
+    rem.subShapeId2 = inSubShapePair.GetSubShapeID2().GetValue();
+    std::lock_guard<std::mutex> lock(mutex_);
+    removed_.push_back(rem);
+  }
+
+  const std::vector<detail::RawContactSnapshot>& addedAndPersisted() const noexcept { return addedAndPersisted_; }
+  const std::vector<detail::RawContactRemoval>& removed() const noexcept { return removed_; }
+
+ private:
+  void recordContact(const JPH::Body& inBody1,
+                     const JPH::Body& inBody2,
+                     const JPH::ContactManifold& inManifold,
+                     const JPH::ContactSettings& inSettings) {
+    if (inSettings.mIsSensor || inBody1.IsSensor() || inBody2.IsSensor()) return;
+
+    detail::RawContactSnapshot snap{};
+    snap.bodyId1 = inBody1.GetID().GetIndexAndSequenceNumber();
+    snap.bodyId2 = inBody2.GetID().GetIndexAndSequenceNumber();
+    snap.subShapeId1 = inManifold.mSubShapeID1.GetValue();
+    snap.subShapeId2 = inManifold.mSubShapeID2.GetValue();
+    const JPH::RVec3 pt = inManifold.mRelativeContactPointsOn1.empty()
+                              ? inManifold.mBaseOffset
+                              : inManifold.GetWorldSpaceContactPointOn1(0u);
+    snap.point = {static_cast<float>(pt.GetX()), static_cast<float>(pt.GetY()), static_cast<float>(pt.GetZ())};
+    snap.normal = {inManifold.mWorldSpaceNormal.GetX(), inManifold.mWorldSpaceNormal.GetY(),
+                   inManifold.mWorldSpaceNormal.GetZ()};
+    snap.penetrationDepth = inManifold.mPenetrationDepth;
+
+    JPH::CollisionEstimationResult est{};
+    JPH::EstimateCollisionResponse(inBody1, inBody2, inManifold, est, inSettings, /*inMinVelocityForRestitution=*/1.0f,
+                                   /*inNumIterations=*/4u);
+    float totalImpulse = 0.0f;
+    for (float imp : est.mContactImpulse) {
+      if (std::isfinite(imp) && imp > 0.0f) totalImpulse += imp;
+    }
+    snap.normalImpulse = totalImpulse;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    addedAndPersisted_.push_back(snap);
+  }
+
+  std::mutex mutex_;
+  std::vector<detail::RawContactSnapshot> addedAndPersisted_;
+  std::vector<detail::RawContactRemoval> removed_;
+};
+
+[[nodiscard]] JPH::ShapeSettings::ShapeResult createJoltShape(ShapeKind kind,
+                                                              const std::array<float, 3>& params) {
+  switch (kind) {
+    case ShapeKind::Box: {
+      const float minHalf = std::min({params[0], params[1], params[2]});
+      const float convexRadius = std::min(JPH::cDefaultConvexRadius, minHalf * 0.5f);
+      JPH::BoxShapeSettings s(JPH::Vec3(params[0], params[1], params[2]), convexRadius);
+      s.SetEmbedded();
+      return s.Create();
+    }
+    case ShapeKind::Sphere: {
+      JPH::SphereShapeSettings s(params[0]);
+      s.SetEmbedded();
+      return s.Create();
+    }
+    case ShapeKind::Capsule: {
+      // Jolt CapsuleShapeSettings takes (inHalfHeightOfCylinder, inRadius).
+      JPH::CapsuleShapeSettings s(params[1], params[0]);
+      s.SetEmbedded();
+      return s.Create();
+    }
+  }
+  return JPH::ShapeSettings::ShapeResult{};
+}
 
 [[nodiscard]] std::string formatUpdateError(JPH::EPhysicsUpdateError err) {
   std::string out = "Jolt PhysicsSystem::Update error:";
@@ -152,9 +320,11 @@ struct PhysicsWorld::Impl {
   PhysicsWorldConfig config{};
 
 #if ATLANTIS_PHYSICS_HAS_JOLT
-  P0BroadPhaseLayerInterface bpLayerInterface;
-  P0ObjectVsBroadPhaseLayerFilter objVsBpFilter;
-  P0ObjectLayerPairFilter objLayerPairFilter;
+  P1BroadPhaseLayerInterface bpLayerInterface;
+  P1ObjectVsBroadPhaseLayerFilter objVsBpFilter;
+  P1ObjectLayerPairFilter objLayerPairFilter;
+  JPH::RefConst<JPH::GroupFilter> bitmaskGroupFilter;
+  P1ContactListener contactListener;
   std::unique_ptr<JPH::TempAllocatorImplWithMallocFallback> tempAllocator;
   std::unique_ptr<JPH::JobSystemSingleThreaded> jobSystem;
   std::unique_ptr<JPH::PhysicsSystem> physicsSystem;
@@ -163,28 +333,51 @@ struct PhysicsWorld::Impl {
     std::uint32_t generation = 0u;
     bool occupied = false;
     bool inBroadPhase = false;
+    bool isTrigger = false;
     bool wasActiveLastStep = false;
     bool teleportedSinceLastStep = false;
     bool forceEmitNextStep = false;
+    bool hasPendingKinematicTarget = false;
     MotionType motionType = MotionType::Static;
+    std::uint32_t layerBits = 1u;
+    std::uint32_t collisionMask = 0xFFFFFFFFu;
+    std::uint32_t tagId = 0u;
+    std::uint32_t colliderId = 0u;
+    std::array<float, 3> pendingForce{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> kinematicTargetPos{0.0f, 0.0f, 0.0f};
+    std::array<float, 4> kinematicTargetRot{0.0f, 0.0f, 0.0f, 1.0f};
     EntityRef entity{};
     JPH::BodyID joltId{};
   };
 
   std::vector<SlotEntry> slots;
   std::vector<std::uint32_t> freeSlots;
+  std::vector<std::int32_t> joltIndexToSlot;
+  std::unordered_map<std::uint32_t, detail::CachedBodyIdentity> bodyIdIdentityMap;
+  std::vector<std::uint32_t> retiredBodyIds;
+  std::vector<std::uint32_t> destroyedBodyIds;
+  detail::ContactTriggerReconciler reconciler;
+
   std::uint32_t liveCount = 0u;
   std::uint32_t lastActiveDynamicCount = 0u;
   bool hasStepped = false;
   std::uint64_t lastTickIndex = 0u;
   std::uint64_t stepCount = 0u;
   std::vector<BodyState> lastChanges;
-  // Reusable scratch buffers for zero-allocation steady-state pre-validation.
+  std::vector<PhysicsEvent> lastEvents;
+
+  // Reusable scratch buffers for zero-allocation steady-state validation, queries, and triggers.
+  std::vector<PhysicsCommandV2> scratchV1Convert;
   std::vector<std::uint8_t> scratchDestroyed;
   std::vector<std::uint8_t> scratchEnabled;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> scratchTriggerPairs;
+  mutable std::vector<PhysicsQueryHit> scratchAllQueryHits;
+  mutable std::vector<PhysicsQueryHit> scratchSingleQueryHits;
+  mutable std::vector<PhysicsQueryRange> scratchQueryRanges;
 
   ~Impl() {
     if (physicsSystem) {
+      physicsSystem->SetContactListener(nullptr);
       JPH::BodyInterface& bi = physicsSystem->GetBodyInterfaceNoLock();
       for (SlotEntry& s : slots) {
         if (!s.occupied) continue;
@@ -202,6 +395,7 @@ struct PhysicsWorld::Impl {
     physicsSystem.reset();
     jobSystem.reset();
     tempAllocator.reset();
+    bitmaskGroupFilter = nullptr;
   }
 
   [[nodiscard]] bool isOwnerThread() const noexcept { return std::this_thread::get_id() == ownerThread; }
@@ -210,6 +404,31 @@ struct PhysicsWorld::Impl {
     if (h.worldId != worldId || h.generation == 0u || h.slot >= slots.size()) return false;
     const SlotEntry& s = slots[h.slot];
     return s.occupied && s.generation == h.generation;
+  }
+
+  [[nodiscard]] const SlotEntry* tryResolveJoltBody(const JPH::BodyID& id, std::uint32_t* outSlot = nullptr) const noexcept {
+    if (id.IsInvalid()) return nullptr;
+    const std::uint32_t idx = id.GetIndex();
+    if (idx >= joltIndexToSlot.size()) return nullptr;
+    const std::int32_t slotIdx = joltIndexToSlot[idx];
+    if (slotIdx < 0 || static_cast<std::size_t>(slotIdx) >= slots.size()) return nullptr;
+    const SlotEntry& s = slots[static_cast<std::size_t>(slotIdx)];
+    if (!s.occupied || s.joltId != id) return nullptr;
+    if (outSlot != nullptr) *outSlot = static_cast<std::uint32_t>(slotIdx);
+    return &s;
+  }
+
+  void bindJoltIndex(const JPH::BodyID& id, std::uint32_t slotIdx) {
+    const std::uint32_t idx = id.GetIndex();
+    if (idx >= joltIndexToSlot.size()) joltIndexToSlot.resize(static_cast<std::size_t>(idx) + 1u, -1);
+    joltIndexToSlot[idx] = static_cast<std::int32_t>(slotIdx);
+  }
+
+  void unbindJoltIndex(const JPH::BodyID& id, std::uint32_t slotIdx) noexcept {
+    const std::uint32_t idx = id.GetIndex();
+    if (idx < joltIndexToSlot.size() && joltIndexToSlot[idx] == static_cast<std::int32_t>(slotIdx)) {
+      joltIndexToSlot[idx] = -1;
+    }
   }
 
   [[nodiscard]] std::uint32_t allocateSlotIndex() {
@@ -273,20 +492,25 @@ Result<std::unique_ptr<PhysicsWorld>, PhysicsError> PhysicsWorld::create(const P
     impl->ownerThread = std::this_thread::get_id();
     impl->config = config;
 
+    impl->bitmaskGroupFilter = new BitmaskGroupFilter();
     impl->tempAllocator = std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(config.tempAllocatorBytes);
     impl->jobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
     impl->physicsSystem = std::make_unique<JPH::PhysicsSystem>();
     impl->physicsSystem->Init(config.maxBodies, /*inNumBodyMutexes=*/0u, config.maxBodyPairs,
                               config.maxContactConstraints, impl->bpLayerInterface, impl->objVsBpFilter,
                               impl->objLayerPairFilter);
+    impl->physicsSystem->SetContactListener(&impl->contactListener);
     // Tighten penetration slop from Jolt's 2cm default to 5mm so 1m resting bodies do not visibly sink into floors.
     JPH::PhysicsSettings physSettings = impl->physicsSystem->GetPhysicsSettings();
     physSettings.mPenetrationSlop = 0.005f;
     impl->physicsSystem->SetPhysicsSettings(physSettings);
     impl->physicsSystem->SetGravity(JPH::Vec3(config.gravity[0], config.gravity[1], config.gravity[2]));
 
-    impl->slots.reserve(std::min<std::uint32_t>(config.maxBodies, 256u));
-    impl->lastChanges.reserve(std::min<std::uint32_t>(config.maxBodies, 256u));
+    const std::size_t initialCap = std::min<std::uint32_t>(config.maxBodies, 256u);
+    impl->slots.reserve(initialCap);
+    impl->joltIndexToSlot.assign(initialCap, -1);
+    impl->lastChanges.reserve(initialCap);
+    impl->lastEvents.reserve(64u);
     return Result<std::unique_ptr<PhysicsWorld>, PhysicsError>::Ok(
         std::unique_ptr<PhysicsWorld>(new PhysicsWorld(std::move(impl))));
   } catch (const std::exception& ex) {
@@ -315,9 +539,75 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
     return Result<std::uint32_t, PhysicsError>::Err(
         PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
   }
+  impl_->scratchV1Convert.resize(commands.size());
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    const PhysicsCommand& src = commands[i];
+    PhysicsCommandV2 dst{};
+    dst.kind = (src.kind == PhysicsCommandKind::CreateBoxBody) ? PhysicsCommandKind::CreateBody : src.kind;
+    // Reject P1-only command kinds accidentally routed through the frozen v1.34 command struct.
+    if (src.kind != PhysicsCommandKind::CreateBoxBody && src.kind != PhysicsCommandKind::DestroyBody &&
+        src.kind != PhysicsCommandKind::SetBodyEnabled && src.kind != PhysicsCommandKind::AddImpulse &&
+        src.kind != PhysicsCommandKind::Teleport) {
+      if (outFailedIndex != nullptr) *outFailedIndex = static_cast<std::uint32_t>(i);
+      return Result<std::uint32_t, PhysicsError>::Err(
+          PhysicsError{PhysicsErrorCode::InvalidArgument, "Unknown PhysicsCommandKind in V1 command batch."});
+    }
+    if (src.kind == PhysicsCommandKind::CreateBoxBody &&
+        src.motionType != MotionType::Static && src.motionType != MotionType::Dynamic) {
+      if (outFailedIndex != nullptr) *outFailedIndex = static_cast<std::uint32_t>(i);
+      return Result<std::uint32_t, PhysicsError>::Err(
+          PhysicsError{PhysicsErrorCode::InvalidArgument, "Invalid motionType in CreateBoxBody."});
+    }
+    dst.handle = src.handle;
+    dst.entity = src.entity;
+    dst.motionType = src.motionType;
+    dst.shapeKind = ShapeKind::Box;
+    dst.motionQuality = MotionQuality::Discrete;
+    dst.allowSleep = src.allowSleep;
+    dst.enabled = src.enabled;
+    dst.clearVelocity = src.clearVelocity;
+    dst.isTrigger = false;
+    dst.layerBits = 1u;
+    dst.collisionMask = 0xFFFFFFFFu;
+    dst.tagId = 0u;
+    dst.colliderId = 0u;
+    dst.mass = src.mass;
+    dst.gravityFactor = 1.0f;
+    dst.friction = src.friction;
+    dst.restitution = src.restitution;
+    dst.linearDamping = src.linearDamping;
+    dst.angularDamping = src.angularDamping;
+    dst.position = src.position;
+    dst.rotation = src.rotation;
+    dst.shapeParams = src.halfExtents;
+    dst.scale = src.scale;
+    dst.linearVelocity = src.linearVelocity;
+    dst.angularVelocity = src.angularVelocity;
+    dst.vectorParam = src.impulse;
+    impl_->scratchV1Convert[i] = dst;
+  }
+  return applyCommandsV2(impl_->scratchV1Convert, outHandles, outFailedIndex);
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
+    std::span<const PhysicsCommandV2> commands,
+    std::span<BodyHandle> outHandles,
+    std::uint32_t* outFailedIndex) {
+  if (outFailedIndex != nullptr) *outFailedIndex = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)commands;
+  (void)outHandles;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
   if (!impl_->isOwnerThread()) {
     return Result<std::uint32_t, PhysicsError>::Err(
-        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld::applyCommands must be called on the owner thread."});
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld::applyCommandsV2 must be called on the owner thread."});
   }
   if (!outHandles.empty() && outHandles.size() != commands.size()) {
     return Result<std::uint32_t, PhysicsError>::Err(
@@ -330,7 +620,7 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
     return Result<std::uint32_t, PhysicsError>::Err(PhysicsError{code, std::move(msg)});
   };
 
-  // Phase 1: Full atomic pre-validation before any Jolt mutation (Spec 0344 R2).
+  // Phase 1: Full atomic pre-validation before any Jolt mutation (Spec 0344 R2, Spec 0348 R1).
   const std::size_t existingSlots = impl_->slots.size();
   impl_->scratchDestroyed.assign(existingSlots, 0u);
   impl_->scratchEnabled.resize(existingSlots);
@@ -340,34 +630,49 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
   std::uint32_t projectedLive = impl_->liveCount;
 
   for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(commands.size()); ++i) {
-    const PhysicsCommand& cmd = commands[i];
+    const PhysicsCommandV2& cmd = commands[i];
     switch (cmd.kind) {
-      case PhysicsCommandKind::CreateBoxBody: {
-        if (cmd.motionType != MotionType::Static && cmd.motionType != MotionType::Dynamic) {
-          return failAt(i, PhysicsErrorCode::InvalidArgument, "Invalid motionType in CreateBoxBody.");
+      case PhysicsCommandKind::CreateBoxBody:
+      case PhysicsCommandKind::CreateBody: {
+        if (cmd.motionType != MotionType::Static && cmd.motionType != MotionType::Dynamic &&
+            cmd.motionType != MotionType::Kinematic) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "Invalid motionType in CreateBody.");
         }
-        if (!isFinite3(cmd.position) || !isFinite3(cmd.halfExtents) || !isFinite3(cmd.linearVelocity) ||
-            !isFinite3(cmd.angularVelocity)) {
-          return failAt(i, PhysicsErrorCode::InvalidArgument, "Non-finite vector in CreateBoxBody.");
+        const ShapeKind shapeKind = (cmd.kind == PhysicsCommandKind::CreateBoxBody) ? ShapeKind::Box : cmd.shapeKind;
+        if (shapeKind != ShapeKind::Box && shapeKind != ShapeKind::Sphere && shapeKind != ShapeKind::Capsule) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "Invalid shapeKind in CreateBody.");
         }
-        if (!(cmd.halfExtents[0] > 0.0f && cmd.halfExtents[1] > 0.0f && cmd.halfExtents[2] > 0.0f)) {
-          return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBoxBody halfExtents must be strictly positive.");
+        if (cmd.motionQuality != MotionQuality::Discrete && cmd.motionQuality != MotionQuality::LinearCast) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "Invalid motionQuality in CreateBody.");
+        }
+        if (cmd.motionQuality == MotionQuality::LinearCast && cmd.motionType != MotionType::Dynamic) {
+          return failAt(i, PhysicsErrorCode::Refused, "MotionQuality::LinearCast CCD is only valid on Dynamic bodies.");
+        }
+        if (cmd.layerBits == 0u) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBody layerBits must be non-zero.");
+        }
+        if (!isFinite3(cmd.position) || !isFinite3(cmd.linearVelocity) || !isFinite3(cmd.angularVelocity)) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "Non-finite vector in CreateBody.");
+        }
+        if (!isValidShapeParams(shapeKind, cmd.shapeParams)) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBody shape dimensions must be finite and > 0.");
         }
         if (!isUnitScale(cmd.scale)) {
           return failAt(i, PhysicsErrorCode::InvalidArgument,
-                        "P0 CreateBoxBody requires unit scale (1, 1, 1); non-unit scale is rejected.");
+                        "P0/P1 CreateBody requires unit scale (1, 1, 1); non-unit scale is rejected.");
         }
         std::array<float, 4> normQ{};
         if (!tryNormalizeQuat(cmd.rotation, normQ)) {
-          return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBoxBody rotation quaternion is invalid.");
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBody rotation quaternion is invalid.");
         }
         if (!std::isfinite(cmd.friction) || cmd.friction < 0.0f || !std::isfinite(cmd.restitution) ||
             cmd.restitution < 0.0f || !std::isfinite(cmd.linearDamping) || cmd.linearDamping < 0.0f ||
-            !std::isfinite(cmd.angularDamping) || cmd.angularDamping < 0.0f) {
-          return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBoxBody material/damping values must be finite >= 0.");
+            !std::isfinite(cmd.angularDamping) || cmd.angularDamping < 0.0f || !std::isfinite(cmd.gravityFactor)) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument,
+                        "CreateBody material/damping/gravityFactor values must be finite and non-negative where required.");
         }
         if (cmd.motionType == MotionType::Dynamic && (!std::isfinite(cmd.mass) || !(cmd.mass > 0.0f))) {
-          return failAt(i, PhysicsErrorCode::InvalidArgument, "Dynamic CreateBoxBody mass must be finite and > 0.");
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "Dynamic CreateBody mass must be finite and > 0.");
         }
         if (projectedLive >= impl_->config.maxBodies) {
           return failAt(i, PhysicsErrorCode::CapacityExceeded, "PhysicsWorld maxBodies capacity exceeded.");
@@ -406,8 +711,66 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
         if (impl_->scratchEnabled[cmd.handle.slot] == 0u) {
           return failAt(i, PhysicsErrorCode::Refused, "AddImpulse requires an enabled Dynamic body.");
         }
-        if (!isFinite3(cmd.impulse)) {
+        if (!isFinite3(cmd.vectorParam)) {
           return failAt(i, PhysicsErrorCode::InvalidArgument, "AddImpulse vector must be finite.");
+        }
+        break;
+      }
+
+      case PhysicsCommandKind::AddForce: {
+        if (!impl_->isValidHandle(cmd.handle) || impl_->scratchDestroyed[cmd.handle.slot] != 0u) {
+          return failAt(i, PhysicsErrorCode::NotFound, "AddForce target handle is invalid or destroyed.");
+        }
+        if (impl_->slots[cmd.handle.slot].motionType != MotionType::Dynamic) {
+          return failAt(i, PhysicsErrorCode::Refused, "AddForce is only valid on Dynamic bodies.");
+        }
+        if (impl_->scratchEnabled[cmd.handle.slot] == 0u) {
+          return failAt(i, PhysicsErrorCode::Refused, "AddForce requires an enabled Dynamic body.");
+        }
+        if (!isFinite3(cmd.vectorParam)) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "AddForce vector must be finite.");
+        }
+        break;
+      }
+
+      case PhysicsCommandKind::SetVelocity: {
+        if (!impl_->isValidHandle(cmd.handle) || impl_->scratchDestroyed[cmd.handle.slot] != 0u) {
+          return failAt(i, PhysicsErrorCode::NotFound, "SetVelocity target handle is invalid or destroyed.");
+        }
+        const MotionType mt = impl_->slots[cmd.handle.slot].motionType;
+        if (mt != MotionType::Dynamic && mt != MotionType::Kinematic) {
+          return failAt(i, PhysicsErrorCode::Refused, "SetVelocity is only valid on Dynamic or Kinematic bodies.");
+        }
+        if (impl_->scratchEnabled[cmd.handle.slot] == 0u) {
+          return failAt(i, PhysicsErrorCode::Refused, "SetVelocity requires an enabled body.");
+        }
+        if (!cmd.setLinearVelocity && !cmd.setAngularVelocity) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument,
+                        "SetVelocity requires setLinearVelocity and/or setAngularVelocity.");
+        }
+        if ((cmd.setLinearVelocity && !isFinite3(cmd.linearVelocity)) ||
+            (cmd.setAngularVelocity && !isFinite3(cmd.angularVelocity))) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "SetVelocity vectors must be finite.");
+        }
+        break;
+      }
+
+      case PhysicsCommandKind::MoveKinematic: {
+        if (!impl_->isValidHandle(cmd.handle) || impl_->scratchDestroyed[cmd.handle.slot] != 0u) {
+          return failAt(i, PhysicsErrorCode::NotFound, "MoveKinematic target handle is invalid or destroyed.");
+        }
+        if (impl_->slots[cmd.handle.slot].motionType != MotionType::Kinematic) {
+          return failAt(i, PhysicsErrorCode::Refused, "MoveKinematic is only valid on Kinematic bodies.");
+        }
+        if (impl_->scratchEnabled[cmd.handle.slot] == 0u) {
+          return failAt(i, PhysicsErrorCode::Refused, "MoveKinematic requires an enabled Kinematic body.");
+        }
+        if (!isFinite3(cmd.position)) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "MoveKinematic target position must be finite.");
+        }
+        std::array<float, 4> normQ{};
+        if (!tryNormalizeQuat(cmd.rotation, normQ)) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "MoveKinematic target rotation quaternion is invalid.");
         }
         break;
       }
@@ -438,39 +801,53 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
   }
 
   for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(commands.size()); ++i) {
-    const PhysicsCommand& cmd = commands[i];
+    const PhysicsCommandV2& cmd = commands[i];
     switch (cmd.kind) {
-      case PhysicsCommandKind::CreateBoxBody: {
+      case PhysicsCommandKind::CreateBoxBody:
+      case PhysicsCommandKind::CreateBody: {
         std::array<float, 4> q{};
         (void)tryNormalizeQuat(cmd.rotation, q);
-
-        // Clamp convex radius cleanly when half-extents are smaller than Jolt's default 0.05 m radius.
-        const float minHalf = std::min({cmd.halfExtents[0], cmd.halfExtents[1], cmd.halfExtents[2]});
-        const float convexRadius = std::min(JPH::cDefaultConvexRadius, minHalf * 0.5f);
-        JPH::BoxShapeSettings shapeSettings(
-            JPH::Vec3(cmd.halfExtents[0], cmd.halfExtents[1], cmd.halfExtents[2]), convexRadius);
-        shapeSettings.SetEmbedded();
-        const JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
+        const ShapeKind shapeKind = (cmd.kind == PhysicsCommandKind::CreateBoxBody) ? ShapeKind::Box : cmd.shapeKind;
+        const JPH::ShapeSettings::ShapeResult shapeResult = createJoltShape(shapeKind, cmd.shapeParams);
         if (shapeResult.HasError()) {
           return failAt(i, PhysicsErrorCode::SimulationError,
-                        std::string("Jolt BoxShape creation failed: ") + shapeResult.GetError().c_str());
+                        std::string("Jolt shape creation failed: ") + shapeResult.GetError().c_str());
         }
 
         const bool isDynamic = (cmd.motionType == MotionType::Dynamic);
-        const JPH::EMotionType joltMotion = isDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer joltLayer = isDynamic ? layers::kMoving : layers::kNonMoving;
+        const bool isKinematic = (cmd.motionType == MotionType::Kinematic);
+        const JPH::EMotionType joltMotion = isDynamic ? JPH::EMotionType::Dynamic
+                                                      : (isKinematic ? JPH::EMotionType::Kinematic
+                                                                     : JPH::EMotionType::Static);
+        const JPH::ObjectLayer joltLayer =
+            (isDynamic || isKinematic) ? layers::kMoving
+                                       : (cmd.isTrigger ? layers::kStaticSensor : layers::kStaticSolid);
 
         JPH::BodyCreationSettings settings(shapeResult.Get(),
                                            JPH::RVec3(cmd.position[0], cmd.position[1], cmd.position[2]),
                                            JPH::Quat(q[0], q[1], q[2], q[3]), joltMotion, joltLayer);
+        settings.mIsSensor = cmd.isTrigger;
         settings.mFriction = cmd.friction;
         settings.mRestitution = cmd.restitution;
         settings.mLinearDamping = cmd.linearDamping;
         settings.mAngularDamping = cmd.angularDamping;
+        settings.mGravityFactor = cmd.gravityFactor;
         settings.mAllowSleeping = cmd.allowSleep;
+        settings.mMotionQuality = (cmd.motionQuality == MotionQuality::LinearCast) ? JPH::EMotionQuality::LinearCast
+                                                                                   : JPH::EMotionQuality::Discrete;
+        settings.mCollisionGroup =
+            JPH::CollisionGroup(impl_->bitmaskGroupFilter.GetPtr(), cmd.layerBits, cmd.collisionMask);
+        // Allow kinematic bodies to generate contact events against static bodies when needed.
+        if (isKinematic) settings.mCollideKinematicVsNonDynamic = true;
+
         if (isDynamic) {
           settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
           settings.mMassPropertiesOverride.mMass = cmd.mass;
+          settings.mLinearVelocity =
+              JPH::Vec3(cmd.linearVelocity[0], cmd.linearVelocity[1], cmd.linearVelocity[2]);
+          settings.mAngularVelocity =
+              JPH::Vec3(cmd.angularVelocity[0], cmd.angularVelocity[1], cmd.angularVelocity[2]);
+        } else if (isKinematic) {
           settings.mLinearVelocity =
               JPH::Vec3(cmd.linearVelocity[0], cmd.linearVelocity[1], cmd.linearVelocity[2]);
           settings.mAngularVelocity =
@@ -487,29 +864,44 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
         slot.generation = (slot.generation == 0u || slot.generation == 0xFFFFFFFFu) ? 1u : (slot.generation + 1u);
         slot.occupied = true;
         slot.inBroadPhase = false;
+        slot.isTrigger = cmd.isTrigger;
         slot.motionType = cmd.motionType;
+        slot.layerBits = cmd.layerBits;
+        slot.collisionMask = cmd.collisionMask;
+        slot.tagId = cmd.tagId;
+        slot.colliderId = cmd.colliderId;
         slot.entity = cmd.entity;
         slot.joltId = body->GetID();
         slot.teleportedSinceLastStep = false;
-        slot.forceEmitNextStep = isDynamic;
+        slot.forceEmitNextStep = isDynamic || isKinematic;
+        slot.hasPendingKinematicTarget = false;
+        slot.pendingForce = {0.0f, 0.0f, 0.0f};
+
+        const BodyHandle minted{impl_->worldId, slotIdx, slot.generation};
+        impl_->bindJoltIndex(slot.joltId, slotIdx);
+        impl_->bodyIdIdentityMap[slot.joltId.GetIndexAndSequenceNumber()] =
+            detail::CachedBodyIdentity{minted, slot.entity, slot.tagId, slot.colliderId, slot.isTrigger};
 
         if (cmd.enabled) {
-          bi.AddBody(slot.joltId, isDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+          const bool shouldActivate = isDynamic || isKinematic;
+          bi.AddBody(slot.joltId, shouldActivate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
           slot.inBroadPhase = true;
-          slot.wasActiveLastStep = isDynamic;
+          slot.wasActiveLastStep = shouldActivate;
         } else {
           slot.wasActiveLastStep = false;
         }
 
         ++impl_->liveCount;
-        if (!outHandles.empty()) {
-          outHandles[i] = BodyHandle{impl_->worldId, slotIdx, slot.generation};
-        }
+        if (!outHandles.empty()) outHandles[i] = minted;
         break;
       }
 
       case PhysicsCommandKind::DestroyBody: {
         Impl::SlotEntry& slot = impl_->slots[cmd.handle.slot];
+        const std::uint32_t rawBid = slot.joltId.GetIndexAndSequenceNumber();
+        impl_->retiredBodyIds.push_back(rawBid);
+        impl_->destroyedBodyIds.push_back(rawBid);
+        impl_->unbindJoltIndex(slot.joltId, cmd.handle.slot);
         if (slot.inBroadPhase) {
           bi.RemoveBody(slot.joltId);
           slot.inBroadPhase = false;
@@ -517,9 +909,12 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
         bi.DestroyBody(slot.joltId);
         slot.joltId = JPH::BodyID();
         slot.occupied = false;
+        slot.isTrigger = false;
         slot.wasActiveLastStep = false;
         slot.teleportedSinceLastStep = false;
         slot.forceEmitNextStep = false;
+        slot.hasPendingKinematicTarget = false;
+        slot.pendingForce = {0.0f, 0.0f, 0.0f};
         slot.entity = EntityRef{};
         impl_->freeSlots.push_back(cmd.handle.slot);
         --impl_->liveCount;
@@ -528,16 +923,19 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
 
       case PhysicsCommandKind::SetBodyEnabled: {
         Impl::SlotEntry& slot = impl_->slots[cmd.handle.slot];
+        const bool isMoving = (slot.motionType == MotionType::Dynamic || slot.motionType == MotionType::Kinematic);
         if (cmd.enabled && !slot.inBroadPhase) {
-          const bool isDynamic = (slot.motionType == MotionType::Dynamic);
-          bi.AddBody(slot.joltId, isDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+          bi.AddBody(slot.joltId, isMoving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
           slot.inBroadPhase = true;
-          slot.wasActiveLastStep = isDynamic;
-          if (isDynamic) slot.forceEmitNextStep = true;
+          slot.wasActiveLastStep = isMoving;
+          if (isMoving) slot.forceEmitNextStep = true;
         } else if (!cmd.enabled && slot.inBroadPhase) {
+          impl_->retiredBodyIds.push_back(slot.joltId.GetIndexAndSequenceNumber());
           bi.RemoveBody(slot.joltId);
           slot.inBroadPhase = false;
           slot.wasActiveLastStep = false;
+          slot.hasPendingKinematicTarget = false;
+          slot.pendingForce = {0.0f, 0.0f, 0.0f};
         }
         if (!outHandles.empty()) outHandles[i] = cmd.handle;
         break;
@@ -545,8 +943,53 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
 
       case PhysicsCommandKind::AddImpulse: {
         Impl::SlotEntry& slot = impl_->slots[cmd.handle.slot];
-        bi.AddImpulse(slot.joltId, JPH::Vec3(cmd.impulse[0], cmd.impulse[1], cmd.impulse[2]));
+        bi.AddImpulse(slot.joltId, JPH::Vec3(cmd.vectorParam[0], cmd.vectorParam[1], cmd.vectorParam[2]));
         if (slot.inBroadPhase) slot.wasActiveLastStep = true;
+        slot.forceEmitNextStep = true;
+        if (!outHandles.empty()) outHandles[i] = cmd.handle;
+        break;
+      }
+
+      case PhysicsCommandKind::AddForce: {
+        Impl::SlotEntry& slot = impl_->slots[cmd.handle.slot];
+        slot.pendingForce[0] += cmd.vectorParam[0];
+        slot.pendingForce[1] += cmd.vectorParam[1];
+        slot.pendingForce[2] += cmd.vectorParam[2];
+        if (slot.inBroadPhase) slot.wasActiveLastStep = true;
+        slot.forceEmitNextStep = true;
+        if (!outHandles.empty()) outHandles[i] = cmd.handle;
+        break;
+      }
+
+      case PhysicsCommandKind::SetVelocity: {
+        Impl::SlotEntry& slot = impl_->slots[cmd.handle.slot];
+        if (cmd.setLinearVelocity && cmd.setAngularVelocity) {
+          bi.SetLinearAndAngularVelocity(
+              slot.joltId, JPH::Vec3(cmd.linearVelocity[0], cmd.linearVelocity[1], cmd.linearVelocity[2]),
+              JPH::Vec3(cmd.angularVelocity[0], cmd.angularVelocity[1], cmd.angularVelocity[2]));
+        } else if (cmd.setLinearVelocity) {
+          bi.SetLinearVelocity(slot.joltId,
+                               JPH::Vec3(cmd.linearVelocity[0], cmd.linearVelocity[1], cmd.linearVelocity[2]));
+        } else if (cmd.setAngularVelocity) {
+          bi.SetAngularVelocity(slot.joltId,
+                                JPH::Vec3(cmd.angularVelocity[0], cmd.angularVelocity[1], cmd.angularVelocity[2]));
+        }
+        if (slot.inBroadPhase) {
+          bi.ActivateBody(slot.joltId);
+          slot.wasActiveLastStep = true;
+        }
+        slot.forceEmitNextStep = true;
+        if (!outHandles.empty()) outHandles[i] = cmd.handle;
+        break;
+      }
+
+      case PhysicsCommandKind::MoveKinematic: {
+        Impl::SlotEntry& slot = impl_->slots[cmd.handle.slot];
+        std::array<float, 4> q{};
+        (void)tryNormalizeQuat(cmd.rotation, q);
+        slot.hasPendingKinematicTarget = true;
+        slot.kinematicTargetPos = cmd.position;
+        slot.kinematicTargetRot = q;
         slot.forceEmitNextStep = true;
         if (!outHandles.empty()) outHandles[i] = cmd.handle;
         break;
@@ -556,13 +999,15 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommands(
         Impl::SlotEntry& slot = impl_->slots[cmd.handle.slot];
         std::array<float, 4> q{};
         (void)tryNormalizeQuat(cmd.rotation, q);
-        const bool activate = slot.inBroadPhase && slot.motionType == MotionType::Dynamic;
+        const bool isMoving = (slot.motionType == MotionType::Dynamic || slot.motionType == MotionType::Kinematic);
+        const bool activate = slot.inBroadPhase && isMoving;
         bi.SetPositionAndRotation(slot.joltId, JPH::RVec3(cmd.position[0], cmd.position[1], cmd.position[2]),
                                   JPH::Quat(q[0], q[1], q[2], q[3]),
                                   activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
-        if (cmd.clearVelocity && slot.motionType == MotionType::Dynamic) {
+        if (cmd.clearVelocity && isMoving) {
           bi.SetLinearAndAngularVelocity(slot.joltId, JPH::Vec3::sZero(), JPH::Vec3::sZero());
         }
+        slot.hasPendingKinematicTarget = false;
         if (activate) slot.wasActiveLastStep = true;
         slot.teleportedSinceLastStep = true;
         if (!outHandles.empty()) outHandles[i] = cmd.handle;
@@ -600,6 +1045,30 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
                      "PhysicsWorld::step tickIndex must strictly advance (duplicate/re-entrant tick rejected)."});
   }
 
+  JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
+
+  // Apply deferred MoveKinematic targets (exact fixedDt) and single-step AddForce accumulations before Update.
+  for (Impl::SlotEntry& slot : impl_->slots) {
+    if (!slot.occupied || !slot.inBroadPhase) continue;
+    if (slot.hasPendingKinematicTarget && slot.motionType == MotionType::Kinematic) {
+      bi.MoveKinematic(slot.joltId,
+                       JPH::RVec3(slot.kinematicTargetPos[0], slot.kinematicTargetPos[1], slot.kinematicTargetPos[2]),
+                       JPH::Quat(slot.kinematicTargetRot[0], slot.kinematicTargetRot[1], slot.kinematicTargetRot[2],
+                                 slot.kinematicTargetRot[3]),
+                       fixedDt);
+      slot.hasPendingKinematicTarget = false;
+      slot.forceEmitNextStep = true;
+    }
+    if (slot.motionType == MotionType::Dynamic &&
+        (slot.pendingForce[0] != 0.0f || slot.pendingForce[1] != 0.0f || slot.pendingForce[2] != 0.0f)) {
+      bi.AddForce(slot.joltId, JPH::Vec3(slot.pendingForce[0], slot.pendingForce[1], slot.pendingForce[2]));
+      slot.pendingForce = {0.0f, 0.0f, 0.0f};
+      slot.forceEmitNextStep = true;
+    }
+  }
+
+  impl_->contactListener.clearStepBuffers();
+
   const JPH::EPhysicsUpdateError err =
       impl_->physicsSystem->Update(fixedDt, /*inCollisionSteps=*/1, impl_->tempAllocator.get(), impl_->jobSystem.get());
   if (err != JPH::EPhysicsUpdateError::None) {
@@ -607,7 +1076,7 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
         PhysicsError{PhysicsErrorCode::SimulationError, formatUpdateError(err)});
   }
 
-  JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
+  // Collect changed poses and active dynamic count.
   impl_->lastChanges.clear();
   std::uint32_t activeDyn = 0u;
 
@@ -616,8 +1085,10 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
     if (!slot.occupied) continue;
 
     const bool isDynamic = (slot.motionType == MotionType::Dynamic);
-    const bool isActiveNow = isDynamic && slot.inBroadPhase && bi.IsActive(slot.joltId);
-    if (isActiveNow) ++activeDyn;
+    const bool isKinematic = (slot.motionType == MotionType::Kinematic);
+    const bool isMoving = isDynamic || isKinematic;
+    const bool isActiveNow = isMoving && slot.inBroadPhase && bi.IsActive(slot.joltId);
+    if (isDynamic && isActiveNow) ++activeDyn;
 
     const bool justSlept = isDynamic && slot.wasActiveLastStep && !isActiveNow;
     const bool emit = isActiveNow || justSlept || slot.teleportedSinceLastStep || slot.forceEmitNextStep;
@@ -625,8 +1096,8 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
       JPH::RVec3 pos;
       JPH::Quat rot;
       bi.GetPositionAndRotation(slot.joltId, pos, rot);
-      const JPH::Vec3 linVel = isDynamic ? bi.GetLinearVelocity(slot.joltId) : JPH::Vec3::sZero();
-      const JPH::Vec3 angVel = isDynamic ? bi.GetAngularVelocity(slot.joltId) : JPH::Vec3::sZero();
+      const JPH::Vec3 linVel = isMoving ? bi.GetLinearVelocity(slot.joltId) : JPH::Vec3::sZero();
+      const JPH::Vec3 angVel = isMoving ? bi.GetAngularVelocity(slot.joltId) : JPH::Vec3::sZero();
 
       std::uint32_t flags = 0u;
       if (isDynamic && !isActiveNow) flags |= toMask(BodyStateFlags::IsSleeping);
@@ -648,6 +1119,67 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
     slot.teleportedSinceLastStep = false;
     slot.forceEmitNextStep = false;
   }
+
+  // Authoritative end-of-step Trigger overlap queries covering awake, sleeping, stationary, and kinematic bodies (ADR 0382 D3).
+  impl_->scratchTriggerPairs.clear();
+  const JPH::NarrowPhaseQuery& npq = impl_->physicsSystem->GetNarrowPhaseQueryNoLock();
+  JPH::CollideShapeSettings triggerCollideSettings{};
+  triggerCollideSettings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
+  triggerCollideSettings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+
+  for (std::uint32_t slotIdx = 0u; slotIdx < static_cast<std::uint32_t>(impl_->slots.size()); ++slotIdx) {
+    const Impl::SlotEntry& triggerSlot = impl_->slots[slotIdx];
+    if (!triggerSlot.occupied || !triggerSlot.inBroadPhase || !triggerSlot.isTrigger) continue;
+
+    const JPH::RefConst<JPH::Shape> shape = bi.GetShape(triggerSlot.joltId);
+    if (shape == nullptr) continue;
+    const JPH::RMat44 comTransform = bi.GetCenterOfMassTransform(triggerSlot.joltId);
+    const JPH::RVec3 baseOffset = comTransform.GetTranslation();
+
+    class TriggerOverlapBodyFilter final : public JPH::BodyFilter {
+     public:
+      TriggerOverlapBodyFilter(const Impl* impl, const Impl::SlotEntry& trigger) noexcept
+          : impl_(impl), trigger_(trigger) {}
+
+      bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
+        if (inBodyID == trigger_.joltId) return false;
+        const Impl::SlotEntry* other = impl_->tryResolveJoltBody(inBodyID);
+        if (other == nullptr || !other->inBroadPhase || other->isTrigger) return false;
+        return ((trigger_.layerBits & other->collisionMask) != 0u) &&
+               ((other->layerBits & trigger_.collisionMask) != 0u);
+      }
+
+     private:
+      const Impl* impl_;
+      const Impl::SlotEntry& trigger_;
+    };
+
+    const JPH::ObjectLayer triggerObjLayer =
+        (triggerSlot.motionType == MotionType::Static) ? layers::kStaticSensor : layers::kMoving;
+    const auto bpFilter = impl_->physicsSystem->GetDefaultBroadPhaseLayerFilter(triggerObjLayer);
+    const auto objFilter = impl_->physicsSystem->GetDefaultLayerFilter(triggerObjLayer);
+    TriggerOverlapBodyFilter bodyFilter(impl_.get(), triggerSlot);
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    npq.CollideShape(shape.GetPtr(), JPH::Vec3::sOne(), comTransform, triggerCollideSettings, baseOffset, collector,
+                     bpFilter, objFilter, bodyFilter);
+
+    const std::uint32_t triggerRawId = triggerSlot.joltId.GetIndexAndSequenceNumber();
+    for (const JPH::CollideShapeResult& hit : collector.mHits) {
+      impl_->scratchTriggerPairs.emplace_back(triggerRawId, hit.mBodyID2.GetIndexAndSequenceNumber());
+    }
+  }
+
+  // Reconcile solid contacts + trigger overlap diffs into deterministic Exit-before-Enter sorted events.
+  impl_->reconciler.reconcileStep(impl_->bodyIdIdentityMap, impl_->retiredBodyIds,
+                                  impl_->contactListener.addedAndPersisted(), impl_->contactListener.removed(),
+                                  impl_->scratchTriggerPairs, impl_->lastEvents);
+
+  // Purge identity entries only for permanently destroyed bodies AFTER event reconciliation completes.
+  for (std::uint32_t destroyedBid : impl_->destroyedBodyIds) {
+    impl_->bodyIdIdentityMap.erase(destroyedBid);
+  }
+  impl_->destroyedBodyIds.clear();
+  impl_->retiredBodyIds.clear();
 
   impl_->lastActiveDynamicCount = activeDyn;
   impl_->hasStepped = true;
@@ -684,6 +1216,329 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::readChanges(
                      "Output buffer capacity is smaller than required changed body count."});
   }
   std::copy_n(impl_->lastChanges.data(), required, outStates.data());
+  return Result<std::uint32_t, PhysicsError>::Ok(required);
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::readEvents(
+    std::span<PhysicsEvent> outEvents,
+    std::uint32_t* outRequired) const {
+  if (outRequired != nullptr) *outRequired = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)outEvents;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld::readEvents must be called on the owner thread."});
+  }
+
+  const std::uint32_t required = static_cast<std::uint32_t>(impl_->lastEvents.size());
+  if (outRequired != nullptr) *outRequired = required;
+  if (required == 0u) return Result<std::uint32_t, PhysicsError>::Ok(0u);
+  if (outEvents.size() < required) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::BufferTooSmall,
+                     "Output buffer capacity is smaller than required physics event count."});
+  }
+  std::copy_n(impl_->lastEvents.data(), required, outEvents.data());
+  return Result<std::uint32_t, PhysicsError>::Ok(required);
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::queryBatch(
+    std::span<const PhysicsQuery> queries,
+    std::span<PhysicsQueryHit> outHits,
+    std::span<PhysicsQueryRange> outRanges,
+    std::uint32_t* outRequiredHits) const {
+  if (outRequiredHits != nullptr) *outRequiredHits = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)queries;
+  (void)outHits;
+  (void)outRanges;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld::queryBatch must be called on the owner thread."});
+  }
+  if (!outRanges.empty() && outRanges.size() != queries.size()) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::InvalidArgument, "outRanges size must be 0 or equal to queries.size()."});
+  }
+  if (queries.empty()) return Result<std::uint32_t, PhysicsError>::Ok(0u);
+
+  // Phase 1: Validate every query upfront before executing.
+  for (std::size_t qIdx = 0; qIdx < queries.size(); ++qIdx) {
+    const PhysicsQuery& q = queries[qIdx];
+    if (!isFinite3(q.origin)) {
+      return Result<std::uint32_t, PhysicsError>::Err(
+          PhysicsError{PhysicsErrorCode::InvalidArgument, "PhysicsQuery origin must be finite."});
+    }
+    if (q.ignoreBody.worldId != 0u && q.ignoreBody.worldId != impl_->worldId) {
+      return Result<std::uint32_t, PhysicsError>::Err(
+          PhysicsError{PhysicsErrorCode::InvalidArgument, "PhysicsQuery ignoreBody belongs to another PhysicsWorld."});
+    }
+    switch (q.kind) {
+      case PhysicsQueryKind::Raycast: {
+        std::array<float, 3> dirNorm{};
+        if (!tryNormalizeVec3(q.direction, dirNorm)) {
+          return Result<std::uint32_t, PhysicsError>::Err(
+              PhysicsError{PhysicsErrorCode::InvalidArgument, "Raycast direction must be finite and non-zero."});
+        }
+        if (!std::isfinite(q.maxDistance) || q.maxDistance < 0.0f) {
+          return Result<std::uint32_t, PhysicsError>::Err(
+              PhysicsError{PhysicsErrorCode::InvalidArgument, "Raycast maxDistance must be finite and >= 0."});
+        }
+        break;
+      }
+      case PhysicsQueryKind::OverlapSphere:
+      case PhysicsQueryKind::OverlapBox:
+      case PhysicsQueryKind::OverlapCapsule: {
+        const ShapeKind sk = (q.kind == PhysicsQueryKind::OverlapSphere)
+                                 ? ShapeKind::Sphere
+                                 : (q.kind == PhysicsQueryKind::OverlapBox ? ShapeKind::Box : ShapeKind::Capsule);
+        if (!isValidShapeParams(sk, q.shapeParams)) {
+          return Result<std::uint32_t, PhysicsError>::Err(
+              PhysicsError{PhysicsErrorCode::InvalidArgument, "Overlap query shapeParams must be finite and > 0."});
+        }
+        std::array<float, 4> normQ{};
+        if (!tryNormalizeQuat(q.rotation, normQ)) {
+          return Result<std::uint32_t, PhysicsError>::Err(
+              PhysicsError{PhysicsErrorCode::InvalidArgument, "Overlap query rotation quaternion is invalid."});
+        }
+        break;
+      }
+      case PhysicsQueryKind::ShapeCastSphere:
+      case PhysicsQueryKind::ShapeCastBox:
+      case PhysicsQueryKind::ShapeCastCapsule: {
+        const ShapeKind sk = (q.kind == PhysicsQueryKind::ShapeCastSphere)
+                                 ? ShapeKind::Sphere
+                                 : (q.kind == PhysicsQueryKind::ShapeCastBox ? ShapeKind::Box : ShapeKind::Capsule);
+        if (!isValidShapeParams(sk, q.shapeParams)) {
+          return Result<std::uint32_t, PhysicsError>::Err(
+              PhysicsError{PhysicsErrorCode::InvalidArgument, "ShapeCast query shapeParams must be finite and > 0."});
+        }
+        std::array<float, 3> dirNorm{};
+        if (!tryNormalizeVec3(q.direction, dirNorm)) {
+          return Result<std::uint32_t, PhysicsError>::Err(
+              PhysicsError{PhysicsErrorCode::InvalidArgument, "ShapeCast direction must be finite and non-zero."});
+        }
+        if (!std::isfinite(q.maxDistance) || q.maxDistance < 0.0f) {
+          return Result<std::uint32_t, PhysicsError>::Err(
+              PhysicsError{PhysicsErrorCode::InvalidArgument, "ShapeCast maxDistance must be finite and >= 0."});
+        }
+        std::array<float, 4> normQ{};
+        if (!tryNormalizeQuat(q.rotation, normQ)) {
+          return Result<std::uint32_t, PhysicsError>::Err(
+              PhysicsError{PhysicsErrorCode::InvalidArgument, "ShapeCast rotation quaternion is invalid."});
+        }
+        break;
+      }
+      default:
+        return Result<std::uint32_t, PhysicsError>::Err(
+            PhysicsError{PhysicsErrorCode::InvalidArgument, "Unknown PhysicsQueryKind."});
+    }
+  }
+
+  // Phase 2: Execute validated queries into reusable scratch buffers with deterministic tie-breaking.
+  impl_->scratchAllQueryHits.clear();
+  impl_->scratchQueryRanges.resize(queries.size());
+  const JPH::NarrowPhaseQuery& npq = impl_->physicsSystem->GetNarrowPhaseQueryNoLock();
+  const JPH::BodyLockInterface& lockIf = impl_->physicsSystem->GetBodyLockInterfaceNoLock();
+
+  class QueryBodyFilter final : public JPH::BodyFilter {
+   public:
+    QueryBodyFilter(const Impl* impl, const PhysicsQuery& q) noexcept
+        : impl_(impl),
+          layerMask_(q.layerMask),
+          includeTriggers_((q.flags & toMask(PhysicsQueryFlags::IncludeTriggers)) != 0u),
+          ignoreBody_(q.ignoreBody),
+          hasIgnoreBody_(q.ignoreBody.isValid()),
+          ignoreEntity_(q.ignoreEntity),
+          hasIgnoreEntity_(!q.ignoreEntity.guid.isNil()) {}
+
+    bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
+      std::uint32_t slotIdx = 0u;
+      const Impl::SlotEntry* slot = impl_->tryResolveJoltBody(inBodyID, &slotIdx);
+      if (slot == nullptr || !slot->inBroadPhase) return false;
+      if (!includeTriggers_ && slot->isTrigger) return false;
+      if ((slot->layerBits & layerMask_) == 0u) return false;
+      if (hasIgnoreBody_ && slotIdx == ignoreBody_.slot && slot->generation == ignoreBody_.generation) return false;
+      if (hasIgnoreEntity_ && slot->entity.guid == ignoreEntity_.guid) {
+        if (ignoreEntity_.generation == 0u || slot->entity.generation == ignoreEntity_.generation) return false;
+      }
+      return true;
+    }
+
+   private:
+    const Impl* impl_;
+    std::uint32_t layerMask_;
+    bool includeTriggers_;
+    BodyHandle ignoreBody_;
+    bool hasIgnoreBody_;
+    EntityRef ignoreEntity_;
+    bool hasIgnoreEntity_;
+  };
+
+  for (std::uint32_t qIdx = 0u; qIdx < static_cast<std::uint32_t>(queries.size()); ++qIdx) {
+    const PhysicsQuery& q = queries[qIdx];
+    impl_->scratchSingleQueryHits.clear();
+    const bool closestOnly = (q.flags & toMask(PhysicsQueryFlags::ClosestOnly)) != 0u;
+    const bool ignoreBackfaces = (q.flags & toMask(PhysicsQueryFlags::IgnoreBackfaces)) != 0u;
+    QueryBodyFilter bodyFilter(impl_.get(), q);
+
+    auto appendHit = [&](const JPH::BodyID& bid, std::uint32_t subShapeId, float dist, const JPH::RVec3& pt,
+                         const JPH::Vec3& nrm) {
+      std::uint32_t slotIdx = 0u;
+      const Impl::SlotEntry* slot = impl_->tryResolveJoltBody(bid, &slotIdx);
+      if (slot == nullptr) return;
+      PhysicsQueryHit h{};
+      h.queryIndex = qIdx;
+      h.flags = slot->isTrigger ? 1u : 0u;
+      h.body = BodyHandle{impl_->worldId, slotIdx, slot->generation};
+      h.entity = slot->entity;
+      h.colliderId = slot->colliderId;
+      h.tagId = slot->tagId;
+      h.subShapeId = subShapeId;
+      h.distance = dist;
+      h.point = {static_cast<float>(pt.GetX()), static_cast<float>(pt.GetY()), static_cast<float>(pt.GetZ())};
+      h.normal = {nrm.GetX(), nrm.GetY(), nrm.GetZ()};
+      impl_->scratchSingleQueryHits.push_back(h);
+    };
+
+    if (q.kind == PhysicsQueryKind::Raycast) {
+      std::array<float, 3> dirNorm{};
+      (void)tryNormalizeVec3(q.direction, dirNorm);
+      const JPH::RRayCast ray(
+          JPH::RVec3(q.origin[0], q.origin[1], q.origin[2]),
+          JPH::Vec3(dirNorm[0] * q.maxDistance, dirNorm[1] * q.maxDistance, dirNorm[2] * q.maxDistance));
+      JPH::RayCastSettings settings{};
+      settings.SetBackFaceMode(ignoreBackfaces ? JPH::EBackFaceMode::IgnoreBackFaces
+                                               : JPH::EBackFaceMode::CollideWithBackFaces);
+      settings.mTreatConvexAsSolid = true;
+
+      // Always collect all hits so equidistant tie-breaking is 100% deterministic even for ClosestOnly.
+      JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
+      npq.CastRay(ray, settings, collector, {}, {}, bodyFilter);
+
+      for (const JPH::RayCastResult& r : collector.mHits) {
+        const JPH::RVec3 pt = ray.GetPointOnRay(r.mFraction);
+        JPH::Vec3 normal = JPH::Vec3::sZero();
+        {
+          JPH::BodyLockRead lock(lockIf, r.mBodyID);
+          if (lock.Succeeded()) normal = lock.GetBody().GetWorldSpaceSurfaceNormal(r.mSubShapeID2, pt);
+        }
+        appendHit(r.mBodyID, r.mSubShapeID2.GetValue(), r.mFraction * q.maxDistance, pt, normal);
+      }
+    } else if (q.kind == PhysicsQueryKind::OverlapSphere || q.kind == PhysicsQueryKind::OverlapBox ||
+               q.kind == PhysicsQueryKind::OverlapCapsule) {
+      const ShapeKind sk = (q.kind == PhysicsQueryKind::OverlapSphere)
+                               ? ShapeKind::Sphere
+                               : (q.kind == PhysicsQueryKind::OverlapBox ? ShapeKind::Box : ShapeKind::Capsule);
+      const JPH::ShapeSettings::ShapeResult shapeRes = createJoltShape(sk, q.shapeParams);
+      if (shapeRes.HasError()) {
+        return Result<std::uint32_t, PhysicsError>::Err(
+            PhysicsError{PhysicsErrorCode::SimulationError,
+                         std::string("Overlap query shape creation failed: ") + shapeRes.GetError().c_str()});
+      }
+      std::array<float, 4> normQ{};
+      (void)tryNormalizeQuat(q.rotation, normQ);
+      const JPH::RVec3 origin(q.origin[0], q.origin[1], q.origin[2]);
+      const JPH::RMat44 xform =
+          JPH::RMat44::sRotationTranslation(JPH::Quat(normQ[0], normQ[1], normQ[2], normQ[3]), origin);
+      JPH::CollideShapeSettings settings{};
+      settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
+      settings.mBackFaceMode = ignoreBackfaces ? JPH::EBackFaceMode::IgnoreBackFaces
+                                               : JPH::EBackFaceMode::CollideWithBackFaces;
+
+      JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+      npq.CollideShape(shapeRes.Get().GetPtr(), JPH::Vec3::sOne(), xform, settings, origin, collector, {}, {},
+                       bodyFilter);
+      for (const JPH::CollideShapeResult& r : collector.mHits) {
+        const JPH::RVec3 pt = origin + r.mContactPointOn2;
+        const JPH::Vec3 nrm = (-r.mPenetrationAxis).NormalizedOr(JPH::Vec3::sZero());
+        appendHit(r.mBodyID2, r.mSubShapeID2.GetValue(), 0.0f, pt, nrm);
+      }
+    } else {
+      const ShapeKind sk = (q.kind == PhysicsQueryKind::ShapeCastSphere)
+                               ? ShapeKind::Sphere
+                               : (q.kind == PhysicsQueryKind::ShapeCastBox ? ShapeKind::Box : ShapeKind::Capsule);
+      const JPH::ShapeSettings::ShapeResult shapeRes = createJoltShape(sk, q.shapeParams);
+      if (shapeRes.HasError()) {
+        return Result<std::uint32_t, PhysicsError>::Err(
+            PhysicsError{PhysicsErrorCode::SimulationError,
+                         std::string("ShapeCast query shape creation failed: ") + shapeRes.GetError().c_str()});
+      }
+      std::array<float, 3> dirNorm{};
+      (void)tryNormalizeVec3(q.direction, dirNorm);
+      std::array<float, 4> normQ{};
+      (void)tryNormalizeQuat(q.rotation, normQ);
+      const JPH::RVec3 origin(q.origin[0], q.origin[1], q.origin[2]);
+      const JPH::RMat44 startXform =
+          JPH::RMat44::sRotationTranslation(JPH::Quat(normQ[0], normQ[1], normQ[2], normQ[3]), origin);
+      const JPH::Vec3 sweep(dirNorm[0] * q.maxDistance, dirNorm[1] * q.maxDistance, dirNorm[2] * q.maxDistance);
+      const JPH::RShapeCast shapeCast =
+          JPH::RShapeCast::sFromWorldTransform(shapeRes.Get().GetPtr(), JPH::Vec3::sOne(), startXform, sweep);
+      JPH::ShapeCastSettings settings{};
+      settings.SetBackFaceMode(ignoreBackfaces ? JPH::EBackFaceMode::IgnoreBackFaces
+                                               : JPH::EBackFaceMode::CollideWithBackFaces);
+      settings.mReturnDeepestPoint = true;
+
+      JPH::AllHitCollisionCollector<JPH::CastShapeCollector> collector;
+      npq.CastShape(shapeCast, settings, origin, collector, {}, {}, bodyFilter);
+      for (const JPH::ShapeCastResult& r : collector.mHits) {
+        const JPH::RVec3 pt = origin + r.mContactPointOn2;
+        const JPH::Vec3 nrm = (-r.mPenetrationAxis).NormalizedOr(JPH::Vec3::sZero());
+        appendHit(r.mBodyID2, r.mSubShapeID2.GetValue(), r.mFraction * q.maxDistance, pt, nrm);
+      }
+    }
+
+    // Deterministic sort + deduplicate identical (body, subShape) overlap reports + apply ClosestOnly / maxHits.
+    auto& hits = impl_->scratchSingleQueryHits;
+    std::sort(hits.begin(), hits.end(), queryHitLess);
+    if (q.kind == PhysicsQueryKind::OverlapSphere || q.kind == PhysicsQueryKind::OverlapBox ||
+        q.kind == PhysicsQueryKind::OverlapCapsule) {
+      hits.erase(std::unique(hits.begin(), hits.end(),
+                             [](const PhysicsQueryHit& a, const PhysicsQueryHit& b) {
+                               return a.body == b.body && a.subShapeId == b.subShapeId;
+                             }),
+                 hits.end());
+    }
+    if (closestOnly && hits.size() > 1u) {
+      hits.resize(1u);
+    } else if (q.maxHits > 0u && hits.size() > q.maxHits) {
+      hits.resize(q.maxHits);
+    }
+
+    const std::uint32_t offset = static_cast<std::uint32_t>(impl_->scratchAllQueryHits.size());
+    const std::uint32_t count = static_cast<std::uint32_t>(hits.size());
+    impl_->scratchQueryRanges[qIdx] = PhysicsQueryRange{offset, count};
+    impl_->scratchAllQueryHits.insert(impl_->scratchAllQueryHits.end(), hits.begin(), hits.end());
+  }
+
+  const std::uint32_t required = static_cast<std::uint32_t>(impl_->scratchAllQueryHits.size());
+  if (outRequiredHits != nullptr) *outRequiredHits = required;
+  if (!outRanges.empty()) {
+    std::copy_n(impl_->scratchQueryRanges.data(), queries.size(), outRanges.data());
+  }
+  if (required == 0u) return Result<std::uint32_t, PhysicsError>::Ok(0u);
+  if (outHits.size() < required) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::BufferTooSmall,
+                     "Output hit buffer capacity is smaller than required spatial query hit count."});
+  }
+  std::copy_n(impl_->scratchAllQueryHits.data(), required, outHits.data());
   return Result<std::uint32_t, PhysicsError>::Ok(required);
 #endif
 }
