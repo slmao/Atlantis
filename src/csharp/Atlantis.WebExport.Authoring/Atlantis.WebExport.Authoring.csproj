@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Atlantis.WebExport.Authoring</RootNamespace>
+    <AssemblyName>Atlantis.WebExport.Authoring</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+    <ProjectReference Include="../Atlantis.Experiment.Authoring/Atlantis.Experiment.Authoring.csproj" />
+  </ItemGroup>
+
+</Project>

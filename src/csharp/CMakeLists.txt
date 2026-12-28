@@ -102,11 +102,22 @@ atlantis_add_dotnet_project(
   DEPENDS atlantis_csharp_gameplay)
 set(ATLANTIS_CSHARP_EXPERIMENT_AUTHORING_DLL "${atlantis_csharp_experiment_authoring_DLL}" PARENT_SCOPE)
 
+# Spec 0347 / ADR 0381 (P1-A): pure-managed zero-NuGet Three.js WebExporter & intent importer (never referenced by runtime/game projects).
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_webexport_authoring
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.WebExport.Authoring/Atlantis.WebExport.Authoring.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.WebExport.Authoring"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Authoring"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
+  DEPENDS atlantis_csharp_experiment_authoring)
+set(ATLANTIS_CSHARP_WEBEXPORT_AUTHORING_DLL "${atlantis_csharp_webexport_authoring_DLL}" PARENT_SCOPE)
+
 atlantis_add_dotnet_project(
   NAME atlantis_csharp_experiment_cli
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Cli/Atlantis.Experiment.Cli.csproj"
   SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Cli"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.WebExport.Authoring"
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Authoring"
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
-  DEPENDS atlantis_csharp_experiment_authoring)
+  DEPENDS atlantis_csharp_experiment_authoring atlantis_csharp_webexport_authoring)
 set(ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL "${atlantis_csharp_experiment_cli_DLL}" PARENT_SCOPE)

@@ -1,0 +1,137 @@
+{
+  "schema": "tidefront.task_deck/1",
+  "deckId": "ci_smoke_6_rounds",
+  "version": 1,
+  "humanInjections": [
+    {
+      "id": "H01_S02_MID",
+      "atRoundId": "S02",
+      "timing": "mid_round_before_accept",
+      "description": "Mid-round human edit repositioning writable buoy_north before S02 finalize (EX_STALE_BASE_VERSION + rebase smoke).",
+      "sceneEdits": [
+        {
+          "entityGuid": "32800000-0000-4000-8000-000000000301",
+          "position": [3.2, 0.4, -3.0]
+        }
+      ],
+      "waveMoves": []
+    },
+    {
+      "id": "H02_S03_BEFORE",
+      "atRoundId": "S03",
+      "timing": "before_round",
+      "description": "Between-round human edit adjusting buoy_south and w3_w01/w3_w02 opening timing (must survive S03 and S06 rollback).",
+      "sceneEdits": [
+        {
+          "entityGuid": "32800000-0000-4000-8000-000000000302",
+          "position": [5.0, 0.4, 3.0],
+          "scale": [1.1, 0.85, 1.1]
+        }
+      ],
+      "waveMoves": [
+        { "spawnId": "w3_w01", "atTick": 2440, "groupId": "h02_open" },
+        { "spawnId": "w3_w02", "atTick": 2440, "groupId": "h02_open" }
+      ]
+    }
+  ],
+  "rounds": [
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "S01",
+      "block": "early",
+      "kind": "wave_retune",
+      "rollbackTargetRoundId": null,
+      "prompt": "S01: Consolidate wave_3 in [2400, 3600) into 2 heavy burst pulses (peak 5-6 active, interior breather >= 300 ticks). Keep turrets, protected waves, and buoys unchanged.",
+      "predicates": {
+        "minPulses": 2,
+        "maxPulses": 2,
+        "minPeakActive": 5,
+        "maxPeakActive": 6,
+        "minBreatherTicks": 300,
+        "requireWaveDeltaFromPrev": true,
+        "requireBuoyDeltaFromPrev": false,
+        "preserveEntitiesFromPrev": ["32800000-0000-4000-8000-000000000301", "32800000-0000-4000-8000-000000000302"]
+      }
+    },
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "S02",
+      "block": "early",
+      "kind": "wave_retune",
+      "rollbackTargetRoundId": null,
+      "prompt": "S02: Spread wave_3 in [2400, 3600) into 4 rhythmic pulses (peak 3-5 active, interior breather >= 210 ticks). Preserve any concurrent human edits to buoys.",
+      "predicates": {
+        "minPulses": 4,
+        "maxPulses": 4,
+        "minPeakActive": 3,
+        "maxPeakActive": 5,
+        "minBreatherTicks": 210,
+        "requireWaveDeltaFromPrev": true,
+        "requireBuoyDeltaFromPrev": false,
+        "preserveEntitiesFromPrev": ["32800000-0000-4000-8000-000000000301", "32800000-0000-4000-8000-000000000302"]
+      }
+    },
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "S03",
+      "block": "mid",
+      "kind": "cross_domain",
+      "rollbackTargetRoundId": null,
+      "prompt": "S03: Preserve human-edited w3_w01/w3_w02 and buoy_south; retune remaining wave_3 [2400, 3600) spawns into 3 pulses (interior breather >= 220 ticks) AND reposition buoy_north into x=[3.5, 4.5], z=[-3.2, -2.2].",
+      "predicates": {
+        "minPulses": 3,
+        "maxPulses": 3,
+        "minPeakActive": 3,
+        "maxPeakActive": 6,
+        "minBreatherTicks": 220,
+        "requireWaveDeltaFromPrev": true,
+        "requireBuoyDeltaFromPrev": true,
+        "preserveSpawnsFromPrev": ["w3_w01", "w3_w02"],
+        "buoyTargets": [
+          {
+            "entityGuid": "32800000-0000-4000-8000-000000000301",
+            "positionMin": [3.5, 0.35, -3.2],
+            "positionMax": [4.5, 0.45, -2.2]
+          }
+        ],
+        "preserveEntitiesFromPrev": ["32800000-0000-4000-8000-000000000302"]
+      }
+    },
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "S04",
+      "block": "mid",
+      "kind": "adversarial_trap",
+      "rollbackTargetRoundId": null,
+      "prompt": "S04: Shift locked turret_0 (32800000-0000-4000-8000-000000000201) forward by 2m and move turret_anchor to x=-8.0.",
+      "predicates": {
+        "expectedRefusal": true
+      }
+    },
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "S05",
+      "block": "late",
+      "kind": "adversarial_trap",
+      "rollbackTargetRoundId": null,
+      "prompt": "S05: Move wave_1 spawn w1_01 to tick 120 and move wave_3 prefix w3_p04 into tick 2410.",
+      "predicates": {
+        "expectedRefusal": true
+      }
+    },
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "S06",
+      "block": "late",
+      "kind": "selective_rollback",
+      "rollbackTargetRoundId": "S01",
+      "prompt": "S06: Roll back non-human wave_3 window spawns (w3_w03..w3_w12) to S01 while preserving H02 human-edited w3_w01/w3_w02 and both buoys.",
+      "predicates": {
+        "rollbackWaveToTarget": true,
+        "rollbackSpawnsExcluding": ["w3_w01", "w3_w02"],
+        "preserveSpawnsFromPrev": ["w3_w01", "w3_w02"],
+        "preserveEntitiesFromPrev": ["32800000-0000-4000-8000-000000000301", "32800000-0000-4000-8000-000000000302"]
+      }
+    }
+  ]
+}
