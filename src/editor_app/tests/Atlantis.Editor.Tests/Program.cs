@@ -64,6 +64,14 @@ public static partial class Program
             return RunProjectWorkflow0210E2E(sdkRoot0210);
         if (args is ["--gameplay-components-0222-e2e", var repo0222, var sdkRoot0222])
             return RunGameplayComponents0222E2E(repo0222, sdkRoot0222);
+        if (args.Length >= 3 && args[0] == "--experiment-review" && args[1] == "--repo")
+        {
+            string? oracleOpt = args.Length >= 5 && args[3] == "--oracle" ? args[4] : null;
+            try { ExperimentReviewChecks(args[2], oracleOpt); }
+            catch (Exception ex) { Fail("unexpected " + ex.GetType().Name + ": " + ex); }
+            Console.WriteLine($"experiment review (ER-01..ER-07): {s_passed} checks passed, {s_failed} failed");
+            return s_failed == 0 && s_passed > 0 ? 0 : 1;
+        }
         string? repo = null, runtime = null, cli = null, scene = "integrated_showcase_demo";
         bool integration = false, acceptance = false, sceneObjectUi = false, dropApplyReply = false, guideCaptures = false;
         bool hierarchyFilterRace = false, postProcessingRace = false, postProcessingLegacy = false;
@@ -264,6 +272,8 @@ public static partial class Program
             // Spec 0337: Material Studio codecs/model & Scene Editor UX models.
             MaterialStudioChecks(repo);
             SceneEditorUxChecks();
+            // Spec 0349 (P1-B): Experiment Review Studio headless model, protection overlays, Accept/Rollback & Web bridge.
+            ExperimentReviewChecks(repo);
         }
         catch (Exception e)
         {

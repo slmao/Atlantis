@@ -37,9 +37,11 @@ using System.Collections.Generic;
 using System.IO;
 using Atlantis.Animation.Authoring;
 using Atlantis.Editor.AnimationEditor;
+using Atlantis.Editor.ExperimentReview;
 using Atlantis.Editor.MaterialEditor;
 using Atlantis.Editor.Model;
 using Atlantis.Editor.Model.AnimationEditor;
+using Atlantis.Editor.Model.ExperimentReview;
 using Atlantis.Editor.Model.MaterialEditor;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Editor.Model.VfxEditor;
@@ -82,7 +84,10 @@ public static class Program
         VfxWorkspaceMode VfxInitialMode = VfxWorkspaceMode.Author,
         bool MaterialMode = false,
         bool MaterialSmoke = false,
-        string? MaterialTarget = null);
+        string? MaterialTarget = null,
+        bool ExperimentReviewMode = false,
+        bool ExperimentReviewSmoke = false,
+        string? ExperimentReviewWorkspace = null);
 
     internal static ParsedArgs ParseArgs(string[] args, string? defaultRuntime = null, string? processPath = null)
     {
@@ -126,6 +131,9 @@ public static class Program
         bool materialMode = false;
         bool materialSmoke = false;
         string? materialTarget = null;
+        bool experimentReviewMode = false;
+        bool experimentReviewSmoke = false;
+        string? experimentReviewWorkspace = null;
         string? attach = null;
         int drive = 0;
         bool exitAfter = false;
@@ -318,8 +326,26 @@ public static class Program
                     materialMode = true;
                     materialSmoke = true;
                     break;
+                case "--experiment-review":
+                    experimentReviewMode = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        experimentReviewWorkspace = args[++i];
+                    break;
+                case "--experiment-review-smoke":
+                    experimentReviewMode = true;
+                    experimentReviewSmoke = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        experimentReviewWorkspace = args[++i];
+                    break;
                 default: return Err("unknown argument " + arg);
             }
+        }
+
+        if (experimentReviewMode)
+        {
+            return new(null, null, outPath, sessionPath, 0, false, false, scene, "",
+                ExperimentReviewMode: true, ExperimentReviewSmoke: experimentReviewSmoke,
+                ExperimentReviewWorkspace: experimentReviewWorkspace is null ? null : Path.GetFullPath(experimentReviewWorkspace));
         }
 
         if (materialMode)
@@ -531,6 +557,12 @@ public static class Program
         if (parsed.MaterialMode)
         {
             return AppBuilder.Configure(() => new MaterialStudioApplication(parsed.MaterialTarget, parsed.MaterialSmoke))
+                .UsePlatformDetect()
+                .StartWithClassicDesktopLifetime(Array.Empty<string>());
+        }
+        if (parsed.ExperimentReviewMode)
+        {
+            return AppBuilder.Configure(() => new ExperimentReviewApplication(parsed.ExperimentReviewWorkspace, parsed.ExperimentReviewSmoke))
                 .UsePlatformDetect()
                 .StartWithClassicDesktopLifetime(Array.Empty<string>());
         }
@@ -979,6 +1011,48 @@ public sealed class MaterialStudioApplication : Application
                     model.ApplyEdit(d => d.WithAlphaMode(MaterialAlphaState.Mask));
                     model.Undo();
                     model.Redo();
+                    Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
+                };
+            }
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+
+// Standalone Experiment Review Studio launch (--experiment-review / --experiment-review-smoke) without Vulkan runtime (Spec 0349 R3).
+public sealed class ExperimentReviewApplication : Application
+{
+    private readonly string? _workspaceDir;
+    private readonly bool _smoke;
+
+    public ExperimentReviewApplication(string? workspaceDir, bool smoke)
+    {
+        _workspaceDir = workspaceDir;
+        _smoke = smoke;
+    }
+
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        EditorVisuals.Install(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var model = new ExperimentReviewWorkspaceModel();
+            if (!string.IsNullOrWhiteSpace(_workspaceDir))
+                model.OpenWorkspace(_workspaceDir);
+
+            var win = new ExperimentReviewWindow(model);
+            desktop.MainWindow = win;
+            if (_smoke)
+            {
+                win.Opened += (_, _) =>
+                {
+                    if (model.Candidates.Count > 0)
+                        model.SelectCandidate(model.Candidates[0].Manifest.CandidateId);
                     Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
                 };
             }
