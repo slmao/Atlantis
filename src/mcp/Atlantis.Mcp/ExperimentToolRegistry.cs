@@ -8,12 +8,13 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Atlantis.Experiment.Authoring;
+using Atlantis.WebExport.Authoring;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Atlantis.Mcp;
 
-// Closed 7-tool experiment.* MCP bridge (Spec 0331 R5 / ADR 0365 D1): delegates directly to ExperimentWorkspace.
+// Closed 9-tool experiment.* MCP bridge (Spec 0331 R5 / Spec 0347 R5): delegates directly to ExperimentWorkspace & WebExporter.
 internal sealed class ExperimentToolRegistry
 {
     private readonly ExperimentWorkspace _workspace;
@@ -42,6 +43,12 @@ internal sealed class ExperimentToolRegistry
         ("experiment.rollback",
             "Monotonically roll back to a prior version as vN+1, refusing if intervening human edits overlap rollback scope.",
             """{"type":"object","properties":{"targetVersion":{"type":"integer"},"expectedVersion":{"type":"integer"},"requestKey":{"type":"string"}},"required":["targetVersion","expectedVersion","requestKey"],"additionalProperties":false}"""),
+        ("experiment.export_web",
+            "Export active version, historical version, or named candidate as a deterministic Three.js glTF 2.0 review bundle and object_map.json.",
+            """{"type":"object","properties":{"outDir":{"type":"string"},"version":{"type":["integer","null"]},"candidateId":{"type":["string","null"]},"compareBaseVersion":{"type":["integer","null"]},"threeModuleBase":{"type":["string","null"]}},"required":["outDir"],"additionalProperties":false}"""),
+        ("experiment.import_web_intent",
+            "Validate a browser atlantis.web_intent/1 payload against active provenance and propose an isolated PENDING candidate (propose-only).",
+            """{"type":"object","properties":{"schema":{"type":"string"},"baseVersion":{"type":"integer"},"baseDigest":{"type":"string"},"sceneSha256":{"type":"string"},"protectionSha256":{"type":"string"},"actor":{"type":"string"},"selectedEntityGuids":{"type":"array","items":{"type":"string"}},"edits":{"type":"array"},"notes":{"type":"string"}},"required":["schema","baseVersion","baseDigest","sceneSha256","protectionSha256","edits"],"additionalProperties":false}"""),
     ];
 
     internal static ImmutableArray<Tool> Tools { get; } = Specs.Select(static s => new Tool
@@ -106,6 +113,8 @@ internal sealed class ExperimentToolRegistry
                     "experiment.propose_combined" => HandleProposeCombined(root),
                     "experiment.accept" => HandleAccept(root),
                     "experiment.rollback" => HandleRollback(root),
+                    "experiment.export_web" => HandleExportWeb(root),
+                    "experiment.import_web_intent" => HandleImportWebIntent(root),
                     _ => FormatResult(WorkspaceResult<object>.Fail("EX_UNKNOWN_TOOL", $"Unknown experiment tool '{request.Name}'.")),
                 };
             }
@@ -195,6 +204,55 @@ internal sealed class ExperimentToolRegistry
         if (!targetVer.HasValue || !expectedVer.HasValue || string.IsNullOrWhiteSpace(reqKey))
             return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "targetVersion, expectedVersion, and requestKey are required."));
         return FormatResult(_workspace.RollbackTo(targetVer.Value, expectedVer.Value, reqKey));
+    }
+
+    private CallToolResult HandleExportWeb(JsonElement root)
+    {
+        string? outDir = null, candId = null, threeBase = "./vendor/three/";
+        int? version = null, compareBase = null;
+        foreach (JsonProperty p in root.EnumerateObject())
+        {
+            switch (p.Name)
+            {
+                case "outDir":
+                    if (p.Value.ValueKind != JsonValueKind.String) return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "outDir must be string.", "outDir"));
+                    outDir = p.Value.GetString();
+                    break;
+                case "version":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    if (p.Value.ValueKind != JsonValueKind.Number || !p.Value.TryGetInt32(out int v))
+                        return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "version must be integer.", "version"));
+                    version = v;
+                    break;
+                case "candidateId":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    if (p.Value.ValueKind != JsonValueKind.String) return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "candidateId must be string.", "candidateId"));
+                    candId = p.Value.GetString();
+                    break;
+                case "compareBaseVersion":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    if (p.Value.ValueKind != JsonValueKind.Number || !p.Value.TryGetInt32(out int cb))
+                        return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "compareBaseVersion must be integer.", "compareBaseVersion"));
+                    compareBase = cb;
+                    break;
+                case "threeModuleBase":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    if (p.Value.ValueKind != JsonValueKind.String) return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "threeModuleBase must be string.", "threeModuleBase"));
+                    threeBase = p.Value.GetString()!;
+                    break;
+                default:
+                    return FormatResult(WorkspaceResult<object>.Fail("EX_UNKNOWN_PATCH_FIELD", $"Unknown field '{p.Name}'.", p.Name));
+            }
+        }
+        if (string.IsNullOrWhiteSpace(outDir))
+            return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "outDir is required.", "outDir"));
+        return FormatResult(WebExporter.ExportFromWorkspace(_workspace, new WebExportOptions(outDir, version, candId, compareBase, threeBase)));
+    }
+
+    private CallToolResult HandleImportWebIntent(JsonElement root)
+    {
+        var parsed = WebIntentImporter.ParseIntent(root);
+        return parsed.Ok ? FormatResult(WebIntentImporter.ProposeFromIntent(_workspace, parsed.Data!)) : FormatResult(parsed);
     }
 
     private static WorkspaceResult<object>? ExpectEmptyArgs(JsonElement root)

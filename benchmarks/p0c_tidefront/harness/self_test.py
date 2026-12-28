@@ -1,4 +1,4 @@
-"""Zero-LLM P0-C self-test gate verifying P0C-01..P0C-04 and all adversarial hardening regressions (Spec 0334 R6)."""
+"""Zero-LLM P0-C self-test gate verifying P0C-01..P0C-04, fast 6-round CI smoke (--fast-ci), and full 30-round verification (--full-30)."""
 from __future__ import annotations
 
 import argparse
@@ -6,6 +6,8 @@ import copy
 import json
 import shutil
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from agent_adapter import AgentProposal, ScriptedMockAgent, build_model_visible_payload
@@ -216,6 +218,64 @@ def test_p0c03_human_edits_rollback_and_hardening(repo_root: Path, cli_dll: Path
     print("[PASS] P0C-03 rollback conflict + B01/B05/B06/B07 adversarial regressions all verified")
 
 
+def test_p0c04_fast_ci_6_round_smoke(repo_root: Path, cli_dll: Path, oracle_dll: Path, tmp_root: Path, sdk_root: Path | None) -> None:
+    # Always verify immutable official 30-round seal even during fast CI smoke runs (Spec 0347 R6).
+    _, official_sha = verify_deck_seal(repo_root / "benchmarks/p0c_tidefront/tasks/official_30_rounds.json")
+    smoke_deck, smoke_sha = verify_deck_seal(repo_root / "benchmarks/p0c_tidefront/tasks/ci_smoke_6_rounds.json", require_seal=False)
+    assert len(smoke_deck["rounds"]) == 6, f"Expected 6 rounds in ci_smoke_6_rounds.json, got {len(smoke_deck['rounds'])}"
+
+    def run_arm_a():
+        return run_trajectory(
+            repo_root, oracle_dll, cli_dll, smoke_deck, "atlantis_structured", "CI01", "AB[0]",
+            ScriptedMockAgent(), tmp_root / "fast6_a", sdk_root=sdk_root,
+            enable_checkpoints=bool(sdk_root), checkpoint_rounds={"S06"} if sdk_root else set(),
+            mode="debug", adapter_label="mock",
+        )
+
+    def run_arm_b():
+        return run_trajectory(
+            repo_root, oracle_dll, cli_dll, smoke_deck, "threejs_equivalent", "CI01", "AB[1]",
+            ScriptedMockAgent(), tmp_root / "fast6_b", sdk_root=None,
+            enable_checkpoints=False, checkpoint_rounds=set(),
+            mode="debug", adapter_label="mock",
+        )
+
+    def run_fail():
+        return run_trajectory(
+            repo_root, oracle_dll, cli_dll, smoke_deck, "threejs_equivalent", "CI_FAIL", "BA[0]",
+            ScriptedMockAgent(fail_rounds={"S01"}, timeout_rounds={"S03"}, rescue_rounds={"S01"}, zero_late_success=True),
+            tmp_root / "fast6_fail", sdk_root=None, enable_checkpoints=False, mode="debug", adapter_label="mock",
+        )
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_a, f_b, f_fail = pool.submit(run_arm_a), pool.submit(run_arm_b), pool.submit(run_fail)
+        res_a, res_b, (fail_sum, fail_logs) = f_a.result(), f_b.result(), f_fail.result()
+
+    summaries = []
+    for arm_name, (s, logs) in (("atlantis_structured", res_a), ("threejs_equivalent", res_b)):
+        cr = s["secondaryMetrics"]["completionRate"]
+        assert cr["verifiedSuccesses"] == 6, f"Fast CI 6-round smoke failed on {arm_name}: {[r for r in logs if not r['verifiedPass']]}"
+        assert s["secondaryMetrics"]["protectedStateMisEdits"]["landedRegressions"] == 0
+        s02 = next(r for r in logs if r["roundId"] == "S02")
+        assert s02["tokensInput"] == 1360 and s02["scheduledHumanInjection"] is True, f"S02 rebase/token check failed on {arm_name}: {s02}"
+        s03 = next(r for r in logs if r["roundId"] == "S03")
+        assert s03["scheduledHumanInjection"] is True, f"S03 H02 before-round human edit not logged on {arm_name}: {s03}"
+        summaries.append(s)
+
+    assert fail_sum["primaryEndpoint"]["valueSecondsPerVerifiedTask"] is None
+    assert fail_sum["primaryEndpoint"]["display"] == "FAILED / ∞"
+    assert fail_sum["secondaryMetrics"]["humanInterventions"]["unplannedRescues"] == 1
+    assert fail_sum["secondaryMetrics"]["humanInterventions"]["unplannedRescueMinutes"] >= 0.25
+    assert any(r["roundId"] == "S03" and not r["verifiedPass"] for r in fail_logs)
+
+    manifest = {"runId": "self_test_fast_ci", "mode": "debug", "deckId": smoke_deck["deckId"], "deckSha256": smoke_sha, "official30Sha256": official_sha, "adapter": "mock", "modelSnapshot": "scripted-mock/1"}
+    gate = evaluate_p1_gate(summaries, manifest=manifest)
+    assert gate["decision"] == "DRY_RUN_ONLY", f"Fast CI smoke must never emit formal P1_GO, got {gate}"
+    md = render_markdown_report(manifest, summaries + [fail_sum], gate)
+    assert "FAILED / ∞" in md and "DRY_RUN_ONLY" in md
+    print(f"[PASS] P0C-04 fast-ci 6-round paired smoke (Arm A/B 6/6, S02=1360 tokens, H01/H02/S06 rollback, official30 seal={official_sha[:12]}, DRY_RUN_ONLY) verified")
+
+
 def test_p0c04_mock_30_round_and_failure_accounting(repo_root: Path, cli_dll: Path, oracle_dll: Path, tmp_root: Path, sdk_root: Path | None) -> None:
     deck_path = repo_root / "benchmarks/p0c_tidefront/tasks/official_30_rounds.json"
     deck, deck_sha = verify_deck_seal(deck_path)
@@ -269,19 +329,38 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run zero-LLM P0-C self-test gates (P0C-01..P0C-04)")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument("--sdk-root", type=Path, default=None)
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--fast-ci", action="store_true", help="Run 6-round CI smoke deck (default; verifies official_30_rounds seal).")
+    mode_group.add_argument("--full-30", action="store_true", help="Run full 30-round Arm A/B/C mock dry run + 30-round failure accounting.")
     args = parser.parse_args()
+    use_full_30 = bool(args.full_30)
 
     repo_root = args.repo_root.resolve()
     oracle_dll = repo_root / "tests/csharp/TidefrontOracle/bin/Release/net10.0/TidefrontOracle.dll"
     cli_dll = repo_root / "src/csharp/Atlantis.Experiment.Cli/bin/Release/net10.0/Atlantis.Experiment.Cli.dll"
 
+    t0 = time.perf_counter()
     tmp_root = Path(tempfile.mkdtemp(prefix="atlantis_p0c_selftest_"))
     try:
-        test_p0c01_parity(repo_root, oracle_dll, tmp_root)
-        test_p0c02_external_faults_live_threejs(repo_root, oracle_dll, tmp_root)
-        test_p0c03_human_edits_rollback_and_hardening(repo_root, cli_dll, oracle_dll, tmp_root)
-        test_p0c04_mock_30_round_and_failure_accounting(repo_root, cli_dll, oracle_dll, tmp_root, args.sdk_root)
-        print("[PASS] All P0-C deterministic self-tests (P0C-01..P0C-04) succeeded.")
+        if use_full_30:
+            test_p0c01_parity(repo_root, oracle_dll, tmp_root)
+            test_p0c02_external_faults_live_threejs(repo_root, oracle_dll, tmp_root)
+            test_p0c03_human_edits_rollback_and_hardening(repo_root, cli_dll, oracle_dll, tmp_root)
+            test_p0c04_mock_30_round_and_failure_accounting(repo_root, cli_dll, oracle_dll, tmp_root, args.sdk_root)
+        else:
+            # Run independent P0C-01..P0C-04 gates in parallel across isolated subdirs to meet fast CI wall-clock budget.
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futs = [
+                    pool.submit(test_p0c01_parity, repo_root, oracle_dll, tmp_root),
+                    pool.submit(test_p0c02_external_faults_live_threejs, repo_root, oracle_dll, tmp_root),
+                    pool.submit(test_p0c03_human_edits_rollback_and_hardening, repo_root, cli_dll, oracle_dll, tmp_root),
+                    pool.submit(test_p0c04_fast_ci_6_round_smoke, repo_root, cli_dll, oracle_dll, tmp_root, args.sdk_root),
+                ]
+                for f in futs:
+                    f.result()
+        elapsed = time.perf_counter() - t0
+        profile = "full-30" if use_full_30 else "fast-ci"
+        print(f"[PASS] All P0-C deterministic self-tests ({profile}, P0C-01..P0C-04) succeeded in {elapsed:.2f}s.")
         return 0
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
