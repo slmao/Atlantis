@@ -66,13 +66,13 @@ introduced) are both explicitly *not decided here* — flagged as open in
 
 ## Atlantis Physics
 
-**Status: Approved and implemented (P0)** ([Spec 0344](../specs/0344-physics3d-jolt-p0-foundation.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md)).
+**Status: Approved and implemented (P0 + P1)** ([Spec 0344](../specs/0344-physics3d-jolt-p0-foundation.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [Spec 0348](../specs/0348-physics3d-p1-gameplay-core.md), [ADR 0382](../adr/0382-physics3d-p1-filtering-queries-and-deterministic-events.md)).
 
-**Responsibilities:** deterministic CPU-only 3D rigid-body simulation backed privately by pinned Jolt Physics `v5.7.0` (`cmake/AtlantisJolt.cmake`, MIT, `CROSS_PLATFORM_DETERMINISTIC=ON`, `JobSystemSingleThreaded` default in P0). Owns ref-counted process-global Jolt allocator/Factory registration, independent per-world `PhysicsSystem` instances, generation-validated `(worldId, slot, generation)` handle tables, `EntityRef` associations, atomic pre-validated batch commands (`CreateBoxBody`, `DestroyBody`, `SetBodyEnabled`, `AddImpulse`, `Teleport`), tick-guarded stepping, and handle-sorted change readback (including sleep-transition writeback).
+**Responsibilities:** deterministic CPU-only 3D rigid-body simulation backed privately by pinned Jolt Physics `v5.7.0` (`cmake/AtlantisJolt.cmake`, MIT, `CROSS_PLATFORM_DETERMINISTIC=ON`, `JobSystemSingleThreaded` default). Owns ref-counted process-global Jolt allocator/Factory registration, independent per-world `PhysicsSystem` instances, generation-validated `(worldId, slot, generation)` handle tables, `EntityRef` associations, 3-ObjectLayer BroadPhase mapping + non-truncated 32-bit bidirectional `(layerBits, collisionMask)` filtering (`JPH::CollisionGroup`), atomic pre-validated batch commands (Static/Dynamic/Kinematic Box/Sphere/Capsule bodies, `LinearCast` CCD, `AddImpulse`, 1-step `AddForce`, `SetVelocity`, deferred `MoveKinematic`, `Teleport`), tick-guarded stepping, handle-sorted change readback (including sleep-transition writeback), batched deterministic spatial queries (`Raycast`, `Overlap`, `ShapeCast`), and non-reentrant Contact & authoritative end-of-step Trigger event reconciliation.
 
 **Depends on:** Atlantis Core only (plus privately linked `Jolt::Jolt` when `ATLANTIS_ENABLE_PHYSICS_JOLT=ON`).
 
-**Depended on by:** `atlantis_runtime_capi` (`src/runtime/capi/`, privately — exposing standalone opaque `AtlantisPhysicsWorld*` over C ABI `v1.34`, bumped from `v1.33` after PR #772 claimed `v1.33`, without `AtlantisRuntime*` or Vulkan) and `tests/physics/`.
+**Depended on by:** `atlantis_runtime_capi` (`src/runtime/capi/`, privately — exposing standalone opaque `AtlantisPhysicsWorld*` over C ABI `v1.34`–`v1.35` without `AtlantisRuntime*` or Vulkan) and `tests/physics/`.
 
 **Forbidden:** zero `<Jolt/...>`, Vulkan, RHI, Renderer, RenderGraph, Platform, AssetSystem, World, Runtime, Editor, or OS headers in `src/physics/include/`; zero graphics/platform/world/runtime dependencies in `src/physics/src/` (verified by `tests/physics/module_boundary_tests.cpp`).
 

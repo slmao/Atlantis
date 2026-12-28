@@ -4,12 +4,26 @@ using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
 
-// Pure-managed public 3D physics types and interfaces backed by Jolt Physics via C ABI v1.34 (Spec 0344 R4).
+// Pure-managed public 3D physics types and interfaces backed by Jolt Physics via C ABI v1.34/v1.35 (Specs 0344 & 0348).
 
 public enum Physics3DMotionType : byte
 {
     Static = 0,
     Dynamic = 1,
+    Kinematic = 2,
+}
+
+public enum Physics3DShapeKind : byte
+{
+    Box = 1,
+    Sphere = 2,
+    Capsule = 3,
+}
+
+public enum Physics3DMotionQuality : byte
+{
+    Discrete = 0,
+    LinearCast = 1,
 }
 
 [Flags]
@@ -19,6 +33,33 @@ public enum Physics3DBodyStateFlags : uint
     IsSleeping = 1u << 0,
     JustSlept = 1u << 1,
     Teleported = 1u << 2,
+}
+
+public enum Physics3DQueryKind : uint
+{
+    Raycast = 1u,
+    OverlapSphere = 2u,
+    OverlapBox = 3u,
+    OverlapCapsule = 4u,
+    ShapeCastSphere = 5u,
+    ShapeCastBox = 6u,
+    ShapeCastCapsule = 7u,
+}
+
+[Flags]
+public enum Physics3DQueryFlags : uint
+{
+    None = 0u,
+    IncludeTriggers = 1u << 0,
+    ClosestOnly = 1u << 1,
+    IgnoreBackfaces = 1u << 2,
+}
+
+public enum Physics3DEventPhase : byte
+{
+    Enter = 1,
+    Stay = 2,
+    Exit = 3,
 }
 
 public readonly record struct Physics3DBodyHandle(uint WorldId, uint Slot, uint Generation)
@@ -35,6 +76,7 @@ public sealed class Physics3DWorldConfig
     public uint TempAllocatorBytes { get; set; } = 10u * 1024u * 1024u;
 }
 
+// P0 Box descriptor preserved verbatim for backward compatibility.
 public struct BoxBodyCreateDesc
 {
     public EntityRef Entity;
@@ -101,6 +143,105 @@ public struct BoxBodyCreateDesc
     };
 }
 
+// P1 unified 3D body creation descriptor supporting Box/Sphere/Capsule, Kinematic, CCD, 32-bit layers, and Triggers (Spec 0348 R1-R5).
+public struct Body3DCreateDesc
+{
+    public EntityRef Entity;
+    public Physics3DMotionType MotionType;
+    public Physics3DShapeKind ShapeKind;
+    public Physics3DMotionQuality MotionQuality;
+    public Vector3 Position;
+    public Quaternion Rotation;
+    // Box: HalfExtents; Sphere: (Radius, 0, 0); Capsule: (Radius, HalfHeight, 0).
+    public Vector3 ShapeParams;
+    public Vector3 Scale;
+    public Vector3 LinearVelocity;
+    public Vector3 AngularVelocity;
+    public float Mass;
+    public PhysicsMaterial3D Material;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+    public bool IsTrigger;
+    public bool AllowSleep;
+    public bool Enabled;
+    public bool SyncTransformToWorld;
+
+    public static Body3DCreateDesc FromBox(
+        in BoxCollider3D collider,
+        Vector3 position,
+        Quaternion? rotation = null,
+        Rigidbody3D? rigidbody = null,
+        EntityRef entity = default,
+        PhysicsMaterial3D? staticMaterial = null) =>
+        Build(Physics3DShapeKind.Box, collider.HalfExtents, collider.LayerBits, collider.CollisionMask,
+            collider.TagId, collider.ColliderId, collider.IsTrigger != 0, collider.Enabled != 0,
+            position, rotation, rigidbody, entity, staticMaterial);
+
+    public static Body3DCreateDesc FromSphere(
+        in SphereCollider3D collider,
+        Vector3 position,
+        Quaternion? rotation = null,
+        Rigidbody3D? rigidbody = null,
+        EntityRef entity = default,
+        PhysicsMaterial3D? staticMaterial = null) =>
+        Build(Physics3DShapeKind.Sphere, new Vector3(collider.Radius, 0.0f, 0.0f), collider.LayerBits,
+            collider.CollisionMask, collider.TagId, collider.ColliderId, collider.IsTrigger != 0, collider.Enabled != 0,
+            position, rotation, rigidbody, entity, staticMaterial);
+
+    public static Body3DCreateDesc FromCapsule(
+        in CapsuleCollider3D collider,
+        Vector3 position,
+        Quaternion? rotation = null,
+        Rigidbody3D? rigidbody = null,
+        EntityRef entity = default,
+        PhysicsMaterial3D? staticMaterial = null) =>
+        Build(Physics3DShapeKind.Capsule, new Vector3(collider.Radius, collider.HalfHeight, 0.0f), collider.LayerBits,
+            collider.CollisionMask, collider.TagId, collider.ColliderId, collider.IsTrigger != 0, collider.Enabled != 0,
+            position, rotation, rigidbody, entity, staticMaterial);
+
+    private static Body3DCreateDesc Build(
+        Physics3DShapeKind shapeKind,
+        Vector3 shapeParams,
+        uint layerBits,
+        uint collisionMask,
+        uint tagId,
+        uint colliderId,
+        bool isTrigger,
+        bool enabled,
+        Vector3 position,
+        Quaternion? rotation,
+        Rigidbody3D? rigidbody,
+        EntityRef entity,
+        PhysicsMaterial3D? staticMaterial)
+    {
+        bool hasRb = rigidbody.HasValue;
+        Rigidbody3D rb = rigidbody ?? default;
+        return new Body3DCreateDesc
+        {
+            Entity = entity,
+            MotionType = hasRb ? (Physics3DMotionType)rb.MotionType : Physics3DMotionType.Static,
+            ShapeKind = shapeKind,
+            MotionQuality = hasRb ? (Physics3DMotionQuality)rb.MotionQuality : Physics3DMotionQuality.Discrete,
+            Position = position,
+            Rotation = rotation ?? Quaternion.Identity,
+            ShapeParams = shapeParams,
+            Scale = Vector3.One,
+            Mass = hasRb ? rb.Mass : 0.0f,
+            Material = hasRb ? rb.Material : (staticMaterial ?? PhysicsMaterial3D.Default),
+            LayerBits = layerBits == 0u ? PhysicsLayers.World : layerBits,
+            CollisionMask = collisionMask,
+            TagId = tagId,
+            ColliderId = colliderId,
+            IsTrigger = isTrigger,
+            AllowSleep = !hasRb || rb.AllowSleep != 0,
+            Enabled = enabled,
+            SyncTransformToWorld = hasRb && rb.SyncTransformToWorld != 0,
+        };
+    }
+}
+
 public readonly record struct Physics3DBodyState(
     Physics3DBodyHandle Handle,
     EntityRef Entity,
@@ -118,9 +259,299 @@ public readonly record struct Physics3DWorldStats(
     ulong StepCount,
     long BoundaryCrossings);
 
+public struct Physics3DQueryDesc
+{
+    public Physics3DQueryKind Kind;
+    public Vector3 Origin;
+    public Vector3 Direction;
+    public Quaternion Rotation;
+    public Vector3 ShapeParams;
+    public float MaxDistance;
+    public uint LayerMask;
+    public Physics3DQueryFlags Flags;
+    public uint MaxHits;
+    public Physics3DBodyHandle IgnoreBody;
+    public EntityRef IgnoreEntity;
+
+    public static Physics3DQueryDesc Raycast(
+        Vector3 origin,
+        Vector3 direction,
+        float maxDistance,
+        uint layerMask = PhysicsLayers.All,
+        bool closestOnly = false,
+        bool includeTriggers = false,
+        Physics3DBodyHandle ignoreBody = default,
+        EntityRef ignoreEntity = default,
+        uint maxHits = 0u) => new()
+    {
+        Kind = Physics3DQueryKind.Raycast,
+        Origin = origin,
+        Direction = direction,
+        Rotation = Quaternion.Identity,
+        MaxDistance = maxDistance,
+        LayerMask = layerMask,
+        Flags = Physics3DQueryFlags.IgnoreBackfaces
+                | (closestOnly ? Physics3DQueryFlags.ClosestOnly : Physics3DQueryFlags.None)
+                | (includeTriggers ? Physics3DQueryFlags.IncludeTriggers : Physics3DQueryFlags.None),
+        MaxHits = maxHits,
+        IgnoreBody = ignoreBody,
+        IgnoreEntity = ignoreEntity,
+    };
+
+    public static Physics3DQueryDesc OverlapSphere(
+        Vector3 center,
+        float radius,
+        uint layerMask = PhysicsLayers.All,
+        bool includeTriggers = false,
+        Physics3DBodyHandle ignoreBody = default,
+        EntityRef ignoreEntity = default,
+        uint maxHits = 0u) => new()
+    {
+        Kind = Physics3DQueryKind.OverlapSphere,
+        Origin = center,
+        Rotation = Quaternion.Identity,
+        ShapeParams = new Vector3(radius, 0.0f, 0.0f),
+        LayerMask = layerMask,
+        Flags = Physics3DQueryFlags.IgnoreBackfaces
+                | (includeTriggers ? Physics3DQueryFlags.IncludeTriggers : Physics3DQueryFlags.None),
+        MaxHits = maxHits,
+        IgnoreBody = ignoreBody,
+        IgnoreEntity = ignoreEntity,
+    };
+
+    public static Physics3DQueryDesc OverlapBox(
+        Vector3 center,
+        Vector3 halfExtents,
+        Quaternion? rotation = null,
+        uint layerMask = PhysicsLayers.All,
+        bool includeTriggers = false,
+        Physics3DBodyHandle ignoreBody = default,
+        EntityRef ignoreEntity = default,
+        uint maxHits = 0u) => new()
+    {
+        Kind = Physics3DQueryKind.OverlapBox,
+        Origin = center,
+        Rotation = rotation ?? Quaternion.Identity,
+        ShapeParams = halfExtents,
+        LayerMask = layerMask,
+        Flags = Physics3DQueryFlags.IgnoreBackfaces
+                | (includeTriggers ? Physics3DQueryFlags.IncludeTriggers : Physics3DQueryFlags.None),
+        MaxHits = maxHits,
+        IgnoreBody = ignoreBody,
+        IgnoreEntity = ignoreEntity,
+    };
+
+    public static Physics3DQueryDesc OverlapCapsule(
+        Vector3 center,
+        float radius,
+        float halfHeight,
+        Quaternion? rotation = null,
+        uint layerMask = PhysicsLayers.All,
+        bool includeTriggers = false,
+        Physics3DBodyHandle ignoreBody = default,
+        EntityRef ignoreEntity = default,
+        uint maxHits = 0u) => new()
+    {
+        Kind = Physics3DQueryKind.OverlapCapsule,
+        Origin = center,
+        Rotation = rotation ?? Quaternion.Identity,
+        ShapeParams = new Vector3(radius, halfHeight, 0.0f),
+        LayerMask = layerMask,
+        Flags = Physics3DQueryFlags.IgnoreBackfaces
+                | (includeTriggers ? Physics3DQueryFlags.IncludeTriggers : Physics3DQueryFlags.None),
+        MaxHits = maxHits,
+        IgnoreBody = ignoreBody,
+        IgnoreEntity = ignoreEntity,
+    };
+
+    public static Physics3DQueryDesc ShapeCastSphere(
+        Vector3 origin,
+        float radius,
+        Vector3 direction,
+        float maxDistance,
+        uint layerMask = PhysicsLayers.All,
+        bool closestOnly = false,
+        bool includeTriggers = false,
+        Physics3DBodyHandle ignoreBody = default,
+        EntityRef ignoreEntity = default,
+        uint maxHits = 0u) => new()
+    {
+        Kind = Physics3DQueryKind.ShapeCastSphere,
+        Origin = origin,
+        Direction = direction,
+        Rotation = Quaternion.Identity,
+        ShapeParams = new Vector3(radius, 0.0f, 0.0f),
+        MaxDistance = maxDistance,
+        LayerMask = layerMask,
+        Flags = Physics3DQueryFlags.IgnoreBackfaces
+                | (closestOnly ? Physics3DQueryFlags.ClosestOnly : Physics3DQueryFlags.None)
+                | (includeTriggers ? Physics3DQueryFlags.IncludeTriggers : Physics3DQueryFlags.None),
+        MaxHits = maxHits,
+        IgnoreBody = ignoreBody,
+        IgnoreEntity = ignoreEntity,
+    };
+
+    public static Physics3DQueryDesc ShapeCastBox(
+        Vector3 origin,
+        Vector3 halfExtents,
+        Quaternion rotation,
+        Vector3 direction,
+        float maxDistance,
+        uint layerMask = PhysicsLayers.All,
+        bool closestOnly = false,
+        bool includeTriggers = false,
+        Physics3DBodyHandle ignoreBody = default,
+        EntityRef ignoreEntity = default,
+        uint maxHits = 0u) => new()
+    {
+        Kind = Physics3DQueryKind.ShapeCastBox,
+        Origin = origin,
+        Direction = direction,
+        Rotation = rotation,
+        ShapeParams = halfExtents,
+        MaxDistance = maxDistance,
+        LayerMask = layerMask,
+        Flags = Physics3DQueryFlags.IgnoreBackfaces
+                | (closestOnly ? Physics3DQueryFlags.ClosestOnly : Physics3DQueryFlags.None)
+                | (includeTriggers ? Physics3DQueryFlags.IncludeTriggers : Physics3DQueryFlags.None),
+        MaxHits = maxHits,
+        IgnoreBody = ignoreBody,
+        IgnoreEntity = ignoreEntity,
+    };
+
+    public static Physics3DQueryDesc ShapeCastCapsule(
+        Vector3 origin,
+        float radius,
+        float halfHeight,
+        Quaternion rotation,
+        Vector3 direction,
+        float maxDistance,
+        uint layerMask = PhysicsLayers.All,
+        bool closestOnly = false,
+        bool includeTriggers = false,
+        Physics3DBodyHandle ignoreBody = default,
+        EntityRef ignoreEntity = default,
+        uint maxHits = 0u) => new()
+    {
+        Kind = Physics3DQueryKind.ShapeCastCapsule,
+        Origin = origin,
+        Direction = direction,
+        Rotation = rotation,
+        ShapeParams = new Vector3(radius, halfHeight, 0.0f),
+        MaxDistance = maxDistance,
+        LayerMask = layerMask,
+        Flags = Physics3DQueryFlags.IgnoreBackfaces
+                | (closestOnly ? Physics3DQueryFlags.ClosestOnly : Physics3DQueryFlags.None)
+                | (includeTriggers ? Physics3DQueryFlags.IncludeTriggers : Physics3DQueryFlags.None),
+        MaxHits = maxHits,
+        IgnoreBody = ignoreBody,
+        IgnoreEntity = ignoreEntity,
+    };
+}
+
+public readonly record struct Physics3DQueryHit(
+    uint QueryIndex,
+    Physics3DBodyHandle Body,
+    EntityRef Entity,
+    uint ColliderId,
+    uint TagId,
+    uint SubShapeId,
+    bool IsTrigger,
+    float Distance,
+    Vector3 Point,
+    Vector3 Normal);
+
+public readonly record struct Physics3DQueryRange(int Offset, int Count);
+
+// Pure-unmanaged IEventBus contact event published after Physics3D.Step (zero strings, 0 B/tick; Spec 0348 R4 / ADR 0382 D4).
+public readonly struct PhysicsContactEvent
+{
+    public Physics3DEventPhase Phase { get; }
+    public Physics3DBodyHandle BodyA { get; }
+    public Physics3DBodyHandle BodyB { get; }
+    public EntityRef EntityA { get; }
+    public EntityRef EntityB { get; }
+    public uint TagIdA { get; }
+    public uint TagIdB { get; }
+    public uint ColliderIdA { get; }
+    public uint ColliderIdB { get; }
+    public Vector3 ContactPoint { get; }
+    public Vector3 ContactNormal { get; }
+    public float PenetrationDepth { get; }
+    public float NormalImpulse { get; }
+
+    public PhysicsContactEvent(
+        Physics3DEventPhase phase,
+        Physics3DBodyHandle bodyA,
+        Physics3DBodyHandle bodyB,
+        EntityRef entityA,
+        EntityRef entityB,
+        uint tagIdA,
+        uint tagIdB,
+        uint colliderIdA,
+        uint colliderIdB,
+        Vector3 contactPoint,
+        Vector3 contactNormal,
+        float penetrationDepth,
+        float normalImpulse)
+    {
+        Phase = phase;
+        BodyA = bodyA;
+        BodyB = bodyB;
+        EntityA = entityA;
+        EntityB = entityB;
+        TagIdA = tagIdA;
+        TagIdB = tagIdB;
+        ColliderIdA = colliderIdA;
+        ColliderIdB = colliderIdB;
+        ContactPoint = contactPoint;
+        ContactNormal = contactNormal;
+        PenetrationDepth = penetrationDepth;
+        NormalImpulse = normalImpulse;
+    }
+}
+
+// Pure-unmanaged IEventBus trigger event published after Physics3D.Step (zero strings, 0 B/tick; Spec 0348 R4 / ADR 0382 D4).
+public readonly struct PhysicsTriggerEvent
+{
+    public Physics3DEventPhase Phase { get; }
+    public Physics3DBodyHandle TriggerBody { get; }
+    public Physics3DBodyHandle VisitorBody { get; }
+    public EntityRef TriggerEntity { get; }
+    public EntityRef VisitorEntity { get; }
+    public uint TriggerTagId { get; }
+    public uint VisitorTagId { get; }
+    public uint TriggerColliderId { get; }
+    public uint VisitorColliderId { get; }
+
+    public PhysicsTriggerEvent(
+        Physics3DEventPhase phase,
+        Physics3DBodyHandle triggerBody,
+        Physics3DBodyHandle visitorBody,
+        EntityRef triggerEntity,
+        EntityRef visitorEntity,
+        uint triggerTagId,
+        uint visitorTagId,
+        uint triggerColliderId,
+        uint visitorColliderId)
+    {
+        Phase = phase;
+        TriggerBody = triggerBody;
+        VisitorBody = visitorBody;
+        TriggerEntity = triggerEntity;
+        VisitorEntity = visitorEntity;
+        TriggerTagId = triggerTagId;
+        VisitorTagId = visitorTagId;
+        TriggerColliderId = triggerColliderId;
+        VisitorColliderId = visitorColliderId;
+    }
+}
+
 public interface IPhysics3DView
 {
     bool IsEnabled { get; }
+
+    // P0 body & motion API (preserved verbatim)
     Physics3DBodyHandle CreateBox(in BoxBodyCreateDesc desc);
     void DestroyBody(Physics3DBodyHandle handle);
     void SetBodyEnabled(Physics3DBodyHandle handle, bool enabled);
@@ -129,6 +560,26 @@ public interface IPhysics3DView
     ReadOnlySpan<Physics3DBodyState> LastChangedBodies { get; }
     bool TryGetBodyState(Physics3DBodyHandle handle, out Physics3DBodyState state);
     Physics3DWorldStats GetStats();
+
+    // P1 body, motion, spatial query & event API (Spec 0348 R1-R5)
+    Physics3DBodyHandle CreateBody(in Body3DCreateDesc desc);
+    void AddForce(Physics3DBodyHandle handle, Vector3 force);
+    void SetVelocity(Physics3DBodyHandle handle, Vector3? linearVelocity = null, Vector3? angularVelocity = null);
+    void MoveKinematic(Physics3DBodyHandle handle, Vector3 targetPosition, Quaternion targetRotation);
+
+    int ExecuteQueries(
+        ReadOnlySpan<Physics3DQueryDesc> queries,
+        Span<Physics3DQueryHit> outHits,
+        Span<Physics3DQueryRange> outRanges,
+        out int totalRequiredHits);
+    int Raycast(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits);
+    bool TryRaycastClosest(in Physics3DQueryDesc query, out Physics3DQueryHit hit);
+    int Overlap(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits);
+    int ShapeCast(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits);
+    bool TryShapeCastClosest(in Physics3DQueryDesc query, out Physics3DQueryHit hit);
+
+    ReadOnlySpan<PhysicsContactEvent> LastContactEvents { get; }
+    ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents { get; }
 }
 
 // Opt-in module contract activating Jolt 3D physics identically in Live and ReplayRunner (Spec 0344 R4 / ADR 0378 D4).
@@ -146,7 +597,7 @@ public interface IPhysics3DPostStep
 // ADR-0050 (Ry * Rx * Rz) Euler <-> Quaternion conversion helpers for render-world writeback (Spec 0344 R4).
 public static class Physics3DMath
 {
-    // Verifies C# unmanaged struct sizes and field offsets match C ABI v1.34 byte-for-byte (Spec 0344 R3).
+    // Verifies C# unmanaged struct sizes and field offsets match C ABI v1.34/v1.35 byte-for-byte (Specs 0344 & 0348).
     public static void VerifyNativeLayoutParity() => Native.NativePhysicsBridge.VerifyLayoutParity();
 
     public static Quaternion Adr0050EulerToQuaternion(Vector3 eulerRadians)
@@ -203,12 +654,30 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
 
     public bool IsEnabled => false;
     public ReadOnlySpan<Physics3DBodyState> LastChangedBodies => ReadOnlySpan<Physics3DBodyState>.Empty;
+    public ReadOnlySpan<PhysicsContactEvent> LastContactEvents => ReadOnlySpan<PhysicsContactEvent>.Empty;
+    public ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents => ReadOnlySpan<PhysicsTriggerEvent>.Empty;
 
     public Physics3DBodyHandle CreateBox(in BoxBodyCreateDesc desc) => throw NotEnabled();
+    public Physics3DBodyHandle CreateBody(in Body3DCreateDesc desc) => throw NotEnabled();
     public void DestroyBody(Physics3DBodyHandle handle) => throw NotEnabled();
     public void SetBodyEnabled(Physics3DBodyHandle handle, bool enabled) => throw NotEnabled();
     public void AddImpulse(Physics3DBodyHandle handle, Vector3 impulse) => throw NotEnabled();
+    public void AddForce(Physics3DBodyHandle handle, Vector3 force) => throw NotEnabled();
+    public void SetVelocity(Physics3DBodyHandle handle, Vector3? linearVelocity = null, Vector3? angularVelocity = null) => throw NotEnabled();
+    public void MoveKinematic(Physics3DBodyHandle handle, Vector3 targetPosition, Quaternion targetRotation) => throw NotEnabled();
     public void Teleport(Physics3DBodyHandle handle, Vector3 position, Quaternion rotation, bool clearVelocity = false) => throw NotEnabled();
+
+    public int ExecuteQueries(
+        ReadOnlySpan<Physics3DQueryDesc> queries,
+        Span<Physics3DQueryHit> outHits,
+        Span<Physics3DQueryRange> outRanges,
+        out int totalRequiredHits) => throw NotEnabled();
+
+    public int Raycast(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits) => throw NotEnabled();
+    public bool TryRaycastClosest(in Physics3DQueryDesc query, out Physics3DQueryHit hit) => throw NotEnabled();
+    public int Overlap(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits) => throw NotEnabled();
+    public int ShapeCast(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits) => throw NotEnabled();
+    public bool TryShapeCastClosest(in Physics3DQueryDesc query, out Physics3DQueryHit hit) => throw NotEnabled();
 
     public bool TryGetBodyState(Physics3DBodyHandle handle, out Physics3DBodyState state)
     {

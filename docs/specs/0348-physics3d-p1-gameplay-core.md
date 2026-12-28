@@ -1,10 +1,10 @@
 # Spec 0348: 3D Physics Gameplay Core (P1 — Kinematic, Shapes, Filtering, Queries, CCD & Events)
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent
 - **Created:** 2026-12-28
 - **Related Plan(s):** [Plan 0348](../plans/0348-physics3d-p1-gameplay-core.md)
-- **Approval:** pending
+- **Approval:** Approved by human reviewer (slmao, 2026-12-28, [PR #774](https://github.com/slmao/Atlantis/pull/774) merged)
 - **Related ADR(s):** [ADR 0382](../adr/0382-physics3d-p1-filtering-queries-and-deterministic-events.md); builds on [Spec 0344](0344-physics3d-jolt-p0-foundation.md) and [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).

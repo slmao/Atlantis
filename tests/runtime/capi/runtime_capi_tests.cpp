@@ -2832,3 +2832,129 @@ TEST_CASE("Standalone C ABI v1.34 3D physics world runs zero-GPU with atomic fau
 
   atlantis_physics_world_destroy(world);
 }
+
+TEST_CASE("Standalone C ABI v1.35 3D physics V2 commands, queries & events work zero-GPU with reread safety",
+          "[runtime_capi][physics3d]") {
+  REQUIRE(atlantis_physics_is_available() == 1u);
+
+  AtlantisPhysicsWorldConfigV1 cfg{};
+  cfg.struct_size = sizeof(AtlantisPhysicsWorldConfigV1);
+  cfg.gravity[0] = 0.0f;
+  cfg.gravity[1] = -9.81f;
+  cfg.gravity[2] = 0.0f;
+  cfg.max_bodies = 32u;
+  cfg.max_body_pairs = 256u;
+  cfg.max_contact_constraints = 256u;
+  cfg.temp_allocator_bytes = 256u * 1024u;
+
+  AtlantisPhysicsWorld* world = nullptr;
+  REQUIRE(atlantis_physics_world_create(&cfg, &world) == ATLANTIS_RESULT_OK);
+  REQUIRE(world != nullptr);
+
+  auto makeV2 = [](uint8_t motion, uint8_t shape, float x, float y, float z, float p0, float p1, float p2,
+                   uint32_t layer, uint32_t mask, uint8_t extraFlags, uint8_t tag, uint32_t tagId) {
+    AtlantisPhysicsCommandV2 c{};
+    c.struct_size = sizeof(AtlantisPhysicsCommandV2);
+    c.kind = ATLANTIS_PHYSICS_CMD_CREATE_BODY;
+    c.entity_guid.bytes[0] = 0x35u;
+    c.entity_guid.bytes[15] = tag;
+    c.entity_generation = 3u;
+    c.motion_type = motion;
+    c.shape_kind = shape;
+    c.motion_quality = ATLANTIS_PHYSICS_QUALITY_DISCRETE;
+    c.flags = static_cast<uint8_t>(ATLANTIS_PHYSICS_CMD_V2_FLAG_ALLOW_SLEEP | ATLANTIS_PHYSICS_CMD_V2_FLAG_ENABLED |
+                                   extraFlags);
+    c.layer_bits = layer;
+    c.collision_mask = mask;
+    c.tag_id = tagId;
+    c.collider_id = tag;
+    c.mass = (motion == ATLANTIS_PHYSICS_MOTION_DYNAMIC) ? 1.0f : 0.0f;
+    c.gravity_factor = 1.0f;
+    c.friction = 0.5f;
+    c.linear_damping = 0.05f;
+    c.angular_damping = 0.05f;
+    c.position[0] = x;
+    c.position[1] = y;
+    c.position[2] = z;
+    c.rotation[3] = 1.0f;
+    c.shape_params[0] = p0;
+    c.shape_params[1] = p1;
+    c.shape_params[2] = p2;
+    c.scale[0] = 1.0f;
+    c.scale[1] = 1.0f;
+    c.scale[2] = 1.0f;
+    return c;
+  };
+
+  // Fault check: LinearCast CCD on Static body refused at exact index 1 with zero partial mutation.
+  AtlantisPhysicsCommandV2 badV2[2] = {
+      makeV2(ATLANTIS_PHYSICS_MOTION_STATIC, ATLANTIS_PHYSICS_SHAPE_BOX, 0.0f, -0.5f, 0.0f, 10.0f, 0.5f, 10.0f, 1u,
+             0xFFFFFFFFu, 0u, 1u, 0u),
+      makeV2(ATLANTIS_PHYSICS_MOTION_STATIC, ATLANTIS_PHYSICS_SHAPE_SPHERE, 0.0f, 1.0f, 0.0f, 0.5f, 0.0f, 0.0f, 1u,
+             0xFFFFFFFFu, 0u, 2u, 0u),
+  };
+  badV2[1].motion_quality = ATLANTIS_PHYSICS_QUALITY_LINEAR_CAST;
+  uint32_t failedIdx = 99u;
+  CHECK(atlantis_physics_apply_commands_v2(world, badV2, 2u, nullptr, &failedIdx) == ATLANTIS_RESULT_REFUSED);
+  CHECK(failedIdx == 1u);
+
+  // Create floor, trigger zone (tagId=55), and falling sphere overlapping trigger immediately.
+  AtlantisPhysicsCommandV2 goodV2[3] = {
+      makeV2(ATLANTIS_PHYSICS_MOTION_STATIC, ATLANTIS_PHYSICS_SHAPE_BOX, 0.0f, -0.5f, 0.0f, 10.0f, 0.5f, 10.0f,
+             1u << 0, 0xFFFFFFFFu, 0u, 1u, 10u),
+      makeV2(ATLANTIS_PHYSICS_MOTION_STATIC, ATLANTIS_PHYSICS_SHAPE_BOX, 0.0f, 1.0f, 0.0f, 2.0f, 1.0f, 2.0f, 1u << 2,
+             0xFFFFFFFFu, ATLANTIS_PHYSICS_CMD_V2_FLAG_IS_TRIGGER, 2u, 55u),
+      makeV2(ATLANTIS_PHYSICS_MOTION_DYNAMIC, ATLANTIS_PHYSICS_SHAPE_SPHERE, 0.0f, 1.0f, 0.0f, 0.5f, 0.0f, 0.0f,
+             1u << 1, 0xFFFFFFFFu, 0u, 3u, 30u),
+  };
+  AtlantisPhysicsBodyHandle handles[3]{};
+  REQUIRE(atlantis_physics_apply_commands_v2(world, goodV2, 3u, handles, &failedIdx) == ATLANTIS_RESULT_OK);
+
+  // Query batch: raycast down excluding triggers hits sphere; including triggers hits trigger box first.
+  AtlantisPhysicsQueryV1 queries[2]{};
+  for (int i = 0; i < 2; ++i) {
+    queries[i].struct_size = sizeof(AtlantisPhysicsQueryV1);
+    queries[i].kind = ATLANTIS_PHYSICS_QUERY_RAYCAST;
+    queries[i].layer_mask = 0xFFFFFFFFu;
+    queries[i].max_distance = 10.0f;
+    queries[i].origin[1] = 5.0f;
+    queries[i].direction[1] = -1.0f;
+    queries[i].rotation[3] = 1.0f;
+  }
+  queries[0].flags = ATLANTIS_PHYSICS_QUERY_FLAG_CLOSEST_ONLY | ATLANTIS_PHYSICS_QUERY_FLAG_IGNORE_BACKFACES;
+  queries[1].flags = ATLANTIS_PHYSICS_QUERY_FLAG_CLOSEST_ONLY | ATLANTIS_PHYSICS_QUERY_FLAG_INCLUDE_TRIGGERS |
+                     ATLANTIS_PHYSICS_QUERY_FLAG_IGNORE_BACKFACES;
+
+  AtlantisPhysicsQueryRangeV1 ranges[2]{};
+  uint32_t hitCount = 0u, reqHits = 0u;
+  CHECK(atlantis_physics_query_batch(world, queries, 2u, nullptr, 0u, ranges, &hitCount, &reqHits) ==
+        ATLANTIS_RESULT_REFUSED);
+  CHECK(reqHits == 2u);
+
+  AtlantisPhysicsQueryHitV1 hits[2]{};
+  REQUIRE(atlantis_physics_query_batch(world, queries, 2u, hits, 2u, ranges, &hitCount, &reqHits) ==
+          ATLANTIS_RESULT_OK);
+  REQUIRE(hitCount == 2u);
+  CHECK(hits[0].entity_guid.bytes[15] == 3u);
+  CHECK(hits[1].entity_guid.bytes[15] == 2u);
+  CHECK((hits[1].flags & ATLANTIS_PHYSICS_QUERY_HIT_FLAG_IS_TRIGGER) == ATLANTIS_PHYSICS_QUERY_HIT_FLAG_IS_TRIGGER);
+
+  // Step once -> TriggerEnter event buffered; verify BufferTooSmall reread without re-simulating.
+  REQUIRE(atlantis_physics_step(world, 1.0f / 60.0f, 1u) == ATLANTIS_RESULT_OK);
+  uint32_t evCount = 0u, evReq = 0u;
+  CHECK(atlantis_physics_read_events(world, nullptr, 0u, &evCount, &evReq) == ATLANTIS_RESULT_REFUSED);
+  REQUIRE(evReq >= 1u);
+
+  std::vector<AtlantisPhysicsEventV1> events(evReq);
+  REQUIRE(atlantis_physics_read_events(world, events.data(), evReq, &evCount, &evReq) == ATLANTIS_RESULT_OK);
+  REQUIRE(evCount == events.size());
+  bool sawTrigEnter = false;
+  for (const auto& e : events) {
+    if (e.kind == ATLANTIS_PHYSICS_EVENT_TRIGGER_ENTER && e.tag_id_a == 55u && e.entity_b_guid.bytes[15] == 3u) {
+      sawTrigEnter = true;
+    }
+  }
+  CHECK(sawTrigEnter);
+
+  atlantis_physics_world_destroy(world);
+}

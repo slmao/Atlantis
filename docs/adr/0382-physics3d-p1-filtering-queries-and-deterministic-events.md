@@ -1,9 +1,9 @@
 # ADR 0382: Physics3D P1 32-Bit Filtering, Additive C ABI v1.35 & Deterministic Event Reconciliation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-28
 - **Deciders:** slmao
-- **Acceptance:** pending
+- **Acceptance:** Accepted by human reviewer (slmao, 2026-12-28, merged [PR #774](https://github.com/slmao/Atlantis/pull/774))
 - **Related Spec:** [Spec 0348](../specs/0348-physics3d-p1-gameplay-core.md)
 - **Related Plan:** [Plan 0348](../plans/0348-physics3d-p1-gameplay-core.md)
 - **Builds On:** [ADR 0378](0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0270](0270-sparse-set-queries-deterministic-system-scheduler-and-event-bus.md)

@@ -49,6 +49,9 @@ public sealed class EventBus : IEventBus
         for (int i = 0; i < _queueList.Count; ++i) _queueList[i].Clear();
     }
 
+    // Pre-sizes internal FIFO buffers at startup so high-volume physics event ticks stay 0 B/tick (Spec 0348 R4).
+    internal void Reserve<T>(int capacity) where T : unmanaged => GetOrCreateQueue<T>().Reserve(capacity);
+
     // Clears previous tick active events and promotes deferred events into active FIFO buffers in O(queues).
     public void AdvanceTick()
     {
@@ -138,6 +141,12 @@ public sealed class EventBus : IEventBus
         {
             _activeCount = 0;
             _deferredCount = 0;
+        }
+
+        public void Reserve(int capacity)
+        {
+            if (_active.Length < capacity) Array.Resize(ref _active, capacity);
+            if (_deferred.Length < capacity) Array.Resize(ref _deferred, capacity);
         }
     }
 }

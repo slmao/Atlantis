@@ -42,6 +42,18 @@ struct BodyHandle {
 enum class MotionType : std::uint8_t {
   Static = 0u,
   Dynamic = 1u,
+  Kinematic = 2u,
+};
+
+enum class ShapeKind : std::uint8_t {
+  Box = 1u,
+  Sphere = 2u,
+  Capsule = 3u,
+};
+
+enum class MotionQuality : std::uint8_t {
+  Discrete = 0u,
+  LinearCast = 1u,
 };
 
 enum class BodyStateFlags : std::uint32_t {
@@ -69,8 +81,14 @@ enum class PhysicsCommandKind : std::uint32_t {
   SetBodyEnabled = 3u,
   AddImpulse = 4u,
   Teleport = 5u,
+  // P1 additive commands (Spec 0348 R1 / ADR 0382 D2).
+  CreateBody = 6u,
+  AddForce = 7u,
+  SetVelocity = 8u,
+  MoveKinematic = 9u,
 };
 
+// P0 command descriptor preserved verbatim for v1.34 compatibility.
 struct PhysicsCommand {
   PhysicsCommandKind kind = PhysicsCommandKind::CreateBoxBody;
   BodyHandle handle{};
@@ -94,6 +112,42 @@ struct PhysicsCommand {
   float angularDamping = 0.05f;
 };
 
+// P1 unified command descriptor (Spec 0348 R1-R2 / ADR 0382 D1-D2).
+struct PhysicsCommandV2 {
+  PhysicsCommandKind kind = PhysicsCommandKind::CreateBody;
+  BodyHandle handle{};
+  EntityRef entity{};
+  MotionType motionType = MotionType::Static;
+  ShapeKind shapeKind = ShapeKind::Box;
+  MotionQuality motionQuality = MotionQuality::Discrete;
+  bool allowSleep = true;
+  bool enabled = true;
+  bool clearVelocity = false;
+  bool isTrigger = false;
+  bool setLinearVelocity = false;
+  bool setAngularVelocity = false;
+  std::uint32_t layerBits = 1u;
+  std::uint32_t collisionMask = 0xFFFFFFFFu;
+  std::uint32_t tagId = 0u;
+  std::uint32_t colliderId = 0u;
+  float mass = 1.0f;
+  float gravityFactor = 1.0f;
+  float friction = 0.5f;
+  float restitution = 0.0f;
+  float linearDamping = 0.05f;
+  float angularDamping = 0.05f;
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  // Unit quaternion in (x, y, z, w) order.
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  // Box: halfExtents; Sphere: {radius, 0, 0}; Capsule: {radius, halfHeight, 0}.
+  std::array<float, 3> shapeParams{0.5f, 0.5f, 0.5f};
+  std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+  std::array<float, 3> linearVelocity{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> angularVelocity{0.0f, 0.0f, 0.0f};
+  // Impulse (AddImpulse) or single-step Force (AddForce).
+  std::array<float, 3> vectorParam{0.0f, 0.0f, 0.0f};
+};
+
 struct BodyState {
   BodyHandle handle{};
   EntityRef entity{};
@@ -103,6 +157,85 @@ struct BodyState {
   std::array<float, 3> linearVelocity{0.0f, 0.0f, 0.0f};
   std::array<float, 3> angularVelocity{0.0f, 0.0f, 0.0f};
   std::uint32_t flags = 0u;
+};
+
+enum class PhysicsQueryKind : std::uint32_t {
+  Raycast = 1u,
+  OverlapSphere = 2u,
+  OverlapBox = 3u,
+  OverlapCapsule = 4u,
+  ShapeCastSphere = 5u,
+  ShapeCastBox = 6u,
+  ShapeCastCapsule = 7u,
+};
+
+enum class PhysicsQueryFlags : std::uint32_t {
+  None = 0u,
+  IncludeTriggers = 1u << 0,
+  ClosestOnly = 1u << 1,
+  IgnoreBackfaces = 1u << 2,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(PhysicsQueryFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+struct PhysicsQuery {
+  PhysicsQueryKind kind = PhysicsQueryKind::Raycast;
+  std::uint32_t layerMask = 0xFFFFFFFFu;
+  std::uint32_t flags = toMask(PhysicsQueryFlags::IgnoreBackfaces);
+  std::uint32_t maxHits = 0u;  // 0 = unbounded (unless ClosestOnly is set)
+  float maxDistance = 100.0f;
+  BodyHandle ignoreBody{};
+  EntityRef ignoreEntity{};
+  std::array<float, 3> origin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> direction{0.0f, 0.0f, -1.0f};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> shapeParams{0.5f, 0.5f, 0.5f};
+};
+
+struct PhysicsQueryHit {
+  std::uint32_t queryIndex = 0u;
+  std::uint32_t flags = 0u;  // bit 0 = isTrigger
+  BodyHandle body{};
+  EntityRef entity{};
+  std::uint32_t colliderId = 0u;
+  std::uint32_t tagId = 0u;
+  std::uint32_t subShapeId = 0u;
+  float distance = 0.0f;
+  std::array<float, 3> point{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> normal{0.0f, 0.0f, 0.0f};
+};
+
+struct PhysicsQueryRange {
+  std::uint32_t offset = 0u;
+  std::uint32_t count = 0u;
+};
+
+enum class PhysicsEventKind : std::uint32_t {
+  ContactEnter = 1u,
+  ContactStay = 2u,
+  ContactExit = 3u,
+  TriggerEnter = 4u,
+  TriggerStay = 5u,
+  TriggerExit = 6u,
+};
+
+struct PhysicsEvent {
+  PhysicsEventKind kind = PhysicsEventKind::ContactEnter;
+  std::uint32_t flags = 0u;
+  BodyHandle bodyA{};
+  BodyHandle bodyB{};
+  EntityRef entityA{};
+  EntityRef entityB{};
+  std::uint32_t tagIdA = 0u;
+  std::uint32_t tagIdB = 0u;
+  std::uint32_t colliderIdA = 0u;
+  std::uint32_t colliderIdB = 0u;
+  std::array<float, 3> contactPoint{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> contactNormal{0.0f, 0.0f, 0.0f};
+  float penetrationDepth = 0.0f;
+  float normalImpulse = 0.0f;
 };
 
 struct PhysicsWorldStats {

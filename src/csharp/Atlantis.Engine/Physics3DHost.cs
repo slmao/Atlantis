@@ -13,7 +13,7 @@ internal interface IPhysics3DTickHost
     void ExecutePhysics3DStepIfPending();
 }
 
-// Pure-managed zero-allocation-steady-state host bridging IPhysics3DView to NativePhysicsBridge (Spec 0344 R4).
+// Pure-managed zero-allocation-steady-state host bridging IPhysics3DView to NativePhysicsBridge (Specs 0344 & 0348).
 internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 {
     private static int s_nextManagedWorldId;
@@ -35,7 +35,13 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public uint Kind;
         public uint ManagedSlot;
         public uint ManagedGeneration;
-        public NativePhysicsCommand NativeCmd;
+        public NativePhysicsCommandV2 NativeCmd;
+    }
+
+    private struct RetiredHandleEntry
+    {
+        public NativePhysicsBodyHandle NativeHandle;
+        public Physics3DBodyHandle ManagedHandle;
     }
 
     private NativePhysicsBridge? _bridge;
@@ -49,11 +55,13 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 
     private PendingCommand[] _pending = new PendingCommand[64];
     private int _pendingCount;
-    private NativePhysicsCommand[] _flushCmdScratch = new NativePhysicsCommand[64];
+    private NativePhysicsCommandV2[] _flushCmdScratch = new NativePhysicsCommandV2[64];
     private NativePhysicsBodyHandle[] _flushHandleScratch = new NativePhysicsBodyHandle[64];
     private int[] _flushPendingIdxScratch = new int[64];
     private int[] _destroySlotsScratch = new int[64];
     private int _destroySlotsCount;
+    private RetiredHandleEntry[] _retiredHandles = new RetiredHandleEntry[16];
+    private int _retiredHandleCount;
 
     private NativePhysicsBodyState[] _nativeStateScratch = new NativePhysicsBodyState[64];
     private Physics3DBodyState[] _changedStates = new Physics3DBodyState[64];
@@ -61,19 +69,43 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     private EntityGuid[] _syncGuids = new EntityGuid[64];
     private TransformData[] _syncTransforms = new TransformData[64];
 
+    private NativePhysicsEvent[] _nativeEventScratch = new NativePhysicsEvent[64];
+    private PhysicsContactEvent[] _contactEvents = new PhysicsContactEvent[32];
+    private int _contactEventCount;
+    private PhysicsTriggerEvent[] _triggerEvents = new PhysicsTriggerEvent[32];
+    private int _triggerEventCount;
+
+    private NativePhysicsQuery[] _nativeQueryScratch = new NativePhysicsQuery[16];
+    private NativePhysicsQueryHit[] _nativeQueryHitScratch = new NativePhysicsQueryHit[64];
+    private NativePhysicsQueryRange[] _nativeQueryRangeScratch = new NativePhysicsQueryRange[16];
+
+    private readonly int _initialEventCapacity;
+    private bool _eventBusReserved;
+
     // Per-tick guard state driven by FixedStepPhysicsDriver.
     private bool _tickActive;
     private bool _steppedThisTick;
     private ulong _activeTickIndex;
     private float _activeFixedDt;
     private IWorldView? _activeWorld;
+    private IEventBus? _activeEvents;
     private ulong _monotonicStepTick;
     private bool _disposed;
 
-    private Physics3DHost(NativePhysicsBridge bridge)
+    private Physics3DHost(NativePhysicsBridge bridge, Physics3DWorldConfig config)
     {
         _bridge = bridge;
         _managedWorldId = NextWorldId();
+        int stateCap = Math.Clamp((int)config.MaxBodies, 64, 4096);
+        int eventCap = Math.Clamp((int)config.MaxBodies * 2, 128, 8192);
+        _initialEventCapacity = eventCap;
+        _nativeStateScratch = new NativePhysicsBodyState[stateCap];
+        _changedStates = new Physics3DBodyState[stateCap];
+        _syncGuids = new EntityGuid[stateCap];
+        _syncTransforms = new TransformData[stateCap];
+        _nativeEventScratch = new NativePhysicsEvent[eventCap];
+        _contactEvents = new PhysicsContactEvent[eventCap];
+        _triggerEvents = new PhysicsTriggerEvent[Math.Min(eventCap, 512)];
         Array.Fill(_nativeSlotToManaged, -1);
     }
 
@@ -81,17 +113,26 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     {
         var (bridge, error) = NativePhysicsBridge.Create(config, sdkRoot);
         if (bridge is null) return (null, error);
-        return (new Physics3DHost(bridge), null);
+        return (new Physics3DHost(bridge, config), null);
     }
 
     public bool IsEnabled => !_disposed && _bridge is not null;
     public ReadOnlySpan<Physics3DBodyState> LastChangedBodies => _changedStates.AsSpan(0, _changedCount);
+    public ReadOnlySpan<PhysicsContactEvent> LastContactEvents => _contactEvents.AsSpan(0, _contactEventCount);
+    public ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents => _triggerEvents.AsSpan(0, _triggerEventCount);
     internal long BoundaryTicks => _bridge?.BoundaryTicks ?? 0L;
     internal long BoundaryCrossings => _bridge?.BoundaryCrossings ?? 0L;
     internal bool SteppedThisTick => _steppedThisTick;
     internal uint SceneGeneration => _sceneGeneration;
 
     internal void ResetTimingCounters() => _bridge?.ResetTimingCounters();
+
+    // Flushes bodies queued during OnStart / OnSceneLoaded so tick-0 pre-step queries observe initial colliders (Spec 0348 R3).
+    internal void FlushInitialCommands()
+    {
+        if (_disposed || _bridge is null || _pendingCount == 0) return;
+        FlushPendingCommands();
+    }
 
     // Prepare-then-commit world replacement on scene transition: preserves old world if new config or scene swap fails (Spec 0344 R4).
     internal static bool TryPrepareBridge(Physics3DWorldConfig newConfig, string? sdkRoot, out NativePhysicsBridge? prepared, out string? error)
@@ -112,15 +153,25 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _freeSlotCount = 0;
         _pendingCount = 0;
         _changedCount = 0;
+        _contactEventCount = 0;
+        _triggerEventCount = 0;
+        _retiredHandleCount = 0;
         _monotonicStepTick = 0;
         _tickActive = false;
         _steppedThisTick = false;
         Array.Fill(_nativeSlotToManaged, -1);
     }
 
-    internal void BeginTick(IWorldView world, float fixedDt)
+    internal void BeginTick(IWorldView world, IEventBus? events, float fixedDt)
     {
+        if (!_eventBusReserved && events is EventBus bus)
+        {
+            bus.Reserve<PhysicsContactEvent>(_initialEventCapacity);
+            bus.Reserve<PhysicsTriggerEvent>(Math.Min(_initialEventCapacity, 512));
+            _eventBusReserved = true;
+        }
         _activeWorld = world;
+        _activeEvents = events;
         _activeFixedDt = fixedDt;
         _activeTickIndex = ++_monotonicStepTick;
         _tickActive = true;
@@ -131,16 +182,52 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     {
         if (!_tickActive || _steppedThisTick) return;
         _steppedThisTick = true;
-        StepAndSync(_activeWorld!, _activeFixedDt, _activeTickIndex);
+        StepAndSync(_activeWorld!, _activeEvents, _activeFixedDt, _activeTickIndex);
     }
 
     internal void EndTick()
     {
         _tickActive = false;
         _activeWorld = null;
+        _activeEvents = null;
     }
 
     public Physics3DBodyHandle CreateBox(in BoxBodyCreateDesc desc)
+    {
+        var bodyDesc = new Body3DCreateDesc
+        {
+            Entity = desc.Entity,
+            MotionType = desc.MotionType,
+            ShapeKind = Physics3DShapeKind.Box,
+            MotionQuality = Physics3DMotionQuality.Discrete,
+            Position = desc.Position,
+            Rotation = desc.Rotation == default ? Quaternion.Identity : desc.Rotation,
+            ShapeParams = desc.HalfExtents,
+            Scale = desc.Scale == default ? Vector3.One : desc.Scale,
+            LinearVelocity = desc.LinearVelocity,
+            AngularVelocity = desc.AngularVelocity,
+            Mass = desc.Mass,
+            Material = new PhysicsMaterial3D
+            {
+                Friction = desc.Friction,
+                Restitution = desc.Restitution,
+                LinearDamping = desc.LinearDamping,
+                AngularDamping = desc.AngularDamping,
+                GravityFactor = 1.0f,
+            },
+            LayerBits = PhysicsLayers.World,
+            CollisionMask = PhysicsLayers.All,
+            TagId = 0u,
+            ColliderId = 0u,
+            IsTrigger = false,
+            AllowSleep = desc.AllowSleep,
+            Enabled = desc.Enabled,
+            SyncTransformToWorld = desc.SyncTransformToWorld,
+        };
+        return CreateBody(in bodyDesc);
+    }
+
+    public Physics3DBodyHandle CreateBody(in Body3DCreateDesc desc)
     {
         EnsureLive();
         int slot = AllocateManagedSlot();
@@ -159,16 +246,31 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         e.CachedState = new Physics3DBodyState(
             handle, desc.Entity, desc.Position, rot, desc.LinearVelocity, desc.AngularVelocity, Physics3DBodyStateFlags.None);
 
-        var cmd = new NativePhysicsCommand
+        byte flags = 0;
+        if (desc.AllowSleep) flags |= NativePhysicsConstants.FlagAllowSleep;
+        if (desc.Enabled) flags |= NativePhysicsConstants.FlagEnabled;
+        if (desc.IsTrigger) flags |= NativePhysicsConstants.FlagIsTrigger;
+
+        var cmd = new NativePhysicsCommandV2
         {
-            StructSize = 168u,
-            Kind = NativePhysicsConstants.CmdCreateBoxBody,
+            StructSize = 184u,
+            Kind = NativePhysicsConstants.CmdCreateBody,
             EntityGuid = NativeGuid.FromEntity(desc.Entity.Guid),
             EntityGeneration = desc.Entity.Generation,
             MotionType = (byte)desc.MotionType,
-            AllowSleep = desc.AllowSleep ? (byte)1 : (byte)0,
-            Enabled = desc.Enabled ? (byte)1 : (byte)0,
+            ShapeKind = (byte)desc.ShapeKind,
+            MotionQuality = (byte)desc.MotionQuality,
+            Flags = flags,
+            LayerBits = desc.LayerBits,
+            CollisionMask = desc.CollisionMask,
+            TagId = desc.TagId,
+            ColliderId = desc.ColliderId,
             Mass = desc.Mass,
+            GravityFactor = desc.Material.GravityFactor,
+            Friction = desc.Material.Friction,
+            Restitution = desc.Material.Restitution,
+            LinearDamping = desc.Material.LinearDamping,
+            AngularDamping = desc.Material.AngularDamping,
             PosX = desc.Position.X,
             PosY = desc.Position.Y,
             PosZ = desc.Position.Z,
@@ -176,9 +278,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             RotY = rot.Y,
             RotZ = rot.Z,
             RotW = rot.W,
-            HalfX = desc.HalfExtents.X,
-            HalfY = desc.HalfExtents.Y,
-            HalfZ = desc.HalfExtents.Z,
+            ShapeParam0 = desc.ShapeParams.X,
+            ShapeParam1 = desc.ShapeParams.Y,
+            ShapeParam2 = desc.ShapeParams.Z,
             ScaleX = scale.X,
             ScaleY = scale.Y,
             ScaleZ = scale.Z,
@@ -188,12 +290,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             AngVelX = desc.AngularVelocity.X,
             AngVelY = desc.AngularVelocity.Y,
             AngVelZ = desc.AngularVelocity.Z,
-            Friction = desc.Friction,
-            Restitution = desc.Restitution,
-            LinearDamping = desc.LinearDamping,
-            AngularDamping = desc.AngularDamping,
+            Reserved = 0u,
         };
-        Enqueue(NativePhysicsConstants.CmdCreateBoxBody, (uint)slot, e.Generation, in cmd);
+        Enqueue(NativePhysicsConstants.CmdCreateBody, (uint)slot, e.Generation, in cmd);
         return handle;
     }
 
@@ -204,9 +303,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         if (e.PendingDestroy) throw new InvalidOperationException("Body is already queued for destruction.");
         e.PendingDestroy = true;
 
-        var cmd = new NativePhysicsCommand
+        var cmd = new NativePhysicsCommandV2
         {
-            StructSize = 168u,
+            StructSize = 184u,
             Kind = NativePhysicsConstants.CmdDestroyBody,
         };
         Enqueue(NativePhysicsConstants.CmdDestroyBody, handle.Slot, handle.Generation, in cmd);
@@ -218,11 +317,11 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         ref BodyEntry e = ref ResolveValidEntry(handle);
         if (e.PendingDestroy) throw new InvalidOperationException("Cannot modify a body queued for destruction.");
 
-        var cmd = new NativePhysicsCommand
+        var cmd = new NativePhysicsCommandV2
         {
-            StructSize = 168u,
+            StructSize = 184u,
             Kind = NativePhysicsConstants.CmdSetBodyEnabled,
-            Enabled = enabled ? (byte)1 : (byte)0,
+            Flags = enabled ? NativePhysicsConstants.FlagEnabled : (byte)0,
         };
         Enqueue(NativePhysicsConstants.CmdSetBodyEnabled, handle.Slot, handle.Generation, in cmd);
     }
@@ -233,15 +332,91 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         ref BodyEntry e = ref ResolveValidEntry(handle);
         if (e.PendingDestroy) throw new InvalidOperationException("Cannot apply impulse to a body queued for destruction.");
 
-        var cmd = new NativePhysicsCommand
+        var cmd = new NativePhysicsCommandV2
         {
-            StructSize = 168u,
+            StructSize = 184u,
             Kind = NativePhysicsConstants.CmdAddImpulse,
-            ImpX = impulse.X,
-            ImpY = impulse.Y,
-            ImpZ = impulse.Z,
+            VecParamX = impulse.X,
+            VecParamY = impulse.Y,
+            VecParamZ = impulse.Z,
         };
         Enqueue(NativePhysicsConstants.CmdAddImpulse, handle.Slot, handle.Generation, in cmd);
+    }
+
+    public void AddForce(Physics3DBodyHandle handle, Vector3 force)
+    {
+        EnsureLive();
+        ref BodyEntry e = ref ResolveValidEntry(handle);
+        if (e.PendingDestroy) throw new InvalidOperationException("Cannot apply force to a body queued for destruction.");
+
+        var cmd = new NativePhysicsCommandV2
+        {
+            StructSize = 184u,
+            Kind = NativePhysicsConstants.CmdAddForce,
+            VecParamX = force.X,
+            VecParamY = force.Y,
+            VecParamZ = force.Z,
+        };
+        Enqueue(NativePhysicsConstants.CmdAddForce, handle.Slot, handle.Generation, in cmd);
+    }
+
+    public void SetVelocity(Physics3DBodyHandle handle, Vector3? linearVelocity = null, Vector3? angularVelocity = null)
+    {
+        EnsureLive();
+        ref BodyEntry e = ref ResolveValidEntry(handle);
+        if (e.PendingDestroy) throw new InvalidOperationException("Cannot set velocity on a body queued for destruction.");
+        if (!linearVelocity.HasValue && !angularVelocity.HasValue)
+            throw new ArgumentException("SetVelocity requires linearVelocity and/or angularVelocity.");
+
+        byte flags = 0;
+        Vector3 lin = default;
+        Vector3 ang = default;
+        if (linearVelocity.HasValue)
+        {
+            flags |= NativePhysicsConstants.FlagSetLinearVelocity;
+            lin = linearVelocity.Value;
+        }
+        if (angularVelocity.HasValue)
+        {
+            flags |= NativePhysicsConstants.FlagSetAngularVelocity;
+            ang = angularVelocity.Value;
+        }
+
+        var cmd = new NativePhysicsCommandV2
+        {
+            StructSize = 184u,
+            Kind = NativePhysicsConstants.CmdSetVelocity,
+            Flags = flags,
+            LinVelX = lin.X,
+            LinVelY = lin.Y,
+            LinVelZ = lin.Z,
+            AngVelX = ang.X,
+            AngVelY = ang.Y,
+            AngVelZ = ang.Z,
+        };
+        Enqueue(NativePhysicsConstants.CmdSetVelocity, handle.Slot, handle.Generation, in cmd);
+    }
+
+    public void MoveKinematic(Physics3DBodyHandle handle, Vector3 targetPosition, Quaternion targetRotation)
+    {
+        EnsureLive();
+        ref BodyEntry e = ref ResolveValidEntry(handle);
+        if (e.PendingDestroy) throw new InvalidOperationException("Cannot move a body queued for destruction.");
+
+        Quaternion rot = targetRotation == default ? Quaternion.Identity : targetRotation;
+        var cmd = new NativePhysicsCommandV2
+        {
+            StructSize = 184u,
+            Kind = NativePhysicsConstants.CmdMoveKinematic,
+            PosX = targetPosition.X,
+            PosY = targetPosition.Y,
+            PosZ = targetPosition.Z,
+            RotX = rot.X,
+            RotY = rot.Y,
+            RotZ = rot.Z,
+            RotW = rot.W,
+        };
+        Enqueue(NativePhysicsConstants.CmdMoveKinematic, handle.Slot, handle.Generation, in cmd);
     }
 
     public void Teleport(Physics3DBodyHandle handle, Vector3 position, Quaternion rotation, bool clearVelocity = false)
@@ -251,11 +426,11 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         if (e.PendingDestroy) throw new InvalidOperationException("Cannot teleport a body queued for destruction.");
 
         Quaternion rot = rotation == default ? Quaternion.Identity : rotation;
-        var cmd = new NativePhysicsCommand
+        var cmd = new NativePhysicsCommandV2
         {
-            StructSize = 168u,
+            StructSize = 184u,
             Kind = NativePhysicsConstants.CmdTeleport,
-            ClearVelocity = clearVelocity ? (byte)1 : (byte)0,
+            Flags = clearVelocity ? NativePhysicsConstants.FlagClearVelocity : (byte)0,
             PosX = position.X,
             PosY = position.Y,
             PosZ = position.Z,
@@ -265,6 +440,165 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             RotW = rot.W,
         };
         Enqueue(NativePhysicsConstants.CmdTeleport, handle.Slot, handle.Generation, in cmd);
+    }
+
+    public int ExecuteQueries(
+        ReadOnlySpan<Physics3DQueryDesc> queries,
+        Span<Physics3DQueryHit> outHits,
+        Span<Physics3DQueryRange> outRanges,
+        out int totalRequiredHits)
+    {
+        EnsureLive();
+        totalRequiredHits = 0;
+        if (queries.IsEmpty) return 0;
+        if (!outRanges.IsEmpty && outRanges.Length < queries.Length)
+            throw new ArgumentException("outRanges length must be 0 or >= queries.Length.", nameof(outRanges));
+
+        if (_nativeQueryScratch.Length < queries.Length)
+            _nativeQueryScratch = new NativePhysicsQuery[Math.Max(queries.Length, _nativeQueryScratch.Length * 2)];
+        if (_nativeQueryRangeScratch.Length < queries.Length)
+            _nativeQueryRangeScratch = new NativePhysicsQueryRange[Math.Max(queries.Length, _nativeQueryRangeScratch.Length * 2)];
+        if (outHits.Length > _nativeQueryHitScratch.Length)
+            _nativeQueryHitScratch = new NativePhysicsQueryHit[Math.Max(outHits.Length, _nativeQueryHitScratch.Length * 2)];
+
+        for (int i = 0; i < queries.Length; ++i)
+        {
+            ref readonly Physics3DQueryDesc q = ref queries[i];
+            Quaternion rot = q.Rotation == default ? Quaternion.Identity : q.Rotation;
+            NativePhysicsBodyHandle ignoreNative = default;
+            if (q.IgnoreBody.IsValid)
+            {
+                if (q.IgnoreBody.WorldId != _managedWorldId)
+                    throw new ArgumentException($"Query[{i}].IgnoreBody belongs to another Physics3D world.");
+                if (q.IgnoreBody.Slot < (uint)_entryCount)
+                {
+                    ref readonly BodyEntry ie = ref _entries[q.IgnoreBody.Slot];
+                    if (ie.Occupied && ie.CreatedInNative && ie.Generation == q.IgnoreBody.Generation)
+                        ignoreNative = ie.NativeHandle;
+                }
+            }
+            _nativeQueryScratch[i] = new NativePhysicsQuery
+            {
+                StructSize = 120u,
+                Kind = (uint)q.Kind,
+                LayerMask = q.LayerMask,
+                Flags = (uint)q.Flags,
+                MaxHits = q.MaxHits,
+                MaxDistance = q.MaxDistance,
+                IgnoreBody = ignoreNative,
+                IgnoreEntityGuid = NativeGuid.FromEntity(q.IgnoreEntity.Guid),
+                IgnoreEntityGeneration = q.IgnoreEntity.Generation,
+                OriginX = q.Origin.X,
+                OriginY = q.Origin.Y,
+                OriginZ = q.Origin.Z,
+                DirX = q.Direction.X,
+                DirY = q.Direction.Y,
+                DirZ = q.Direction.Z,
+                RotX = rot.X,
+                RotY = rot.Y,
+                RotZ = rot.Z,
+                RotW = rot.W,
+                ShapeParam0 = q.ShapeParams.X,
+                ShapeParam1 = q.ShapeParams.Y,
+                ShapeParam2 = q.ShapeParams.Z,
+                Reserved = 0u,
+            };
+        }
+
+        int hitCount = _bridge!.QueryBatch(
+            _nativeQueryScratch.AsSpan(0, queries.Length),
+            outHits.IsEmpty ? Span<NativePhysicsQueryHit>.Empty : _nativeQueryHitScratch.AsSpan(0, outHits.Length),
+            _nativeQueryRangeScratch.AsSpan(0, queries.Length),
+            out totalRequiredHits);
+
+        if (!outRanges.IsEmpty)
+        {
+            for (int i = 0; i < queries.Length; ++i)
+            {
+                outRanges[i] = new Physics3DQueryRange(
+                    (int)_nativeQueryRangeScratch[i].Offset, (int)_nativeQueryRangeScratch[i].Count);
+            }
+        }
+
+        if (hitCount < 0) return -1;
+
+        for (int i = 0; i < hitCount; ++i)
+        {
+            ref readonly NativePhysicsQueryHit nh = ref _nativeQueryHitScratch[i];
+            outHits[i] = new Physics3DQueryHit(
+                nh.QueryIndex,
+                TranslateNativeHandle(nh.Body),
+                new EntityRef(nh.EntityGuid.ToEntity(), nh.EntityGeneration),
+                nh.ColliderId,
+                nh.TagId,
+                nh.SubShapeId,
+                (nh.Flags & NativePhysicsConstants.QueryHitFlagIsTrigger) != 0u,
+                nh.Distance,
+                new Vector3(nh.PointX, nh.PointY, nh.PointZ),
+                new Vector3(nh.NormalX, nh.NormalY, nh.NormalZ));
+        }
+        return hitCount;
+    }
+
+    public int Raycast(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits)
+    {
+        if (query.Kind != Physics3DQueryKind.Raycast)
+            throw new ArgumentException("Raycast requires Physics3DQueryKind.Raycast.", nameof(query));
+        return ExecuteSingleQuery(in query, outHits, out requiredHits);
+    }
+
+    public bool TryRaycastClosest(in Physics3DQueryDesc query, out Physics3DQueryHit hit)
+    {
+        if (query.Kind != Physics3DQueryKind.Raycast)
+            throw new ArgumentException("TryRaycastClosest requires Physics3DQueryKind.Raycast.", nameof(query));
+        Physics3DQueryDesc closest = query;
+        closest.Flags |= Physics3DQueryFlags.ClosestOnly;
+        Span<Physics3DQueryHit> one = stackalloc Physics3DQueryHit[1];
+        int count = ExecuteSingleQuery(in closest, one, out _);
+        if (count > 0)
+        {
+            hit = one[0];
+            return true;
+        }
+        hit = default;
+        return false;
+    }
+
+    public int Overlap(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits)
+    {
+        if (query.Kind is not (Physics3DQueryKind.OverlapSphere or Physics3DQueryKind.OverlapBox or Physics3DQueryKind.OverlapCapsule))
+            throw new ArgumentException("Overlap requires an Overlap query kind.", nameof(query));
+        return ExecuteSingleQuery(in query, outHits, out requiredHits);
+    }
+
+    public int ShapeCast(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits)
+    {
+        if (query.Kind is not (Physics3DQueryKind.ShapeCastSphere or Physics3DQueryKind.ShapeCastBox or Physics3DQueryKind.ShapeCastCapsule))
+            throw new ArgumentException("ShapeCast requires a ShapeCast query kind.", nameof(query));
+        return ExecuteSingleQuery(in query, outHits, out requiredHits);
+    }
+
+    public bool TryShapeCastClosest(in Physics3DQueryDesc query, out Physics3DQueryHit hit)
+    {
+        if (query.Kind is not (Physics3DQueryKind.ShapeCastSphere or Physics3DQueryKind.ShapeCastBox or Physics3DQueryKind.ShapeCastCapsule))
+            throw new ArgumentException("TryShapeCastClosest requires a ShapeCast query kind.", nameof(query));
+        Physics3DQueryDesc closest = query;
+        closest.Flags |= Physics3DQueryFlags.ClosestOnly;
+        Span<Physics3DQueryHit> one = stackalloc Physics3DQueryHit[1];
+        int count = ExecuteSingleQuery(in closest, one, out _);
+        if (count > 0)
+        {
+            hit = one[0];
+            return true;
+        }
+        hit = default;
+        return false;
+    }
+
+    private int ExecuteSingleQuery(in Physics3DQueryDesc query, Span<Physics3DQueryHit> outHits, out int requiredHits)
+    {
+        ReadOnlySpan<Physics3DQueryDesc> single = System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref System.Runtime.CompilerServices.Unsafe.AsRef(in query), 1);
+        return ExecuteQueries(single, outHits, Span<Physics3DQueryRange>.Empty, out requiredHits);
     }
 
     public bool TryGetBodyState(Physics3DBodyHandle handle, out Physics3DBodyState state)
@@ -296,17 +630,18 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _disposed = true;
         _tickActive = false;
         _activeWorld = null;
+        _activeEvents = null;
         _bridge?.Dispose();
         _bridge = null;
     }
 
-    private void StepAndSync(IWorldView world, float fixedDt, ulong tickIndex)
+    private void StepAndSync(IWorldView world, IEventBus? events, float fixedDt, ulong tickIndex)
     {
         EnsureLive();
         FlushPendingCommands();
         _bridge!.Step(fixedDt, tickIndex);
-        int count = _bridge.ReadChanges(ref _nativeStateScratch);
 
+        int count = _bridge.ReadChanges(ref _nativeStateScratch);
         if (_changedStates.Length < count) _changedStates = new Physics3DBodyState[Math.Max(count, _changedStates.Length * 2)];
         if (_syncGuids.Length < count)
         {
@@ -350,6 +685,50 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         {
             world.SetTransforms(_syncGuids.AsSpan(0, syncCount), _syncTransforms.AsSpan(0, syncCount));
         }
+
+        // Read deterministic Contact & Trigger events and publish pure-unmanaged structs onto IEventBus (Spec 0348 R4 / ADR 0382 D4).
+        int eventCount = _bridge.ReadEvents(ref _nativeEventScratch);
+        _contactEventCount = 0;
+        _triggerEventCount = 0;
+        bool canPublish = events is not null && !ReferenceEquals(events, EmptyEventBus.Instance);
+
+        for (int i = 0; i < eventCount; ++i)
+        {
+            ref readonly NativePhysicsEvent ne = ref _nativeEventScratch[i];
+            Physics3DBodyHandle hA = TranslateNativeHandle(ne.BodyA);
+            Physics3DBodyHandle hB = TranslateNativeHandle(ne.BodyB);
+            var entA = new EntityRef(ne.EntityAGuid.ToEntity(), ne.EntityAGeneration);
+            var entB = new EntityRef(ne.EntityBGuid.ToEntity(), ne.EntityBGeneration);
+
+            if (ne.Kind is NativePhysicsConstants.EventContactEnter or NativePhysicsConstants.EventContactStay or NativePhysicsConstants.EventContactExit)
+            {
+                Physics3DEventPhase phase = ne.Kind == NativePhysicsConstants.EventContactEnter
+                    ? Physics3DEventPhase.Enter
+                    : (ne.Kind == NativePhysicsConstants.EventContactStay ? Physics3DEventPhase.Stay : Physics3DEventPhase.Exit);
+                var ev = new PhysicsContactEvent(
+                    phase, hA, hB, entA, entB, ne.TagIdA, ne.TagIdB, ne.ColliderIdA, ne.ColliderIdB,
+                    new Vector3(ne.ContactPointX, ne.ContactPointY, ne.ContactPointZ),
+                    new Vector3(ne.ContactNormalX, ne.ContactNormalY, ne.ContactNormalZ),
+                    ne.PenetrationDepth, ne.NormalImpulse);
+                if (_contactEventCount == _contactEvents.Length) Array.Resize(ref _contactEvents, _contactEvents.Length * 2);
+                _contactEvents[_contactEventCount++] = ev;
+                if (canPublish) events!.Publish(in ev);
+            }
+            else if (ne.Kind is NativePhysicsConstants.EventTriggerEnter or NativePhysicsConstants.EventTriggerStay or NativePhysicsConstants.EventTriggerExit)
+            {
+                Physics3DEventPhase phase = ne.Kind == NativePhysicsConstants.EventTriggerEnter
+                    ? Physics3DEventPhase.Enter
+                    : (ne.Kind == NativePhysicsConstants.EventTriggerStay ? Physics3DEventPhase.Stay : Physics3DEventPhase.Exit);
+                var ev = new PhysicsTriggerEvent(
+                    phase, hA, hB, entA, entB, ne.TagIdA, ne.TagIdB, ne.ColliderIdA, ne.ColliderIdB);
+                if (_triggerEventCount == _triggerEvents.Length) Array.Resize(ref _triggerEvents, _triggerEvents.Length * 2);
+                _triggerEvents[_triggerEventCount++] = ev;
+                if (canPublish) events!.Publish(in ev);
+            }
+        }
+
+        // Retired handles are only needed through this step's Exit event translation.
+        _retiredHandleCount = 0;
     }
 
     private void FlushPendingCommands()
@@ -368,13 +747,14 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                 while (cursor < _pendingCount)
                 {
                     ref PendingCommand pc = ref _pending[cursor];
-                    if (pc.Kind != NativePhysicsConstants.CmdCreateBoxBody && !_entries[pc.ManagedSlot].CreatedInNative)
+                    bool isCreate = pc.Kind == NativePhysicsConstants.CmdCreateBody || pc.Kind == NativePhysicsConstants.CmdCreateBoxBody;
+                    if (!isCreate && !_entries[pc.ManagedSlot].CreatedInNative)
                     {
                         break;
                     }
                     EnsureFlushScratch(sliceCount + 1);
-                    NativePhysicsCommand nativeCmd = pc.NativeCmd;
-                    if (pc.Kind != NativePhysicsConstants.CmdCreateBoxBody)
+                    NativePhysicsCommandV2 nativeCmd = pc.NativeCmd;
+                    if (!isCreate)
                     {
                         nativeCmd.Handle = _entries[pc.ManagedSlot].NativeHandle;
                     }
@@ -393,14 +773,15 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                     throw new InvalidOperationException("Physics3D command targets a body handle that was never created.");
                 }
 
-                _bridge!.ApplyCommands(
+                _bridge!.ApplyCommandsV2(
                     _flushCmdScratch.AsSpan(0, sliceCount),
                     hasCreates ? _flushHandleScratch.AsSpan(0, sliceCount) : Span<NativePhysicsBodyHandle>.Empty);
 
                 for (int i = 0; i < sliceCount; ++i)
                 {
                     ref PendingCommand pc = ref _pending[_flushPendingIdxScratch[i]];
-                    if (pc.Kind == NativePhysicsConstants.CmdCreateBoxBody)
+                    bool isCreate = pc.Kind == NativePhysicsConstants.CmdCreateBody || pc.Kind == NativePhysicsConstants.CmdCreateBoxBody;
+                    if (isCreate)
                     {
                         NativePhysicsBodyHandle nh = _flushHandleScratch[i];
                         ref BodyEntry e = ref _entries[pc.ManagedSlot];
@@ -422,10 +803,21 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             {
                 int slot = _destroySlotsScratch[i];
                 ref BodyEntry e = ref _entries[slot];
-                if (e.CreatedInNative && e.NativeHandle.Slot < (uint)_nativeSlotToManaged.Length &&
-                    _nativeSlotToManaged[e.NativeHandle.Slot] == slot)
+                if (e.CreatedInNative)
                 {
-                    _nativeSlotToManaged[e.NativeHandle.Slot] = -1;
+                    // Preserve (nativeHandle -> old managedHandle) through end-of-step Exit event translation.
+                    if (_retiredHandleCount == _retiredHandles.Length)
+                        Array.Resize(ref _retiredHandles, _retiredHandles.Length * 2);
+                    _retiredHandles[_retiredHandleCount++] = new RetiredHandleEntry
+                    {
+                        NativeHandle = e.NativeHandle,
+                        ManagedHandle = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation),
+                    };
+                    if (e.NativeHandle.Slot < (uint)_nativeSlotToManaged.Length &&
+                        _nativeSlotToManaged[e.NativeHandle.Slot] == slot)
+                    {
+                        _nativeSlotToManaged[e.NativeHandle.Slot] = -1;
+                    }
                 }
                 e.Occupied = false;
                 e.PendingDestroy = false;
@@ -442,7 +834,31 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         }
     }
 
-    private void Enqueue(uint kind, uint slot, uint gen, in NativePhysicsCommand nativeCmd)
+    private Physics3DBodyHandle TranslateNativeHandle(NativePhysicsBodyHandle nh)
+    {
+        if (nh.Slot < (uint)_nativeSlotToManaged.Length)
+        {
+            int managedSlot = _nativeSlotToManaged[nh.Slot];
+            if (managedSlot >= 0 && managedSlot < _entryCount)
+            {
+                ref readonly BodyEntry entry = ref _entries[managedSlot];
+                if (entry.Occupied && entry.CreatedInNative &&
+                    entry.NativeHandle.Slot == nh.Slot && entry.NativeHandle.Generation == nh.Generation)
+                {
+                    return new Physics3DBodyHandle(_managedWorldId, (uint)managedSlot, entry.Generation);
+                }
+            }
+        }
+        for (int i = 0; i < _retiredHandleCount; ++i)
+        {
+            ref readonly RetiredHandleEntry r = ref _retiredHandles[i];
+            if (r.NativeHandle.Slot == nh.Slot && r.NativeHandle.Generation == nh.Generation)
+                return r.ManagedHandle;
+        }
+        return default;
+    }
+
+    private void Enqueue(uint kind, uint slot, uint gen, in NativePhysicsCommandV2 nativeCmd)
     {
         if (_pendingCount == _pending.Length) Array.Resize(ref _pending, _pending.Length * 2);
         _pending[_pendingCount++] = new PendingCommand
@@ -501,7 +917,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     }
 }
 
-// Unified fixed-step driver shared by GameHost (Live / Replay) and ReplayRunner (zero-GPU) (Spec 0344 R4).
+// Unified fixed-step driver shared by GameHost (Live / Replay) and ReplayRunner (zero-GPU) (Specs 0344 & 0348).
 internal static class FixedStepPhysicsDriver
 {
     internal static void RunModuleTick(
@@ -518,7 +934,7 @@ internal static class FixedStepPhysicsDriver
             return;
         }
 
-        physics3D.BeginTick(world, fixedDeltaTime);
+        physics3D.BeginTick(world, context.Events, fixedDeltaTime);
         try
         {
             module.OnFixedTick(context, fixedDeltaTime);

@@ -1,9 +1,9 @@
 # Plan 0348: 3D Physics Gameplay Core (P1 — Kinematic, Shapes, Filtering, Queries, CCD & Events)
 
 - **Spec:** [Spec 0348](../specs/0348-physics3d-p1-gameplay-core.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent
-- **Joint Human Review:** pending
+- **Joint Human Review:** Approved by human reviewer (slmao, 2026-12-28, [PR #774](https://github.com/slmao/Atlantis/pull/774) merged; M1–M6 implementation authorized)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Link [Spec 0348](../specs/0348-physics3d-p1-gameplay-core.md) requirements and [ADR 0382](../adr/0382-physics3d-p1-filtering-queries-and-deterministic-events.md) decisions rather than restating them.
@@ -56,12 +56,12 @@ Implement P1 of Atlantis's Jolt 3D physics integration: Kinematic bodies (`MoveK
 
 ## Verification Checklist
 
-- [ ] **T6a — Native P1 shapes, motion & filtering (`tests/physics/`):** Rotated Box, Sphere, Capsule, Kinematic moving platform & box pushing, 1-step `AddForce`, `SetVelocity`, 32-bit bidirectional layer/mask filtering (including upper bits `>= 16`), thin-wall `LinearCast` CCD, module boundary include scan clean.
-- [ ] **T6b — Native P1 queries & events (`tests/physics/`):** `Raycast`/`Overlap`/`ShapeCast` equidistant tie-breaking, `ignoreBody`/`ignoreEntity`, `includeTriggers`; multi-subshape contact deduplication (no spurious Exit); trigger enter -> sleep -> stay -> wake/exit; destroyed/disabled body old-generation Exit; Exit-before-Enter ordering; `BufferTooSmall` non-resimulating rereads.
-- [ ] **T6c — C ABI `v1.35` & `v1.34` parity (`tests/runtime/capi/`, `tests/tools/project_model/`):** Strict C11 compile & layout checks for all `v1.35` structs and 10 exports; standalone zero-GPU `v1.35` command/query/event tests; frozen `v1.34` regression pass; `atlantis_doctor` `1.35.` check.
-- [ ] **T6d — Managed T6 Live vs zero-GPU parity & zero-alloc (`tests/csharp/`):** C# `v1.35` + P1 component layout parity; box pushing, moving platform, thin-wall CCD, sleeping trigger, same-GUID destroy+respawn old-generation isolation, `IEventBus` `PhysicsContactEvent`/`PhysicsTriggerEvent` deterministic order across 3x zero-GPU `ReplayRunner` and Live Vulkan (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`) with `0 B/tick` steady-state managed allocation.
-- [ ] **T9 — P0 & legacy preservation:** P0 T1–T5 + `PhysicsPlayground` (`stack_impulse.atlantis-replay.jsonl`), `csharp: rules`, and legacy managed physics/samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing`, `Tidefront`) remain green with untouched baselines.
-- [ ] **Multi-platform, packaging & gate:** Windows Debug/Release + relocated SDK + zero-SDK publish, Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local + CI), Android `arm64-v8a` `.so` build & exports, performance gate & docs hygiene verified.
+- [x] **T6a — Native P1 shapes, motion & filtering (`tests/physics/`):** Rotated Box, Sphere, Capsule, Kinematic moving platform & box pushing, 1-step `AddForce`, `SetVelocity`, 32-bit bidirectional layer/mask filtering (including upper bits `>= 16`), thin-wall `LinearCast` CCD, module boundary include scan clean.
+- [x] **T6b — Native P1 queries & events (`tests/physics/`):** `Raycast`/`Overlap`/`ShapeCast` equidistant tie-breaking, `ignoreBody`/`ignoreEntity`, `includeTriggers`; multi-subshape contact deduplication (no spurious Exit); trigger enter -> sleep -> stay -> wake/exit; destroyed/disabled body old-generation Exit; Exit-before-Enter ordering; `BufferTooSmall` non-resimulating rereads.
+- [x] **T6c — C ABI `v1.35` & `v1.34` parity (`tests/runtime/capi/`, `tests/tools/project_model/`):** Strict C11 compile & layout checks for all `v1.35` structs and 10 exports; standalone zero-GPU `v1.35` command/query/event tests; frozen `v1.34` regression pass; `atlantis_doctor` `1.35.` check.
+- [x] **T6d — Managed T6 Live vs zero-GPU parity & zero-alloc (`tests/csharp/`):** C# `v1.35` + P1 component layout parity; box pushing, moving platform, thin-wall CCD, sleeping trigger, same-GUID destroy+respawn old-generation isolation, `IEventBus` `PhysicsContactEvent`/`PhysicsTriggerEvent` deterministic order across 3x zero-GPU `ReplayRunner` and Live Vulkan (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`) with `0 B/tick` steady-state managed allocation.
+- [x] **T9 — P0 & legacy preservation:** P0 T1–T5 + `PhysicsPlayground` (`stack_impulse.atlantis-replay.jsonl`), `csharp: rules`, and legacy managed physics/samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, `Tidefront` headless) remain green with untouched baselines.
+- [x] **Multi-platform, packaging & gate:** Windows Debug/Release + relocated SDK (`v1.35.0`) + zero-SDK publish, Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local + CI), Android `arm64-v8a` `.so` build & 10 exports (on-device execution pending hardware), performance gate & docs hygiene verified.
 
 ## Rollback Plan
 
