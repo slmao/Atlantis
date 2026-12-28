@@ -143,6 +143,37 @@ public sealed class ExperimentWorkspace
             active.WaveSha256, active.SceneSha256, active.ComponentsSha256, active.ProtectionSha256));
     }
 
+    // Lists all materialized candidate manifests sorted deterministically by candidateId for headless review UIs.
+    public WorkspaceResult<IReadOnlyList<CandidateManifest>> ListCandidates()
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<IReadOnlyList<CandidateManifest>>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+
+        TryRecoverWorkspaceOnOpen();
+        string candsRoot = Path.Combine(_root, "candidates");
+        if (!Directory.Exists(candsRoot))
+            return WorkspaceResult<IReadOnlyList<CandidateManifest>>.Success(Array.Empty<CandidateManifest>());
+
+        var list = new List<CandidateManifest>();
+        foreach (string dir in Directory.GetDirectories(candsRoot).OrderBy(static d => d, StringComparer.Ordinal))
+        {
+            string cmPath = Path.Combine(dir, "candidate_manifest.json");
+            if (File.Exists(cmPath))
+                list.Add(WorkspaceIO.ReadJsonShared<CandidateManifest>(cmPath));
+        }
+        return WorkspaceResult<IReadOnlyList<CandidateManifest>>.Success(list);
+    }
+
+    // Returns chronological ledger entries (init, accept, human_edit, rollback) for workspace history display.
+    public WorkspaceResult<IReadOnlyList<LedgerEntry>> ListLedgerEntries()
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<IReadOnlyList<LedgerEntry>>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+
+        TryRecoverWorkspaceOnOpen();
+        return WorkspaceResult<IReadOnlyList<LedgerEntry>>.Success(LoadLedger());
+    }
+
     public WorkspaceResult<ScopeDescription> DescribeScope()
     {
         WorkspaceManifest m = LoadManifest();

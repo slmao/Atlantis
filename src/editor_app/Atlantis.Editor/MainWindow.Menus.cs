@@ -220,6 +220,7 @@ public sealed partial class MainWindow
         AddMenuAction(window, "UI Editor", () => !_leaveInProgress && !_shuttingDown, OpenUiEditorWindow, icon: EditorVisuals.Layout);
         AddMenuAction(window, "Animation Editor", () => !_leaveInProgress && !_shuttingDown, OpenAnimationEditorWindow, icon: EditorVisuals.Sparkles);
         AddMenuAction(window, "VFX Editor", () => !_leaveInProgress && !_shuttingDown, OpenVfxEditorWindow, icon: EditorVisuals.Sparkles);
+        AddMenuAction(window, "Experiment Review", () => !_leaveInProgress && !_shuttingDown, OpenExperimentReviewWindow, icon: EditorVisuals.Tasks);
         window.Children.Add(new Separator());
         AddToggle(window, "Tasks & Issues", tasks, EditorVisuals.Tasks);
         AddToggle(window, "Diagnostics", diagnostics, EditorVisuals.Terminal);

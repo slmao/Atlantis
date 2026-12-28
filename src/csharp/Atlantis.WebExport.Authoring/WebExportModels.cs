@@ -117,3 +117,10 @@ public sealed record WebIntentDocument(
 {
     public const string SchemaId = "atlantis.web_intent/1";
 }
+
+// Pure in-memory snapshot + diff projection for desktop editor inspection without disk glTF emission (Spec 0349 R1).
+public sealed record WebSnapshotInspection(
+    WebObjectMapDocument ObjectMap,
+    WebDiffOverlayDocument? DiffOverlay,
+    int LockedCount,
+    int WritableCount);

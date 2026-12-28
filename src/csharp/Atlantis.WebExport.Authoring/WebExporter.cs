@@ -62,6 +62,65 @@ public static class WebExporter
             options);
     }
 
+    // Reuses the authoritative exporter metadata & diff builder purely in memory for desktop editor preview (< 20 ms).
+    public static WorkspaceResult<WebSnapshotInspection> InspectWorkspaceSnapshot(
+        ExperimentWorkspace workspace,
+        int? version = null,
+        string? candidateId = null,
+        int? compareBaseVersion = null)
+    {
+        var resolved = workspace.ResolveSnapshotForExport(version, candidateId);
+        if (!resolved.Ok)
+            return WorkspaceResult<WebSnapshotInspection>.Fail(resolved.Code, resolved.Message, resolved.FieldPath);
+
+        WorkspaceSnapshotContext ctx = resolved.Data!;
+        WorkspaceSnapshotContext? compareCtx = null;
+        int? compareVer = compareBaseVersion ?? (ctx.CandidateId is not null ? ctx.BaseVersion : null);
+        if (compareVer.HasValue)
+        {
+            var baseRes = workspace.ResolveSnapshotForExport(version: compareVer.Value);
+            if (!baseRes.Ok)
+                return WorkspaceResult<WebSnapshotInspection>.Fail(baseRes.Code, baseRes.Message, "compareBaseVersion");
+            compareCtx = baseRes.Data;
+        }
+
+        try
+        {
+            SceneSourceDocument scene = SceneSourceDocument.Load(Path.Combine(ctx.SnapshotDir, ctx.Manifest.SceneRelativePath));
+            ProtectionDocument? prot = File.Exists(Path.Combine(ctx.SnapshotDir, ctx.Manifest.ProtectionRelativePath))
+                ? WavePatchValidator.LoadProtection(Path.Combine(ctx.SnapshotDir, ctx.Manifest.ProtectionRelativePath))
+                : null;
+            WaveDocument? waves = File.Exists(Path.Combine(ctx.SnapshotDir, ctx.Manifest.WaveRelativePath))
+                ? WavePatchValidator.LoadWaves(Path.Combine(ctx.SnapshotDir, ctx.Manifest.WaveRelativePath))
+                : null;
+            Dictionary<string, List<WebComponentSnapshot>> compsByGuid = File.Exists(Path.Combine(ctx.SnapshotDir, ctx.Manifest.ComponentsRelativePath))
+                ? LoadComponentsByEntity(Path.Combine(ctx.SnapshotDir, ctx.Manifest.ComponentsRelativePath))
+                : new Dictionary<string, List<WebComponentSnapshot>>(StringComparer.OrdinalIgnoreCase);
+
+            List<SceneNodeView> orderedNodes = scene.Nodes.OrderBy(static n => n.NodeId).ToList();
+            var (nodeMapRecords, nodeMetaByGuid, lockedCount, writableCount) = BuildNodeMetadata(scene, orderedNodes, prot, compsByGuid);
+
+            var objectMap = new WebObjectMapDocument(
+                WebObjectMapDocument.SchemaId,
+                prot?.SceneGuid,
+                scene.ActiveCameraNodeId,
+                new WebObjectMapProvenance(
+                    ctx.SourceKind, ctx.BaseVersion, ctx.CandidateId, ctx.ContentDigest,
+                    ctx.SceneSha256, ctx.ProtectionSha256, ctx.ComponentsSha256, ctx.WaveSha256, "", ""),
+                nodeMapRecords);
+
+            WebDiffOverlayDocument? diffDoc = compareCtx is not null
+                ? BuildDiffOverlay(compareCtx, scene, orderedNodes, waves, nodeMetaByGuid, ctx.ContentDigest)
+                : null;
+
+            return WorkspaceResult<WebSnapshotInspection>.Success(new WebSnapshotInspection(objectMap, diffDoc, lockedCount, writableCount));
+        }
+        catch (Exception ex)
+        {
+            return WorkspaceResult<WebSnapshotInspection>.Fail("EX_WEB_INSPECT_FAILED", ex.Message);
+        }
+    }
+
     public static WorkspaceResult<WebExportReport> ExportFromProjectDir(string projectDir, WebExportOptions options)
     {
         string root = Path.GetFullPath(projectDir);

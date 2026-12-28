@@ -39,6 +39,8 @@ public sealed partial class MainWindow
     private Atlantis.Editor.Model.AnimationEditor.AnimationControllerWorkspaceModel? _animControllerWorkspace;
     private Atlantis.Editor.VfxEditor.VfxEditorWindow? _vfxEditorWindow;
     private Atlantis.Editor.Model.VfxEditor.VfxEditorWorkspaceModel? _vfxWorkspace;
+    private Atlantis.Editor.ExperimentReview.ExperimentReviewWindow? _experimentReviewWindow;
+    private Atlantis.Editor.Model.ExperimentReview.ExperimentReviewWorkspaceModel? _experimentReviewWorkspace;
 
     private void OpenUiEditorWindow()
     {
@@ -131,6 +133,25 @@ public sealed partial class MainWindow
         _vfxEditorWindow = new Atlantis.Editor.VfxEditor.VfxEditorWindow(_vfxWorkspace!);
         _vfxEditorWindow.Closed += (_, _) => _vfxEditorWindow = null;
         _vfxEditorWindow.Show(this);
+    }
+
+    private void OpenExperimentReviewWindow()
+    {
+        if (_experimentReviewWindow is { IsVisible: true } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        _experimentReviewWorkspace ??= new Atlantis.Editor.Model.ExperimentReview.ExperimentReviewWorkspaceModel();
+        if (!_experimentReviewWorkspace.IsOpen && HasStandaloneProject && _options.ProjectManifest is { } manifest)
+        {
+            string defaultWs = Path.Combine(manifest.ProjectRoot, ".atlantis", "experiment_workspace");
+            if (System.IO.Directory.Exists(defaultWs))
+                _experimentReviewWorkspace.OpenWorkspace(defaultWs);
+        }
+        _experimentReviewWindow = new Atlantis.Editor.ExperimentReview.ExperimentReviewWindow(_experimentReviewWorkspace);
+        _experimentReviewWindow.Closed += (_, _) => _experimentReviewWindow = null;
+        _experimentReviewWindow.Show(this);
     }
 
     private void ToggleUiPlaytest(UiEditorWorkspaceModel workspace)
