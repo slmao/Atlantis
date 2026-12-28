@@ -434,4 +434,10 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_clear_color_grading(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_volumetric_fog(nint runtime, NativeVolumetricFogV1* settings);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_clear_volumetric_fog(nint runtime);
 }

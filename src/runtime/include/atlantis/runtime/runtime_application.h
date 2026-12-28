@@ -590,6 +590,10 @@ class RuntimeApplication {
   [[nodiscard]] bool setColorGrading(const ColorGradingSettings& settings) noexcept;
   void clearColorGrading() noexcept;
   [[nodiscard]] const ColorGradingSettings& colorGrading() const noexcept;
+  // Froxel volumetric fog & light beams coupled with WorldProbe GI and shadows (Spec 0349 / ADR 0383).
+  [[nodiscard]] bool setVolumetricFog(const VolumetricFogSettings& settings) noexcept;
+  void clearVolumetricFog() noexcept;
+  [[nodiscard]] const VolumetricFogSettings& volumetricFog() const noexcept;
   // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
   [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
   [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }

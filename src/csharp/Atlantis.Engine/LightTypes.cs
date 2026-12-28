@@ -158,6 +158,36 @@ public readonly record struct ColorGradingSettings(
         Vector3.Zero, 0.35f, Vector3.One, Vector3.One);
 }
 
+// Froxel volumetric fog & light beams coupled with WorldProbe GI and shadows (Spec 0349 / C ABI v1.36).
+public readonly record struct VolumetricFogSettings(
+    bool Enabled = false,
+    float Density = 0.0f,
+    float Anisotropy = 0.65f,
+    Vector3 AlbedoRgb = default,
+    float ExtinctionScale = 1.0f,
+    float HeightBase = 0.0f,
+    float HeightFalloff = 0.15f,
+    float MaxDistance = 64.0f,
+    float GiContribution = 1.0f,
+    float SunScatteringScale = 1.0f,
+    float LocalLightScatteringScale = 1.0f,
+    float TemporalBlend = 0.85f,
+    float AffectSky = 1.0f,
+    Vector3 AmbientEmissionRgb = default)
+{
+    public static VolumetricFogSettings Off => new(
+        false, 0.0f, 0.65f, new Vector3(0.90f, 0.92f, 0.96f), 1.0f, 0.0f, 0.15f,
+        64.0f, 1.0f, 1.0f, 1.0f, 0.85f, 1.0f, Vector3.Zero);
+
+    public static VolumetricFogSettings Default => new(
+        true, 0.03f, 0.65f, new Vector3(0.90f, 0.92f, 0.96f), 1.0f, 0.0f, 0.15f,
+        64.0f, 1.0f, 1.0f, 1.0f, 0.85f, 1.0f, Vector3.Zero);
+
+    public static VolumetricFogSettings SunShafts => new(
+        true, 0.05f, 0.78f, new Vector3(0.95f, 0.92f, 0.88f), 1.0f, 0.0f, 0.08f,
+        80.0f, 1.0f, 2.5f, 1.25f, 0.85f, 1.0f, Vector3.Zero);
+}
+
 // Immediate-mode dynamic local light and atmosphere override surface exposed on IGameContext.Lights (Spec 0289 R5).
 public interface ILightView
 {
@@ -175,6 +205,9 @@ public interface ILightView
     // Filmic tone mapping, analytical color grading & fog sun in-scattering (Spec 0343 / C ABI v1.33).
     void SetColorGrading(in ColorGradingSettings settings) { }
     void ClearColorGrading() { }
+    // Froxel volumetric fog & light beams (Spec 0349 / C ABI v1.36).
+    void SetVolumetricFog(in VolumetricFogSettings settings) { }
+    void ClearVolumetricFog() { }
 }
 
 public sealed class EmptyLightView : ILightView
@@ -191,6 +224,8 @@ public sealed class EmptyLightView : ILightView
     public void ClearContactShadows() { }
     public void SetColorGrading(in ColorGradingSettings settings) { }
     public void ClearColorGrading() { }
+    public void SetVolumetricFog(in VolumetricFogSettings settings) { }
+    public void ClearVolumetricFog() { }
 }
 
 // Pure-managed deterministic recorder for ReplayRunner and headless unit tests (Spec 0289 R5).
@@ -201,6 +236,7 @@ public sealed class HeadlessLightView : ILightView
     private AtmosphereOverride? _atmosphereOverride;
     private ContactShadowSettings _contactShadows = ContactShadowSettings.Off;
     private ColorGradingSettings _colorGrading = ColorGradingSettings.Default;
+    private VolumetricFogSettings _volumetricFog = VolumetricFogSettings.Off;
 
     public int Count => _lights.Count;
     public IReadOnlyList<DynamicLight> Lights => _lights;
@@ -208,6 +244,7 @@ public sealed class HeadlessLightView : ILightView
     public AtmosphereOverride? CurrentAtmosphereOverride => _atmosphereOverride;
     public ContactShadowSettings CurrentContactShadows => _contactShadows;
     public ColorGradingSettings CurrentColorGrading => _colorGrading;
+    public VolumetricFogSettings CurrentVolumetricFog => _volumetricFog;
 
     public void Clear() => _lights.Clear();
 
@@ -238,6 +275,10 @@ public sealed class HeadlessLightView : ILightView
 
     public void ClearColorGrading() => _colorGrading = ColorGradingSettings.Default;
 
+    public void SetVolumetricFog(in VolumetricFogSettings settings) => _volumetricFog = settings;
+
+    public void ClearVolumetricFog() => _volumetricFog = VolumetricFogSettings.Off;
+
     public void ClearAll()
     {
         _lights.Clear();
@@ -245,5 +286,6 @@ public sealed class HeadlessLightView : ILightView
         _atmosphereOverride = null;
         _contactShadows = ContactShadowSettings.Off;
         _colorGrading = ColorGradingSettings.Default;
+        _volumetricFog = VolumetricFogSettings.Off;
     }
 }

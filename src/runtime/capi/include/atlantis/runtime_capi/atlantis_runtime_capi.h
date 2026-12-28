@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 35u
+#define ATLANTIS_CAPI_VERSION_MINOR 36u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1367,6 +1367,30 @@ ATLANTIS_CAPI_API int32_t atlantis_physics_read_events(const AtlantisPhysicsWorl
                                                        uint32_t capacity,
                                                        uint32_t* out_count,
                                                        uint32_t* out_required);
+
+/* Additive Froxel Volumetric Fog & Light Beams C ABI (v1.36, Spec 0349 R3 / ADR 0383 D4). */
+typedef struct AtlantisVolumetricFogV1 {
+  uint32_t struct_size;
+  uint32_t enabled;                     /* 0 = off (zero GPU passes / zero VRAM), 1 = active */
+  float density;                        /* extinction sigma_t in 1/m, [0.0, 2.0], default 0.0 */
+  float anisotropy;                     /* Henyey-Greenstein g, [-0.9, 0.9], default 0.65 */
+  float albedo_rgb[3];                  /* single-scattering albedo, [0.0, 1.0], default {0.9,0.92,0.96} */
+  float extinction_scale;               /* [0.1, 4.0], default 1.0 */
+  float height_base;                    /* world Y base meters, finite, default 0.0 */
+  float height_falloff;                 /* [0.0, 4.0] 1/m (0 = uniform height), default 0.15 */
+  float max_distance;                   /* Froxel far plane meters, [8.0, 256.0], default 64.0 */
+  float gi_contribution;                /* WorldProbe GI coupling scale, [0.0, 4.0], default 1.0 */
+  float sun_scattering_scale;           /* Directional sun god-ray scale, [0.0, 8.0], default 1.0 */
+  float local_light_scattering_scale;   /* Point/Spot/Area beam scale, [0.0, 8.0], default 1.0 */
+  float temporal_blend;                 /* Temporal reprojection factor, [0.0, 0.95], default 0.85 */
+  float affect_sky;                     /* Sky background scattering mix, [0.0, 1.0], default 1.0 */
+  float ambient_emission_rgb[3];        /* Optional constant fog emission, [0.0, 10.0], default {0,0,0} */
+  uint32_t flags;                       /* reserved = 0 */
+} AtlantisVolumetricFogV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_volumetric_fog(AtlantisRuntime* rt,
+                                                         const AtlantisVolumetricFogV1* settings);
+ATLANTIS_CAPI_API int32_t atlantis_rt_clear_volumetric_fog(AtlantisRuntime* rt);
 
 #ifdef __cplusplus
 }

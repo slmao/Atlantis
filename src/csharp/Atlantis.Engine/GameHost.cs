@@ -1669,6 +1669,10 @@ public static class GameHost
 
         public void ClearColorGrading() => _bridge.ClearColorGrading();
 
+        public void SetVolumetricFog(in VolumetricFogSettings settings) => _bridge.SetVolumetricFog(in settings);
+
+        public void ClearVolumetricFog() => _bridge.ClearVolumetricFog();
+
         internal void ResetAfterSceneTransition()
         {
             _count = 0;

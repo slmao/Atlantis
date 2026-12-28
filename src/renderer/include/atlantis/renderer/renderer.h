@@ -11,6 +11,7 @@
 #include <atlantis/renderer/environment_lighting.h>
 #include <atlantis/renderer/projected_decals.h>
 #include <atlantis/renderer/vfx_particles.h>
+#include <atlantis/renderer/volumetric_fog.h>
 #include <atlantis/renderer/ui_overlay.h>
 #include <atlantis/renderer/viewport_overlay.h>
 #include <atlantis/renderer/water_surfaces.h>
@@ -371,6 +372,8 @@ struct FrameRenderParams {
   // Spec 0345 / ADR 0379: optional Forward-path Near-only ProbeWorld GI (mobile & Forward Low).
   const DeferredProbeWorldGiInput* forwardProbeWorldGi = nullptr;
   std::span<rhi::Pipeline* const> forwardProbeGiPipelines{};
+  // Spec 0349 / ADR 0383: optional Froxel volumetric fog & light beams (Deferred + Forward, 0 B when null).
+  const VolumetricFogRenderInput* volumetricFog = nullptr;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

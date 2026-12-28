@@ -1964,6 +1964,45 @@ if(ATLANTIS_HOST_DESKTOP)
       "${_atlantis_common_wind}"
     GROUPS core runtime
   )
+
+  # Spec 0349 / ADR 0383: Wave 16B Froxel volumetric fog & light beams (+2 CS, +1 FS, +0 VS; pure Vulkan 1.0).
+  set(_volumetric_fog_src "${_atlantis_shader_src_root}/volumetric_fog")
+  atlantis_declare_compute_shader(
+    ID "volumetric_fog/inject" NAME "volumetric_fog_inject"
+    SUBDIR volumetric_fog
+    SOURCE "${_volumetric_fog_src}/volumetric_fog_inject.comp.slang"
+    COMPUTE_BINDINGS "0:ubo,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_volumetric_fog_src}/volumetric_fog_common.slang"
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_atlantis_shader_src_root}/common/local_light_area.slang"
+      "${_deferred_src}/camera.slang"
+      "${_atlantis_common_directional}"
+      "${_atlantis_common_ls}"
+      "${_atlantis_common_spot}"
+      "${_atlantis_common_wind}"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "volumetric_fog/integrate" NAME "volumetric_fog_integrate"
+    SUBDIR volumetric_fog
+    SOURCE "${_volumetric_fog_src}/volumetric_fog_integrate.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_volumetric_fog_src}/volumetric_fog_common.slang"
+      "${_diffuse_gi_src}/roma_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID volumetric_fog/compose NAME volumetric_fog_compose SUBDIR volumetric_fog
+    SOURCE "${_volumetric_fog_src}/volumetric_fog_compose.slang"
+    VERTEX_ID ambient_occlusion/ao
+    UNIFORM_STAGES none SAMPLER_COUNT 1 FRAGMENT_PUSH_BYTES 64 FRAGMENT_STORAGE_BUFFER_COUNT 1
+    SOURCE_DEPENDENCY
+      "${_volumetric_fog_src}/volumetric_fog_common.slang"
+      "${_diffuse_gi_src}/roma_common.slang"
+    GROUPS windows_deferred runtime
+  )
 endif()
 
 # =============================================================================

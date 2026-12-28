@@ -3132,3 +3132,273 @@ TEST_CASE("Standalone C ABI v1.35 3D physics V2 commands, queries & events work 
 
   atlantis_physics_world_destroy(world);
 }
+
+TEST_CASE("Spec 0349 C ABI v1.36 Deferred ProbeSurfel Froxel Volumetric Fog, god-rays, local beams & GI coupling",
+          "[runtime_capi][spec0349]") {
+  auto makeFog = [](bool enabled, float density) {
+    AtlantisVolumetricFogV1 f{};
+    f.struct_size = sizeof(AtlantisVolumetricFogV1);
+    f.enabled = enabled ? 1u : 0u;
+    f.density = density;
+    f.anisotropy = 0.65f;
+    f.albedo_rgb[0] = 0.92f;
+    f.albedo_rgb[1] = 0.94f;
+    f.albedo_rgb[2] = 0.96f;
+    f.extinction_scale = 1.0f;
+    f.height_base = -2.0f;
+    f.height_falloff = 0.05f;
+    f.max_distance = 48.0f;
+    f.gi_contribution = 0.0f;
+    f.sun_scattering_scale = 2.0f;
+    f.local_light_scattering_scale = 0.0f;
+    f.temporal_blend = 0.0f;
+    f.affect_sky = 1.0f;
+    return f;
+  };
+
+  const AtlantisVolumetricFogV1 sampleFog = makeFog(true, 0.05f);
+  CHECK(atlantis_rt_set_volumetric_fog(nullptr, &sampleFog) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_clear_volumetric_fog(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "Spec 0349 Deferred Volumetric Fog";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_HIGH;
+
+  AtlantisRuntime* rt = nullptr;
+  const auto createRes = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error: " << (atlantis_rt_last_error() ? atlantis_rt_last_error() : ""));
+  REQUIRE(createRes == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  // Strict C ABI argument validation leaves state unchanged.
+  AtlantisVolumetricFogV1 bad = sampleFog;
+  bad.struct_size = 16u;
+  CHECK(atlantis_rt_set_volumetric_fog(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = sampleFog;
+  bad.enabled = 2u;
+  CHECK(atlantis_rt_set_volumetric_fog(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = sampleFog;
+  bad.flags = 1u;
+  CHECK(atlantis_rt_set_volumetric_fog(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = sampleFog;
+  bad.density = -0.05f;
+  CHECK(atlantis_rt_set_volumetric_fog(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = sampleFog;
+  bad.anisotropy = 0.95f;
+  CHECK(atlantis_rt_set_volumetric_fog(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = sampleFog;
+  bad.max_distance = 4.0f;
+  CHECK(atlantis_rt_set_volumetric_fog(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = sampleFog;
+  bad.density = std::numeric_limits<float>::quiet_NaN();
+  CHECK(atlantis_rt_set_volumetric_fog(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_spec0349_deferred_volfog";
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+  auto capture = [&](const char* tag, int stepFrames = 3) {
+    for (int i = 0; i < stepFrames; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    const auto p = capDir / (std::string(tag) + ".png");
+    uint32_t w = 0u, h = 0u;
+    REQUIRE(atlantis_rt_capture_frame_png(rt, p.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+    CHECK(w == 320u);
+    CHECK(h == 180u);
+    std::ifstream in(p, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+
+  // 1. Bit-exact zero-density identity & clear restoration on deterministic Deferred (GI Off).
+  REQUIRE(atlantis_rt_set_gi_quality_tier(rt, ATLANTIS_GI_QUALITY_OFF) == ATLANTIS_RESULT_OK);
+  const std::string pngDetBase = capture("det_base", 2);
+  const AtlantisVolumetricFogV1 zeroFog = makeFog(true, 0.0f);
+  REQUIRE(atlantis_rt_set_volumetric_fog(rt, &zeroFog) == ATLANTIS_RESULT_OK);
+  const std::string pngZero = capture("zero", 2);
+  CHECK((pngZero == pngDetBase));
+
+  // Switch back to ProbeSurfel High GI for full GI + volumetric lighting tests.
+  REQUIRE(atlantis_rt_set_gi_quality_tier(rt, ATLANTIS_GI_QUALITY_HIGH) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_clear_volumetric_fog(rt) == ATLANTIS_RESULT_OK);
+  const std::string pngBase = capture("base", 4);
+
+  // 2. Directional sun scattering + HG anisotropy difference (forward vs backward phase).
+  AtlantisVolumetricFogV1 sunFwd = makeFog(true, 0.06f);
+  sunFwd.anisotropy = 0.75f;
+  REQUIRE(atlantis_rt_set_volumetric_fog(rt, &sunFwd) == ATLANTIS_RESULT_OK);
+  const std::string pngSunFwd = capture("sun_fwd", 3);
+  CHECK((pngSunFwd != pngBase));
+
+  AtlantisVolumetricFogV1 sunBack = sunFwd;
+  sunBack.anisotropy = -0.35f;
+  REQUIRE(atlantis_rt_set_volumetric_fog(rt, &sunBack) == ATLANTIS_RESULT_OK);
+  const std::string pngSunBack = capture("sun_back", 3);
+  CHECK((pngSunBack != pngSunFwd));
+
+  // 3. Local Spot cone beam & Area light volumetric scattering.
+  AtlantisVolumetricFogV1 localFog = makeFog(true, 0.08f);
+  localFog.sun_scattering_scale = 0.0f;
+  localFog.local_light_scattering_scale = 4.0f;
+  localFog.gi_contribution = 0.0f;
+  REQUIRE(atlantis_rt_set_volumetric_fog(rt, &localFog) == ATLANTIS_RESULT_OK);
+  const std::string pngLocalDark = capture("local_dark", 3);
+
+  AtlantisDynamicLight spot{};
+  spot.struct_size = sizeof(AtlantisDynamicLight);
+  spot.kind = ATLANTIS_DYNAMIC_LIGHT_SPOT;
+  spot.position[0] = 0.0f;
+  spot.position[1] = 3.0f;
+  spot.position[2] = 2.0f;
+  spot.direction[0] = 0.0f;
+  spot.direction[1] = -0.8f;
+  spot.direction[2] = -0.6f;
+  spot.color[0] = 1.0f;
+  spot.color[1] = 0.45f;
+  spot.color[2] = 0.15f;
+  spot.intensity = 40.0f;
+  spot.range = 16.0f;
+  spot.inner_cone_radians = 0.25f;
+  spot.outer_cone_radians = 0.55f;
+  REQUIRE(atlantis_rt_set_dynamic_lights(rt, &spot, 1u) == ATLANTIS_RESULT_OK);
+  const std::string pngSpotBeam = capture("spot_beam", 3);
+  CHECK((pngSpotBeam != pngLocalDark));
+  REQUIRE(atlantis_rt_set_dynamic_lights(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+
+  AtlantisAreaLight area{};
+  area.struct_size = sizeof(AtlantisAreaLight);
+  area.flags = ATLANTIS_AREA_LIGHT_FLAG_AFFECT_DIRECT | ATLANTIS_AREA_LIGHT_FLAG_AFFECT_GI |
+               ATLANTIS_AREA_LIGHT_FLAG_TWO_SIDED;
+  area.position[0] = 0.0f;
+  area.position[1] = 2.5f;
+  area.position[2] = 1.5f;
+  area.range = 14.0f;
+  area.right[0] = 1.0f;
+  area.half_width = 1.2f;
+  area.up[2] = -1.0f;
+  area.half_height = 0.8f;
+  area.color[0] = 0.15f;
+  area.color[1] = 0.85f;
+  area.color[2] = 1.0f;
+  area.intensity = 24.0f;
+  REQUIRE(atlantis_rt_set_area_lights(rt, &area, 1u) == ATLANTIS_RESULT_OK);
+  const std::string pngAreaFog = capture("area_fog", 3);
+  CHECK((pngAreaFog != pngLocalDark));
+  REQUIRE(atlantis_rt_set_area_lights(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+
+  // 4. WorldProbe GI coupling + temporal accumulation stepping (Fatal-VVL clean).
+  AtlantisVolumetricFogV1 giFog = makeFog(true, 0.08f);
+  giFog.sun_scattering_scale = 0.0f;
+  giFog.local_light_scattering_scale = 0.0f;
+  giFog.gi_contribution = 2.5f;
+  giFog.temporal_blend = 0.85f;
+  REQUIRE(atlantis_rt_set_volumetric_fog(rt, &giFog) == ATLANTIS_RESULT_OK);
+  const std::string pngGiFog = capture("gi_fog", 4);
+  CHECK((pngGiFog != pngLocalDark));
+
+  // 5. Clear disables passes and restores deterministic baseline cleanly.
+  REQUIRE(atlantis_rt_clear_volumetric_fog(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_gi_quality_tier(rt, ATLANTIS_GI_QUALITY_OFF) == ATLANTIS_RESULT_OK);
+  const std::string pngCleared = capture("cleared", 2);
+  CHECK((pngCleared == pngDetBase));
+
+  std::filesystem::remove_all(capDir, ec);
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}
+
+TEST_CASE("Spec 0349 C ABI v1.36 Forward headless Froxel Volumetric Fog with ProbeWorld Low GI",
+          "[runtime_capi][spec0349][forward]") {
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "Spec 0349 Forward Volumetric Fog";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_LOW;
+
+  AtlantisRuntime* rt = nullptr;
+  const auto createRes = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error: " << (atlantis_rt_last_error() ? atlantis_rt_last_error() : ""));
+  REQUIRE(createRes == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_spec0349_forward_volfog";
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+  auto capture = [&](const char* tag) {
+    for (int i = 0; i < 3; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    const auto p = capDir / (std::string(tag) + ".png");
+    uint32_t w = 0u, h = 0u;
+    REQUIRE(atlantis_rt_capture_frame_png(rt, p.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+    std::ifstream in(p, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+
+  // Verify bit-exact identity on deterministic Forward Legacy (GI Off), then test Forward ProbeWorld Low + Fog.
+  REQUIRE(atlantis_rt_set_gi_quality_tier(rt, ATLANTIS_GI_QUALITY_OFF) == ATLANTIS_RESULT_OK);
+  const std::string pngFwdDetBase = capture("fwd_det_base");
+
+  REQUIRE(atlantis_rt_set_gi_quality_tier(rt, ATLANTIS_GI_QUALITY_LOW) == ATLANTIS_RESULT_OK);
+  const std::string pngBase = capture("fwd_base");
+  AtlantisVolumetricFogV1 fog{};
+  fog.struct_size = sizeof(AtlantisVolumetricFogV1);
+  fog.enabled = 1u;
+  fog.density = 0.06f;
+  fog.anisotropy = 0.70f;
+  fog.albedo_rgb[0] = 0.90f;
+  fog.albedo_rgb[1] = 0.92f;
+  fog.albedo_rgb[2] = 0.96f;
+  fog.extinction_scale = 1.0f;
+  fog.height_base = -2.0f;
+  fog.height_falloff = 0.05f;
+  fog.max_distance = 48.0f;
+  fog.gi_contribution = 1.25f;
+  fog.sun_scattering_scale = 2.0f;
+  fog.local_light_scattering_scale = 1.0f;
+  fog.temporal_blend = 0.80f;
+  fog.affect_sky = 1.0f;
+  REQUIRE(atlantis_rt_set_volumetric_fog(rt, &fog) == ATLANTIS_RESULT_OK);
+  const std::string pngFog = capture("fwd_fog");
+  CHECK((pngFog != pngBase));
+
+  // Also test Forward Legacy (GI Off) + Volumetric Fog directly via captureForward path.
+  REQUIRE(atlantis_rt_set_gi_quality_tier(rt, ATLANTIS_GI_QUALITY_OFF) == ATLANTIS_RESULT_OK);
+  const std::string pngFwdLegacyFog = capture("fwd_legacy_fog");
+  CHECK((pngFwdLegacyFog != pngFwdDetBase));
+
+  REQUIRE(atlantis_rt_clear_volumetric_fog(rt) == ATLANTIS_RESULT_OK);
+  const std::string pngCleared = capture("fwd_cleared");
+  CHECK((pngCleared == pngFwdDetBase));
+
+  std::filesystem::remove_all(capDir, ec);
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}

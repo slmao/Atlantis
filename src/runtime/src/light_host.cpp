@@ -117,6 +117,50 @@ bool DynamicLightHost::validateColorGrading(const ColorGradingSettings& s) noexc
   return true;
 }
 
+bool DynamicLightHost::validateVolumetricFog(const VolumetricFogSettings& s) noexcept {
+  if (!std::isfinite(s.density) || s.density < 0.0f || s.density > 2.0f) return false;
+  if (!std::isfinite(s.anisotropy) || s.anisotropy < -0.9f || s.anisotropy > 0.9f) return false;
+  if (!std::isfinite(s.extinctionScale) || s.extinctionScale < 0.1f || s.extinctionScale > 4.0f) return false;
+  if (!std::isfinite(s.heightBase)) return false;
+  if (!std::isfinite(s.heightFalloff) || s.heightFalloff < 0.0f || s.heightFalloff > 4.0f) return false;
+  if (!std::isfinite(s.maxDistance) || s.maxDistance < 8.0f || s.maxDistance > 256.0f) return false;
+  if (!std::isfinite(s.giContribution) || s.giContribution < 0.0f || s.giContribution > 4.0f) return false;
+  if (!std::isfinite(s.sunScatteringScale) || s.sunScatteringScale < 0.0f || s.sunScatteringScale > 8.0f) return false;
+  if (!std::isfinite(s.localLightScatteringScale) || s.localLightScatteringScale < 0.0f ||
+      s.localLightScatteringScale > 8.0f) {
+    return false;
+  }
+  if (!std::isfinite(s.temporalBlend) || s.temporalBlend < 0.0f || s.temporalBlend > 0.95f) return false;
+  if (!std::isfinite(s.affectSky) || s.affectSky < 0.0f || s.affectSky > 1.0f) return false;
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(s.albedoRgb[i]) || s.albedoRgb[i] < 0.0f || s.albedoRgb[i] > 1.0f) return false;
+    if (!std::isfinite(s.ambientEmissionRgb[i]) || s.ambientEmissionRgb[i] < 0.0f ||
+        s.ambientEmissionRgb[i] > 10.0f) {
+      return false;
+    }
+  }
+  return true;
+}
+
+renderer::ViewVolumetricFogSettings toRendererVolumetricFog(const VolumetricFogSettings& s) noexcept {
+  return renderer::ViewVolumetricFogSettings{
+      .enabled = s.enabled,
+      .density = s.density,
+      .anisotropy = s.anisotropy,
+      .albedoRgb = s.albedoRgb,
+      .extinctionScale = s.extinctionScale,
+      .heightBase = s.heightBase,
+      .heightFalloff = s.heightFalloff,
+      .maxDistance = s.maxDistance,
+      .giContribution = s.giContribution,
+      .sunScatteringScale = s.sunScatteringScale,
+      .localLightScatteringScale = s.localLightScatteringScale,
+      .temporalBlend = s.temporalBlend,
+      .affectSky = s.affectSky,
+      .ambientEmissionRgb = s.ambientEmissionRgb,
+  };
+}
+
 bool DynamicLightHost::setDynamicLights(std::span<const DynamicLightCommand> lights) {
   if (lights.size() > kMaxDynamicLights) return false;
   for (const auto& cmd : lights) {
@@ -264,12 +308,21 @@ bool DynamicLightHost::setColorGrading(const ColorGradingSettings& settings) noe
 
 void DynamicLightHost::clearColorGrading() noexcept { colorGrading_ = ColorGradingSettings{}; }
 
+bool DynamicLightHost::setVolumetricFog(const VolumetricFogSettings& settings) noexcept {
+  if (!validateVolumetricFog(settings)) return false;
+  volumetricFog_ = settings;
+  return true;
+}
+
+void DynamicLightHost::clearVolumetricFog() noexcept { volumetricFog_ = VolumetricFogSettings{}; }
+
 void DynamicLightHost::clearAll() noexcept {
   lights_.clear();
   areaLights_.clear();
   atmosphereOverride_.reset();
   contactShadows_ = ContactShadowSettings{};
   colorGrading_ = ColorGradingSettings{};
+  volumetricFog_ = VolumetricFogSettings{};
 }
 
 void DynamicLightHost::mergeIntoFrameLighting(FrameLightingData& lighting, LocalLightSpotData& spotData,

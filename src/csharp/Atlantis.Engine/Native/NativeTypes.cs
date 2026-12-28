@@ -1404,3 +1404,57 @@ internal unsafe struct NativeColorGradingV1
         };
     }
 }
+
+// 80-byte sequential layout matching AtlantisVolumetricFogV1 in atlantis_runtime_capi.h (Spec 0349 / C ABI v1.36).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeVolumetricFogV1
+{
+    public uint StructSize;
+    public uint Enabled;
+    public float Density;
+    public float Anisotropy;
+    public float AlbedoR;
+    public float AlbedoG;
+    public float AlbedoB;
+    public float ExtinctionScale;
+    public float HeightBase;
+    public float HeightFalloff;
+    public float MaxDistance;
+    public float GiContribution;
+    public float SunScatteringScale;
+    public float LocalLightScatteringScale;
+    public float TemporalBlend;
+    public float AffectSky;
+    public float AmbientEmissionR;
+    public float AmbientEmissionG;
+    public float AmbientEmissionB;
+    public uint Flags;
+
+    public static NativeVolumetricFogV1 From(in VolumetricFogSettings s)
+    {
+        Vector3 albedo = s.AlbedoRgb == default ? new Vector3(0.90f, 0.92f, 0.96f) : s.AlbedoRgb;
+        return new()
+        {
+            StructSize = (uint)sizeof(NativeVolumetricFogV1),
+            Enabled = s.Enabled ? 1u : 0u,
+            Density = s.Density,
+            Anisotropy = s.Anisotropy,
+            AlbedoR = albedo.X,
+            AlbedoG = albedo.Y,
+            AlbedoB = albedo.Z,
+            ExtinctionScale = s.ExtinctionScale,
+            HeightBase = s.HeightBase,
+            HeightFalloff = s.HeightFalloff,
+            MaxDistance = s.MaxDistance,
+            GiContribution = s.GiContribution,
+            SunScatteringScale = s.SunScatteringScale,
+            LocalLightScatteringScale = s.LocalLightScatteringScale,
+            TemporalBlend = s.TemporalBlend,
+            AffectSky = s.AffectSky,
+            AmbientEmissionR = s.AmbientEmissionRgb.X,
+            AmbientEmissionG = s.AmbientEmissionRgb.Y,
+            AmbientEmissionB = s.AmbientEmissionRgb.Z,
+            Flags = 0u,
+        };
+    }
+}

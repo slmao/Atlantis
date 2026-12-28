@@ -321,6 +321,11 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_physics_apply_commands_v2, 297);
   CAPI_REQUIRE_FN(atlantis_physics_query_batch, 298);
   CAPI_REQUIRE_FN(atlantis_physics_read_events, 299);
+  if (sizeof(AtlantisVolumetricFogV1) != 80u) return 300;
+  if (offsetof(AtlantisVolumetricFogV1, struct_size) != 0u) return 301;
+  if (offsetof(AtlantisVolumetricFogV1, flags) != 76u) return 302;
+  CAPI_REQUIRE_FN(atlantis_rt_set_volumetric_fog, 303);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_volumetric_fog, 304);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

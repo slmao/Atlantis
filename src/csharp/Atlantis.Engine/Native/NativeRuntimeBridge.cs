@@ -52,6 +52,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsFoliageScatter => _abiMinor >= 31u;
     internal bool SupportsAreaLights => _abiMinor >= 32u;
     internal bool SupportsColorGrading => _abiMinor >= 33u;
+    internal bool SupportsVolumetricFog => _abiMinor >= 36u;
 
     internal static nint ActiveHandle
     {
@@ -1885,6 +1886,29 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"ClearColorGrading failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetVolumetricFog(in VolumetricFogSettings settings)
+    {
+        if (!SupportsVolumetricFog) return;
+        NativeVolumetricFogV1 native = NativeVolumetricFogV1.From(in settings);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_volumetric_fog(_handle, &native);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetVolumetricFog failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void ClearVolumetricFog()
+    {
+        if (!SupportsVolumetricFog) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_clear_volumetric_fog(_handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ClearVolumetricFog failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal void SetGlobalWind(in GlobalWind wind)
