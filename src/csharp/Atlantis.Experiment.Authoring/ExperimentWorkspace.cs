@@ -28,6 +28,7 @@ public sealed class ExperimentWorkspace
         "Atlantis.Vfx.Cli.dll",
         "Atlantis.Experiment.Authoring.dll",
         "Atlantis.Experiment.Cli.dll",
+        "Atlantis.WebExport.Authoring.dll",
     };
 
     private readonly string _root;
@@ -100,6 +101,46 @@ public sealed class ExperimentWorkspace
         int cands = Directory.Exists(Path.Combine(_root, "candidates")) ? Directory.GetDirectories(Path.Combine(_root, "candidates")).Length : 0;
         int ledgerCount = LoadLedger().Count;
         return WorkspaceResult<WorkspaceStatus>.Success(new WorkspaceStatus(_root, active, versions, cands, ledgerCount));
+    }
+
+    // Resolves a read-only snapshot directory and sealed provenance for active version, historical version, or candidate export.
+    public WorkspaceResult<WorkspaceSnapshotContext> ResolveSnapshotForExport(int? version = null, string? candidateId = null)
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<WorkspaceSnapshotContext>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+        if (version.HasValue && !string.IsNullOrWhiteSpace(candidateId))
+            return WorkspaceResult<WorkspaceSnapshotContext>.Fail("EX_INVALID_ARGS", "Specify at most one of --version or --candidate.");
+
+        TryRecoverWorkspaceOnOpen();
+        WorkspaceManifest m = LoadManifest();
+        if (!string.IsNullOrWhiteSpace(candidateId))
+        {
+            string candDir = Path.Combine(_root, "candidates", candidateId);
+            string cmPath = Path.Combine(candDir, "candidate_manifest.json");
+            if (!File.Exists(cmPath))
+                return WorkspaceResult<WorkspaceSnapshotContext>.Fail("EX_CANDIDATE_NOT_FOUND", $"Candidate '{candidateId}' not found.");
+            CandidateManifest cm = WorkspaceIO.ReadJsonShared<CandidateManifest>(cmPath);
+            return WorkspaceResult<WorkspaceSnapshotContext>.Success(new WorkspaceSnapshotContext(
+                "workspace_candidate", candDir, m, cm.BaseVersion, cm.CandidateId, cm.CandidateDigest,
+                cm.WaveSha256, cm.SceneSha256, cm.ComponentsSha256, cm.ProtectionSha256));
+        }
+
+        if (version.HasValue)
+        {
+            string vDir = Path.Combine(_root, "versions", $"v{version.Value:D4}");
+            string sdPath = Path.Combine(vDir, "snapshot_digest.json");
+            if (version.Value < 1 || !File.Exists(sdPath))
+                return WorkspaceResult<WorkspaceSnapshotContext>.Fail("EX_VERSION_NOT_FOUND", $"Version v{version.Value:D4} not found.");
+            SnapshotDigest sd = WorkspaceIO.ReadJsonShared<SnapshotDigest>(sdPath);
+            return WorkspaceResult<WorkspaceSnapshotContext>.Success(new WorkspaceSnapshotContext(
+                "workspace_version", vDir, m, version.Value, null, sd.ContentDigest,
+                sd.WaveSha256, sd.SceneSha256, sd.ComponentsSha256, sd.ProtectionSha256));
+        }
+
+        ActiveVersionPointer active = LoadActive();
+        return WorkspaceResult<WorkspaceSnapshotContext>.Success(new WorkspaceSnapshotContext(
+            "workspace_active", ResolveActiveDir(active), m, active.ActiveVersion, null, active.ContentDigest,
+            active.WaveSha256, active.SceneSha256, active.ComponentsSha256, active.ProtectionSha256));
     }
 
     public WorkspaceResult<ScopeDescription> DescribeScope()

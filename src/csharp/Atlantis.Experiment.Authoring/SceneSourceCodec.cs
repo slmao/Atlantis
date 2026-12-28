@@ -26,10 +26,11 @@ public sealed class SceneSourceDocument
     private readonly Dictionary<int, SceneNodeView> _byId = new();
     private readonly Dictionary<EntityGuid, SceneNodeView> _byGuid = new();
 
-    private SceneSourceDocument(List<string> lines, List<SceneNodeView> nodes)
+    private SceneSourceDocument(List<string> lines, List<SceneNodeView> nodes, int? activeCameraNodeId)
     {
         _lines = lines;
         Nodes = nodes;
+        ActiveCameraNodeId = activeCameraNodeId;
         foreach (SceneNodeView n in nodes)
         {
             _byId[n.NodeId] = n;
@@ -38,6 +39,8 @@ public sealed class SceneSourceDocument
     }
 
     public IReadOnlyList<SceneNodeView> Nodes { get; }
+
+    public int? ActiveCameraNodeId { get; }
 
     public bool TryGetByGuid(EntityGuid guid, out SceneNodeView? node) => _byGuid.TryGetValue(guid, out node);
 
@@ -85,6 +88,7 @@ public sealed class SceneSourceDocument
         var seenIds = new HashSet<int>();
         var seenGuids = new HashSet<EntityGuid>();
         int? declaredCount = null;
+        int? activeCameraNodeId = null;
         using var sr = new StringReader(text);
         string? raw;
         while ((raw = sr.ReadLine()) is not null)
@@ -95,6 +99,12 @@ public sealed class SceneSourceDocument
             if (trimmed.StartsWith("node_count:", StringComparison.Ordinal))
             {
                 declaredCount = int.Parse(trimmed["node_count:".Length..].Trim(), CultureInfo.InvariantCulture);
+                continue;
+            }
+            if (trimmed.StartsWith("active_camera:", StringComparison.Ordinal))
+            {
+                string camTok = trimmed["active_camera:".Length..].Trim();
+                activeCameraNodeId = camTok == "none" ? null : int.Parse(camTok, CultureInfo.InvariantCulture);
                 continue;
             }
             if (!trimmed.StartsWith("node:", StringComparison.Ordinal)) continue;
@@ -141,7 +151,7 @@ public sealed class SceneSourceDocument
         }
         if (declaredCount.HasValue && declaredCount.Value != nodes.Count)
             throw new InvalidDataException($"[SC008] Declared node_count={declaredCount.Value} != actual {nodes.Count}.");
-        return new SceneSourceDocument(lines, nodes);
+        return new SceneSourceDocument(lines, nodes, activeCameraNodeId);
     }
 
     public static bool VecEqual(float[] a, float[] b) =>

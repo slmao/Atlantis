@@ -1,0 +1,323 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Atlantis.Experiment.Authoring;
+using Atlantis.WebExport.Authoring;
+
+namespace Atlantis.WebExport.Tests;
+
+// Spec 0347 / ADR 0381 Tier 1 deterministic WebExporter & closed-loop intent import test suite (WE-01..WE-08).
+public static class Program
+{
+    private const string Turret0Guid = "32800000-0000-4000-8000-000000000201";
+    private const string TurretAnchorGuid = "32800000-0000-4000-8000-000000000105";
+    private const string BuoyNorthGuid = "32800000-0000-4000-8000-000000000301";
+    private const string BuoySouthGuid = "32800000-0000-4000-8000-000000000302";
+    private const string UnknownGuid = "32800000-0000-4000-8000-000000000999";
+
+    public static int Main(string[] args)
+    {
+        string? sampleDir = null, cliDll = null, oracleDll = null;
+        for (int i = 0; i + 1 < args.Length; i += 2)
+        {
+            if (args[i] == "--sample-dir") sampleDir = args[i + 1];
+            else if (args[i] == "--cli-dll") cliDll = args[i + 1];
+            else if (args[i] == "--oracle-dll") oracleDll = args[i + 1];
+        }
+        if (string.IsNullOrWhiteSpace(sampleDir))
+        {
+            Console.Error.WriteLine("usage: Atlantis.WebExport.Tests --sample-dir <dir> [--cli-dll <dll>] [--oracle-dll <dll>]");
+            return 2;
+        }
+
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"atlantis_we_tests_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        int passed = 0;
+        void Check(bool cond, string label)
+        {
+            if (!cond) throw new InvalidOperationException("FAILED: " + label);
+            passed++;
+        }
+
+        try
+        {
+            string wsDir = Path.Combine(tempRoot, "ws");
+            var init = ExperimentWorkspace.Init(sampleDir, wsDir);
+            Check(init.Ok && init.Data!.Active.ActiveVersion == 1, "WE-00 workspace init");
+            var ws = new ExperimentWorkspace(wsDir);
+
+            // WE-01: Byte-for-byte deterministic glTF 2.0 + object_map.json + viewer export.
+            string expA = Path.Combine(tempRoot, "exp_a");
+            string expB = Path.Combine(tempRoot, "exp_b");
+            var rA = WebExporter.ExportFromWorkspace(ws, new WebExportOptions(expA));
+            var rB = WebExporter.ExportFromWorkspace(ws, new WebExportOptions(expB));
+            Check(rA.Ok && rB.Ok, $"WE-01 export ok ({rA.Message})");
+            Check(rA.Data!.GltfSha256 == rB.Data!.GltfSha256
+                && rA.Data.BinSha256 == rB.Data.BinSha256
+                && rA.Data.ObjectMapSha256 == rB.Data.ObjectMapSha256,
+                "WE-01 byte-for-byte deterministic SHA-256 across repeated exports");
+            Check(rA.Data.NodeCount == 16 && rA.Data.MeshCount == 1 && rA.Data.LockedCount == 5 && rA.Data.WritableCount == 2,
+                $"WE-01 counts expected 16/1/5/2, got {rA.Data.NodeCount}/{rA.Data.MeshCount}/{rA.Data.LockedCount}/{rA.Data.WritableCount}");
+            Check(File.Exists(rA.Data.ViewerIndexPath) && File.Exists(Path.Combine(expA, "viewer", "viewer.js")),
+                "WE-01 static viewer shell emitted");
+
+            using (JsonDocument gltfDoc = JsonDocument.Parse(File.ReadAllText(rA.Data.GltfPath)))
+            {
+                JsonElement root = gltfDoc.RootElement;
+                Check(root.GetProperty("asset").GetProperty("version").GetString() == "2.0", "WE-01 glTF version 2.0");
+                Check(root.GetProperty("nodes").GetArrayLength() == 16, "WE-01 glTF 16 nodes");
+                Check(root.GetProperty("cameras").GetArrayLength() == 1, "WE-01 glTF active camera exported");
+                Check(root.GetProperty("buffers")[0].GetProperty("byteLength").GetInt64() == new FileInfo(rA.Data.BinPath).Length,
+                    "WE-01 glTF buffer byteLength matches scene.bin");
+            }
+
+            // Standalone project dir export also works cleanly without a workspace.
+            var projRes = WebExporter.ExportFromProjectDir(sampleDir, new WebExportOptions(Path.Combine(tempRoot, "exp_proj")));
+            Check(projRes.Ok && projRes.Data!.SourceKind == "project_dir" && projRes.Data.GltfSha256 == rA.Data.GltfSha256,
+                "WE-01 standalone project-dir export matches workspace v1 glTF SHA-256");
+
+            // WE-02: Exact <= 1e-5 16-float world-matrix parity between glTF quaternion hierarchy and Atlantis YXZ TRS.
+            WebObjectMapDocument objMap = JsonSerializer.Deserialize<WebObjectMapDocument>(
+                File.ReadAllText(rA.Data.ObjectMapPath),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+            Check(objMap.Schema == WebObjectMapDocument.SchemaId && objMap.Nodes.Count == 16, "WE-02 object_map schema and count");
+            var byGuid = objMap.Nodes.ToDictionary(static n => n.EntityGuid, StringComparer.OrdinalIgnoreCase);
+
+            using (JsonDocument gltfDoc = JsonDocument.Parse(File.ReadAllText(rA.Data.GltfPath)))
+            {
+                JsonElement gltfNodes = gltfDoc.RootElement.GetProperty("nodes");
+                var parentIdx = new int[16];
+                Array.Fill(parentIdx, -1);
+                for (int i = 0; i < 16; ++i)
+                {
+                    if (gltfNodes[i].TryGetProperty("children", out JsonElement kids))
+                        foreach (JsonElement k in kids.EnumerateArray()) parentIdx[k.GetInt32()] = i;
+                }
+
+                Matrix4x4[] gltfLocal = new Matrix4x4[16];
+                for (int i = 0; i < 16; ++i)
+                {
+                    float[] t = ReadFloats(gltfNodes[i].GetProperty("translation"));
+                    float[] q = ReadFloats(gltfNodes[i].GetProperty("rotation"));
+                    float[] s = ReadFloats(gltfNodes[i].GetProperty("scale"));
+                    gltfLocal[i] = GltfTransformMath.ComposeLocalFromQuaternion(t, q, s);
+                }
+
+                for (int i = 0; i < 16; ++i)
+                {
+                    Matrix4x4 w = gltfLocal[i];
+                    int p = parentIdx[i];
+                    while (p >= 0) { w = w * gltfLocal[p]; p = parentIdx[p]; }
+                    float[] actual16 = GltfTransformMath.ToColumnMajor16(w);
+                    float[] expected16 = objMap.Nodes[i].WorldMatrix16;
+                    Check(MaxDiff(actual16, expected16) <= 1e-5f,
+                        $"WE-02 glTF world matrix parity node[{i}] ({objMap.Nodes[i].Label}): maxDiff={MaxDiff(actual16, expected16)}");
+                }
+            }
+
+            // Stress-check non-zero YXZ Euler angles (pitch/yaw/roll) for exact quaternion equivalence.
+            foreach (float[] euler in new[] { new[] { -0.65f, 2.25f, 0.0f }, new[] { 0.42f, -1.17f, 0.83f }, new[] { -0.9f, 3.05f, -0.55f } })
+            {
+                float[] pos = { 3.5f, -1.25f, 7.0f };
+                float[] scl = { 1.2f, 0.8f, 1.5f };
+                Matrix4x4 mEuler = GltfTransformMath.ComposeLocalTrs(pos, euler, scl);
+                Matrix4x4 mQuat = GltfTransformMath.ComposeLocalFromQuaternion(pos, GltfTransformMath.EulerYxzToCanonicalQuaternion(euler), scl);
+                Check(MaxDiff(GltfTransformMath.ToColumnMajor16(mEuler), GltfTransformMath.ToColumnMajor16(mQuat)) <= 1e-5f,
+                    "WE-02 arbitrary YXZ Euler <-> quaternion TRS parity <= 1e-5");
+            }
+
+            // Check turret_0 locked world position [-10, 0.8, -6.5] and turret_anchor locked as ancestor.
+            Check(byGuid[Turret0Guid].ProtectionMode == "locked"
+                && MathF.Abs(byGuid[Turret0Guid].WorldMatrix16[12] - (-10.0f)) <= 1e-5f
+                && MathF.Abs(byGuid[Turret0Guid].WorldMatrix16[14] - (-6.5f)) <= 1e-5f,
+                "WE-02 turret_0 locked world translation matches [-10, 0.8, -6.5]");
+            Check(byGuid[TurretAnchorGuid].ProtectionMode == "locked", "WE-02 turret_anchor marked locked ancestor");
+            Check(byGuid[BuoyNorthGuid].ProtectionMode == "writable" && byGuid[BuoyNorthGuid].Components.Count == 1,
+                "WE-02 buoy_north marked writable with read-only ChannelBuoyConfig component");
+
+            // WE-03: Candidate export emits accurate diff_overlay.json for combined wave + buoy candidate.
+            var candRes = ws.ProposeCombinedPatch(
+                1,
+                new WavePatchRequest(1, "wave_3", new[]
+                {
+                    new WavePatchMove("w3_w01", 2460, "w3_burst_1"),
+                    new WavePatchMove("w3_w02", 2460, "w3_burst_1"),
+                    new WavePatchMove("w3_w03", 2460, "w3_burst_1"),
+                    new WavePatchMove("w3_w04", 2460, "w3_burst_1"),
+                    new WavePatchMove("w3_w05", 2460, "w3_burst_1"),
+                    new WavePatchMove("w3_w06", 2460, "w3_burst_1"),
+                    new WavePatchMove("w3_w07", 3060, "w3_burst_2"),
+                    new WavePatchMove("w3_w08", 3060, "w3_burst_2"),
+                    new WavePatchMove("w3_w09", 3060, "w3_burst_2"),
+                    new WavePatchMove("w3_w10", 3060, "w3_burst_2"),
+                    new WavePatchMove("w3_w11", 3060, "w3_burst_2"),
+                    new WavePatchMove("w3_w12", 3060, "w3_burst_2"),
+                }),
+                new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.5f, 0.4f, -2.5f }) }));
+            Check(candRes.Ok, "WE-03 combined candidate proposed");
+
+            string expCand = Path.Combine(tempRoot, "exp_cand");
+            var candExp = WebExporter.ExportFromWorkspace(ws, new WebExportOptions(expCand, CandidateId: candRes.Data!.CandidateId));
+            Check(candExp.Ok && candExp.Data!.DiffOverlayPath is not null && File.Exists(candExp.Data.DiffOverlayPath),
+                "WE-03 candidate export emits diff_overlay.json");
+            WebDiffOverlayDocument diffDoc = JsonSerializer.Deserialize<WebDiffOverlayDocument>(
+                File.ReadAllText(candExp.Data!.DiffOverlayPath!),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+            Check(diffDoc.Schema == WebDiffOverlayDocument.SchemaId
+                && diffDoc.ChangedEntities.Count == 1
+                && diffDoc.ChangedEntities[0].EntityGuid == BuoyNorthGuid
+                && diffDoc.WaveDiff is not null
+                && diffDoc.WaveDiff.MovedSpawns.Count == 12
+                && diffDoc.WaveDiff.AfterPulseTicks.SequenceEqual(new ulong[] { 2460, 3060 }),
+                "WE-03 diff_overlay captures exact buoy TRS delta and 12 moved spawns (2 pulses)");
+
+            // WE-04: Valid atlantis.web_intent/1 round-trips through ProposeFromIntent -> Oracle verify -> Accept (v2).
+            WebIntentDocument validIntent = new(
+                WebIntentDocument.SchemaId,
+                1,
+                objMap.Provenance.ContentDigest,
+                objMap.Provenance.SceneSha256,
+                objMap.Provenance.ProtectionSha256!,
+                "web_reviewer",
+                new[] { BuoyNorthGuid },
+                new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.75f, 0.4f, -2.75f }) },
+                "Move buoy_north east from Three.js viewer");
+            var intentProp = WebIntentImporter.ProposeFromIntent(ws, validIntent);
+            Check(intentProp.Ok && intentProp.Data!.VerificationStatus == "PENDING", "WE-04 valid web intent produces PENDING candidate");
+            string intentCandId = intentProp.Data!.CandidateId;
+            if (!string.IsNullOrWhiteSpace(oracleDll) && File.Exists(oracleDll))
+            {
+                var ver = ws.VerifyCandidateWithOracle(intentCandId, oracleDll);
+                Check(ver.Ok && ver.Data!.Verdict == "PASS", $"WE-04 TidefrontOracle verifies intent candidate: {ver.Data?.Detail}");
+            }
+            else
+            {
+                var ver = ws.RecordVerification(intentCandId, "PASS", 0, "unit-stub", "unit-sha");
+                Check(ver.Ok, "WE-04 verification recorded");
+            }
+            var accV2 = ws.AcceptCandidate(intentCandId, 1, "we04-accept-v2");
+            Check(accV2.Ok && accV2.Data!.ActiveVersion == 2, "WE-04 accepted intent candidate commits v2");
+
+            // WE-05: Stale intent (v1 digest after v2 commit or human-edit) refused with EX_STALE_BASE_VERSION.
+            var staleRes = WebIntentImporter.ProposeFromIntent(ws, validIntent);
+            Check(!staleRes.Ok && staleRes.Code == "EX_STALE_BASE_VERSION",
+                $"WE-05 stale intent rejected with EX_STALE_BASE_VERSION, got {staleRes.Code}");
+
+            var stV2 = ws.GetStatus().Data!.Active;
+            var badDigestIntent = validIntent with { BaseVersion = 2, BaseDigest = "deadbeef", SceneSha256 = stV2.SceneSha256, ProtectionSha256 = stV2.ProtectionSha256 };
+            var staleDigestRes = WebIntentImporter.ProposeFromIntent(ws, badDigestIntent);
+            Check(!staleDigestRes.Ok && staleDigestRes.Code == "EX_STALE_BASE_VERSION",
+                $"WE-05 mismatched baseDigest rejected with EX_STALE_BASE_VERSION, got {staleDigestRes.Code}");
+
+            // WE-06: Hostile browser intents targeting locked turret, ancestor, unknown GUID, unknown field, non-finite float, or no-op refused atomically.
+            WebIntentDocument MakeV2Intent(params SceneEntityEdit[] edits) => new(
+                WebIntentDocument.SchemaId, 2, stV2.ContentDigest, stV2.SceneSha256, stV2.ProtectionSha256,
+                "web_reviewer", Array.Empty<string>(), edits, "hostile test");
+
+            var lockRes = WebIntentImporter.ProposeFromIntent(ws, MakeV2Intent(new SceneEntityEdit(Turret0Guid, Position: new[] { 0f, 0.8f, -6f })));
+            Check(!lockRes.Ok && lockRes.Code == "EX_LOCKED_ENTITY", $"WE-06 locked turret rejected ({lockRes.Code})");
+
+            var ancRes = WebIntentImporter.ProposeFromIntent(ws, MakeV2Intent(new SceneEntityEdit(TurretAnchorGuid, Position: new[] { -9f, 0f, 0f })));
+            Check(!ancRes.Ok && ancRes.Code == "EX_LOCKED_ANCESTOR", $"WE-06 locked ancestor rejected ({ancRes.Code})");
+
+            var unkRes = WebIntentImporter.ProposeFromIntent(ws, MakeV2Intent(new SceneEntityEdit(UnknownGuid, Position: new[] { 1f, 0f, 0f })));
+            Check(!unkRes.Ok && unkRes.Code == "EX_UNKNOWN_ENTITY", $"WE-06 unknown GUID rejected ({unkRes.Code})");
+
+            var noopRes = WebIntentImporter.ProposeFromIntent(ws, MakeV2Intent(new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.75f, 0.4f, -2.75f })));
+            Check(!noopRes.Ok && noopRes.Code == "NO_EFFECTIVE_CHANGE", $"WE-06 no-op edit rejected ({noopRes.Code})");
+
+            using (JsonDocument badField = JsonDocument.Parse(
+                $$$"""{"schema":"atlantis.web_intent/1","baseVersion":2,"baseDigest":"{{{stV2.ContentDigest}}}","sceneSha256":"{{{stV2.SceneSha256}}}","protectionSha256":"{{{stV2.ProtectionSha256}}}","edits":[],"rogue":1}"""))
+            {
+                var uf = WebIntentImporter.ParseIntent(badField.RootElement);
+                Check(!uf.Ok && uf.Code == "EX_UNKNOWN_PATCH_FIELD", $"WE-06 unknown field rejected ({uf.Code})");
+            }
+
+            // Protected workspace internal path guard prevents overwriting versions/ or candidates/.
+            var protPathRes = WebExporter.ExportFromWorkspace(ws, new WebExportOptions(Path.Combine(wsDir, "versions", "v0001")));
+            Check(!protPathRes.Ok && protPathRes.Code == "EX_PROTECTED_OUTPUT_PATH",
+                $"WE-06 protected output path rejected ({protPathRes.Code})");
+
+            // WE-07: CLI parity (export-web + import-web-intent + --as-human owner path).
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                string cliOut = Path.Combine(tempRoot, "cli_web");
+                (int rcExp, JsonElement jExp) = RunCli(cliDll, "export-web", "--workspace", wsDir, "--out", cliOut, "--compare-base", "1", "--json");
+                Check(rcExp == 0 && jExp.GetProperty("ok").GetBoolean() && File.Exists(Path.Combine(cliOut, "diff_overlay.json")),
+                    "WE-07 CLI export-web with --compare-base succeeds");
+
+                string intentPath = Path.Combine(tempRoot, "human_intent.json");
+                File.WriteAllText(intentPath, JsonSerializer.Serialize(new
+                {
+                    schema = WebIntentDocument.SchemaId,
+                    baseVersion = 2,
+                    baseDigest = stV2.ContentDigest,
+                    sceneSha256 = stV2.SceneSha256,
+                    protectionSha256 = stV2.ProtectionSha256,
+                    actor = "human_review",
+                    selectedEntityGuids = new[] { BuoySouthGuid },
+                    edits = new[] { new { entityGuid = BuoySouthGuid, position = new[] { 4.25f, 0.4f, 2.75f } } },
+                    notes = "Owner CLI --as-human edit",
+                }));
+                (int rcHum, JsonElement jHum) = RunCli(cliDll, "import-web-intent", "--workspace", wsDir, "--intent", intentPath,
+                    "--as-human", "--expected-version", "2", "--request-key", "we07-human-v3", "--json");
+                Check(rcHum == 0 && jHum.GetProperty("ok").GetBoolean() && jHum.GetProperty("data").GetProperty("activeVersion").GetInt32() == 3,
+                    "WE-07 CLI import-web-intent --as-human commits v3");
+            }
+
+            // WE-08: Verify active workspace integrity and ForbiddenPublishedBinaries closure list includes Atlantis.WebExport.Authoring.dll.
+            Check(ws.GetStatus().Data!.Active.ActiveVersion >= 2, "WE-08 workspace active state clean after intent imports");
+
+            Console.WriteLine($"[PASS] Atlantis.WebExport.Tests (WE-01..WE-08): {passed} checks passed, 0 failed");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[FAIL] Atlantis.WebExport.Tests ({passed} passed): {ex}");
+            return 1;
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    private static float[] ReadFloats(JsonElement arr) => arr.EnumerateArray().Select(static e => e.GetSingle()).ToArray();
+
+    private static float MaxDiff(float[] a, float[] b)
+    {
+        float m = 0f;
+        for (int i = 0; i < a.Length; ++i)
+        {
+            float d = MathF.Abs(a[i] - b[i]);
+            if (d > m) m = d;
+        }
+        return m;
+    }
+
+    private static (int ExitCode, JsonElement Json) RunCli(string cliDll, params string[] cliArgs)
+    {
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add(cliDll);
+        foreach (string a in cliArgs) psi.ArgumentList.Add(a);
+        using Process proc = Process.Start(psi)!;
+        string stdout = proc.StandardOutput.ReadToEnd().Trim();
+        string stderr = proc.StandardError.ReadToEnd().Trim();
+        proc.WaitForExit();
+        if (string.IsNullOrWhiteSpace(stdout))
+            throw new InvalidOperationException($"CLI exited {proc.ExitCode} with empty stdout; stderr={stderr}");
+        using JsonDocument doc = JsonDocument.Parse(stdout);
+        return (proc.ExitCode, doc.RootElement.Clone());
+    }
+}

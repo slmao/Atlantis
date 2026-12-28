@@ -137,6 +137,18 @@ public sealed record PublishActiveReport(
     bool ClosureClean,
     bool ProvenanceVerified);
 
+public sealed record WorkspaceSnapshotContext(
+    string SourceKind,
+    string SnapshotDir,
+    WorkspaceManifest Manifest,
+    int BaseVersion,
+    string? CandidateId,
+    string ContentDigest,
+    string WaveSha256,
+    string SceneSha256,
+    string ComponentsSha256,
+    string ProtectionSha256);
+
 // Shared atomic I/O and canonical SHA-256 utilities for the offline snapshot store.
 internal static class WorkspaceIO
 {

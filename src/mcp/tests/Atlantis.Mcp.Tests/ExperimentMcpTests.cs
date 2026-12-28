@@ -12,7 +12,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Atlantis.Mcp.Tests;
 
-// Spec 0331 R5/R7 (EX-08): real stdio MCP client tests proving exact 7-tool surface and CLI error/receipt parity.
+// Spec 0331 R5/R7 (EX-08) + Spec 0347 R5: real stdio MCP client tests proving exact 9-tool surface and CLI error/receipt parity.
 internal static class ExperimentMcpTests
 {
     private const string Turret0Guid = "32800000-0000-4000-8000-000000000201";
@@ -24,6 +24,8 @@ internal static class ExperimentMcpTests
     [
         "experiment.accept",
         "experiment.describe_scope",
+        "experiment.export_web",
+        "experiment.import_web_intent",
         "experiment.propose_combined",
         "experiment.propose_scene",
         "experiment.propose_wave",
@@ -54,11 +56,11 @@ internal static class ExperimentMcpTests
                 Arguments = [hostDll, "--experiment-workspace", wsDir],
             }), cancellationToken: cts.Token);
 
-            // 1. Exact closed 7-tool experiment.* list; never exposes human-edit or protection writes.
+            // 1. Exact closed 9-tool experiment.* list; never exposes human-edit or protection writes.
             var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
             string[] names = tools.Select(static t => t.Name).Order().ToArray();
             Check(names.SequenceEqual(ExpectedTools.Order()),
-                $"tools/list exposes exact 7 experiment.* tools, got [{string.Join(", ", names)}]");
+                $"tools/list exposes exact 9 experiment.* tools, got [{string.Join(", ", names)}]");
             Check(!names.Any(static n => n.Contains("human", StringComparison.OrdinalIgnoreCase) || n.Contains("protection", StringComparison.OrdinalIgnoreCase)),
                 "human-edit and protection writes never exposed to MCP");
 
@@ -158,7 +160,83 @@ internal static class ExperimentMcpTests
             Check(rbConflict.GetProperty("code").GetString() == "EX_ROLLBACK_CONFLICT",
                 "experiment.rollback refuses EX_ROLLBACK_CONFLICT across human edit");
 
-            Console.WriteLine($"Experiment MCP (EX-08): {passed} checks passed, 0 failed");
+            // 6. Spec 0347 R5: experiment.export_web (valid + protected path guard) and propose-only experiment.import_web_intent.
+            string exportOut = Path.Combine(Path.GetTempPath(), $"atlantis_mcp_web_{Guid.NewGuid():N}");
+            try
+            {
+                string badOut = Path.Combine(wsDir, "versions", "v4_bad");
+                JsonElement badExp = await CallJson(client, "experiment.export_web",
+                    JsonSerializer.Serialize(new { outDir = badOut }), cts.Token, expectToolError: true);
+                Check(badExp.GetProperty("code").GetString() == "EX_PROTECTED_OUTPUT_PATH",
+                    "experiment.export_web refuses workspace-internal output path");
+
+                JsonElement okExp = await CallJson(client, "experiment.export_web",
+                    JsonSerializer.Serialize(new { outDir = exportOut }), cts.Token);
+                Check(okExp.GetProperty("ok").GetBoolean() && okExp.GetProperty("data").GetProperty("nodeCount").GetInt32() == 16,
+                    "experiment.export_web exports deterministic 16-node glTF bundle");
+                string objMapPath = okExp.GetProperty("data").GetProperty("objectMapPath").GetString()!;
+                using JsonDocument omDoc = JsonDocument.Parse(File.ReadAllText(objMapPath));
+                JsonElement prov = omDoc.RootElement.GetProperty("provenance");
+                string baseDigest = prov.GetProperty("contentDigest").GetString()!;
+                string sceneSha = prov.GetProperty("sceneSha256").GetString()!;
+                string protSha = prov.GetProperty("protectionSha256").GetString()!;
+
+                // Valid intent imports as isolated PENDING candidate without advancing active v4.
+                string validIntentArgs = JsonSerializer.Serialize(new
+                {
+                    schema = "atlantis.web_intent/1",
+                    baseVersion = 4,
+                    baseDigest,
+                    sceneSha256 = sceneSha,
+                    protectionSha256 = protSha,
+                    actor = "browser_review",
+                    selectedEntityGuids = new[] { BuoyNorthGuid },
+                    edits = new[] { new { entityGuid = BuoyNorthGuid, position = new[] { 4.2f, 0.4f, -2.1f } } },
+                    notes = "MCP browser review intent",
+                });
+                JsonElement impOk = await CallJson(client, "experiment.import_web_intent", validIntentArgs, cts.Token);
+                Check(impOk.GetProperty("ok").GetBoolean()
+                    && impOk.GetProperty("data").GetProperty("verificationStatus").GetString() == "PENDING",
+                    "experiment.import_web_intent proposes isolated PENDING candidate");
+
+                JsonElement stAfter = await CallJson(client, "experiment.status", "{}", cts.Token);
+                Check(stAfter.GetProperty("data").GetProperty("active").GetProperty("activeVersion").GetInt32() == 4,
+                    "experiment.import_web_intent is strictly propose-only (activeVersion remains 4)");
+
+                // Stale baseVersion rejected with EX_STALE_BASE_VERSION.
+                string staleIntentArgs = JsonSerializer.Serialize(new
+                {
+                    schema = "atlantis.web_intent/1",
+                    baseVersion = 3,
+                    baseDigest,
+                    sceneSha256 = sceneSha,
+                    protectionSha256 = protSha,
+                    edits = new[] { new { entityGuid = BuoyNorthGuid, position = new[] { 4.2f, 0.4f, -2.1f } } },
+                });
+                JsonElement impStale = await CallJson(client, "experiment.import_web_intent", staleIntentArgs, cts.Token, expectToolError: true);
+                Check(impStale.GetProperty("code").GetString() == "EX_STALE_BASE_VERSION",
+                    "experiment.import_web_intent rejects stale baseVersion");
+
+                // Locked entity edit rejected with EX_LOCKED_ENTITY.
+                string lockedIntentArgs = JsonSerializer.Serialize(new
+                {
+                    schema = "atlantis.web_intent/1",
+                    baseVersion = 4,
+                    baseDigest,
+                    sceneSha256 = sceneSha,
+                    protectionSha256 = protSha,
+                    edits = new[] { new { entityGuid = Turret0Guid, position = new[] { 1.0f, 0.8f, -6.0f } } },
+                });
+                JsonElement impLocked = await CallJson(client, "experiment.import_web_intent", lockedIntentArgs, cts.Token, expectToolError: true);
+                Check(impLocked.GetProperty("code").GetString() == "EX_LOCKED_ENTITY",
+                    "experiment.import_web_intent rejects locked entity");
+            }
+            finally
+            {
+                try { if (Directory.Exists(exportOut)) Directory.Delete(exportOut, recursive: true); } catch { }
+            }
+
+            Console.WriteLine($"Experiment MCP (EX-08 + P1-A): {passed} checks passed, 0 failed");
             return 0;
         }
         catch (Exception ex)
