@@ -1802,10 +1802,15 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
                                m.emissiveFactor[2] * emissiveTexC[2]};
       }
     }
+    bool hasRuntimeEmissive = false;
     if (!entityEmissiveOverrides_.empty()) {
       if (const auto oit = entityEmissiveOverrides_.find(r.entity); oit != entityEmissiveOverrides_.end()) {
         inst.linearEmissive = oit->second;
+        hasRuntimeEmissive = true;
       }
+    }
+    if (!hasRuntimeEmissive && r.renderable.emissiveOverride) {
+      inst.linearEmissive = r.renderable.emissiveColor;
     }
     diffuseGiSyncScratch_.push_back(inst);
   }
@@ -1816,9 +1821,8 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
       std::numeric_limits<asset_system::AssetId>::max() - 1ULL;
   static constexpr asset_system::AssetId kEmissiveCardTwoSidedMeshId =
       std::numeric_limits<asset_system::AssetId>::max() - 2ULL;
-  const auto areaLights = lightHost_.areaLights();
   bool hasPureEmissiveCard = false;
-  for (const auto& al : areaLights) {
+  for (const auto& al : mergedAreaLightsScratch_) {
     if ((al.flags & kAreaLightFlagAffectDirect) == 0u && (al.flags & kAreaLightFlagAffectGi) != 0u &&
         al.intensity > 0.0f) {
       hasPureEmissiveCard = true;
@@ -1845,8 +1849,8 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
       }
     };
     ensureCardMeshes(pickGeometryRetained_ ? pickGeometry_ : diffuseGiExtraMeshes_);
-    for (std::size_t ci = 0; ci < areaLights.size(); ++ci) {
-      const auto& al = areaLights[ci];
+    for (std::size_t ci = 0; ci < mergedAreaLightsScratch_.size(); ++ci) {
+      const auto& al = mergedAreaLightsScratch_[ci];
       if ((al.flags & kAreaLightFlagAffectDirect) != 0u || (al.flags & kAreaLightFlagAffectGi) == 0u ||
           al.intensity <= 0.0f) {
         continue;
@@ -2103,7 +2107,8 @@ renderer::PlanarReflectionInput RuntimeApplication::writePlanarReflection(
 namespace {
 std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const FrameLightingData& lights,
                               const LocalLightSpotData& spots, float shadowOffset, float shadowWidth,
-                              float shadowCascadeDistance, const FogData& fog) {
+                              float shadowCascadeDistance, const FogData& fog,
+                              const std::vector<renderer::AreaLightGpu>* areaLights = nullptr) {
   std::uint64_t digest = 14695981039346656037ULL;
   const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
   for (const auto& draw : draws) {
@@ -2114,12 +2119,22 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
       mix(reinterpret_cast<std::uintptr_t>(draw.skinBuffer));
       mix(draw.skinJointPaletteOffset);
     }
+    if (draw.hasEmissiveOverride) {
+      mix(1ULL);
+      for (const float value : draw.emissiveOverride) mix(std::bit_cast<std::uint32_t>(value));
+    }
   }
   for (const auto byte : std::as_bytes(std::span(&lights, 1))) mix(std::to_integer<unsigned>(byte));
   for (std::uint32_t i = 0; i < std::min(lights.pointLightCount, kMaxPointLights); ++i) {
     for (const auto byte : std::as_bytes(std::span(&spots.spotCones[i], 1))) mix(std::to_integer<unsigned>(byte));
   }
   for (const auto byte : std::as_bytes(std::span(&fog, 1))) mix(std::to_integer<unsigned>(byte));
+  if (areaLights != nullptr) {
+    for (const auto& al : *areaLights) {
+      const auto* bytes = reinterpret_cast<const std::uint8_t*>(&al);
+      for (std::size_t i = 0; i < sizeof(al); ++i) mix(bytes[i]);
+    }
+  }
   mix(std::bit_cast<std::uint32_t>(shadowOffset));
   mix(std::bit_cast<std::uint32_t>(shadowWidth));
   mix(std::bit_cast<std::uint32_t>(shadowCascadeDistance));
@@ -2952,6 +2967,10 @@ void RuntimeApplication::runFrame() {
           item.hasEmissiveOverride = true;
         }
       }
+      if (!item.hasEmissiveOverride && renderable.renderable.emissiveOverride) {
+        item.emissiveOverride = renderable.renderable.emissiveColor;
+        item.hasEmissiveOverride = true;
+      }
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       drawItems.push_back(item);
     }
@@ -3003,6 +3022,7 @@ void RuntimeApplication::runFrame() {
     cameraIdentity = (cameraIdentity ^ activeCameraEntity_->generation()) * 1099511628211ULL;
     if (cameraIdentity == 0) cameraIdentity = 1;
   }
+  lightHost_.mergeAreaLights(lightInputs, mergedAreaLightsScratch_);
   syncDynamicDiffuseGi(visible ? *visible : renderables, /*waitForCompletion=*/false);
   maybeScrollDiffuseGiVolume(cameraWorldMatrix, /*waitForCompletion=*/false);
   populateAreaLightGpuScratch();
@@ -3045,13 +3065,13 @@ void RuntimeApplication::runFrame() {
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
         temporalContent(drawItems, frameLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                        frameFog);
+                        frameFog, &areaLightGpuScratch_);
     if (frameLighting.localShadowPointSlot != 0) {
       FrameLightingData fallbackLighting = frameLighting;
       fallbackLighting.localShadowPointSlot = 0;
       prepareInput.temporalContentDigestFallback =
           temporalContent(drawItems, fallbackLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                          frameFog);
+                          frameFog, &areaLightGpuScratch_);
     } else {
       prepareInput.temporalContentDigestFallback = prepareInput.temporalContentDigest;
     }
@@ -4929,7 +4949,7 @@ std::size_t RuntimeApplication::areaLightCount() const noexcept { return lightHo
 
 void RuntimeApplication::populateAreaLightGpuScratch() noexcept {
   areaLightGpuScratch_.clear();
-  for (const auto& al : lightHost_.areaLights()) {
+  for (const auto& al : mergedAreaLightsScratch_) {
     if ((al.flags & kAreaLightFlagAffectDirect) == 0u || al.intensity <= 0.0f) continue;
     if (areaLightGpuScratch_.size() >= renderer::kMaxAreaLights) break;
     areaLightGpuScratch_.push_back(renderer::AreaLightGpu{

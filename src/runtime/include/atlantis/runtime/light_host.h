@@ -73,6 +73,9 @@ struct AreaLightCommand {
   std::int32_t priority = 0;
 };
 
+// Extracts active scene-authored Area lights with front normal cross(right, up) = normalize(-column2) (ADR 0380 D1).
+[[nodiscard]] std::vector<AreaLightCommand> extractSceneAreaLights(std::span<const LightExtractionInput> lights);
+
 // Spec 0343 / ADR 0377: opt-in filmic tone mapping, analytical color grading, and fog sun in-scattering.
 enum class RuntimeToneMapOperator : std::uint32_t {
   Reinhard = 0,
@@ -156,6 +159,9 @@ class DynamicLightHost {
   // by (priority desc, distanceSqToCamera asc, submissionIndex asc) with 0 heap allocations.
   void mergeIntoFrameLighting(FrameLightingData& lighting, LocalLightSpotData& spotData,
                               const std::array<float, 3>& cameraWorldPosition) const noexcept;
+
+  // Merges runtime C ABI area lights ahead of scene-authored Area lights up to kMaxAreaLights (ADR 0380 D2).
+  void mergeAreaLights(std::span<const LightExtractionInput> lightInputs, std::vector<AreaLightCommand>& out) const;
 
   // Applies active sun color/intensity/direction and height-fog overrides onto extracted frame state.
   void applyAtmosphereOverride(FrameLightingData& lighting, FogData& fog) const noexcept;

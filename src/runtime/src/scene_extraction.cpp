@@ -390,6 +390,7 @@ atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingDa
   if (directionalShadowCascadeDistance) *directionalShadowCascadeDistance = 0.0f;
 
   for (const LightExtractionInput& input : lights) {
+    if (input.light.kind == atlantis::world::LightKind::Area) continue;
     if (input.light.kind == atlantis::world::LightKind::Directional) {
       if (data.directionalLightCount >= 1) {
         // Reached only if a caller bypasses both real gates (P3's

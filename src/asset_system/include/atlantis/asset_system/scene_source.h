@@ -37,6 +37,7 @@ struct ParsedSceneNode {
   std::optional<DecodedCamera> camera;
   std::optional<AssetGuid> meshAsset;
   std::optional<AssetGuid> materialAsset;
+  DecodedRenderableEmissive emissiveOverride;
   bool planarReflection = false;
   std::optional<DecodedLight> light;  // Spec 0019 D3: standalone -- never
                                         // co-present with camera/mesh on the
@@ -99,7 +100,7 @@ enum class SceneSourceParseError {
 // serializer (source v8, bounded legacy-v7 reader) encodes -- see scene::kSemanticVersion in
 // scene_semantic_schema.h. A semantic bump fails the conformance build until
 // this declaration (and the format, per ADR-0045) follows.
-inline constexpr std::uint32_t kSceneSourceSemanticVersion = 15;
+inline constexpr std::uint32_t kSceneSourceSemanticVersion = 16;
 inline constexpr std::uint32_t kSceneEnvironmentSemanticVersion = 3;
 inline constexpr std::uint32_t kSceneEnvironmentSourceVersion = 11;
 inline constexpr std::uint32_t kSceneLocalShadowSourceVersion = 12;
@@ -117,6 +118,7 @@ inline constexpr std::uint32_t kSceneShadowPcfSourceVersion = 23;
 inline constexpr std::uint32_t kSceneLensSourceVersion = 24;
 inline constexpr std::uint32_t kSceneAmbientOcclusionParamsSourceVersion = 25;
 inline constexpr std::uint32_t kSceneShadowCascadesSourceVersion = 26;
+inline constexpr std::uint32_t kSceneAreaLightEmissiveSourceVersion = 27;
 
 // Serializes back to the exact grammar parseSceneSource() accepts. Lossless
 // since Plan 0065 P1 (Spec 0065 Correction 2026-10-22; fixes Plan 0049 F5):

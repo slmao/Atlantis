@@ -247,6 +247,15 @@ internal static class Program
                 case "physics3d-stress-1000":
                     Physics3DTests.TestStress1000Boxes(opts);
                     break;
+                case "physics3d-p1-layout-and-queries":
+                    Physics3DP1Tests.TestLayoutAndQueries(opts);
+                    break;
+                case "physics3d-p1-gameplay-headless":
+                    Physics3DP1Tests.TestGameplayHeadless(opts);
+                    break;
+                case "physics3d-p1-gameplay-live":
+                    Physics3DP1Tests.TestGameplayLive(opts);
+                    break;
                 case "generate-ruins-replays":
                     GenerateRuinsAdventureReplays(opts);
                     break;

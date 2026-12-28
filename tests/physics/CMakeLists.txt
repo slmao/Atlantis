@@ -1,7 +1,8 @@
-# Native CPU physics tests (T1 accuracy, T2 lifecycle/faults, module boundary; Spec 0344 R2).
+# Native CPU physics tests (P0 T1/T2 + P1 T6a/T6b + module boundary; Specs 0344 & 0348).
 add_executable(atlantis_physics_tests
   module_boundary_tests.cpp
   physics_world_tests.cpp
+  physics_p1_tests.cpp
 )
 
 target_link_libraries(atlantis_physics_tests
@@ -9,6 +10,10 @@ target_link_libraries(atlantis_physics_tests
     Atlantis::Physics
     Catch2::Catch2WithMain
     atlantis_compiler_warnings
+)
+
+target_include_directories(atlantis_physics_tests PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/physics/src"
 )
 
 target_compile_definitions(atlantis_physics_tests PRIVATE

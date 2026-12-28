@@ -149,10 +149,12 @@ TEST_CASE("authoring: the queries read the document", "[authoring][session]") {
   for (const auto& type : c.schema()) names.push_back(type.name);
   std::sort(names.begin(), names.end());
   CHECK(names == std::vector<std::string_view>{"asset_system::scene::AmbientOcclusionSwitch",
+      "asset_system::scene::AreaEmissionMode", "asset_system::scene::AreaTwoSidedSwitch",
       "asset_system::scene::Camera", "asset_system::scene::CameraAmbientOcclusion",
       "asset_system::scene::CameraBloom", "asset_system::scene::CameraDepthOfField", "asset_system::scene::CameraFog",
       "asset_system::scene::CameraLens", "asset_system::scene::CameraShadowGrade",
-      "asset_system::scene::DepthOfFieldSwitch", "asset_system::scene::Light", "asset_system::scene::LightKind", "asset_system::scene::LocalShadowSwitch",
+      "asset_system::scene::DepthOfFieldSwitch", "asset_system::scene::EmissiveOverrideSwitch",
+      "asset_system::scene::Light", "asset_system::scene::LightKind", "asset_system::scene::LocalShadowSwitch",
       "asset_system::scene::PlanarReflectionSwitch", "asset_system::scene::Renderable",
       "asset_system::scene::ScreenSpaceDiffuseGiSwitch", "asset_system::scene::ShadowGradeSwitch",
       "asset_system::scene::ShadowPcfSwitch",

@@ -76,7 +76,7 @@ internal sealed class FakeDocument : IAuthoringDocument
                        },
                        Array.Empty<SchemaConstant>()),
         new SchemaType(LightKind, "asset_system::scene::LightKind", TypeKind.Enum, 1, Array.Empty<SchemaField>(),
-                       new[] { new SchemaConstant("Directional", 0), new SchemaConstant("Point", 1) }),
+                       new[] { new SchemaConstant("Directional", 0), new SchemaConstant("Point", 1), new SchemaConstant("Area", 2) }),
         new SchemaType(CameraType, "asset_system::scene::Camera", TypeKind.Struct, 1,
                        new[]
                        {

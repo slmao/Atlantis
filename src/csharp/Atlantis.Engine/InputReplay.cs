@@ -430,6 +430,7 @@ public static class ReplayRunner
         if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
         ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents, events,
             physics3D, sdkRoot, componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+        if (!ctx.ExitRequested) physics3D?.FlushInitialCommands();
 
         physics3D?.ResetTimingCounters();
 
@@ -657,7 +658,11 @@ public static class ReplayRunner
             components.SwapFrom(preparedStore);
             hud.Clear();
             module.OnSceneLoaded(ctx, info);
-            if (!scenes.HasPendingTransition) commands.Flush(backend, components);
+            if (!scenes.HasPendingTransition)
+            {
+                commands.Flush(backend, components);
+                physics3D?.FlushInitialCommands();
+            }
         }
 
         if (!ctx.ExitRequested && !commands.IsEmpty && !scenes.HasPendingTransition)

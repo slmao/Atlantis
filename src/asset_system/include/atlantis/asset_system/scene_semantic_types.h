@@ -99,31 +99,40 @@ struct Camera {
   friend bool operator==(const Camera&, const Camera&) = default;
 };
 
-enum class LightKind { Directional, Point };
+enum class LightKind { Directional, Point, Area };
 enum class LocalShadowSwitch { Off, On };
 enum class ShadowPcfSwitch { Off, On };
+enum class AreaTwoSidedSwitch { Off, On };
+enum class AreaEmissionMode { DirectAndGi, GiOnly, DirectOnly };
 
 struct Light {
   LightKind kind = LightKind::Directional;
   std::array<float, 3> color{1.0f, 1.0f, 1.0f};
   float intensity = 1.0f;
-  float range = 0.0f;  // > 0 for Point, 0 for Directional (scene schema)
+  float range = 0.0f;  // > 0 for Point/Area, 0 for Directional (scene schema)
   LocalShadowSwitch castLocalShadow = LocalShadowSwitch::Off;
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
   ShadowPcfSwitch shadowPcf = ShadowPcfSwitch::Off;
   float shadowCascadeDistance = 0.0f;
+  float areaWidth = 0.0f;
+  float areaHeight = 0.0f;
+  AreaTwoSidedSwitch areaTwoSided = AreaTwoSidedSwitch::Off;
+  AreaEmissionMode areaMode = AreaEmissionMode::DirectAndGi;
   friend bool operator==(const Light&, const Light&) = default;
 };
 
 // Authoring references are AssetGuids (ADR-0097); the artifact carries their
 // AssetId keys as a projection (Spec 0049 R5).
 enum class PlanarReflectionSwitch { Off, On };
+enum class EmissiveOverrideSwitch { Off, On };
 
 struct Renderable {
   AssetGuid meshAsset;
   std::optional<AssetGuid> materialAsset;
   PlanarReflectionSwitch planarReflection = PlanarReflectionSwitch::Off;
+  EmissiveOverrideSwitch emissiveOverride = EmissiveOverrideSwitch::Off;
+  std::array<float, 3> emissiveColor{0.0f, 0.0f, 0.0f};
   friend bool operator==(const Renderable&, const Renderable&) = default;
 };
 

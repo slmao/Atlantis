@@ -2204,6 +2204,10 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
           item.hasEmissiveOverride = true;
         }
       }
+      if (!item.hasEmissiveOverride && renderable.renderable.emissiveOverride) {
+        item.emissiveOverride = renderable.renderable.emissiveColor;
+        item.hasEmissiveOverride = true;
+      }
       if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
       drawItems.push_back(item);
     }
@@ -2341,6 +2345,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       return ResultT::Err(connection::ControlError::CaptureFailed);
     }
     const auto activeSceneRenderables = collectActiveSceneRenderables();
+    lightHost_.mergeAreaLights(lightInputs, mergedAreaLightsScratch_);
     syncDynamicDiffuseGi(activeSceneRenderables, /*waitForCompletion=*/true);
     maybeScrollDiffuseGiVolume(activeCamera->worldMatrix, /*waitForCompletion=*/true);
     const bool hasSkinnedAnimators = animationHost_.hasSkinnedAnimators();

@@ -265,7 +265,8 @@ public sealed partial class MainWindow
         foreach (SceneObjectPreset preset in new[]
         {
             SceneObjectPreset.Empty, SceneObjectPreset.Camera, SceneObjectPreset.DirectionalLight,
-            SceneObjectPreset.PointLight, SceneObjectPreset.Cube, SceneObjectPreset.Sphere, SceneObjectPreset.Plane,
+            SceneObjectPreset.PointLight, SceneObjectPreset.AreaLight, SceneObjectPreset.EmissiveCard,
+            SceneObjectPreset.Cube, SceneObjectPreset.Sphere, SceneObjectPreset.Plane,
         })
         {
             SceneObjectPreset p = preset;

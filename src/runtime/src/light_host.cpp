@@ -165,6 +165,71 @@ bool DynamicLightHost::setAreaLights(std::span<const AreaLightCommand> lights) {
 
 void DynamicLightHost::clearAreaLights() noexcept { areaLights_.clear(); }
 
+namespace {
+bool tryBuildSceneAreaLight(const LightExtractionInput& input, AreaLightCommand& cmd) noexcept {
+  if (input.light.kind != atlantis::world::LightKind::Area) return false;
+  const Mat4& m = input.worldMatrix;
+  std::array<float, 3> right{};
+  if (!normalize3({-m[0], -m[1], -m[2]}, right)) return false;
+  const std::array<float, 3> col1{m[4], m[5], m[6]};
+  if (!isFinite3(col1)) return false;
+  const float proj = col1[0] * right[0] + col1[1] * right[1] + col1[2] * right[2];
+  std::array<float, 3> up{};
+  if (!normalize3({col1[0] - right[0] * proj, col1[1] - right[1] * proj, col1[2] - right[2] * proj}, up)) {
+    return false;
+  }
+
+  std::uint32_t flags = input.light.areaTwoSided ? kAreaLightFlagTwoSided : 0u;
+  switch (input.light.areaMode) {
+    case atlantis::world::AreaEmissionMode::DirectAndGi:
+      flags |= kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi;
+      break;
+    case atlantis::world::AreaEmissionMode::GiOnly:
+      flags |= kAreaLightFlagAffectGi;
+      break;
+    case atlantis::world::AreaEmissionMode::DirectOnly:
+      flags |= kAreaLightFlagAffectDirect;
+      break;
+  }
+
+  cmd = AreaLightCommand{};
+  cmd.position = {m[12], m[13], m[14]};
+  cmd.range = input.light.range;
+  cmd.right = right;
+  cmd.halfWidth = input.light.areaWidth * 0.5f;
+  cmd.up = up;
+  cmd.halfHeight = input.light.areaHeight * 0.5f;
+  cmd.color = {input.light.color.x, input.light.color.y, input.light.color.z};
+  cmd.intensity = input.light.intensity;
+  cmd.flags = flags;
+  return DynamicLightHost::validateAreaLight(cmd);
+}
+}  // namespace
+
+std::vector<AreaLightCommand> extractSceneAreaLights(std::span<const LightExtractionInput> lights) {
+  std::vector<AreaLightCommand> out;
+  for (const LightExtractionInput& input : lights) {
+    if (out.size() >= DynamicLightHost::kMaxAreaLights) break;
+    AreaLightCommand cmd{};
+    if (tryBuildSceneAreaLight(input, cmd)) out.push_back(cmd);
+  }
+  return out;
+}
+
+void DynamicLightHost::mergeAreaLights(std::span<const LightExtractionInput> lightInputs,
+                                       std::vector<AreaLightCommand>& out) const {
+  out.clear();
+  for (const auto& al : areaLights_) {
+    if (out.size() >= kMaxAreaLights) return;
+    out.push_back(al);
+  }
+  for (const LightExtractionInput& input : lightInputs) {
+    if (out.size() >= kMaxAreaLights) break;
+    AreaLightCommand cmd{};
+    if (tryBuildSceneAreaLight(input, cmd)) out.push_back(cmd);
+  }
+}
+
 bool DynamicLightHost::setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept {
   if (!overrideCmd.has_value()) {
     atmosphereOverride_.reset();

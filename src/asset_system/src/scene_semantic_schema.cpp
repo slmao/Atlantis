@@ -102,9 +102,15 @@ constexpr std::array kDomains{
     closed(kLight, "shadowWidth", kDefaultDirectionalShadowWidth, kMaxDirectionalShadowWidth),
     of(kLight, "shadowPcf", DomainKind::Enumerated),
     closed(kLight, "shadowCascadeDistance", 0.0f, kMaxDirectionalShadowCascadeDistance),
+    atLeast(kLight, "areaWidth", 0.0f),
+    atLeast(kLight, "areaHeight", 0.0f),
+    of(kLight, "areaTwoSided", DomainKind::Enumerated),
+    of(kLight, "areaMode", DomainKind::Enumerated),
     of(kRenderable, "meshAsset", DomainKind::NonNilGuid),
     of(kRenderable, "materialAsset", DomainKind::NonNilGuid),
     of(kRenderable, "planarReflection", DomainKind::Enumerated),
+    of(kRenderable, "emissiveOverride", DomainKind::Enumerated),
+    closed(kRenderable, "emissiveColor", 0.0f, kEmissiveOverrideColorMax),
 };
 
 // R4 trace rows 1-8, 20-22. The artifact's node-count bound is a format
@@ -129,6 +135,8 @@ constexpr std::array kConstraints{
     ConstraintRule{Constraint::DirectionalShadowWidth},
     ConstraintRule{Constraint::DirectionalShadowPcf},
     ConstraintRule{Constraint::DirectionalShadowCascadeDistance},
+    ConstraintRule{Constraint::AreaLightExtentsMatchKind},
+    ConstraintRule{Constraint::MaxAreaLights, kMaxAreaLightsPerScene},
 };
 
 constexpr SceneSchema kSceneSchema{kSemanticVersion, kComponents, kDomains, kConstraints};
@@ -284,6 +292,8 @@ std::string_view toString(Constraint constraint) noexcept {
     case Constraint::DirectionalShadowWidth: return "DirectionalShadowWidth";
     case Constraint::DirectionalShadowPcf: return "DirectionalShadowPcf";
     case Constraint::DirectionalShadowCascadeDistance: return "DirectionalShadowCascadeDistance";
+    case Constraint::AreaLightExtentsMatchKind: return "AreaLightExtentsMatchKind";
+    case Constraint::MaxAreaLights: return "MaxAreaLights";
     case Constraint::DirectionalShadowDepthOffset: return "DirectionalShadowDepthOffset";
     case Constraint::LocalShadowSelection: return "LocalShadowSelection";
     case Constraint::InvalidNodeName: return "InvalidNodeName";

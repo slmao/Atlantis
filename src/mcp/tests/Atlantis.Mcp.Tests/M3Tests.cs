@@ -224,6 +224,62 @@ internal static partial class Program
             ++fixtureCount;
         }
         Check(fixtureCount > 20, "shared SDK fixture coverage was exercised");
+
+        // Spec 0346 R3: verify schema.scene exposes Area Light, Emissive Card & Renderable emissive fields
+        // and MCP closed tools (create_node + set_properties + drain_failures + apply_tracked + save) carry them unchanged.
+        var sceneSchema = Codec.DecodeSchema(File.ReadLines(Path.Combine(repo, "tests/csharp/conformance/codec_vectors.jsonl"))
+            .Where(l => l.Contains("\"case\":\"schema.scene\"", StringComparison.Ordinal))
+            .Select(l => Json.Parse(l).Find("wire")!).Single())!;
+        var lightType = sceneSchema.Single(t => t.ShortName == "Light");
+        var lightKindEnum = sceneSchema.Single(t => t.ShortName == "LightKind");
+        var areaModeEnum = sceneSchema.Single(t => t.ShortName == "AreaEmissionMode");
+        var rendType = sceneSchema.Single(t => t.ShortName == "Renderable");
+        Check(lightKindEnum.Constants.Any(c => c.Name == "Area" && c.Value == 2) &&
+              areaModeEnum.Constants.Any(c => c.Name == "GiOnly" && c.Value == 1) &&
+              lightType.Fields.Any(f => f.Name == "areaWidth") &&
+              lightType.Fields.Any(f => f.Name == "areaHeight") &&
+              lightType.Fields.Any(f => f.Name == "areaTwoSided") &&
+              lightType.Fields.Any(f => f.Name == "areaMode") &&
+              rendType.Fields.Any(f => f.Name == "emissiveOverride") &&
+              rendType.Fields.Any(f => f.Name == "emissiveColor"),
+            "Spec 0346 authoring schema exposes Area Light, Emissive Card, and Renderable emissive override fields");
+        {
+            QueueSession areaSession = new();
+            var areaRegistry = new ToolRegistry(areaSession);
+            string createArgs = Json.Write(JsonValue.NewObject()
+                .Set("position", JsonValue.Number(3UL))
+                .Set("components", JsonValue.NewArray().Push(JsonValue.String(lightType.Id.ToString()))));
+            CallToolResult created = areaRegistry.Invoke(Request("create_node", createArgs));
+            Check(created.IsError != true, "MCP create_node accepts Light component for Area Light");
+            string createdNode = areaSession.Calls[^1].Parameters.Find("commands")!.Items[0].Find("node")!.AsString;
+            string FieldIdOf(SchemaType t, string name) => t.Fields.Single(f => f.Name == name).Id.ToString();
+            JsonValue props = JsonValue.NewArray()
+                .Push(JsonValue.NewObject()
+                    .Set("address", JsonValue.NewObject().Set("node", JsonValue.String(createdNode))
+                        .Set("component", JsonValue.String(lightType.Id.ToString()))
+                        .Set("field", JsonValue.String(FieldIdOf(lightType, "kind"))))
+                    .Set("value", JsonValue.NewObject().Set("enum", JsonValue.Number(2L))))
+                .Push(JsonValue.NewObject()
+                    .Set("address", JsonValue.NewObject().Set("node", JsonValue.String(createdNode))
+                        .Set("component", JsonValue.String(lightType.Id.ToString()))
+                        .Set("field", JsonValue.String(FieldIdOf(lightType, "areaWidth"))))
+                    .Set("value", JsonValue.NewObject().Set("f32", JsonValue.Number(2.0f))))
+                .Push(JsonValue.NewObject()
+                    .Set("address", JsonValue.NewObject().Set("node", JsonValue.String(createdNode))
+                        .Set("component", JsonValue.String(lightType.Id.ToString()))
+                        .Set("field", JsonValue.String(FieldIdOf(lightType, "areaMode"))))
+                    .Set("value", JsonValue.NewObject().Set("enum", JsonValue.Number(1L))))
+                .Push(JsonValue.NewObject()
+                    .Set("address", JsonValue.NewObject().Set("node", JsonValue.String(Entity))
+                        .Set("component", JsonValue.String(rendType.Id.ToString()))
+                        .Set("field", JsonValue.String(FieldIdOf(rendType, "emissiveColor"))))
+                    .Set("value", JsonValue.NewObject().Set("vec3", Json.Parse("[12,2,0.5]"))));
+            CallToolResult setRes = areaRegistry.Invoke(Request("set_properties", Json.Write(JsonValue.NewObject().Set("properties", props))));
+            CallToolResult drainRes = areaRegistry.Invoke(Request("authoring.drain_failures", "{}"));
+            Check(setRes.IsError != true && drainRes.IsError != true &&
+                  areaSession.Calls[^2].Parameters.Find("commands")!.Items.Count == 4,
+                "MCP set_properties + drain_failures handles Area Light, Emissive Card & Renderable emissive override cleanly");
+        }
         QueueSession edgeSession = new();
         var edgeRegistry = new ToolRegistry(edgeSession);
         CallToolResult empty = edgeRegistry.Invoke(Request("set_properties", "{\"properties\":[]}"));

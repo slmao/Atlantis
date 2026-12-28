@@ -52,6 +52,15 @@ public static partial class Program
             ViewportGuides.Point(Vector3.Zero, float.NaN) is null && ViewportGuides.Point(Vector3.Zero, -1) is null,
             "point guide rejects collapsed and invalid circles");
 
+        var areaSingle = ViewportGuides.Area(identity, 2, 1, twoSided: false, mode: "DirectAndGi");
+        var areaCard = ViewportGuides.Area(identity, 2, 1, twoSided: true, mode: "GiOnly");
+        Check(areaSingle is { Segments.Count: 11, Anchor: null } &&
+            areaCard is { Segments.Count: 16, Anchor: null } &&
+            areaSingle.Segments[0].Color != areaCard.Segments[0].Color &&
+            Vector3.Dot(Vector3.Normalize(areaSingle.Segments[6].B - areaSingle.Segments[6].A), -Vector3.UnitZ) > .999f &&
+            ViewportGuides.Area(identity, 0, 1) is null && ViewportGuides.Area(identity, 2, float.NaN) is null,
+            "area light guide draws world rectangle, center cross, normal arrow along -col2, dual arrows for two-sided, and cyan tint for GiOnly");
+
         var doc = new FakeDocument();
         var parent = doc.Add(1, null, new(new(1, 2, 3), Vector3.Zero, new(2, 3, 4)));
         var selected = doc.Add(2, parent, new(new(1, 1, 1), Vector3.Zero, Vector3.One), FakeDocument.CameraType, FakeDocument.Light);

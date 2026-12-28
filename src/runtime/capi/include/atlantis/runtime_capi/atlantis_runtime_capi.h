@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 34u
+#define ATLANTIS_CAPI_VERSION_MINOR 35u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1118,16 +1118,39 @@ typedef struct AtlantisPhysicsWorld AtlantisPhysicsWorld;
 
 typedef enum AtlantisPhysicsMotionType {
   ATLANTIS_PHYSICS_MOTION_STATIC = 0,
-  ATLANTIS_PHYSICS_MOTION_DYNAMIC = 1
+  ATLANTIS_PHYSICS_MOTION_DYNAMIC = 1,
+  ATLANTIS_PHYSICS_MOTION_KINEMATIC = 2
 } AtlantisPhysicsMotionType;
+
+typedef enum AtlantisPhysicsShapeKind {
+  ATLANTIS_PHYSICS_SHAPE_BOX = 1,
+  ATLANTIS_PHYSICS_SHAPE_SPHERE = 2,
+  ATLANTIS_PHYSICS_SHAPE_CAPSULE = 3
+} AtlantisPhysicsShapeKind;
+
+typedef enum AtlantisPhysicsMotionQuality {
+  ATLANTIS_PHYSICS_QUALITY_DISCRETE = 0,
+  ATLANTIS_PHYSICS_QUALITY_LINEAR_CAST = 1
+} AtlantisPhysicsMotionQuality;
 
 typedef enum AtlantisPhysicsCommandKind {
   ATLANTIS_PHYSICS_CMD_CREATE_BOX_BODY = 1,
   ATLANTIS_PHYSICS_CMD_DESTROY_BODY = 2,
   ATLANTIS_PHYSICS_CMD_SET_BODY_ENABLED = 3,
   ATLANTIS_PHYSICS_CMD_ADD_IMPULSE = 4,
-  ATLANTIS_PHYSICS_CMD_TELEPORT = 5
+  ATLANTIS_PHYSICS_CMD_TELEPORT = 5,
+  ATLANTIS_PHYSICS_CMD_CREATE_BODY = 6,
+  ATLANTIS_PHYSICS_CMD_ADD_FORCE = 7,
+  ATLANTIS_PHYSICS_CMD_SET_VELOCITY = 8,
+  ATLANTIS_PHYSICS_CMD_MOVE_KINEMATIC = 9
 } AtlantisPhysicsCommandKind;
+
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_ALLOW_SLEEP (1u << 0)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_ENABLED (1u << 1)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_CLEAR_VELOCITY (1u << 2)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_IS_TRIGGER (1u << 3)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_SET_LINEAR_VELOCITY (1u << 4)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_SET_ANGULAR_VELOCITY (1u << 5)
 
 #define ATLANTIS_PHYSICS_BODY_FLAG_IS_SLEEPING (1u << 0)
 #define ATLANTIS_PHYSICS_BODY_FLAG_JUST_SLEPT (1u << 1)
@@ -1215,6 +1238,135 @@ ATLANTIS_CAPI_API int32_t atlantis_physics_read_changes(const AtlantisPhysicsWor
                                                         uint32_t* out_required);
 ATLANTIS_CAPI_API int32_t atlantis_physics_world_get_stats(const AtlantisPhysicsWorld* world,
                                                            AtlantisPhysicsWorldStatsV1* out_stats);
+
+/* Additive 3D Physics Gameplay Core C ABI (v1.35, Spec 0348 R5 / ADR 0382 D2). */
+typedef enum AtlantisPhysicsQueryKind {
+  ATLANTIS_PHYSICS_QUERY_RAYCAST = 1,
+  ATLANTIS_PHYSICS_QUERY_OVERLAP_SPHERE = 2,
+  ATLANTIS_PHYSICS_QUERY_OVERLAP_BOX = 3,
+  ATLANTIS_PHYSICS_QUERY_OVERLAP_CAPSULE = 4,
+  ATLANTIS_PHYSICS_QUERY_SHAPECAST_SPHERE = 5,
+  ATLANTIS_PHYSICS_QUERY_SHAPECAST_BOX = 6,
+  ATLANTIS_PHYSICS_QUERY_SHAPECAST_CAPSULE = 7
+} AtlantisPhysicsQueryKind;
+
+#define ATLANTIS_PHYSICS_QUERY_FLAG_INCLUDE_TRIGGERS (1u << 0)
+#define ATLANTIS_PHYSICS_QUERY_FLAG_CLOSEST_ONLY (1u << 1)
+#define ATLANTIS_PHYSICS_QUERY_FLAG_IGNORE_BACKFACES (1u << 2)
+#define ATLANTIS_PHYSICS_QUERY_HIT_FLAG_IS_TRIGGER (1u << 0)
+
+typedef enum AtlantisPhysicsEventKind {
+  ATLANTIS_PHYSICS_EVENT_CONTACT_ENTER = 1,
+  ATLANTIS_PHYSICS_EVENT_CONTACT_STAY = 2,
+  ATLANTIS_PHYSICS_EVENT_CONTACT_EXIT = 3,
+  ATLANTIS_PHYSICS_EVENT_TRIGGER_ENTER = 4,
+  ATLANTIS_PHYSICS_EVENT_TRIGGER_STAY = 5,
+  ATLANTIS_PHYSICS_EVENT_TRIGGER_EXIT = 6
+} AtlantisPhysicsEventKind;
+
+typedef struct AtlantisPhysicsCommandV2 {
+  uint32_t struct_size;
+  uint32_t kind;
+  AtlantisPhysicsBodyHandle handle;
+  AtlantisGuid entity_guid;
+  uint64_t entity_generation;
+  uint8_t motion_type;
+  uint8_t shape_kind;
+  uint8_t motion_quality;
+  uint8_t flags;
+  uint32_t layer_bits;
+  uint32_t collision_mask;
+  uint32_t tag_id;
+  uint32_t collider_id;
+  float mass;
+  float gravity_factor;
+  float friction;
+  float restitution;
+  float linear_damping;
+  float angular_damping;
+  float position[3];
+  float rotation[4];
+  float shape_params[3];
+  float scale[3];
+  float linear_velocity[3];
+  float angular_velocity[3];
+  float vector_param[3];
+  uint32_t reserved;
+} AtlantisPhysicsCommandV2;
+
+typedef struct AtlantisPhysicsQueryV1 {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint32_t layer_mask;
+  uint32_t flags;
+  uint32_t max_hits;
+  float max_distance;
+  AtlantisPhysicsBodyHandle ignore_body;
+  AtlantisGuid ignore_entity_guid;
+  uint64_t ignore_entity_generation;
+  float origin[3];
+  float direction[3];
+  float rotation[4];
+  float shape_params[3];
+  uint32_t reserved;
+} AtlantisPhysicsQueryV1;
+
+typedef struct AtlantisPhysicsQueryHitV1 {
+  uint32_t query_index;
+  uint32_t flags;
+  AtlantisPhysicsBodyHandle body;
+  AtlantisGuid entity_guid;
+  uint64_t entity_generation;
+  uint32_t collider_id;
+  uint32_t tag_id;
+  uint32_t sub_shape_id;
+  float distance;
+  float point[3];
+  float normal[3];
+} AtlantisPhysicsQueryHitV1;
+
+typedef struct AtlantisPhysicsQueryRangeV1 {
+  uint32_t offset;
+  uint32_t count;
+} AtlantisPhysicsQueryRangeV1;
+
+typedef struct AtlantisPhysicsEventV1 {
+  uint32_t kind;
+  uint32_t flags;
+  AtlantisPhysicsBodyHandle body_a;
+  AtlantisPhysicsBodyHandle body_b;
+  AtlantisGuid entity_a_guid;
+  uint64_t entity_a_generation;
+  AtlantisGuid entity_b_guid;
+  uint64_t entity_b_generation;
+  uint32_t tag_id_a;
+  uint32_t tag_id_b;
+  uint32_t collider_id_a;
+  uint32_t collider_id_b;
+  float contact_point[3];
+  float contact_normal[3];
+  float penetration_depth;
+  float normal_impulse;
+} AtlantisPhysicsEventV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_apply_commands_v2(AtlantisPhysicsWorld* world,
+                                                             const AtlantisPhysicsCommandV2* commands,
+                                                             uint32_t count,
+                                                             AtlantisPhysicsBodyHandle* out_handles,
+                                                             uint32_t* out_failed_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_query_batch(const AtlantisPhysicsWorld* world,
+                                                       const AtlantisPhysicsQueryV1* queries,
+                                                       uint32_t query_count,
+                                                       AtlantisPhysicsQueryHitV1* out_hits,
+                                                       uint32_t hit_capacity,
+                                                       AtlantisPhysicsQueryRangeV1* out_ranges,
+                                                       uint32_t* out_hit_count,
+                                                       uint32_t* out_required_hits);
+ATLANTIS_CAPI_API int32_t atlantis_physics_read_events(const AtlantisPhysicsWorld* world,
+                                                       AtlantisPhysicsEventV1* out_events,
+                                                       uint32_t capacity,
+                                                       uint32_t* out_count,
+                                                       uint32_t* out_required);
 
 #ifdef __cplusplus
 }

@@ -73,6 +73,12 @@ class ValidatedSceneData {
   [[nodiscard]] bool hasShadowCascades() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) { return node.light && node.light->shadowCascadeDistance != 0.0f; });
   }
+  [[nodiscard]] bool hasAreaLightsOrEmissiveOverride() const noexcept {
+    return std::ranges::any_of(nodes_, [](const auto& node) {
+      return (node.light && node.light->kind == DecodedLightKind::Area) ||
+             (node.renderable && !node.renderable->emissiveOverride.isDefault());
+    });
+  }
   [[nodiscard]] bool hasShadowCoverage() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) {
       return node.light && node.light->needsShadowCoverageVersion();

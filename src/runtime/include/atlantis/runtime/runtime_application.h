@@ -917,6 +917,7 @@ class RuntimeApplication {
   std::unordered_map<asset_system::AssetId, std::array<float, 3>> diffuseGiTexColorCache_;
   std::vector<StaticVoxelInstance> diffuseGiSyncScratch_;
   std::vector<std::uint8_t> diffuseGiSeenScratch_;
+  std::vector<AreaLightCommand> mergedAreaLightsScratch_;
   std::vector<atlantis::renderer::AreaLightGpu> areaLightGpuScratch_;
   void populateAreaLightGpuScratch() noexcept;
   void pollCompletedDiffuseGiUpload();
