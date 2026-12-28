@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+    <ProjectReference Include="../Atlantis.Rules.Core/Atlantis.Rules.Core.csproj" />
   </ItemGroup>
 
 </Project>

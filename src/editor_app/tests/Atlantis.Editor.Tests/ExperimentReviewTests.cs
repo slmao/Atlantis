@@ -183,6 +183,27 @@ public static partial class Program
                 && typeof(ExperimentProtectionMapPanel).IsSubclassOf(typeof(Avalonia.Controls.Control))
                 && typeof(ExperimentReviewInspectorPanel).IsSubclassOf(typeof(Avalonia.Controls.UserControl)),
                 "ER-07 ExperimentReview Avalonia control types inherit Window/Control/UserControl");
+
+            // RC-08 (Spec 0351 R3/R4): ExperimentReviewWorkspaceModel opens second slice SignalOutpost with pulse/rebase diagnostics.
+            string outpostDir = Path.Combine(repo, "examples", "csharp", "SignalOutpost");
+            string outpostWsDir = Path.Combine(tmpRoot, "outpost_ws");
+            var outpostModel = new ExperimentReviewWorkspaceModel();
+            ExperimentReviewActionResult soInit = outpostModel.InitWorkspaceFromProject(outpostDir, outpostWsDir);
+            Check(soInit.Ok && outpostModel.ProtectionOverlay is { Markers.Count: 10, LockedCount: 4, WritableCount: 2 },
+                $"RC-08 ExperimentReview opens SignalOutpost (10 nodes / 4 locked / 2 writable): {soInit.Message}");
+            Check(outpostModel.Diagnostics is not null
+                && outpostModel.Diagnostics.ScheduleAnalysis.GroupId == "phase_2"
+                && outpostModel.Diagnostics.ScheduleAnalysis.PeakConcurrentActive == 4
+                && outpostModel.Diagnostics.ScheduleAnalysis.PulseCount == 3,
+                "RC-08 ExperimentReview surfaces SignalOutpost phase_2 pulse/peak diagnostics");
+
+            var soProp = outpostModel.ProposeWritableEntityEdit("35100000-0000-4000-8000-000000000301", position: new[] { -3.4f, 0.5f, 4.4f });
+            Check(soProp.Ok && soProp.CandidateId is not null, "RC-08 SignalOutpost sensor_pod_alpha proposal created");
+            var soHum = outpostModel.CommitHumanTransformEdit("35100000-0000-4000-8000-000000000302", position: new[] { 5.1f, 0.5f, 4.9f }, requestKey: "rc08-human-v2");
+            Check(soHum.Ok && outpostModel.Active!.ActiveVersion == 2, "RC-08 SignalOutpost owner edit commits v2");
+            Check(outpostModel.SelectCandidate(soProp.CandidateId).Ok
+                && outpostModel.Diagnostics?.RebaseDiff is { FromVersion: 1, ToVersion: 2, ChangedEntities.Count: 1 },
+                "RC-08 selecting stale SignalOutpost candidate populates Diagnostics.RebaseDiff automatically");
         }
         finally
         {

@@ -94,7 +94,8 @@
       "atlantis.experiment.authoring": {
         "type": "Project",
         "dependencies": {
-          "Atlantis.Gameplay": "[1.0.0, )"
+          "Atlantis.Gameplay": "[1.0.0, )",
+          "Atlantis.Rules.Core": "[1.0.0, )"
         }
       },
       "atlantis.gameplay": {
@@ -111,6 +112,12 @@
           "Atlantis.Vfx.Authoring": "[1.0.0, )",
           "Atlantis.WebExport.Authoring": "[1.0.0, )",
           "ModelContextProtocol": "[2.3.0, 2.3.0]"
+        }
+      },
+      "atlantis.rules.core": {
+        "type": "Project",
+        "dependencies": {
+          "Atlantis.Gameplay": "[1.0.0, )"
         }
       },
       "atlantis.ui.authoring": {

@@ -1,0 +1,33 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "35100000-0000-4000-8000-000000000001",
+  "entities": [
+    {
+      "entity": "35100000-0000-4000-8000-000000000201",
+      "components": [
+        {
+          "type": "SignalOutpost.GameLogic.RelayCoreConfig",
+          "fields": { "MaxShield": 100, "PulsePower": 40 }
+        }
+      ]
+    },
+    {
+      "entity": "35100000-0000-4000-8000-000000000301",
+      "components": [
+        {
+          "type": "SignalOutpost.GameLogic.SensorPodConfig",
+          "fields": { "PodIndex": 0, "ScanRadius": 4.5 }
+        }
+      ]
+    },
+    {
+      "entity": "35100000-0000-4000-8000-000000000302",
+      "components": [
+        {
+          "type": "SignalOutpost.GameLogic.SensorPodConfig",
+          "fields": { "PodIndex": 1, "ScanRadius": 4.5 }
+        }
+      ]
+    }
+  ]
+}

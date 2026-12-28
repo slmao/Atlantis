@@ -367,4 +367,23 @@ if(ATLANTIS_CSHARP_ENABLED)
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}"
             --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
   set_tests_properties("csharp: webexport" PROPERTIES LABELS csharp TIMEOUT 180)
+
+  # Spec 0351 (P1-C): GPU-free, Node-free multi-game Atlantis.Rules.Core, SignalOutpost & diagnostics suite (RC-01..RC-07).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_rules_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Rules.Tests/Atlantis.Rules.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Rules.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Rules.Core"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Experiment.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.WebExport.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/SignalOutpost/src/GameLogic"
+    DEPENDS atlantis_csharp_rules_core atlantis_csharp_experiment_authoring atlantis_csharp_webexport_authoring atlantis_csharp_experiment_cli atlantis_csharp_engine)
+
+  add_test(NAME "csharp: rules-core"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_rules_tests_DLL}"
+            --tidefront-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront"
+            --outpost-dir "${CMAKE_SOURCE_DIR}/examples/csharp/SignalOutpost"
+            --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}")
+  set_tests_properties("csharp: rules-core" PROPERTIES LABELS csharp TIMEOUT 180)
 endif()

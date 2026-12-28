@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Spec 0351 / ADR 0385 (P1-C): GPU-free, Node-free Tier 1 verification suite for Atlantis.Rules.Core, SignalOutpost, and diagnostics. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Atlantis.Rules.Tests</RootNamespace>
+    <AssemblyName>Atlantis.Rules.Tests</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../src/csharp/Atlantis.Rules.Core/Atlantis.Rules.Core.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Experiment.Authoring/Atlantis.Experiment.Authoring.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.WebExport.Authoring/Atlantis.WebExport.Authoring.csproj" />
+    <ProjectReference Include="../../../examples/csharp/SignalOutpost/src/GameLogic/GameLogic.csproj" />
+  </ItemGroup>
+
+</Project>

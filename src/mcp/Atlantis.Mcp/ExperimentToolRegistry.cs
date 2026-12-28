@@ -14,7 +14,7 @@ using ModelContextProtocol.Server;
 
 namespace Atlantis.Mcp;
 
-// Closed 9-tool experiment.* MCP bridge (Spec 0331 R5 / Spec 0347 R5): delegates directly to ExperimentWorkspace & WebExporter.
+// Closed 10-tool experiment.* MCP bridge (Spec 0331 R5 / Spec 0347 R5 / Spec 0351 R3): delegates directly to ExperimentWorkspace & WebExporter.
 internal sealed class ExperimentToolRegistry
 {
     private readonly ExperimentWorkspace _workspace;
@@ -49,6 +49,9 @@ internal sealed class ExperimentToolRegistry
         ("experiment.import_web_intent",
             "Validate a browser atlantis.web_intent/1 payload against active provenance and propose an isolated PENDING candidate (propose-only).",
             """{"type":"object","properties":{"schema":{"type":"string"},"baseVersion":{"type":"integer"},"baseDigest":{"type":"string"},"sceneSha256":{"type":"string"},"protectionSha256":{"type":"string"},"actor":{"type":"string"},"selectedEntityGuids":{"type":"array","items":{"type":"string"}},"edits":{"type":"array"},"notes":{"type":"string"}},"required":["schema","baseVersion","baseDigest","sceneSha256","protectionSha256","edits"],"additionalProperties":false}"""),
+        ("experiment.diagnose",
+            "Read-only pre-flight schedule pulse/breather occupancy diagnostics and optional stale-base rebase diff since a prior version.",
+            """{"type":"object","properties":{"sinceVersion":{"type":["integer","null"]},"candidateId":{"type":["string","null"]}},"additionalProperties":false}"""),
     ];
 
     internal static ImmutableArray<Tool> Tools { get; } = Specs.Select(static s => new Tool
@@ -115,6 +118,7 @@ internal sealed class ExperimentToolRegistry
                     "experiment.rollback" => HandleRollback(root),
                     "experiment.export_web" => HandleExportWeb(root),
                     "experiment.import_web_intent" => HandleImportWebIntent(root),
+                    "experiment.diagnose" => HandleDiagnose(root),
                     _ => FormatResult(WorkspaceResult<object>.Fail("EX_UNKNOWN_TOOL", $"Unknown experiment tool '{request.Name}'.")),
                 };
             }
@@ -253,6 +257,33 @@ internal sealed class ExperimentToolRegistry
     {
         var parsed = WebIntentImporter.ParseIntent(root);
         return parsed.Ok ? FormatResult(WebIntentImporter.ProposeFromIntent(_workspace, parsed.Data!)) : FormatResult(parsed);
+    }
+
+    private CallToolResult HandleDiagnose(JsonElement root)
+    {
+        int? sinceVer = null;
+        string? candId = null;
+        foreach (JsonProperty p in root.EnumerateObject())
+        {
+            switch (p.Name)
+            {
+                case "sinceVersion":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    if (p.Value.ValueKind != JsonValueKind.Number || !p.Value.TryGetInt32(out int sv))
+                        return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "sinceVersion must be integer.", "sinceVersion"));
+                    sinceVer = sv;
+                    break;
+                case "candidateId":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    if (p.Value.ValueKind != JsonValueKind.String)
+                        return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "candidateId must be string.", "candidateId"));
+                    candId = p.Value.GetString();
+                    break;
+                default:
+                    return FormatResult(WorkspaceResult<object>.Fail("EX_UNKNOWN_PATCH_FIELD", $"Unknown field '{p.Name}'.", p.Name));
+            }
+        }
+        return FormatResult(_workspace.DiagnoseWorkspace(sinceVer, candId));
     }
 
     private static WorkspaceResult<object>? ExpectEmptyArgs(JsonElement root)

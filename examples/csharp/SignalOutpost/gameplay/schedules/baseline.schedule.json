@@ -1,0 +1,20 @@
+{
+  "schema": "atlantis.rules.schedule/1",
+  "handlerRegistryVersion": 1,
+  "tickRateHz": 60,
+  "scheduleEndTick": 2700,
+  "tailObservationTicks": 300,
+  "maxItemsPerTick": 4,
+  "items": [
+    { "itemId": "p1_s01", "phaseId": "phase_1", "subGroupId": "p1_intro", "atTick": 120, "kind": "jammer", "lane": 0, "maxHp": 40, "reward": 10, "maxDwellTicks": 180 },
+    { "itemId": "p1_s02", "phaseId": "phase_1", "subGroupId": "p1_carry", "atTick": 1140, "kind": "jammer", "lane": 1, "maxHp": 40, "reward": 10, "maxDwellTicks": 100 },
+    { "itemId": "p2_s01", "phaseId": "phase_2", "subGroupId": "p2_burst_1", "atTick": 1280, "kind": "drone", "lane": 0, "maxHp": 50, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_s02", "phaseId": "phase_2", "subGroupId": "p2_burst_1", "atTick": 1280, "kind": "drone", "lane": 1, "maxHp": 50, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_s03", "phaseId": "phase_2", "subGroupId": "p2_burst_1", "atTick": 1280, "kind": "drone", "lane": 2, "maxHp": 50, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_s04", "phaseId": "phase_2", "subGroupId": "p2_burst_1", "atTick": 1280, "kind": "drone", "lane": 3, "maxHp": 50, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_s05", "phaseId": "phase_2", "subGroupId": "p2_burst_2", "atTick": 1860, "kind": "drone", "lane": 0, "maxHp": 50, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_s06", "phaseId": "phase_2", "subGroupId": "p2_burst_2", "atTick": 1860, "kind": "drone", "lane": 1, "maxHp": 50, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_s07", "phaseId": "phase_2", "subGroupId": "p2_burst_2", "atTick": 1860, "kind": "drone", "lane": 2, "maxHp": 50, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_s08", "phaseId": "phase_2", "subGroupId": "p2_burst_2", "atTick": 1860, "kind": "drone", "lane": 3, "maxHp": 50, "reward": 15, "maxDwellTicks": 180 }
+  ]
+}

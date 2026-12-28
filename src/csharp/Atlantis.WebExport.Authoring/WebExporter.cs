@@ -110,7 +110,7 @@ public static class WebExporter
                 nodeMapRecords);
 
             WebDiffOverlayDocument? diffDoc = compareCtx is not null
-                ? BuildDiffOverlay(compareCtx, scene, orderedNodes, waves, nodeMetaByGuid, ctx.ContentDigest)
+                ? BuildDiffOverlay(compareCtx, scene, orderedNodes, prot, waves, nodeMetaByGuid, ctx.ContentDigest)
                 : null;
 
             return WorkspaceResult<WebSnapshotInspection>.Success(new WebSnapshotInspection(objectMap, diffDoc, lockedCount, writableCount));
@@ -240,7 +240,7 @@ public static class WebExporter
             string? diffPath = null;
             if (compareCtx is not null)
             {
-                WebDiffOverlayDocument diffDoc = BuildDiffOverlay(compareCtx, scene, orderedNodes, waves, nodeMetaByGuid, contentDigest);
+                WebDiffOverlayDocument diffDoc = BuildDiffOverlay(compareCtx, scene, orderedNodes, prot, waves, nodeMetaByGuid, contentDigest);
                 diffPath = Path.Combine(absOut, "diff_overlay.json");
                 WriteTextUtf8Lf(diffPath, SerializeCanonical(diffDoc));
             }
@@ -352,6 +352,7 @@ public static class WebExporter
         WorkspaceSnapshotContext baseCtx,
         SceneSourceDocument targetScene,
         IReadOnlyList<SceneNodeView> targetNodes,
+        ProtectionDocument? prot,
         WaveDocument? targetWaves,
         IReadOnlyDictionary<string, (string Label, string ProtectionMode)> meta,
         string targetDigest)
@@ -387,10 +388,14 @@ public static class WebExporter
             }
             if (moved.Count > 0)
             {
+                bool InEditableWindow(WaveSpawnItem s) => prot is null
+                    || (s.WaveId == prot.EditableWindow.WaveId
+                        && s.AtTick >= prot.EditableWindow.StartTick
+                        && s.AtTick < prot.EditableWindow.EndTick);
                 waveDiff = new WebWaveDiff(
                     moved,
-                    bw.Spawns.Where(static s => s.WaveId == "wave_3" && s.AtTick >= 2400 && s.AtTick < 3600).Select(static s => s.AtTick).Distinct().Order().ToList(),
-                    targetWaves.Spawns.Where(static s => s.WaveId == "wave_3" && s.AtTick >= 2400 && s.AtTick < 3600).Select(static s => s.AtTick).Distinct().Order().ToList());
+                    bw.Spawns.Where(InEditableWindow).Select(static s => s.AtTick).Distinct().Order().ToList(),
+                    targetWaves.Spawns.Where(InEditableWindow).Select(static s => s.AtTick).Distinct().Order().ToList());
             }
         }
 
