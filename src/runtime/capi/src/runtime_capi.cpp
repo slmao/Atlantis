@@ -3836,4 +3836,60 @@ int32_t atlantis_rt_clear_color_grading(AtlantisRuntime* rt) {
   }
 }
 
+int32_t atlantis_rt_set_volumetric_fog(AtlantisRuntime* rt, const AtlantisVolumetricFogV1* settings) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisVolumetricFogV1) == 80u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (settings == nullptr) {
+      rt->app->clearVolumetricFog();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (settings->struct_size != sizeof(AtlantisVolumetricFogV1)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisVolumetricFogV1::struct_size mismatch");
+    }
+    if (settings->enabled > 1u || settings->flags != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisVolumetricFogV1 enabled/flags out of range");
+    }
+    const atlantis::runtime::VolumetricFogSettings hostSettings{
+        .enabled = settings->enabled != 0u,
+        .density = settings->density,
+        .anisotropy = settings->anisotropy,
+        .albedoRgb = {settings->albedo_rgb[0], settings->albedo_rgb[1], settings->albedo_rgb[2]},
+        .extinctionScale = settings->extinction_scale,
+        .heightBase = settings->height_base,
+        .heightFalloff = settings->height_falloff,
+        .maxDistance = settings->max_distance,
+        .giContribution = settings->gi_contribution,
+        .sunScatteringScale = settings->sun_scattering_scale,
+        .localLightScatteringScale = settings->local_light_scattering_scale,
+        .temporalBlend = settings->temporal_blend,
+        .affectSky = settings->affect_sky,
+        .ambientEmissionRgb = {settings->ambient_emission_rgb[0], settings->ambient_emission_rgb[1],
+                               settings->ambient_emission_rgb[2]},
+    };
+    if (!rt->app->setVolumetricFog(hostSettings)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "volumetric fog parameters out of range");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_volumetric_fog");
+  }
+}
+
+int32_t atlantis_rt_clear_volumetric_fog(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    rt->app->clearVolumetricFog();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_volumetric_fog");
+  }
+}
+
 }  // extern "C"

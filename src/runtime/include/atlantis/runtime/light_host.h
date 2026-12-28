@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atlantis/runtime/scene_extraction.h>
+#include <atlantis/renderer/volumetric_fog.h>
 
 #include <array>
 #include <cstddef>
@@ -105,6 +106,29 @@ struct ColorGradingSettings {
   }
 };
 
+// Spec 0349 / ADR 0383: Opt-in Froxel volumetric fog & volumetric light beam settings (0 B / 0 passes when off).
+struct VolumetricFogSettings {
+  bool enabled = false;
+  float density = 0.0f;
+  float anisotropy = 0.65f;
+  std::array<float, 3> albedoRgb{0.90f, 0.92f, 0.96f};
+  float extinctionScale = 1.0f;
+  float heightBase = 0.0f;
+  float heightFalloff = 0.15f;
+  float maxDistance = 64.0f;
+  float giContribution = 1.0f;
+  float sunScatteringScale = 1.0f;
+  float localLightScatteringScale = 1.0f;
+  float temporalBlend = 0.85f;
+  float affectSky = 1.0f;
+  std::array<float, 3> ambientEmissionRgb{0.0f, 0.0f, 0.0f};
+
+  [[nodiscard]] bool active() const noexcept { return enabled && density > 0.0f; }
+};
+
+[[nodiscard]] renderer::ViewVolumetricFogSettings toRendererVolumetricFog(
+    const VolumetricFogSettings& settings) noexcept;
+
 // Pure-CPU, zero-GPU-allocation Runtime host for dynamic Point/Spot/Area lights and live atmosphere overrides.
 // Frame-thread-only; not thread-safe.
 class DynamicLightHost {
@@ -117,6 +141,7 @@ class DynamicLightHost {
   [[nodiscard]] static bool validateAtmosphereOverride(const AtmosphereOverrideCommand& cmd) noexcept;
   [[nodiscard]] static bool validateContactShadows(const ContactShadowSettings& settings) noexcept;
   [[nodiscard]] static bool validateColorGrading(const ColorGradingSettings& settings) noexcept;
+  [[nodiscard]] static bool validateVolumetricFog(const VolumetricFogSettings& settings) noexcept;
 
   // Atomically validates and replaces active dynamic lights; leaves prior list untouched on failure.
   [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
@@ -145,6 +170,12 @@ class DynamicLightHost {
   [[nodiscard]] const ColorGradingSettings& colorGrading() const noexcept { return colorGrading_; }
   [[nodiscard]] bool hasColorGrading() const noexcept { return !colorGrading_.isDefault(); }
 
+  // Atomically validates and updates Froxel volumetric fog settings; clear disables with 0 GPU overhead.
+  [[nodiscard]] bool setVolumetricFog(const VolumetricFogSettings& settings) noexcept;
+  void clearVolumetricFog() noexcept;
+  [[nodiscard]] const VolumetricFogSettings& volumetricFog() const noexcept { return volumetricFog_; }
+  [[nodiscard]] bool hasVolumetricFog() const noexcept { return volumetricFog_.active(); }
+
   void clearAll() noexcept;
 
   [[nodiscard]] bool hasDynamicLights() const noexcept { return !lights_.empty(); }
@@ -172,6 +203,7 @@ class DynamicLightHost {
   std::optional<AtmosphereOverrideCommand> atmosphereOverride_;
   ContactShadowSettings contactShadows_{};
   ColorGradingSettings colorGrading_{};
+  VolumetricFogSettings volumetricFog_{};
 };
 
 }  // namespace atlantis::runtime

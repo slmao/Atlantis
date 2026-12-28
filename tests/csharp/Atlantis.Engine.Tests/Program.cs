@@ -189,6 +189,7 @@ internal static class Program
                     break;
                 case "lights-and-wind":
                     TestLightsAndWindHeadless();
+                    TestVolumetricFogHeadless();
                     break;
                 case "terrain-blend-spline":
                     TestTerrainBlendAndSplineHeadless();
@@ -198,6 +199,9 @@ internal static class Program
                     break;
                 case "color-grading":
                     TestColorGradingHeadless();
+                    break;
+                case "volumetric-fog":
+                    TestVolumetricFogHeadless();
                     break;
                 case "live-lights-and-wind":
                     TestLiveLightsAndWind(opts);
@@ -10122,6 +10126,38 @@ internal static class Program
         view.ClearAll();
         Assert(view.CurrentColorGrading == ColorGradingSettings.Default, "Expected ClearAll to reset ColorGrading");
         Console.WriteLine("PASS engine color-grading (0 B steady-state alloc across 1,000 updates)");
+    }
+
+    private static void TestVolumetricFogHeadless()
+    {
+        var view = new HeadlessLightView();
+        Assert(view.CurrentVolumetricFog == VolumetricFogSettings.Off, "Expected VolumetricFog Off default");
+        VolumetricFogSettings shafts = VolumetricFogSettings.SunShafts with
+        {
+            Density = 0.06f,
+            GiContribution = 1.4f,
+            AmbientEmissionRgb = new Vector3(0.01f, 0.02f, 0.03f),
+        };
+        view.SetVolumetricFog(in shafts);
+        Assert(view.CurrentVolumetricFog.Enabled, "Expected Enabled");
+        Assert(MathF.Abs(view.CurrentVolumetricFog.Density - 0.06f) < 1e-5f, "Expected Density 0.06");
+        Assert(MathF.Abs(view.CurrentVolumetricFog.GiContribution - 1.4f) < 1e-5f, "Expected GiContribution 1.4");
+
+        VolumetricFogSettings def = VolumetricFogSettings.Default;
+        long allocStart = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; ++i)
+        {
+            view.SetVolumetricFog(in def);
+        }
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
+        Assert(allocBytes == 0L, $"Expected 0 B steady-state alloc in HeadlessLightView.SetVolumetricFog, got {allocBytes} B");
+
+        view.ClearVolumetricFog();
+        Assert(view.CurrentVolumetricFog == VolumetricFogSettings.Off, "Expected reset to Off");
+        view.SetVolumetricFog(in shafts);
+        view.ClearAll();
+        Assert(view.CurrentVolumetricFog == VolumetricFogSettings.Off, "Expected ClearAll to reset VolumetricFog");
+        Console.WriteLine("PASS engine volumetric-fog (0 B steady-state alloc across 1,000 updates)");
     }
 
     private sealed class MockEmissiveWorld : IWorldView

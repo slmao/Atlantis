@@ -3,6 +3,7 @@ add_library(atlantis_renderer STATIC
   src/deferred_frame.cpp
   src/diffuse_gi.cpp
   src/specular_gi.cpp
+  src/volumetric_fog.cpp
   src/draw_order.cpp
   src/frustum_culling.cpp
   src/mesh.cpp

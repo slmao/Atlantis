@@ -477,3 +477,72 @@ TEST_CASE("Spec 0343: DynamicLightHost validates ColorGradingSettings and propag
   host.clearAll();
   CHECK_FALSE(host.hasColorGrading());
 }
+
+TEST_CASE("Spec 0349: DynamicLightHost validates VolumetricFogSettings atomically and clears on clearAll",
+          "[runtime][light_host][spec0349]") {
+  const float kNaN = std::numeric_limits<float>::quiet_NaN();
+  DynamicLightHost host;
+  CHECK_FALSE(host.hasVolumetricFog());
+  CHECK_FALSE(host.volumetricFog().active());
+
+  atlantis::runtime::VolumetricFogSettings valid{};
+  valid.enabled = true;
+  valid.density = 0.04f;
+  valid.anisotropy = 0.72f;
+  valid.albedoRgb = {0.92f, 0.90f, 0.85f};
+  valid.extinctionScale = 1.25f;
+  valid.heightBase = 1.5f;
+  valid.heightFalloff = 0.2f;
+  valid.maxDistance = 80.0f;
+  valid.giContribution = 1.5f;
+  valid.sunScatteringScale = 2.0f;
+  valid.localLightScatteringScale = 1.75f;
+  valid.temporalBlend = 0.85f;
+  valid.affectSky = 0.9f;
+  valid.ambientEmissionRgb = {0.01f, 0.02f, 0.03f};
+  REQUIRE(host.setVolumetricFog(valid));
+  CHECK(host.hasVolumetricFog());
+
+  const auto viewFog = atlantis::runtime::toRendererVolumetricFog(host.volumetricFog());
+  CHECK(viewFog.active());
+  CHECK(viewFog.density == Catch::Approx(0.04f));
+  CHECK(viewFog.anisotropy == Catch::Approx(0.72f));
+  CHECK(viewFog.maxDistance == Catch::Approx(80.0f));
+
+  // Invalid inputs rejected atomically without mutating prior settings.
+  auto bad = valid;
+  bad.density = -0.01f;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  bad = valid;
+  bad.density = 2.5f;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  bad = valid;
+  bad.anisotropy = 0.95f;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  bad = valid;
+  bad.extinctionScale = 0.05f;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  bad = valid;
+  bad.maxDistance = 4.0f;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  bad = valid;
+  bad.temporalBlend = 0.99f;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  bad = valid;
+  bad.albedoRgb[0] = 1.2f;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  bad = valid;
+  bad.ambientEmissionRgb[2] = 12.0f;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  bad = valid;
+  bad.heightBase = kNaN;
+  CHECK_FALSE(host.setVolumetricFog(bad));
+  CHECK(host.volumetricFog().density == Catch::Approx(0.04f));
+  CHECK(host.volumetricFog().maxDistance == Catch::Approx(80.0f));
+
+  host.clearVolumetricFog();
+  CHECK_FALSE(host.hasVolumetricFog());
+  REQUIRE(host.setVolumetricFog(valid));
+  host.clearAll();
+  CHECK_FALSE(host.hasVolumetricFog());
+}

@@ -2108,7 +2108,8 @@ namespace {
 std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const FrameLightingData& lights,
                               const LocalLightSpotData& spots, float shadowOffset, float shadowWidth,
                               float shadowCascadeDistance, const FogData& fog,
-                              const std::vector<renderer::AreaLightGpu>* areaLights = nullptr) {
+                              const std::vector<renderer::AreaLightGpu>* areaLights = nullptr,
+                              const renderer::ViewVolumetricFogSettings* volumetricFog = nullptr) {
   std::uint64_t digest = 14695981039346656037ULL;
   const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
   for (const auto& draw : draws) {
@@ -2134,6 +2135,23 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
       const auto* bytes = reinterpret_cast<const std::uint8_t*>(&al);
       for (std::size_t i = 0; i < sizeof(al); ++i) mix(bytes[i]);
     }
+  }
+  if (volumetricFog != nullptr && volumetricFog->active()) {
+    // Mix active Froxel fog params so TAA resets on live volumetric setting edits; inactive preserves exact Off digest.
+    mix(0x564F4C46ULL);
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->density));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->anisotropy));
+    for (const float c : volumetricFog->albedoRgb) mix(std::bit_cast<std::uint32_t>(c));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->extinctionScale));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->heightBase));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->heightFalloff));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->maxDistance));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->giContribution));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->sunScatteringScale));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->localLightScatteringScale));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->temporalBlend));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->affectSky));
+    for (const float c : volumetricFog->ambientEmissionRgb) mix(std::bit_cast<std::uint32_t>(c));
   }
   mix(std::bit_cast<std::uint32_t>(shadowOffset));
   mix(std::bit_cast<std::uint32_t>(shadowWidth));
@@ -3015,6 +3033,7 @@ void RuntimeApplication::runFrame() {
       .gammaRgb = cg.gammaRgb,
       .gainRgb = cg.gainRgb,
   };
+  prepareEffects.volumetricFog = toRendererVolumetricFog(lightHost_.volumetricFog());
   std::uint64_t cameraIdentity = 0;
   if (activeCameraEntity_) {
     cameraIdentity = 14695981039346656037ULL;
@@ -3065,13 +3084,13 @@ void RuntimeApplication::runFrame() {
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
         temporalContent(drawItems, frameLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                        frameFog, &areaLightGpuScratch_);
+                        frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog);
     if (frameLighting.localShadowPointSlot != 0) {
       FrameLightingData fallbackLighting = frameLighting;
       fallbackLighting.localShadowPointSlot = 0;
       prepareInput.temporalContentDigestFallback =
           temporalContent(drawItems, fallbackLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                          frameFog, &areaLightGpuScratch_);
+                          frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog);
     } else {
       prepareInput.temporalContentDigestFallback = prepareInput.temporalContentDigest;
     }
@@ -4988,6 +5007,16 @@ void RuntimeApplication::clearColorGrading() noexcept { lightHost_.clearColorGra
 
 const ColorGradingSettings& RuntimeApplication::colorGrading() const noexcept {
   return lightHost_.colorGrading();
+}
+
+bool RuntimeApplication::setVolumetricFog(const VolumetricFogSettings& settings) noexcept {
+  return lightHost_.setVolumetricFog(settings);
+}
+
+void RuntimeApplication::clearVolumetricFog() noexcept { lightHost_.clearVolumetricFog(); }
+
+const VolumetricFogSettings& RuntimeApplication::volumetricFog() const noexcept {
+  return lightHost_.volumetricFog();
 }
 
 bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
