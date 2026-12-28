@@ -210,7 +210,7 @@ TEST_CASE("cli: schema list and schema inspect", "[cli]") {
   CHECK(s.run("schema inspect Light", Outcome::Done) == light);
   CHECK(s.run("schema inspect world::Light", Outcome::Done) == light);
   CHECK(s.run("schema inspect LightKind", Outcome::Done) ==
-        "LightKind enum (world::LightKind) v1\n  Directional = 0\n  Point = 1\n");
+        "LightKind enum (world::LightKind) v1\n  Directional = 0\n  Point = 1\n  Area = 2\n");
   const std::string renderable = s.run("schema inspect Renderable", Outcome::Done);
   CHECK(renderable.starts_with(
       "Renderable struct (world::Renderable) v1\n"

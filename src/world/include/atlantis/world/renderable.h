@@ -2,6 +2,7 @@
 
 #include <atlantis/asset_system/asset_id.h>
 
+#include <array>
 #include <optional>
 
 namespace atlantis::world {
@@ -15,6 +16,9 @@ namespace atlantis::world {
 struct Renderable {
   atlantis::asset_system::AssetId meshAsset = 0;
   std::optional<atlantis::asset_system::AssetId> materialAsset;
+  // Applied scene values only, outside the mutable runtime component schema (ADR 0380 D2).
+  bool emissiveOverride = false;
+  std::array<float, 3> emissiveColor{0.0f, 0.0f, 0.0f};
 };
 
 }  // namespace atlantis::world

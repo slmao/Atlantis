@@ -224,6 +224,8 @@ namespace fs = std::filesystem;
       if (!std::isfinite(parsedNode.light->colorR) || !std::isfinite(parsedNode.light->colorG) ||
           !std::isfinite(parsedNode.light->colorB) || !std::isfinite(parsedNode.light->intensity) ||
           !std::isfinite(parsedNode.light->range) ||
+          !parsedNode.light->hasValidAreaFields() ||
+          (parsedNode.light->castLocalShadow && parsedNode.light->kind != DecodedLightKind::Point) ||
           (parsedNode.light->shadowPcf && parsedNode.light->kind != DecodedLightKind::Directional) ||
           !isValidDirectionalShadowCascadeDistance(parsedNode.light->shadowCascadeDistance,
                                                    parsedNode.light->kind == DecodedLightKind::Directional) ||
@@ -241,9 +243,11 @@ namespace fs = std::filesystem;
     // check (ADR-0059 D6/D7). materialAsset is only ever set alongside
     // meshAsset (Plan 0018 Section P6's grammar-structural guarantee).
     if (parsedNode.meshAsset.has_value()) {
+      if (!parsedNode.emissiveOverride.isValid()) return ResultT::Err(SceneCookError::NonFiniteValue);
       DecodedRenderable renderable;
       renderable.meshAsset = assetKey(*parsedNode.meshAsset);
       if (parsedNode.materialAsset.has_value()) renderable.materialAsset = assetKey(*parsedNode.materialAsset);
+      renderable.emissiveOverride = parsedNode.emissiveOverride;
       node.renderable = renderable;
     }
 
@@ -289,6 +293,10 @@ namespace fs = std::filesystem;
   const bool shadowPcf = std::ranges::any_of(nodes, [](const auto& node) { return node.light && node.light->shadowPcf; });
   const bool shadowCascades =
       std::ranges::any_of(nodes, [](const auto& node) { return node.light && node.light->shadowCascadeDistance != 0.0f; });
+  const bool areaLightsOrEmissive = std::ranges::any_of(nodes, [](const auto& node) {
+    return (node.light && node.light->kind == DecodedLightKind::Area) ||
+           (node.renderable && !node.renderable->emissiveOverride.isDefault());
+  });
   const bool cameraLens = std::ranges::any_of(parsed.nodes, [](const auto& node) {
     return node.camera && !node.camera->lens.isDefault();
   });
@@ -302,7 +310,7 @@ namespace fs = std::filesystem;
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
   metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection,
-                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.blackSkyBackground, shadowPcf, cameraLens, ambientOcclusionParams, shadowCascades);
+                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.blackSkyBackground, shadowPcf, cameraLens, ambientOcclusionParams, shadowCascades, areaLightsOrEmissive);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

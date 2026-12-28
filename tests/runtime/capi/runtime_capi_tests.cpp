@@ -2305,7 +2305,9 @@ TEST_CASE("Spec 0327 C ABI v1.26 live headless Vulkan creation, stepping, and PN
   opts.headless_height = 180u;
 
   AtlantisRuntime* rt = nullptr;
-  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  const auto createRes = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error: " << (atlantis_rt_last_error() ? atlantis_rt_last_error() : ""));
+  REQUIRE(createRes == ATLANTIS_RESULT_OK);
   REQUIRE(rt != nullptr);
   CHECK(atlantis_rt_should_continue(rt) == 1u);
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
@@ -2351,7 +2353,9 @@ TEST_CASE("Spec 0338 C ABI v1.28 live headless Deferred GI quality tier switchin
   opts.gi_quality_tier = ATLANTIS_GI_QUALITY_OFF;
 
   AtlantisRuntime* rt = nullptr;
-  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  const auto createRes = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error: " << (atlantis_rt_last_error() ? atlantis_rt_last_error() : ""));
+  REQUIRE(createRes == ATLANTIS_RESULT_OK);
   REQUIRE(rt != nullptr);
 
   uint32_t activeTier = 99u;
@@ -2536,7 +2540,9 @@ TEST_CASE("Spec 0340 C ABI v1.30 runtime per-entity emissive override & incremen
   opts.gi_quality_tier = ATLANTIS_GI_QUALITY_HIGH;
 
   AtlantisRuntime* rt = nullptr;
-  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  const auto createRes = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error: " << (atlantis_rt_last_error() ? atlantis_rt_last_error() : ""));
+  REQUIRE(createRes == ATLANTIS_RESULT_OK);
   REQUIRE(rt != nullptr);
 
   // Validation checks: nil GUID, NaN, negative, > 1000, missing GUID.
@@ -2659,7 +2665,9 @@ TEST_CASE("Spec 0342 C ABI v1.32 local Area Lights & pure GI Emissive Cards live
   opts.gi_quality_tier = ATLANTIS_GI_QUALITY_HIGH;
 
   AtlantisRuntime* rt = nullptr;
-  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  const auto createRes = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error: " << (atlantis_rt_last_error() ? atlantis_rt_last_error() : ""));
+  REQUIRE(createRes == ATLANTIS_RESULT_OK);
   REQUIRE(rt != nullptr);
 
   // Strict validation checks.
@@ -2725,6 +2733,172 @@ TEST_CASE("Spec 0342 C ABI v1.32 local Area Lights & pure GI Emissive Cards live
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
 
   std::filesystem::remove_all(capDir, ec);
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}
+
+TEST_CASE("Spec 0346 scene-authored Area Lights, Pure GI Emissive Cards & Renderable emissive overrides",
+          "[runtime_capi][gpu][headless][spec0346]") {
+  const auto buildRoot = std::filesystem::path(ATLANTIS_ASSET_CATALOG_PATH).parent_path();
+  const auto workDir = buildRoot / "_tmp_spec0346_v24";
+  const auto catalogPath = buildRoot / "_tmp_spec0346_v24_catalog.txt";
+  std::error_code ec;
+  std::filesystem::remove_all(workDir, ec);
+  std::filesystem::remove(catalogPath, ec);
+  std::filesystem::create_directories(workDir, ec);
+
+  const std::string baseNodes =
+      "node: node_id=1 guid=627b2d92-1854-4e38-9e92-537136c50c88 parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 "
+      "scale=1.0 1.0 1.0 mesh=caa7dc9c-6c16-4f93-bdec-53ac93791e16 material=1542b95d-74b5-48ba-82be-eddbe2843129\n"
+      "node: node_id=2 guid=05a37f62-c177-43db-a171-5a974592ae42 parent=none position=-1.3 1.0 1.3 rotation=0.0 0.0 0.0 "
+      "scale=1.0 1.0 1.0 mesh=da09198f-d590-44f3-9049-ba5b43fe76cd material=1542b95d-74b5-48ba-82be-eddbe2843129\n"
+      "node: node_id=3 guid=49cb0605-ee2a-4a3b-a0e7-2e1139d11828 parent=none position=0.0 4.5 7.5 rotation=-0.4636476 "
+      "0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.0472 camera_near_z=0.1 camera_far_z=100.0\n";
+
+  struct SceneDef {
+    const char* name;
+    const char* guidText;
+    uint32_t sourceSchema;
+    uint32_t artifactSchema;
+    std::string source;
+  };
+  const std::vector<SceneDef> scenes = {
+      {"base", "34603460-0001-4346-8346-000000000001", 7u, 7u,
+       "atlantis_scene_source_version: 7\nnode_count: 3\nactive_camera: 3\n" + baseNodes},
+      {"area", "34603460-0002-4346-8346-000000000002", 27u, 24u,
+       "atlantis_scene_source_version: 27\nnode_count: 4\nactive_camera: 3\n" + baseNodes +
+           "node: node_id=4 guid=34603460-00a1-4346-8346-0000000000a1 parent=none position=-1.3 2.6 1.3 "
+           "rotation=-1.5707963 0.0 0.0 scale=1.0 1.0 1.0 light=area color=1.0 0.25 0.1 intensity=12.0 range=12.0 "
+           "area_size=2.4 1.6 area_two_sided=1\n"},
+      {"card", "34603460-0003-4346-8346-000000000003", 27u, 24u,
+       "atlantis_scene_source_version: 27\nnode_count: 4\nactive_camera: 3\n" + baseNodes +
+           "node: node_id=4 guid=34603460-00a2-4346-8346-0000000000a2 parent=none position=-1.3 2.6 1.3 "
+           "rotation=-1.5707963 0.0 0.0 scale=1.0 1.0 1.0 light=area color=0.1 1.0 0.2 intensity=14.0 range=12.0 "
+           "area_size=2.4 1.6 area_two_sided=1 area_mode=gi_only\n"},
+      {"emissive", "34603460-0004-4346-8346-000000000004", 27u, 24u,
+       "atlantis_scene_source_version: 27\nnode_count: 3\nactive_camera: 3\n"
+       "node: node_id=1 guid=627b2d92-1854-4e38-9e92-537136c50c88 parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 "
+       "scale=1.0 1.0 1.0 mesh=caa7dc9c-6c16-4f93-bdec-53ac93791e16 material=1542b95d-74b5-48ba-82be-eddbe2843129\n"
+       "node: node_id=2 guid=05a37f62-c177-43db-a171-5a974592ae42 parent=none position=-1.3 1.0 1.3 rotation=0.0 0.0 0.0 "
+       "scale=1.0 1.0 1.0 mesh=da09198f-d590-44f3-9049-ba5b43fe76cd material=1542b95d-74b5-48ba-82be-eddbe2843129 "
+       "emissive_override=1 12.0 1.0 0.5\n"
+       "node: node_id=3 guid=49cb0605-ee2a-4a3b-a0e7-2e1139d11828 parent=none position=0.0 4.5 7.5 rotation=-0.4636476 "
+       "0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.0472 camera_near_z=0.1 camera_far_z=100.0\n"},
+  };
+
+  std::string origCatalogText;
+  {
+    std::ifstream in(ATLANTIS_ASSET_CATALOG_PATH, std::ios::binary);
+    REQUIRE(in.good());
+    origCatalogText.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  }
+  auto parsedRecords = atlantis::asset_system::parseAssetCatalogRecords(origCatalogText);
+  REQUIRE(parsedRecords.isOk());
+  auto records = std::move(parsedRecords.value());
+  const std::vector<atlantis::asset_system::AssetGuid> deps = {
+      atlantis::asset_system::parseAssetGuid("1542b95d-74b5-48ba-82be-eddbe2843129").value(),
+      atlantis::asset_system::parseAssetGuid("caa7dc9c-6c16-4f93-bdec-53ac93791e16").value(),
+      atlantis::asset_system::parseAssetGuid("da09198f-d590-44f3-9049-ba5b43fe76cd").value(),
+  };
+  for (const auto& s : scenes) {
+    const auto srcPath = workDir / (std::string(s.name) + ".scene.txt");
+    const auto artPath = workDir / (std::string(s.name) + ".ascene");
+    const auto metaPath = workDir / (std::string(s.name) + ".ascene.meta.txt");
+    {
+      std::ofstream out(srcPath, std::ios::binary | std::ios::trunc);
+      out << s.source;
+    }
+    const auto guid = atlantis::asset_system::parseAssetGuid(s.guidText);
+    REQUIRE(guid.isOk());
+    REQUIRE(atlantis::asset_system::cookScene(srcPath.string(), guid.value(), artPath.string(), metaPath.string()).isOk());
+    atlantis::asset_system::AssetCatalogRecord rec{};
+    rec.guid = guid.value();
+    rec.assetId = atlantis::asset_system::assetKey(guid.value());
+    rec.type = atlantis::asset_system::CatalogAssetType::Scene;
+    rec.source = {atlantis::asset_system::CatalogRoot::Assets, "scenes/test_spec0346_" + std::string(s.name) + ".scene.txt", ""};
+    rec.artifact = "_tmp_spec0346_v24/" + std::string(s.name) + ".ascene";
+    rec.metadata = "_tmp_spec0346_v24/" + std::string(s.name) + ".ascene.meta.txt";
+    rec.artifactSchema = s.artifactSchema;
+    rec.sourceSchema = s.sourceSchema;
+    rec.tool = "atlantis-asset-cooker/1";
+    rec.dependencies = deps;
+    records.push_back(std::move(rec));
+  }
+  {
+    std::ofstream out(catalogPath, std::ios::binary | std::ios::trunc);
+    out << atlantis::asset_system::serializeAssetCatalog(std::move(records));
+  }
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI Spec 0346 Scene Area & Emissive";
+  const std::string catalogStr = catalogPath.generic_string();
+  cfg.catalog_path = catalogStr.c_str();
+  cfg.scene_guid = makeGuid(scenes[0].guidText);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_HIGH;
+
+  AtlantisRuntime* rt = nullptr;
+  const auto createRes = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error: " << (atlantis_rt_last_error() ? atlantis_rt_last_error() : ""));
+  REQUIRE(createRes == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  auto capture = [&](const char* tag) {
+    for (int i = 0; i < 6; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    const auto p = workDir / (std::string(tag) + ".png");
+    uint32_t w = 0u, h = 0u;
+    REQUIRE(atlantis_rt_capture_frame_png(rt, p.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+    CHECK(w == 320u);
+    CHECK(h == 180u);
+    std::ifstream in(p, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+
+  const std::string pngBase = capture("base");
+
+  const AtlantisGuid areaScene = makeGuid(scenes[1].guidText);
+  REQUIRE(atlantis_rt_load_scene(rt, &areaScene) == ATLANTIS_RESULT_OK);
+  const std::string pngArea = capture("area");
+  CHECK(pngArea != pngBase);
+
+  const AtlantisGuid cardScene = makeGuid(scenes[2].guidText);
+  REQUIRE(atlantis_rt_load_scene(rt, &cardScene) == ATLANTIS_RESULT_OK);
+  const std::string pngCard = capture("card");
+  CHECK(pngCard != pngBase);
+  CHECK(pngCard != pngArea);
+
+  const AtlantisGuid emissiveScene = makeGuid(scenes[3].guidText);
+  REQUIRE(atlantis_rt_load_scene(rt, &emissiveScene) == ATLANTIS_RESULT_OK);
+  const std::string pngSceneEmissive = capture("scene_emissive");
+  CHECK(pngSceneEmissive != pngBase);
+
+  // C ABI per-entity override takes precedence over scene-authored Renderable emissive override.
+  const AtlantisGuid sphereGuid = makeGuid("05a37f62-c177-43db-a171-5a974592ae42");
+  const float cyan[3] = {0.2f, 10.0f, 14.0f};
+  REQUIRE(atlantis_rt_set_entity_emissive(rt, &sphereGuid, cyan) == ATLANTIS_RESULT_OK);
+  const std::string pngCapiOverride = capture("capi_override");
+  CHECK(pngCapiOverride != pngSceneEmissive);
+
+  // Clearing C ABI override falls back cleanly to the scene-authored emissive override.
+  REQUIRE(atlantis_rt_set_entity_emissive(rt, &sphereGuid, nullptr) == ATLANTIS_RESULT_OK);
+  const std::string pngRestored = capture("restored");
+  CHECK(pngRestored != pngCapiOverride);
+
+  std::filesystem::remove_all(workDir, ec);
+  std::filesystem::remove(catalogPath, ec);
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);

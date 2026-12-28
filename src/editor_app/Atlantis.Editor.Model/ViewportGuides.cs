@@ -12,6 +12,7 @@ public static class ViewportGuides
 {
     public const int MaxChainNodes = 64;
     private static readonly OverlayColor Accent = new(0.36f, 0.65f, 1.0f, 0.92f);
+    private static readonly OverlayColor EmissiveCardAccent = new(0.24f, 0.92f, 0.96f, 0.95f);
     private static readonly string[] TransformFields = ["localPosition", "localEulerAnglesRadians", "localScale"];
 
     public sealed record Result(IReadOnlyList<OverlayGroup> Groups, string? Unavailable = null)
@@ -63,7 +64,7 @@ public static class ViewportGuides
             return addresses.Count - 1;
         }
         var transforms = chain.Select(node => TransformFields.Select(f => Field(node, "Transform", f)).ToArray()).ToArray();
-        int fov = -1, near = -1, far = -1, kind = -1, range = -1;
+        int fov = -1, near = -1, far = -1, kind = -1, range = -1, areaWidth = -1, areaHeight = -1, areaTwoSided = -1, areaMode = -1;
         if (hasCamera)
         {
             fov = Field(subject, "Camera", "fovYRadians");
@@ -74,6 +75,10 @@ public static class ViewportGuides
         {
             kind = Field(subject, "Light", "kind");
             range = Field(subject, "Light", "range");
+            areaWidth = Field(subject, "Light", "areaWidth");
+            areaHeight = Field(subject, "Light", "areaHeight");
+            areaTwoSided = Field(subject, "Light", "areaTwoSided");
+            areaMode = Field(subject, "Light", "areaMode");
         }
         var values = document.GetProperties(addresses);
         if (values.Count != addresses.Count) return new([], "Guide inputs could not be verified.");
@@ -104,14 +109,21 @@ public static class ViewportGuides
         }
         if (hasLight)
         {
-            var descriptor = schema.FirstOrDefault(t => t.Id == light)?.Fields.FirstOrDefault(f => f.Name == "kind");
-            var constant = descriptor is { Kind: TypeKind.Enum } && Value(kind) is PropertyValue v && v.Kind == PropertyKind.Enum
-                ? schema.FirstOrDefault(t => t.Id == descriptor.Type && t.Kind == TypeKind.Enum)?
-                    .Constants.FirstOrDefault(e => e.Value == v.AsEnum())?.Name : null;
+            string? EnumName(string fieldName, int valueIndex)
+            {
+                var descriptor = schema.FirstOrDefault(t => t.Id == light)?.Fields.FirstOrDefault(f => f.Name == fieldName);
+                return descriptor is { Kind: TypeKind.Enum } && Value(valueIndex) is PropertyValue v && v.Kind == PropertyKind.Enum
+                    ? schema.FirstOrDefault(t => t.Id == descriptor.Type && t.Kind == TypeKind.Enum)?
+                        .Constants.FirstOrDefault(e => e.Value == v.AsEnum())?.Name
+                    : null;
+            }
+            string? constant = EnumName("kind", kind);
             OverlayGroup? guide = constant switch
             {
                 "Directional" => Direction(world),
                 "Point" when Scalar(range) is float r => Point(new(world[12], world[13], world[14]), r),
+                "Area" when Scalar(areaWidth) is float w && Scalar(areaHeight) is float h =>
+                    Area(world, w, h, EnumName("areaTwoSided", areaTwoSided) == "On", EnumName("areaMode", areaMode)),
                 _ => null
             };
             if (guide is null) unavailable.Add("light guide");
@@ -195,6 +207,58 @@ public static class ViewportGuides
         return Valid(lines)
             ? new(new OverlayAnchor(new(world[12], world[13], world[14]), 40), lines, [], [])
             : null;
+    }
+
+    public static OverlayGroup? Area(float[] world, float width, float height, bool twoSided = false, string? mode = null)
+    {
+        if (world.Length != 16 || !world.All(float.IsFinite) ||
+            !(width > 0) || !float.IsFinite(width) || !(height > 0) || !float.IsFinite(height))
+            return null;
+        var center = new Vector3(world[12], world[13], world[14]);
+        var negCol0 = new Vector3(-world[0], -world[1], -world[2]);
+        float rightLen = CameraConvention.Length(negCol0);
+        if (!(rightLen >= 1e-6f) || !float.IsFinite(rightLen)) return null;
+        Vector3 right = negCol0 / rightLen;
+        var col1 = new Vector3(world[4], world[5], world[6]);
+        Vector3 orthoUp = col1 - Vector3.Dot(col1, right) * right;
+        float upLen = CameraConvention.Length(orthoUp);
+        if (!(upLen >= 1e-6f) || !float.IsFinite(upLen)) return null;
+        Vector3 up = orthoUp / upLen;
+        Vector3 normal = Vector3.Cross(right, up);
+        float normalLen = CameraConvention.Length(normal);
+        if (!(normalLen >= 1e-6f) || !float.IsFinite(normalLen)) return null;
+        normal /= normalLen;
+
+        float hw = width * 0.5f;
+        float hh = height * 0.5f;
+        Vector3 c0 = center - hw * right - hh * up;
+        Vector3 c1 = center + hw * right - hh * up;
+        Vector3 c2 = center + hw * right + hh * up;
+        Vector3 c3 = center - hw * right + hh * up;
+        OverlayColor color = string.Equals(mode, "GiOnly", StringComparison.Ordinal) ? EmissiveCardAccent : Accent;
+        OverlaySegment Colored(Vector3 a, Vector3 b) => new(a, b, color, WidthPixels: 2);
+
+        var edges = new List<OverlaySegment>(twoSided ? 16 : 11)
+        {
+            Colored(c0, c1), Colored(c1, c2), Colored(c2, c3), Colored(c3, c0),
+            Colored(center - hw * 0.25f * right, center + hw * 0.25f * right),
+            Colored(center - hh * 0.25f * up, center + hh * 0.25f * up),
+        };
+        float arrowLen = Math.Clamp(MathF.Min(width, height) * 0.6f, 0.25f, 1.5f);
+        void AddArrow(Vector3 dir)
+        {
+            Vector3 tip = center + dir * arrowLen;
+            Vector3 neck = center + dir * (arrowLen * 0.72f);
+            float barb = arrowLen * 0.16f;
+            edges.Add(Colored(center, tip));
+            edges.Add(Colored(tip, neck + barb * right));
+            edges.Add(Colored(tip, neck - barb * right));
+            edges.Add(Colored(tip, neck + barb * up));
+            edges.Add(Colored(tip, neck - barb * up));
+        }
+        AddArrow(normal);
+        if (twoSided) AddArrow(-normal);
+        return Valid(edges) ? OverlayGroup.World(segments: edges) : null;
     }
 
     private static OverlaySegment Line(Vector3 a, Vector3 b) => new(a, b, Accent, WidthPixels: 2);

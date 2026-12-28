@@ -171,6 +171,7 @@ constexpr std::array kLightFields{
 constexpr std::array kLightKindConstants{
     EnumConstantDescriptor{"Directional", static_cast<std::int64_t>(LightKind::Directional)},
     EnumConstantDescriptor{"Point", static_cast<std::int64_t>(LightKind::Point)},
+    EnumConstantDescriptor{"Area", static_cast<std::int64_t>(LightKind::Area)},
 };
 
 // Plan 0048 P6 (ruling J2): materialAsset is the one std::optional member.

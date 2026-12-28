@@ -208,7 +208,8 @@ TEST_CASE("world access: value checks -- kind, Absent, enum range, finiteness", 
         access::AccessError::NonFiniteValue);
   CHECK(detail::checkValue(color, std::array<float, 3>{0.0f, std::numeric_limits<float>::infinity(), 0.0f})
             .error() == access::AccessError::NonFiniteValue);
-  CHECK(detail::checkValue(kind, access::EnumValue{2}).error() == access::AccessError::EnumValueOutOfRange);
+  CHECK(detail::checkValue(kind, access::EnumValue{3}).error() == access::AccessError::EnumValueOutOfRange);
+  CHECK(detail::checkValue(kind, access::EnumValue{2}).isOk());
   CHECK(detail::checkValue(kind, access::EnumValue{0}).isOk());
   CHECK(detail::checkValue(intensity, 2.0f).isOk());
 }

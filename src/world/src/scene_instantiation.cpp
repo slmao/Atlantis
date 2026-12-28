@@ -74,14 +74,21 @@ SceneInstance instantiateScene(const atlantis::asset_system::ValidatedSceneData&
                           "instantiateScene(): setCamera() failed for a freshly-created entity");
     }
     if (n.renderable.has_value()) {
+      Renderable renderable;
+      renderable.meshAsset = n.renderable->meshAsset;
+      renderable.materialAsset = n.renderable->materialAsset;
+      renderable.emissiveOverride = n.renderable->emissiveOverride.enabled;
+      renderable.emissiveColor = {n.renderable->emissiveOverride.colorR, n.renderable->emissiveOverride.colorG,
+                                  n.renderable->emissiveOverride.colorB};
       ATLANTIS_CHECK_MSG(
-          world.setRenderable(id, Renderable{n.renderable->meshAsset, n.renderable->materialAsset}).isOk(),
+          world.setRenderable(id, renderable).isOk(),
           "instantiateScene(): setRenderable() failed for a freshly-created entity");
     }
     if (n.light.has_value()) {
       Light light;
       light.kind = n.light->kind == atlantis::asset_system::DecodedLightKind::Directional ? LightKind::Directional
-                                                                                            : LightKind::Point;
+                   : n.light->kind == atlantis::asset_system::DecodedLightKind::Point     ? LightKind::Point
+                                                                                          : LightKind::Area;
       light.color = {n.light->colorR, n.light->colorG, n.light->colorB};
       light.intensity = n.light->intensity;
       light.range = n.light->range;
@@ -89,6 +96,10 @@ SceneInstance instantiateScene(const atlantis::asset_system::ValidatedSceneData&
       light.shadowWidth = n.light->shadowWidth;
       light.shadowPcf = n.light->shadowPcf;
       light.shadowCascadeDistance = n.light->shadowCascadeDistance;
+      light.areaWidth = n.light->areaWidth;
+      light.areaHeight = n.light->areaHeight;
+      light.areaTwoSided = n.light->areaTwoSided;
+      light.areaMode = static_cast<AreaEmissionMode>(n.light->areaMode);
       ATLANTIS_CHECK_MSG(world.setLight(id, light).isOk(),
                           "instantiateScene(): setLight() failed for a freshly-created entity");
     }

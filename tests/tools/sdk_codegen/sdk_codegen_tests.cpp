@@ -132,7 +132,7 @@ TEST_CASE("enumerators carry the constants' exact values, never ordinals (R10)",
   CHECK(text.find("enum class Phase : std::int64_t {\n  First = 5,\n  Zero = 0,\n  Last = 9,\n};") !=
         std::string::npos);
   const std::string world = generate(atlantis::world::worldSchema(), codegen::worldBindingOptions());
-  CHECK(world.find("enum class LightKind : std::int64_t {\n  Directional = 0,\n  Point = 1,\n};") !=
+  CHECK(world.find("enum class LightKind : std::int64_t {\n  Directional = 0,\n  Point = 1,\n  Area = 2,\n};") !=
         std::string::npos);
 }
 
@@ -277,7 +277,8 @@ TEST_CASE("C#: enumerators carry exact values; a read-only leaf gets ReadOnlyFie
   CHECK(text.find("public record struct Probe : global::Atlantis.Gameplay.IEditableComponent<Probe>") !=
         std::string::npos);
   const std::string world = generateCs(atlantis::world::worldSchema(), codegen::worldCSharpOptions());
-  CHECK(world.find("public enum LightKind : long\n{\n    Directional = 0,\n    Point = 1,\n}") != std::string::npos);
+  CHECK(world.find("public enum LightKind : long\n{\n    Directional = 0,\n    Point = 1,\n    Area = 2,\n}") !=
+        std::string::npos);
 }
 
 TEST_CASE("the C# backend refuses names it cannot emit", "[tools][sdk_codegen][csharp]") {

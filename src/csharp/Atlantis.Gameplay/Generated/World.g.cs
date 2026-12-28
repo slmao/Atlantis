@@ -33,6 +33,7 @@ public enum LightKind : long
 {
     Directional = 0,
     Point = 1,
+    Area = 2,
 }
 
 public record struct Transform : global::Atlantis.Gameplay.IEditableComponent<Transform>
@@ -593,6 +594,7 @@ public static class Bindings
             {
                 new("Directional", 0L),
                 new("Point", 1L),
+                new("Area", 2L),
             },
             true),
         new("world::Renderable", new global::Atlantis.Gameplay.TypeId(0xA746DF44D6910743UL), global::Atlantis.Gameplay.TypeKind.Struct, 1u,

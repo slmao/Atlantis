@@ -18,7 +18,7 @@ namespace atlantis::asset_system::scene {
 // unchanged (ruling Q7). Immutable static data, safe for concurrent reads.
 
 // Bumped, with the fingerprint pin, on any semantic change (ruling Q2).
-inline constexpr std::uint32_t kSemanticVersion = 15;
+inline constexpr std::uint32_t kSemanticVersion = 16;
 inline constexpr std::uint32_t kMaxNodeNameBytes = 255;
 
 // Spec 0069 R1: exact UTF-8, bounded encoded length, no control/line separator
@@ -69,6 +69,8 @@ enum class Constraint : std::uint8_t {
   DirectionalShadowWidth,
   DirectionalShadowPcf,
   DirectionalShadowCascadeDistance,
+  AreaLightExtentsMatchKind,
+  MaxAreaLights,
 };
 
 struct ConstraintRule {
