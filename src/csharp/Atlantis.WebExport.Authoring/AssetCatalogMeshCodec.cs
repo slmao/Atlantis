@@ -11,12 +11,15 @@ internal sealed record AssetCatalogEntry(string Guid, string Type, string Root, 
 internal sealed record StaticMeshData(
     string AssetGuid,
     float[] Positions,
-    float[] Colors,
-    float[] Uvs,
+    float[]? Colors,
+    float[]? Uvs,
     float[] Normals,
-    ushort[] Indices,
+    ushort[]? Indices,
     float[] PosMin,
-    float[] PosMax);
+    float[] PosMax,
+    uint[]? IndicesU32 = null,
+    ushort[]? Joints0 = null,
+    float[]? Weights0 = null);
 
 // Parses atlantis_asset_catalog_source_version 1 and atlantis_static_mesh_source_version 3 directly in managed C#.
 internal static class AssetCatalogMeshCodec

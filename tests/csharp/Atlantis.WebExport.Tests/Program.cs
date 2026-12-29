@@ -12,7 +12,7 @@ using Atlantis.WebExport.Authoring;
 
 namespace Atlantis.WebExport.Tests;
 
-// Spec 0347 / ADR 0381 Tier 1 deterministic WebExporter & closed-loop intent import test suite (WE-01..WE-08).
+// Spec 0347 / ADR 0381 + Spec 0355 / ADR 0389 Tier 1 deterministic WebExporter PBR, skinned/animation & intent test suite (WE-01..WE-14).
 public static class Program
 {
     private const string Turret0Guid = "32800000-0000-4000-8000-000000000201";
@@ -23,18 +23,20 @@ public static class Program
 
     public static int Main(string[] args)
     {
-        string? sampleDir = null, cliDll = null, oracleDll = null;
+        string? sampleDir = null, cliDll = null, oracleDll = null, repoRoot = null;
         for (int i = 0; i + 1 < args.Length; i += 2)
         {
             if (args[i] == "--sample-dir") sampleDir = args[i + 1];
             else if (args[i] == "--cli-dll") cliDll = args[i + 1];
             else if (args[i] == "--oracle-dll") oracleDll = args[i + 1];
+            else if (args[i] == "--repo-root") repoRoot = args[i + 1];
         }
         if (string.IsNullOrWhiteSpace(sampleDir))
         {
-            Console.Error.WriteLine("usage: Atlantis.WebExport.Tests --sample-dir <dir> [--cli-dll <dll>] [--oracle-dll <dll>]");
+            Console.Error.WriteLine("usage: Atlantis.WebExport.Tests --sample-dir <dir> [--cli-dll <dll>] [--oracle-dll <dll>] [--repo-root <dir>]");
             return 2;
         }
+        repoRoot ??= Path.GetFullPath(Path.Combine(sampleDir, "..", "..", ".."));
 
         string tempRoot = Path.Combine(Path.GetTempPath(), $"atlantis_we_tests_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
@@ -274,7 +276,184 @@ public static class Program
             // WE-08: Verify active workspace integrity and ForbiddenPublishedBinaries closure list includes Atlantis.WebExport.Authoring.dll.
             Check(ws.GetStatus().Data!.Active.ActiveVersion >= 2, "WE-08 workspace active state clean after intent imports");
 
-            Console.WriteLine($"[PASS] Atlantis.WebExport.Tests (WE-01..WE-08): {passed} checks passed, 0 failed");
+            // WE-09 (Spec 0355 R1): MaterialAssetCodec parses v10..v15 PBR variants and strictly rejects malformed input.
+            WebMaterialDefinition mV15 = MaterialAssetCodec.Parse(
+                "11111111-1111-4111-8111-111111111111", "v15_foliage",
+                """
+                atlantis_material_source_version: 15
+                kind: pbr_direct_lit
+                texture: 859a82af-a31e-457d-bc46-274c1a80ffba
+                filter: linear
+                address_mode: clamp_to_edge
+                base_color_factor: 0.9 0.95 0.85 1.0
+                metallic_factor: 0.0
+                roughness_factor: 0.65
+                alpha_mode: mask
+                alpha_cutoff: 0.45
+                normal_map: 5e99757a-d524-4aaf-b665-0d308aa7ae99
+                metallic_roughness_map_asset: 600e2e5d-6224-47e2-8942-a6afa50beda7
+                occlusion_map_asset: 3e137062-0cf6-467e-88f1-5adeea9af0a8
+                backface_normal: mirror
+                """);
+            Check(mV15.ShadingKind == "pbr_direct_lit" && mV15.AlphaMode == "MASK" && MathF.Abs(mV15.AlphaCutoff - 0.45f) < 1e-5f
+                && mV15.DoubleSided && mV15.AddressMode == "clamp_to_edge"
+                && mV15.NormalMapTextureGuid == "5e99757a-d524-4aaf-b665-0d308aa7ae99"
+                && mV15.MetallicRoughnessTextureGuid == "600e2e5d-6224-47e2-8942-a6afa50beda7"
+                && mV15.OcclusionTextureGuid == "3e137062-0cf6-467e-88f1-5adeea9af0a8",
+                "WE-09 MaterialAssetCodec parses v15 mapped mirror material completely");
+
+            bool badMatCaught = false;
+            try { MaterialAssetCodec.Parse("11111111-1111-4111-8111-111111111112", "bad", "atlantis_material_source_version: 99\nkind: pbr_direct_lit\n"); }
+            catch (InvalidDataException) { badMatCaught = true; }
+            Check(badMatCaught, "WE-09 MaterialAssetCodec rejects unsupported material source version");
+
+            bool badFloatCaught = false;
+            try
+            {
+                MaterialAssetCodec.Parse("11111111-1111-4111-8111-111111111113", "nan",
+                    "atlantis_material_source_version: 10\nkind: pbr_direct_lit\ntexture: 859a82af-a31e-457d-bc46-274c1a80ffba\nfilter: linear\naddress_mode: repeat\nbase_color_factor: NaN 1 1 1\nmetallic_factor: 0\nroughness_factor: 0.5\n");
+            }
+            catch (InvalidDataException) { badFloatCaught = true; }
+            Check(badFloatCaught, "WE-09 MaterialAssetCodec rejects non-finite float factor");
+
+            // WE-10 (Spec 0355 R1): 58-node pbr_materials_showcase deterministic export with KHR_materials_clearcoat/sheen/anisotropy & staged PNG textures.
+            string showcaseA = Path.Combine(tempRoot, "pbr_showcase_a");
+            string showcaseB = Path.Combine(tempRoot, "pbr_showcase_b");
+            var scOptsA = new WebExportOptions(showcaseA, SceneRelativePath: "assets/scenes/pbr_materials_showcase.scene.txt");
+            var scOptsB = new WebExportOptions(showcaseB, SceneRelativePath: "assets/scenes/pbr_materials_showcase.scene.txt");
+            var scA = WebExporter.ExportFromProjectDir(repoRoot, scOptsA);
+            var scB = WebExporter.ExportFromProjectDir(repoRoot, scOptsB);
+            Check(scA.Ok && scB.Ok, $"WE-10 pbr_materials_showcase export succeeded ({scA.Message})");
+            Check(scA.Data!.GltfSha256 == scB.Data!.GltfSha256 && scA.Data.BinSha256 == scB.Data.BinSha256 && scA.Data.ObjectMapSha256 == scB.Data.ObjectMapSha256,
+                "WE-10 pbr_materials_showcase export is byte-identical across repeated runs");
+            Check(scA.Data.NodeCount == 58 && scA.Data.MaterialCount == 30 && scA.Data.TextureCount == 7,
+                $"WE-10 showcase exported 58 nodes / 30 materials / 7 deduplicated PNG textures (got {scA.Data.NodeCount}/{scA.Data.MaterialCount}/{scA.Data.TextureCount})");
+            Check(scA.Data.ExtensionsUsed is not null
+                && scA.Data.ExtensionsUsed.Contains("KHR_materials_clearcoat")
+                && scA.Data.ExtensionsUsed.Contains("KHR_materials_sheen")
+                && scA.Data.ExtensionsUsed.Contains("KHR_materials_anisotropy"),
+                $"WE-10 showcase declares clearcoat/sheen/anisotropy extensions: [{string.Join(", ", scA.Data.ExtensionsUsed ?? Array.Empty<string>())}]");
+            using (JsonDocument scDoc = JsonDocument.Parse(File.ReadAllText(scA.Data.GltfPath)))
+            {
+                JsonElement r = scDoc.RootElement;
+                Check(r.GetProperty("materials").GetArrayLength() == scA.Data.MaterialCount, "WE-10 glTF materials array matches report");
+                Check(r.GetProperty("images").GetArrayLength() == scA.Data.TextureCount, "WE-10 glTF images array matches staged texture count");
+                foreach (JsonElement img in r.GetProperty("images").EnumerateArray())
+                {
+                    string uri = img.GetProperty("uri").GetString()!;
+                    Check(File.Exists(Path.Combine(showcaseA, uri)), $"WE-10 staged texture exists: {uri}");
+                }
+            }
+
+            // WE-11 (Spec 0355 R1): Alpha MASK/BLEND, emissive + normalTexture, and KHR_materials_unlit fidelity on real repo scenes.
+            var cutRes = WebExporter.ExportFromProjectDir(repoRoot, new WebExportOptions(Path.Combine(tempRoot, "cutout"), SceneRelativePath: "assets/scenes/cutout_demo.scene.txt"));
+            Check(cutRes.Ok, $"WE-11 cutout_demo export ok ({cutRes.Message})");
+            using (JsonDocument d = JsonDocument.Parse(File.ReadAllText(cutRes.Data!.GltfPath)))
+            {
+                Check(d.RootElement.GetProperty("materials").EnumerateArray().Any(static m =>
+                    m.TryGetProperty("alphaMode", out var am) && am.GetString() == "MASK" && m.GetProperty("doubleSided").GetBoolean()),
+                    "WE-11 cutout_demo emits alphaMode=MASK and doubleSided=true");
+            }
+
+            var transRes = WebExporter.ExportFromProjectDir(repoRoot, new WebExportOptions(Path.Combine(tempRoot, "trans"), SceneRelativePath: "assets/scenes/transparency_demo.scene.txt"));
+            Check(transRes.Ok, $"WE-11 transparency_demo export ok ({transRes.Message})");
+            using (JsonDocument d = JsonDocument.Parse(File.ReadAllText(transRes.Data!.GltfPath)))
+            {
+                Check(d.RootElement.GetProperty("materials").EnumerateArray().Any(static m =>
+                    m.TryGetProperty("alphaMode", out var am) && am.GetString() == "BLEND"),
+                    "WE-11 transparency_demo emits alphaMode=BLEND");
+            }
+
+            var emRes = WebExporter.ExportFromProjectDir(repoRoot, new WebExportOptions(Path.Combine(tempRoot, "emissive"), SceneRelativePath: "assets/scenes/emissive_demo.scene.txt"));
+            Check(emRes.Ok, $"WE-11 emissive_demo export ok ({emRes.Message})");
+            using (JsonDocument d = JsonDocument.Parse(File.ReadAllText(emRes.Data!.GltfPath)))
+            {
+                Check(d.RootElement.GetProperty("materials").EnumerateArray().Any(static m =>
+                    m.TryGetProperty("emissiveFactor", out _) && m.TryGetProperty("normalTexture", out _)),
+                    "WE-11 emissive_demo emits emissiveFactor and normalTexture");
+            }
+
+            var unlitRes = WebExporter.ExportFromProjectDir(repoRoot, new WebExportOptions(Path.Combine(tempRoot, "unlit"), SceneRelativePath: "assets/scenes/material_demo.scene.txt"));
+            Check(unlitRes.Ok && unlitRes.Data!.ExtensionsUsed is not null && unlitRes.Data.ExtensionsUsed.Contains("KHR_materials_unlit"),
+                "WE-11 material_demo emits KHR_materials_unlit extension");
+
+            // WE-12 (Spec 0355 R2): Exact FNV-1a-128 derived GUID parity with src/asset_system/src/asset_guid.cpp on RuinsAdventure.
+            Check(GltfImportAssetCodec.DeriveAssetGuid("21600000-0000-4000-8000-000000000011", "mesh/0/0") == "9cfc7ec4-2f06-8b1d-b8d1-fab1a95c1b9a",
+                "WE-12 RuinsHero mesh/0/0 derived GUID matches asset_guid.cpp bit-for-bit");
+            Check(GltfImportAssetCodec.DeriveAssetGuid("21600000-0000-4000-8000-000000000011", "material/0") == "56959515-dcfd-8d93-9028-287d157f9e41",
+                "WE-12 RuinsHero material/0 derived GUID matches asset_guid.cpp bit-for-bit");
+            Check(GltfImportAssetCodec.DeriveAssetGuid("21600000-0000-4000-8000-000000000012", "mesh/0/0") == "2176c284-1206-8f28-a8e0-f8b836a4a87b",
+                "WE-12 RuinsGuardian mesh/0/0 derived GUID matches asset_guid.cpp bit-for-bit");
+            Check(GltfImportAssetCodec.DeriveAssetGuid("21600000-0000-4000-8000-000000000012", "material/0") == "98f02f97-181c-8287-ae58-3754f43175c0",
+                "WE-12 RuinsGuardian material/0 derived GUID matches asset_guid.cpp bit-for-bit");
+
+            // WE-13 (Spec 0355 R2): RuinsAdventure deterministic skinned mesh + skeleton + embedded & companion *.anim.gltf animation export.
+            string ruinsDir = Path.Combine(repoRoot, "examples", "csharp", "RuinsAdventure");
+            string ruinsOutA = Path.Combine(tempRoot, "ruins_a");
+            string ruinsOutB = Path.Combine(tempRoot, "ruins_b");
+            var ruinsOptsA = new WebExportOptions(ruinsOutA, SceneRelativePath: "assets/scenes/ruins_level.scene.txt");
+            var ruinsOptsB = new WebExportOptions(ruinsOutB, SceneRelativePath: "assets/scenes/ruins_level.scene.txt");
+            var ruA = WebExporter.ExportFromProjectDir(ruinsDir, ruinsOptsA);
+            var ruB = WebExporter.ExportFromProjectDir(ruinsDir, ruinsOptsB);
+            Check(ruA.Ok && ruB.Ok, $"WE-13 RuinsAdventure skinned export succeeded ({ruA.Message})");
+            Check(ruA.Data!.GltfSha256 == ruB.Data!.GltfSha256 && ruA.Data.BinSha256 == ruB.Data.BinSha256 && ruA.Data.ObjectMapSha256 == ruB.Data.ObjectMapSha256,
+                "WE-13 RuinsAdventure skinned+animated export is byte-identical across repeated runs");
+            Check(ruA.Data.SkinCount == 2 && ruA.Data.AnimationCount == 8 && ruA.Data.MaterialCount == 2,
+                $"WE-13 RuinsAdventure emitted 2 skins / 8 animations / 2 materials (got {ruA.Data.SkinCount}/{ruA.Data.AnimationCount}/{ruA.Data.MaterialCount})");
+
+            using (JsonDocument rDoc = JsonDocument.Parse(File.ReadAllText(ruA.Data.GltfPath)))
+            {
+                JsonElement root = rDoc.RootElement;
+                JsonElement skins = root.GetProperty("skins");
+                Check(skins.GetArrayLength() == 2
+                    && skins[0].GetProperty("joints").GetArrayLength() == 8
+                    && skins[1].GetProperty("joints").GetArrayLength() == 7,
+                    "WE-13 skins[0] has 8 joints (RuinsHero) and skins[1] has 7 joints (RuinsGuardian)");
+
+                int totalNodes = root.GetProperty("nodes").GetArrayLength();
+                JsonElement anims = root.GetProperty("animations");
+                string[] clipNames = anims.EnumerateArray().Select(static a => a.GetProperty("name").GetString()!).ToArray();
+                Check(clipNames.Contains("Idle") && clipNames.Contains("Walk") && clipNames.Contains("Run")
+                    && clipNames.Contains("Jump") && clipNames.Contains("Land") && clipNames.Contains("Celebrate"),
+                    $"WE-13 exported hero clips include companion Celebrate: [{string.Join(", ", clipNames)}]");
+
+                // Every animation channel target node must lie inside exported skeleton nodes.
+                foreach (JsonElement anim in anims.EnumerateArray())
+                    foreach (JsonElement ch in anim.GetProperty("channels").EnumerateArray())
+                    {
+                        int tgt = ch.GetProperty("target").GetProperty("node").GetInt32();
+                        Check(tgt >= 25 && tgt < totalNodes, $"WE-13 animation channel target {tgt} maps to exported joint node");
+                    }
+
+                // Skinned mesh primitives carry JOINTS_0 and WEIGHTS_0.
+                bool hasSkinnedAttrs = root.GetProperty("meshes").EnumerateArray().Any(static m =>
+                {
+                    JsonElement attrs = m.GetProperty("primitives")[0].GetProperty("attributes");
+                    return attrs.TryGetProperty("JOINTS_0", out _) && attrs.TryGetProperty("WEIGHTS_0", out _);
+                });
+                Check(hasSkinnedAttrs, "WE-13 exported skinned meshes contain JOINTS_0 and WEIGHTS_0 attributes");
+            }
+
+            // WE-14 (Spec 0355 R3): Viewer PBR/AnimationMixer controls & CLI export-web --project --scene parity.
+            string viewerHtml = File.ReadAllText(ruA.Data.ViewerIndexPath);
+            string viewerJs = File.ReadAllText(Path.Combine(ruinsOutA, "viewer", "viewer.js"));
+            Check(viewerHtml.Contains("toggleMaterialMode", StringComparison.Ordinal) && viewerHtml.Contains("animClipSelect", StringComparison.Ordinal)
+                && viewerJs.Contains("AnimationMixer", StringComparison.Ordinal) && viewerJs.Contains("showProtectionColors", StringComparison.Ordinal),
+                "WE-14 viewer shell includes PBR/Protection toggle and THREE.AnimationMixer clip controls");
+
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                string cliRuins = Path.Combine(tempRoot, "cli_ruins");
+                (int rcRuins, JsonElement jRuins) = RunCli(cliDll, "export-web", "--project", ruinsDir,
+                    "--scene", "assets/scenes/ruins_level.scene.txt", "--out", cliRuins, "--json");
+                Check(rcRuins == 0 && jRuins.GetProperty("ok").GetBoolean()
+                    && jRuins.GetProperty("data").GetProperty("skinCount").GetInt32() == 2
+                    && jRuins.GetProperty("data").GetProperty("animationCount").GetInt32() == 8
+                    && jRuins.GetProperty("data").GetProperty("gltfSha256").GetString() == ruA.Data.GltfSha256,
+                    "WE-14 CLI export-web --project --scene matches WebExporter API byte-for-byte");
+            }
+
+            Console.WriteLine($"[PASS] Atlantis.WebExport.Tests (WE-01..WE-14): {passed} checks passed, 0 failed");
             return 0;
         }
         catch (Exception ex)

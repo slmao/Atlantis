@@ -9,7 +9,22 @@ public sealed record WebExportOptions(
     int? Version = null,
     string? CandidateId = null,
     int? CompareBaseVersion = null,
-    string ThreeModuleBase = "./vendor/three/");
+    string ThreeModuleBase = "./vendor/three/",
+    string? SceneRelativePath = null);
+
+public sealed record WebMaterialSummary(
+    string MaterialGuid,
+    int GltfMaterialIndex,
+    string Name,
+    string ShadingKind,
+    string AlphaMode,
+    IReadOnlyList<string> Extensions);
+
+public sealed record WebTextureSummary(
+    string TextureGuid,
+    string RelativeUri,
+    string MimeType,
+    string Sha256);
 
 public sealed record WebExportReport(
     string Schema,
@@ -29,7 +44,13 @@ public sealed record WebExportReport(
     int WritableCount,
     string GltfSha256,
     string BinSha256,
-    string ObjectMapSha256)
+    string ObjectMapSha256,
+    int MaterialCount = 0,
+    int TextureCount = 0,
+    int SkinCount = 0,
+    int AnimationCount = 0,
+    IReadOnlyList<string>? ExtensionsUsed = null,
+    IReadOnlyList<string>? Warnings = null)
 {
     public const string SchemaId = "atlantis.web_export_report/1";
 }
@@ -63,14 +84,21 @@ public sealed record WebObjectMapNode(
     WebLocalTrs LocalTrs,
     float[] WorldMatrix16,
     IReadOnlyList<WebComponentSnapshot> Components,
-    string? MeshGuid);
+    string? MeshGuid,
+    string? MaterialGuid = null,
+    string? SkinName = null,
+    IReadOnlyList<string>? AnimationClips = null);
 
 public sealed record WebObjectMapDocument(
     string Schema,
     string? SceneGuid,
     int? ActiveCameraNodeId,
     WebObjectMapProvenance Provenance,
-    IReadOnlyList<WebObjectMapNode> Nodes)
+    IReadOnlyList<WebObjectMapNode> Nodes,
+    IReadOnlyList<WebMaterialSummary>? Materials = null,
+    IReadOnlyList<WebTextureSummary>? Textures = null,
+    IReadOnlyList<string>? Animations = null,
+    IReadOnlyList<string>? ExtensionsUsed = null)
 {
     public const string SchemaId = "atlantis.web_object_map/1";
 }
