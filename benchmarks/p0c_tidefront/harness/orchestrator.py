@@ -14,6 +14,7 @@ from typing import Any
 
 from agent_adapter import AgentProposal, OpenAICompatibleAgent, ScriptedMockAgent
 from arm_atlantis import AtlantisStructuredArm
+from arm_atlantis_ablation import AtlantisDiagnosticsArm, AtlantisTsRuleBuilderArm
 from arm_atlantis_unrestricted import AtlantisUnrestrictedArm
 from arm_threejs import ThreeJsEquivalentArm
 from checkpoints import run_atlantis_checkpoint, run_threejs_checkpoint
@@ -166,6 +167,10 @@ def run_trajectory(
     t_cold0 = time.perf_counter()
     if arm_name == "atlantis_structured":
         arm: Any = AtlantisStructuredArm(repo_root, arm_work / "ws", cli_dll, oracle_dll)
+    elif arm_name == "atlantis_diagnostics":
+        arm = AtlantisDiagnosticsArm(repo_root, arm_work / "ws", cli_dll, oracle_dll)
+    elif arm_name == "atlantis_ts_builder":
+        arm = AtlantisTsRuleBuilderArm(repo_root, arm_work / "ws", cli_dll, oracle_dll)
     elif arm_name == "threejs_equivalent":
         arm = ThreeJsEquivalentArm(repo_root, arm_work / "ws")
     elif arm_name == "atlantis_unrestricted":
@@ -283,7 +288,7 @@ def run_trajectory(
 
         # Checkpoint runs BEFORE after-round H03 human edit so R20 checkpoint tests R20's accepted state.
         if enable_checkpoints and rid in cp_set:
-            if arm_name == "atlantis_structured":
+            if isinstance(arm, AtlantisStructuredArm):
                 checkpoints.append(run_atlantis_checkpoint(rid, arm.workspace_dir, cli_dll, arm_work / "checkpoints", sdk_root))
             elif arm_name == "threejs_equivalent":
                 checkpoints.append(run_threejs_checkpoint(rid, arm.project_dir))
@@ -312,6 +317,7 @@ def run_trajectory(
             "tokensInput": tok_in,
             "tokensCached": tok_cached,
             "tokensOutput": tok_out,
+            "toolTurns": proposal.tool_turns,
             "scheduledHumanInjection": len(human_events_applied) > 0,
             "humanInjectionIds": human_events_applied,
             "humanRescueCount": human_rescue_count,
@@ -340,6 +346,8 @@ def _invoke_adapter_bounded(
     try:
         if isinstance(adapter, OpenAICompatibleAgent):
             return adapter.solve_round_with_tools(arm, task, cur_waves, cur_buoys, rb_snap)
+        if hasattr(adapter, "solve_round_for_arm"):
+            return adapter.solve_round_for_arm(arm, task, cur_waves, cur_buoys, rb_snap)
         return adapter.solve_round(task, cur_waves, cur_buoys, rb_snap)
     except TimeoutError as ex:
         return AgentProposal("timeout", [], [], f"Adapter timeout: {ex}")
@@ -383,7 +391,7 @@ def _execute_applied_round(
             "verifySeconds": verify_sec,
         }
 
-    if arm_name == "atlantis_structured":
+    if isinstance(arm, AtlantisStructuredArm):
         base_ver = arm.active_version()
         if proposal.direct_tool_execution and proposal.candidate_id:
             cand_id = proposal.candidate_id

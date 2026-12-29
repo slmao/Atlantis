@@ -33,3 +33,19 @@ Live runs require explicit human confirmation of model snapshot, trajectory coun
 $env:OPENAI_API_KEY = "<key>"
 python benchmarks/p0c_tidefront/harness/orchestrator.py --adapter live --model <exact-snapshot> --trajectories 3 --sdk-root build/dist/atlantis-sdk-win-x64
 ```
+
+## P2-C Controlled 3-Arm Ablation (Diagnostics Gain & TS Rule Builder, Spec 0357 / ADR 0391)
+
+Evaluates `Arm A0` (`atlantis_structured`) vs `Arm A1` (`atlantis_diagnostics`: `diagnose` + `playtest` + `auto-repair`) vs `Arm A2` (`atlantis_ts_builder`: sandboxed pure-data `ts_rule_builder/`) against the pre-registered ADR 0362 D5 gate (`>= 15%` net cost/token reduction per verified task with zero quality regression):
+
+```powershell
+# Zero-LLM deterministic ablation verification (AB-01..AB-06)
+python benchmarks/p0c_tidefront/harness/ablation_self_test.py
+
+# Zero-LLM 3-arm smoke report (always labeled DRY_RUN_ONLY)
+python benchmarks/p0c_tidefront/harness/run_ablation.py --adapter mock --trajectories 1
+
+# Budget-capped live LLM 3-arm ablation (requires human budget sign-off)
+$env:OPENAI_API_KEY = "<key>"
+python benchmarks/p0c_tidefront/harness/run_ablation.py --mode official --adapter live --model <exact-snapshot> --trajectories 3 --max-tokens 250000
+```
