@@ -896,3 +896,128 @@ TEST_CASE("Spec 0340 R1: dirty-column incremental voxelization matches full rebu
     verifyBitParity(*done, fullMat);
   }
 }
+
+TEST_CASE("Spec 0352 R1: buildFarFieldSkyGi dual-layer heights, horizon sky visibility, overhang, canopy & recenter",
+          "[runtime][diffuse_gi][spec0352]") {
+  using namespace atlantis::renderer;
+  using namespace atlantis::runtime;
+  using namespace atlantis::runtime::detail;
+
+  auto makeBox = [](float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+    PickMeshGeometry g{};
+    g.positions = {
+        {minX, minY, minZ}, {maxX, minY, minZ}, {maxX, maxY, minZ}, {minX, maxY, minZ},
+        {minX, minY, maxZ}, {maxX, minY, maxZ}, {maxX, maxY, maxZ}, {minX, maxY, maxZ},
+    };
+    g.indices = {
+        0, 2, 1, 0, 3, 2,  // -Z
+        4, 5, 6, 4, 6, 7,  // +Z
+        0, 4, 7, 0, 7, 3,  // -X
+        1, 2, 6, 1, 6, 5,  // +X
+        3, 7, 6, 3, 6, 2,  // +Y
+        0, 1, 5, 0, 5, 4,  // -Y
+    };
+    g.localMin = {minX, minY, minZ};
+    g.localMax = {maxX, maxY, maxZ};
+    return g;
+  };
+  auto makeUpQuad = [](float minX, float maxX, float minZ, float maxZ, float y) {
+    PickMeshGeometry g{};
+    g.positions = {{minX, y, minZ}, {minX, y, maxZ}, {maxX, y, maxZ}, {maxX, y, minZ}};
+    g.indices = {0, 1, 2, 0, 2, 3};  // CCW +Y normal
+    g.localMin = {minX, y, minZ};
+    g.localMax = {maxX, y, maxZ};
+    return g;
+  };
+
+  constexpr std::array<float, 16> kId = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const PickMeshGeometry ground = makeUpQuad(-80.0f, 80.0f, -80.0f, 80.0f, 0.0f);
+  // Deep narrow canyon around (-40, +40): 24 m tall walls on all 4 sides, open sky overhead.
+  const PickMeshGeometry canyonW = makeBox(-50.0f, 0.0f, 30.0f, -44.0f, 24.0f, 50.0f);
+  const PickMeshGeometry canyonE = makeBox(-36.0f, 0.0f, 30.0f, -30.0f, 24.0f, 50.0f);
+  const PickMeshGeometry canyonS = makeBox(-50.0f, 0.0f, 30.0f, -30.0f, 24.0f, 36.0f);
+  const PickMeshGeometry canyonN = makeBox(-50.0f, 0.0f, 44.0f, -30.0f, 24.0f, 50.0f);
+  // Closed cave/overhang around (-40, -40): solid box roof at y = 7..9 m plus enclosing walls.
+  const PickMeshGeometry caveRoof = makeBox(-52.0f, 7.0f, -52.0f, -28.0f, 9.0f, -28.0f);
+  // Porous double-sided forest canopy around (+40, -40) at y = 7 m above open ground.
+  const PickMeshGeometry canopy = makeUpQuad(28.0f, 52.0f, -52.0f, -28.0f, 7.0f);
+  // Single tall eastern ridge strictly east (+X) of (0, 0) at x = 8..14 m, y = 0..24 m.
+  const PickMeshGeometry eastRidge = makeBox(8.0f, 0.0f, -12.0f, 14.0f, 24.0f, 12.0f);
+
+  std::vector<VoxelMeshInstance> instances = {
+      {.geometry = &ground, .worldMatrix = kId, .linearAlbedo = {0.35f, 0.45f, 0.20f}},
+      {.geometry = &canyonW, .worldMatrix = kId, .linearAlbedo = {0.75f, 0.35f, 0.15f}},
+      {.geometry = &canyonE, .worldMatrix = kId, .linearAlbedo = {0.75f, 0.35f, 0.15f}},
+      {.geometry = &canyonS, .worldMatrix = kId, .linearAlbedo = {0.75f, 0.35f, 0.15f}},
+      {.geometry = &canyonN, .worldMatrix = kId, .linearAlbedo = {0.75f, 0.35f, 0.15f}},
+      {.geometry = &caveRoof, .worldMatrix = kId, .linearAlbedo = {0.50f, 0.50f, 0.50f}},
+      {.geometry = &canopy, .worldMatrix = kId, .linearAlbedo = {0.15f, 0.45f, 0.10f}, .doubleSided = true},
+      {.geometry = &eastRidge, .worldMatrix = kId, .linearAlbedo = {0.60f, 0.55f, 0.50f}},
+  };
+
+  bool needsScroll = true;
+  const auto ff = buildFarFieldSkyGi(instances, 128U, {0.0f, 0.0f}, 1U, 1U, &needsScroll);
+  REQUIRE(ff != nullptr);
+  CHECK(ff->valid());
+  CHECK(ff->dimX == 128U);
+  CHECK(ff->dimZ == 128U);
+  CHECK(ff->packedSlotCount() == 512U);
+  CHECK_FALSE(needsScroll);
+
+  auto sampleCell = [&](float wx, float wz) -> std::array<std::uint32_t, 4> {
+    const float u = (wx - ff->boundsMinXZ[0]) / (ff->boundsMaxXZ[0] - ff->boundsMinXZ[0]);
+    const float v = (wz - ff->boundsMinXZ[1]) / (ff->boundsMaxXZ[1] - ff->boundsMinXZ[1]);
+    const std::uint32_t ix = static_cast<std::uint32_t>(std::clamp(static_cast<int>(u * ff->dimX), 0, 127));
+    const std::uint32_t iz = static_cast<std::uint32_t>(std::clamp(static_cast<int>(v * ff->dimZ), 0, 127));
+    return ff->cells[std::size_t{iz} * ff->dimX + ix];
+  };
+  auto skyOpen = [](const std::array<std::uint32_t, 4>& c) { return static_cast<float>(c[1] & 255U) / 255.0f; };
+  auto skyUnder = [](const std::array<std::uint32_t, 4>& c) { return static_cast<float>((c[1] >> 8U) & 255U) / 255.0f; };
+  auto roofCov = [](const std::array<std::uint32_t, 4>& c) { return static_cast<float>((c[1] >> 16U) & 255U) / 255.0f; };
+  auto canopyDens = [](const std::array<std::uint32_t, 4>& c) { return static_cast<float>((c[1] >> 25U) & 127U) / 127.0f; };
+  auto horizonNibble = [](const std::array<std::uint32_t, 4>& c, unsigned k) {
+    return static_cast<float>((c[3] >> (k * 4U)) & 15U) / 15.0f;
+  };
+
+  // 1. Open plateau (+45, +45): full sky visibility, zero roof.
+  const auto cPlateau = sampleCell(45.0f, 45.0f);
+  CHECK((cPlateau[1] & (1U << 24U)) != 0U);
+  CHECK(skyOpen(cPlateau) > 0.90f);
+  CHECK(roofCov(cPlateau) < 0.05f);
+
+  // 2. Deep canyon (-40, +40): heavily occluded horizon sky visibility, zero false overhang.
+  const auto cCanyon = sampleCell(-40.0f, 40.0f);
+  CHECK(skyOpen(cCanyon) < 0.45f);
+  CHECK(roofCov(cCanyon) < 0.05f);
+
+  // 3. Closed cave (-40, -40): solid roof detected, under-roof sky visibility crushed near zero.
+  const auto cCave = sampleCell(-40.0f, -40.0f);
+  CHECK(roofCov(cCave) > 0.80f);
+  CHECK(skyUnder(cCave) < 0.12f);
+
+  // 4. Porous double-sided forest canopy (+40, -40): canopy density > 0.35, dappled under-canopy sky vis.
+  const auto cCanopy = sampleCell(40.0f, -40.0f);
+  CHECK(canopyDens(cCanopy) > 0.35f);
+  CHECK(roofCov(cCanopy) > 0.25f);
+  CHECK(roofCov(cCanopy) < 0.78f);
+  CHECK(skyUnder(cCanopy) > 0.20f);
+  CHECK(skyUnder(cCanopy) < 0.75f);
+
+  // 5. Directional 8-azimuth horizon check at (0, 0): east (+X, k=0) strongly blocked, west (-X, k=4) open.
+  const auto cOrigin = sampleCell(0.0f, 0.0f);
+  CHECK(horizonNibble(cOrigin, 0U) >= 0.50f);
+  CHECK(horizonNibble(cOrigin, 4U) <= 0.20f);
+
+  // 6. Mega-world (> 512 m span) triggers scrolling & recenterFarFieldSkyGi shifts window around focus.
+  const PickMeshGeometry megaGround = makeUpQuad(-400.0f, 400.0f, -400.0f, 400.0f, 0.0f);
+  std::vector<VoxelMeshInstance> megaInstances = {{.geometry = &megaGround, .worldMatrix = kId}};
+  bool megaScroll = false;
+  const auto ffMega0 = buildFarFieldSkyGi(megaInstances, 64U, {0.0f, 0.0f}, 2U, 1U, &megaScroll);
+  REQUIRE(ffMega0 != nullptr);
+  CHECK(megaScroll);
+  CHECK(ffMega0->packedSlotCount() == 128U);
+  const auto ffMega1 = buildFarFieldSkyGi(megaInstances, 64U, {120.0f, -96.0f}, 2U, 2U, &megaScroll);
+  REQUIRE(ffMega1 != nullptr);
+  CHECK(ffMega1->boundsMinXZ[0] > ffMega0->boundsMinXZ[0] + 100.0f);
+  CHECK(ffMega1->boundsMinXZ[1] < ffMega0->boundsMinXZ[1] - 80.0f);
+}

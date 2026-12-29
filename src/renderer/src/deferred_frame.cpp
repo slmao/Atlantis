@@ -945,6 +945,10 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       hasSurfaceCache ? (diffuseGiSurfaceCache->config.romaResolution |
                          (hasFarCascade ? (diffuseGiSurfaceCache->farCascade->config.romaResolution << 16U) : 0U))
                       : 0U;
+  const std::uint32_t giFarFieldSlots =
+      (hasSurfaceCache && diffuseGiSurfaceCache->farField != nullptr)
+          ? diffuseGiSurfaceCache->farField->packedSlotCount()
+          : 0U;
   const DeferredKey key{extent,
                         sceneGeneration,
                         blend,
@@ -959,6 +963,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
                         effects.giQualityTier,
                         hasSurfaceCache,
                         giRomaKey,
+                        giFarFieldSlots,
                         refusal};
   const bool stateChanged = view.deferredKey != key;
   if (!stateChanged && !materialsAdded && (view.deferredLive.resolve ? !missingMaterial : true)) {
@@ -1058,7 +1063,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
           giProfile.surfelMaxTileEntries > 0U ? giProfile.surfelMaxTileEntries : kSurfelMaxTileEntries;
       if (candidate.probeWorld.prepare(*device_, shaders_, extent, cfg, lighting, ao != DeferredAoDepth::None, room,
                                        wantsProbeHybrid, false, farCfg, wantsProbeSurfel, maxSurfels,
-                                       maxTileEntries)) {
+                                       maxTileEntries, false, giFarFieldSlots)) {
         candidate.probeWorld.staggeredStride = giProfile.nearProbeStride;
         candidate.probeWorld.farStaggeredStride = giProfile.farProbeStride;
         candidate.probeWorld.surfelMaxUpdates =
@@ -1070,10 +1075,10 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
         preparationPeak = std::max(preparationPeak, sharedBytes + candidate.probeWorld.bytes);
       }
       ATLANTIS_LOG_INFO(
-          "Deferred {} GI preparation gi_bytes={} peak_bytes={} surface_cache={} far_cascade={} surfels={} reason={}",
+          "Deferred {} GI preparation gi_bytes={} peak_bytes={} surface_cache={} far_cascade={} far_field_slots={} surfels={} reason={}",
           wantsProbeSurfel ? "ProbeSurfel" : (wantsProbeHybrid ? "ProbeHybrid" : "ProbeWorld"),
           candidate.probeWorld.bytes, preparationPeak, hasSurfaceCache ? "on" : "off", hasFarCascade ? "on" : "off",
-          wantsProbeSurfel ? candidate.probeWorld.surfelMaxCount : 0U,
+          giFarFieldSlots, wantsProbeSurfel ? candidate.probeWorld.surfelMaxCount : 0U,
           candidate.probeWorld.refusal.empty() ? "ready" : candidate.probeWorld.refusal);
     } else if (refusal.empty() && wantsGi) {
       if (supportsDeferredGi(items)) {

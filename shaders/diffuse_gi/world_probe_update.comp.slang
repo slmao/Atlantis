@@ -152,13 +152,20 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             } else if (hit.status == kTraceEscape) {
                 float3 skyRad = (params.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
                                                                   : float3(0.0);
-                rad = (slotOffset == 0u && (params.surfaceCacheInfo.w & 4u) != 0u)
-                          ? evaluateNearToFarContinuation(prevSlots, paramsBuf[1], params.gridDimsAndTotal.w, probePos,
-                                                          dir, axis.centerAndHalf.xyz, halfExtents, skyRad)
-                          : skyRad;
+                float escSky = (params.surfaceCacheInfo.y != 0u) ? 1.0 : 0.0;
+                if (slotOffset == 0u && (params.surfaceCacheInfo.w & 4u) != 0u) {
+                    rad = evaluateNearToFarContinuation(prevSlots, paramsBuf[1], params.gridDimsAndTotal.w, probePos,
+                                                        dir, axis.centerAndHalf.xyz, halfExtents, skyRad);
+                } else if ((params.surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
+                    float ffEsc = 1.0;
+                    rad = evaluateFarFieldRayEscape(paramsBuf, prevSlots, probePos, dir, skyRad, ffEsc);
+                    escSky *= ffEsc;
+                } else {
+                    rad = skyRad;
+                }
                 valid = 1.0;
                 normDist = 1.0;
-                skyEsc = (params.surfaceCacheInfo.y != 0u) ? 1.0 : 0.0;
+                skyEsc = escSky;
             } else {
                 rad = float3(0.0);
                 valid = 0.0;

@@ -234,8 +234,14 @@ struct WorldProbeParamsGpu {
 static_assert(sizeof(WorldProbeParamsGpu) == 192);
 
 // Spec 0342 / ADR 0376 D2: 64-byte rectangular Area Light packed in paramsBuffer slots [2..7] (3 per 192 B slot).
+// Spec 0352 / ADR 0386 D1: slot [8] stores FarFieldSkyGiHeaderGpu (192 B) guarded by kWorldProbeFlagHasFarField.
 inline constexpr std::uint32_t kMaxAreaLights = 16U;
-inline constexpr std::uint32_t kProbeParamsBufferSlots = 8U;  // [0]=Near, [1]=Far, [2..7]=up to 18 AreaLightGpu
+inline constexpr std::uint32_t kProbeParamsBufferSlots = 9U;  // [0]=Near, [1]=Far, [2..7]=AreaLights, [8]=FarField
+inline constexpr std::uint32_t kWorldProbeFlagHasFarField = 1U << 4;
+inline constexpr std::uint32_t kFarFieldCellsPerSlot = 32U;
+inline constexpr std::uint32_t kFarFieldFlagActive = 1U << 0;
+inline constexpr std::uint32_t kFarFieldFlagHasSun = 1U << 1;
+inline constexpr std::uint32_t kFarFieldFlagBlackSky = 1U << 2;
 inline constexpr std::uint32_t kAreaLightFlagTwoSided = 1U << 0;
 inline constexpr std::uint32_t kAreaLightFlagAffectDirect = 1U << 1;
 inline constexpr std::uint32_t kAreaLightFlagAffectGi = 1U << 2;
@@ -248,6 +254,50 @@ struct AreaLightGpu {
 };
 static_assert(sizeof(AreaLightGpu) == 64);
 static_assert(6U * sizeof(WorldProbeParamsGpu) >= kMaxAreaLights * sizeof(AreaLightGpu));
+
+// Spec 0352 / ADR 0386 D1: 192-byte Far-Field Sky Visibility & Macro-Bounce header packed in paramsBuffer[8].
+struct FarFieldSkyGiHeaderGpu {
+  std::array<float, 4> boundsMinAndInvSpanXZ{};    // {minX, minZ, 1/spanX, 1/spanZ}
+  std::array<std::uint32_t, 4> gridDimsAndSlot{};  // {dimX, dimZ, farFieldSlotOffset, flags}
+  std::array<float, 4> heightRangeAndCellSize{};   // {minY, maxY, cellSizeX, cellSizeZ}
+  std::array<float, 4> sunDirAndIntensity{};       // {toSun.x, toSun.y, toSun.z, sunIntensity}
+  std::array<float, 4> sunColorAndBounceScale{};   // {sunR, sunG, sunB, bounceScale}
+  std::array<float, 4> skyIrrAndOccStrength{};     // {skyIrrR, skyIrrG, skyIrrB, skyOccStrength}
+  std::array<std::array<float, 4>, 6> reserved{};
+};
+static_assert(sizeof(FarFieldSkyGiHeaderGpu) == sizeof(WorldProbeParamsGpu));
+
+struct FarFieldLightingInput {
+  bool hasSun = false;
+  std::array<float, 3> toSunDirection{0.0f, 1.0f, 0.0f};
+  std::array<float, 3> sunColor{1.0f, 1.0f, 1.0f};
+  float sunIntensity = 0.0f;
+  std::array<float, 3> skyAmbientIrradiance{0.0f, 0.0f, 0.0f};
+  float bounceScale = 0.65f;
+  float skyOcclusionStrength = 1.0f;
+};
+
+// CPU-built dual-layer elevation + 8-azimuth horizon Far-Field grid uploaded into probeBuffers tail (Spec 0352).
+struct FarFieldSkyGiData {
+  std::uint32_t dimX = 0;
+  std::uint32_t dimZ = 0;
+  std::array<float, 2> boundsMinXZ{0.0f, 0.0f};
+  std::array<float, 2> boundsMaxXZ{0.0f, 0.0f};
+  float minY = 0.0f;
+  float maxY = 0.0f;
+  std::uint64_t sceneGeneration = 0;
+  std::uint64_t uploadRevision = 0;
+  std::vector<std::array<std::uint32_t, 4>> cells;  // dimX * dimZ x 16 B (FarFieldCellGpu)
+
+  [[nodiscard]] bool valid() const noexcept {
+    return dimX >= 4U && dimZ >= 4U && cells.size() == std::size_t{dimX} * dimZ &&
+           boundsMaxXZ[0] > boundsMinXZ[0] && boundsMaxXZ[1] > boundsMinXZ[1];
+  }
+  [[nodiscard]] std::uint32_t packedSlotCount() const noexcept {
+    return valid() ? static_cast<std::uint32_t>((cells.size() + (kFarFieldCellsPerSlot - 1U)) / kFarFieldCellsPerSlot)
+                   : 0U;
+  }
+};
 
 // Spec 0265 / ADR 0302 D2: 16-byte static occupied-voxel surface record paired with 4-byte RGB9E5 lit radiance.
 struct SurfaceVoxelStaticGpu {
@@ -543,6 +593,7 @@ struct SceneSurfaceCacheUpload {
   std::uint64_t uploadRevision = 0;
   std::string_view refusal;
   std::shared_ptr<SceneSurfaceCacheUpload> farCascade;  // Spec 0284: optional far-field 64x32x64 m cascade
+  std::shared_ptr<FarFieldSkyGiData> farField;          // Spec 0352: optional 2D dual-layer macro sky-vis & bounce field
   // Spec 0340 / ADR 0374: optional incremental Near update metadata (defaults to Full for backward compatibility).
   SurfaceCacheUpdateKind updateKind = SurfaceCacheUpdateKind::Full;
   std::array<float, 3> dirtyWorldMin{0.0f, 0.0f, 0.0f};
@@ -679,7 +730,8 @@ struct DeferredProbeWorldGiInput {
     rhi::Extent2D extent, const WorldProbeGridConfig& config, bool enableScreenProbe = false,
     const WorldProbeGridConfig* farConfig = nullptr, bool enableSurfel = false,
     std::uint32_t maxSurfels = kSurfelMaxCount,
-    std::uint32_t maxTileEntries = kSurfelMaxTileEntries) noexcept;
+    std::uint32_t maxTileEntries = kSurfelMaxTileEntries,
+    std::uint32_t farFieldSlotCount = 0U) noexcept;
 
 // Owns GPU buffers, pipelines, and ping-pong state for ProbeWorld / ProbeHybrid GI (under kDeferredGiBudget).
 struct ProbeWorldGiResources {
@@ -766,6 +818,17 @@ struct ProbeWorldGiResources {
   std::uint64_t farUploadedRevision = 0;
   std::uint32_t farDirtyAxisMask = 0xFFFFU;
   std::uint32_t farFrameIndex = 0;
+  // Spec 0352 / ADR 0386: optional packed Far-Field Sky Visibility & Macro-Bounce tail in probeBuffers[0/1].
+  std::uint32_t farFieldSlotCount = 0;
+  bool farFieldUploaded = false;
+  std::uint64_t farFieldUploadedSceneGeneration = 0;
+  std::uint64_t farFieldUploadedRevision = 0;
+  std::uint32_t farFieldDimX = 0;
+  std::uint32_t farFieldDimZ = 0;
+  std::array<float, 2> farFieldBoundsMinXZ{0.0f, 0.0f};
+  std::array<float, 2> farFieldBoundsMaxXZ{0.0f, 0.0f};
+  float farFieldMinY = 0.0f;
+  float farFieldMaxY = 0.0f;
   // Spec 0290 / ADR 0326 + Spec 0301 / ADR 0336: persistent world-space Surfel GI state.
   bool surfelEnabled = false;
   bool surfelResetPending = true;
@@ -825,6 +888,10 @@ struct ProbeWorldGiResources {
 
   void retire() { *this = {}; }
 
+  [[nodiscard]] std::uint32_t farFieldSlotOffset() const noexcept {
+    return config.totalSlots() + (farCascadeEnabled ? farConfig.totalSlots() : 0U);
+  }
+
   // Allocates all GPU objects under maxBudgetBytes. On failure, leaves empty with refusal set.
   [[nodiscard]] bool prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D extent,
                              const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
@@ -832,7 +899,7 @@ struct ProbeWorldGiResources {
                              const WorldProbeGridConfig* farCfg = nullptr, bool enableSurfel = false,
                              std::uint32_t maxSurfels = kSurfelMaxCount,
                              std::uint32_t maxTileEntries = kSurfelMaxTileEntries,
-                             bool forwardOnly = false);
+                             bool forwardOnly = false, std::uint32_t farFieldSlots = 0U);
 
   // Cornell analytical path upload (Wave 2/3).
   [[nodiscard]] bool uploadInitialState(rhi::Device& device, std::span<const std::uint32_t> bomWords,
@@ -849,6 +916,7 @@ struct ProbeWorldGiResources {
   void writeParams(const WorldProbeParamsGpu& params) noexcept;
   void writeFarParams(const WorldProbeParamsGpu& params) noexcept;
   void writeAreaLights(std::span<const AreaLightGpu> lights) noexcept;
+  void writeFarFieldParams(const FarFieldLightingInput& lighting, bool hasSkyEnv) noexcept;
   void writeScreenParams(const ScreenProbeParamsGpu& params) noexcept;
   void writeSurfelParams(const SurfelParamsGpu& params) noexcept;
   void applyLightingChange(DiffuseGiLightingChange change) noexcept;

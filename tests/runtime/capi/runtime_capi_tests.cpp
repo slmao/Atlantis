@@ -3513,3 +3513,180 @@ TEST_CASE("Standalone C ABI v1.37 3D physics complex shapes, cooking, V3 LocalCe
 
   atlantis_physics_world_destroy(world);
 }
+
+namespace {
+void runSpec0352OpenWorldCheck(uint32_t renderPath, uint32_t giTier, const char* prefix) {
+  const auto buildRoot = std::filesystem::path(ATLANTIS_ASSET_CATALOG_PATH).parent_path();
+  const auto workDir = buildRoot / (std::string("_tmp_spec0352_") + prefix);
+  const auto catalogPath = buildRoot / (std::string("_tmp_spec0352_") + prefix + "_catalog.txt");
+  std::error_code ec;
+  std::filesystem::remove_all(workDir, ec);
+  std::filesystem::remove(catalogPath, ec);
+  std::filesystem::create_directories(workDir, ec);
+
+  // 160 m x 160 m open-world ground slab + camera at (0, 2, 0) looking at z = -48 m (> 32 m Far cascade & > 6 m Low Near).
+  const std::string commonNodes =
+      "node: node_id=1 guid=35203520-0001-4352-8352-000000000001 parent=none position=0.0 -0.5 0.0 "
+      "rotation=0.0 0.0 0.0 scale=160.0 1.0 160.0 mesh=3b9b8177-eac1-4139-b203-a49d5577eb3b "
+      "material=1542b95d-74b5-48ba-82be-eddbe2843129\n"
+      "node: node_id=2 guid=35203520-0002-4352-8352-000000000002 parent=none position=0.0 2.0 0.0 "
+      "rotation=-0.04 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=0.95 camera_near_z=0.2 camera_far_z=250.0\n";
+
+  // Cave/overhang at z = -48 m (x in [-12, +12], roof at y = 6..8 m, tall walls on left/right/back).
+  const std::string caveNodes =
+      "node: node_id=3 guid=35203520-0003-4352-8352-000000000003 parent=none position=0.0 7.0 -48.0 "
+      "rotation=0.0 0.0 0.0 scale=24.0 2.0 24.0 mesh=3b9b8177-eac1-4139-b203-a49d5577eb3b "
+      "material=1542b95d-74b5-48ba-82be-eddbe2843129\n"
+      "node: node_id=4 guid=35203520-0004-4352-8352-000000000004 parent=none position=-11.0 3.5 -48.0 "
+      "rotation=0.0 0.0 0.0 scale=2.0 7.0 24.0 mesh=3b9b8177-eac1-4139-b203-a49d5577eb3b "
+      "material=1542b95d-74b5-48ba-82be-eddbe2843129\n"
+      "node: node_id=5 guid=35203520-0005-4352-8352-000000000005 parent=none position=11.0 3.5 -48.0 "
+      "rotation=0.0 0.0 0.0 scale=2.0 7.0 24.0 mesh=3b9b8177-eac1-4139-b203-a49d5577eb3b "
+      "material=1542b95d-74b5-48ba-82be-eddbe2843129\n"
+      "node: node_id=6 guid=35203520-0006-4352-8352-000000000006 parent=none position=0.0 3.5 -59.0 "
+      "rotation=0.0 0.0 0.0 scale=24.0 7.0 2.0 mesh=3b9b8177-eac1-4139-b203-a49d5577eb3b "
+      "material=1542b95d-74b5-48ba-82be-eddbe2843129\n";
+
+  struct SceneDef {
+    const char* name;
+    const char* guidText;
+    std::string source;
+  };
+  const std::vector<SceneDef> scenes = {
+      {"cave", "35203520-00a1-4352-8352-0000000000a1",
+       "atlantis_scene_source_version: 7\nnode_count: 6\nactive_camera: 2\n" + commonNodes + caveNodes},
+      {"plateau", "35203520-00a2-4352-8352-0000000000a2",
+       "atlantis_scene_source_version: 7\nnode_count: 2\nactive_camera: 2\n" + commonNodes},
+  };
+
+  std::string origCatalogText;
+  {
+    std::ifstream in(ATLANTIS_ASSET_CATALOG_PATH, std::ios::binary);
+    REQUIRE(in.good());
+    origCatalogText.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  }
+  auto parsedRecords = atlantis::asset_system::parseAssetCatalogRecords(origCatalogText);
+  REQUIRE(parsedRecords.isOk());
+  auto records = std::move(parsedRecords.value());
+  const std::vector<atlantis::asset_system::AssetGuid> deps = {
+      atlantis::asset_system::parseAssetGuid("1542b95d-74b5-48ba-82be-eddbe2843129").value(),
+      atlantis::asset_system::parseAssetGuid("3b9b8177-eac1-4139-b203-a49d5577eb3b").value(),
+  };
+  const std::string relDir = std::string("_tmp_spec0352_") + prefix;
+  for (const auto& s : scenes) {
+    const auto srcPath = workDir / (std::string(s.name) + ".scene.txt");
+    const auto artPath = workDir / (std::string(s.name) + ".ascene");
+    const auto metaPath = workDir / (std::string(s.name) + ".ascene.meta.txt");
+    {
+      std::ofstream out(srcPath, std::ios::binary | std::ios::trunc);
+      out << s.source;
+    }
+    const auto guid = atlantis::asset_system::parseAssetGuid(s.guidText);
+    REQUIRE(guid.isOk());
+    REQUIRE(atlantis::asset_system::cookScene(srcPath.string(), guid.value(), artPath.string(), metaPath.string()).isOk());
+    atlantis::asset_system::AssetCatalogRecord rec{};
+    rec.guid = guid.value();
+    rec.assetId = atlantis::asset_system::assetKey(guid.value());
+    rec.type = atlantis::asset_system::CatalogAssetType::Scene;
+    rec.source = {atlantis::asset_system::CatalogRoot::Assets, "scenes/test_spec0352_" + std::string(s.name) + ".scene.txt", ""};
+    rec.artifact = relDir + "/" + std::string(s.name) + ".ascene";
+    rec.metadata = relDir + "/" + std::string(s.name) + ".ascene.meta.txt";
+    rec.artifactSchema = 7u;
+    rec.sourceSchema = 7u;
+    rec.tool = "atlantis-asset-cooker/1";
+    rec.dependencies = deps;
+    records.push_back(std::move(rec));
+  }
+  {
+    std::ofstream out(catalogPath, std::ios::binary | std::ios::trunc);
+    out << atlantis::asset_system::serializeAssetCatalog(std::move(records));
+  }
+
+  const std::string catalogStr = catalogPath.generic_string();
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = prefix;
+  cfg.catalog_path = catalogStr.c_str();
+  cfg.scene_guid = makeGuid(scenes[0].guidText);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = renderPath;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = giTier;
+
+  AtlantisRuntime* rt = nullptr;
+  const auto createRes = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error: " << (atlantis_rt_last_error() ? atlantis_rt_last_error() : ""));
+  REQUIRE(createRes == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  auto capture = [&](const char* tag) {
+    for (int i = 0; i < 4; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    const auto p = workDir / (std::string(prefix) + "_" + tag + ".png");
+    uint32_t w = 0u, h = 0u;
+    REQUIRE(atlantis_rt_capture_frame_png(rt, p.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+    std::ifstream in(p, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+
+  // 1. 48 m cave with Far-Field Sky GI active vs GI Off (unoccluded sky SH leak).
+  const std::string pngCaveGi = capture("cave_gi");
+  REQUIRE(atlantis_rt_set_gi_quality_tier(rt, ATLANTIS_GI_QUALITY_OFF) == ATLANTIS_RESULT_OK);
+  const std::string pngCaveOff = capture("cave_off");
+  CHECK((pngCaveGi != pngCaveOff));
+
+  // 2. Re-enable GI + Volumetric Fog coupling at 48 m (Fatal-VVL clean).
+  REQUIRE(atlantis_rt_set_gi_quality_tier(rt, giTier) == ATLANTIS_RESULT_OK);
+  AtlantisVolumetricFogV1 fog{};
+  fog.struct_size = sizeof(AtlantisVolumetricFogV1);
+  fog.enabled = 1u;
+  fog.density = 0.025f;
+  fog.anisotropy = 0.65f;
+  fog.albedo_rgb[0] = 0.90f;
+  fog.albedo_rgb[1] = 0.92f;
+  fog.albedo_rgb[2] = 0.96f;
+  fog.extinction_scale = 1.0f;
+  fog.height_base = 0.0f;
+  fog.height_falloff = 0.05f;
+  fog.max_distance = 120.0f;
+  fog.gi_contribution = 1.5f;
+  fog.sun_scattering_scale = 1.0f;
+  fog.local_light_scattering_scale = 1.0f;
+  fog.temporal_blend = 0.80f;
+  fog.affect_sky = 1.0f;
+  REQUIRE(atlantis_rt_set_volumetric_fog(rt, &fog) == ATLANTIS_RESULT_OK);
+  const std::string pngCaveFog = capture("cave_fog");
+  CHECK((pngCaveFog != pngCaveGi));
+  REQUIRE(atlantis_rt_clear_volumetric_fog(rt) == ATLANTIS_RESULT_OK);
+
+  // 3. Switch cleanly to open-plateau scene (rebuilds Far-Field without stale cave overhang).
+  const AtlantisGuid plateauGuid = makeGuid(scenes[1].guidText);
+  REQUIRE(atlantis_rt_load_scene(rt, &plateauGuid) == ATLANTIS_RESULT_OK);
+  const std::string pngPlateauGi = capture("plateau_gi");
+  CHECK((pngPlateauGi != pngCaveGi));
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+  std::filesystem::remove_all(workDir, ec);
+  std::filesystem::remove(catalogPath, ec);
+}
+}  // namespace
+
+TEST_CASE("Spec 0352 Large-World Far-Field Sky Visibility & Long-Range GI (Deferred High + Volumetric Fog)",
+          "[runtime_capi][gpu][headless][spec0352]") {
+  runSpec0352OpenWorldCheck(ATLANTIS_RENDER_PATH_DEFERRED, ATLANTIS_GI_QUALITY_HIGH, "def_high");
+}
+
+TEST_CASE("Spec 0352 Large-World Far-Field Sky Visibility & Long-Range GI (Forward Low mobileLocal64)",
+          "[runtime_capi][gpu][headless][spec0352][forward]") {
+  runSpec0352OpenWorldCheck(ATLANTIS_RENDER_PATH_FORWARD, ATLANTIS_GI_QUALITY_LOW, "fwd_low");
+}

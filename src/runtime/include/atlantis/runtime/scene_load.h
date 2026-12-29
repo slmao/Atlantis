@@ -84,6 +84,7 @@ struct StaticVoxelInstance {
   std::array<float, 3> linearAlbedo{0.73f, 0.73f, 0.73f};
   std::array<float, 3> linearEmissive{0.0f, 0.0f, 0.0f};
   bool pureMetal = false;
+  bool doubleSided = false;
   // Optional non-zero key for synthetic GI emitters (e.g., Spec 0342 pure Emissive Cards) outside ecs::World.
   std::uint64_t syntheticKey = 0;
 };
@@ -96,6 +97,8 @@ struct StaticVoxelSceneCache {
   atlantis::renderer::WorldProbeGridConfig baseFarConfig{};
   bool scrollable = false;
   bool hasFarCascade = false;
+  bool farFieldScrollable = false;
+  std::uint32_t farFieldDim = 0;
 };
 
 struct SceneLoadOutcome {

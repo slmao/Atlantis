@@ -1220,6 +1220,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     if (view.deferredLive.probeWorld.ready()) {
       auto& pw = view.deferredLive.probeWorld;
       const auto* farUpload = input.diffuseGiSurfaceCache ? input.diffuseGiSurfaceCache->farCascade.get() : nullptr;
+      const auto* ffUpload = input.diffuseGiSurfaceCache ? input.diffuseGiSurfaceCache->farField.get() : nullptr;
       const bool nearDirty = input.diffuseGiSurfaceCache != nullptr && !input.diffuseGiSurfaceCache->bomWords.empty() &&
                              (pw.uploadedSceneGeneration != input.diffuseGiSurfaceCache->sceneGeneration ||
                               pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision);
@@ -1229,10 +1230,13 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       const bool farDirty = pw.farCascadeEnabled && farUpload != nullptr && !farUpload->bomWords.empty() &&
                             (pw.farUploadedSceneGeneration != farUpload->sceneGeneration ||
                              pw.farUploadedRevision != farUpload->uploadRevision);
-      if (pw.useSurfaceCache && (nearDirty || farDirty)) {
+      const bool ffDirty = pw.farFieldSlotCount > 0U && ffUpload != nullptr && ffUpload->valid() &&
+                           (!pw.farFieldUploaded || pw.farFieldUploadedSceneGeneration != ffUpload->sceneGeneration ||
+                            pw.farFieldUploadedRevision != ffUpload->uploadRevision);
+      if (pw.useSurfaceCache && (nearDirty || farDirty || ffDirty)) {
         bool uploaded = false;
         // Spec 0340 / ADR 0374: prefer zero-waitIdle in-frame RenderGraph Near upload on same-generation refreshes.
-        if (sameGenNearRefresh && !farDirty &&
+        if (sameGenNearRefresh && !farDirty && !ffDirty &&
             pw.config.romaResolution == input.diffuseGiSurfaceCache->config.romaResolution) {
           uploaded = pw.stageInFrameNearUpload(*device_, *input.diffuseGiSurfaceCache);
         }
@@ -1260,6 +1264,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         if (pw.farCascadeEnabled) {
           pw.writeFarParams(pw.makeFarSceneParams(hasSky, farBlend, -1.0f));
         }
+        pw.writeFarFieldParams(input.diffuseGiFarFieldLighting, hasSky);
       }
       if (pw.surfelEnabled) {
         if (pw.lastSceneGeneration != input.sceneGeneration) {
@@ -1381,9 +1386,13 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                                      !input.diffuseGiSurfaceCache->bomWords.empty() &&
                                      !out.ambientOcclusion.has_value() && !out.diffuseGi.has_value();
     if (wantsForwardProbeGi) {
+      const std::uint32_t reqFwdFarFieldSlots =
+          input.diffuseGiSurfaceCache->farField != nullptr ? input.diffuseGiSurfaceCache->farField->packedSlotCount()
+                                                           : 0U;
       if (view.forwardProbeWorld.ready() &&
           (view.forwardProbeWorld.config.romaResolution != input.diffuseGiSurfaceCache->config.romaResolution ||
-           view.forwardProbeWorld.config.gridDims != input.diffuseGiSurfaceCache->config.gridDims)) {
+           view.forwardProbeWorld.config.gridDims != input.diffuseGiSurfaceCache->config.gridDims ||
+           view.forwardProbeWorld.farFieldSlotCount != reqFwdFarFieldSlots)) {
         view.forwardProbeWorld.retire();
         view.forwardProbeWorldAttempted = false;
       }
@@ -1392,27 +1401,32 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         const unsigned fwdLighting = (input.hasEnvironment ? 1U : 0U) | (out.localShadow.has_value() ? 2U : 0U);
         if (view.forwardProbeWorld.prepare(*device_, shaders_, input.extent, input.diffuseGiSurfaceCache->config,
                                            fwdLighting, false, kDeferredGiBudget, false, false, nullptr, false, 0U, 0U,
-                                           true)) {
+                                           true, reqFwdFarFieldSlots)) {
           view.forwardProbeWorld.staggeredStride = 6U;
         }
-        ATLANTIS_LOG_INFO("Forward ProbeWorld GI preparation gi_bytes={} roma={} probes={}x{}x{} reason={}",
-                          view.forwardProbeWorld.bytes, input.diffuseGiSurfaceCache->config.romaResolution,
-                          input.diffuseGiSurfaceCache->config.gridDims[0],
-                          input.diffuseGiSurfaceCache->config.gridDims[1],
-                          input.diffuseGiSurfaceCache->config.gridDims[2],
-                          view.forwardProbeWorld.refusal.empty() ? "ready" : view.forwardProbeWorld.refusal);
+        ATLANTIS_LOG_INFO(
+            "Forward ProbeWorld GI preparation gi_bytes={} roma={} probes={}x{}x{} far_field_slots={} reason={}",
+            view.forwardProbeWorld.bytes, input.diffuseGiSurfaceCache->config.romaResolution,
+            input.diffuseGiSurfaceCache->config.gridDims[0], input.diffuseGiSurfaceCache->config.gridDims[1],
+            input.diffuseGiSurfaceCache->config.gridDims[2], reqFwdFarFieldSlots,
+            view.forwardProbeWorld.refusal.empty() ? "ready" : view.forwardProbeWorld.refusal);
       }
       if (view.forwardProbeWorld.ready()) {
         auto& pw = view.forwardProbeWorld;
         bool nearSurfaceCacheRefreshed = false;
+        const auto* ffUpload = input.diffuseGiSurfaceCache->farField.get();
         const bool nearDirty = pw.uploadedSceneGeneration != input.diffuseGiSurfaceCache->sceneGeneration ||
                                pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision;
         const bool sameGenNearRefresh =
             nearDirty && pw.bomUploaded && pw.uploadedSceneGeneration == input.diffuseGiSurfaceCache->sceneGeneration &&
             pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision;
-        if (nearDirty) {
+        const bool ffDirty = pw.farFieldSlotCount > 0U && ffUpload != nullptr && ffUpload->valid() &&
+                             (!pw.farFieldUploaded || pw.farFieldUploadedSceneGeneration != ffUpload->sceneGeneration ||
+                              pw.farFieldUploadedRevision != ffUpload->uploadRevision);
+        if (nearDirty || ffDirty) {
           bool uploaded = false;
-          if (sameGenNearRefresh && pw.config.romaResolution == input.diffuseGiSurfaceCache->config.romaResolution) {
+          if (sameGenNearRefresh && !ffDirty &&
+              pw.config.romaResolution == input.diffuseGiSurfaceCache->config.romaResolution) {
             uploaded = pw.stageInFrameNearUpload(*device_, *input.diffuseGiSurfaceCache);
           }
           if (!uploaded) {
@@ -1434,6 +1448,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         const bool hasSky = input.hasEnvironment && !input.effects.blackSkyBackground;
         const float worldBlend = pw.dynamicLightingActive ? 0.55f : 0.75f;
         pw.writeParams(pw.makeSceneParams(hasSky, worldBlend, -1.0f));
+        pw.writeFarFieldParams(input.diffuseGiFarFieldLighting, hasSky);
         out.forwardHasProbeWorldGi = true;
         view.forwardProbeGiDraws.assign(input.drawItems.size(), nullptr);
         for (std::size_t i = 0; i < input.drawItems.size(); ++i) {

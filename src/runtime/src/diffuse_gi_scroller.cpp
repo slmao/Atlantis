@@ -14,6 +14,7 @@ AsyncDiffuseGiScroller::~AsyncDiffuseGiScroller() {
     pending_.reset();
     completed_.reset();
     completedFar_.reset();
+    completedFarField_.reset();
   }
   cv_.notify_all();
   doneCv_.notify_all();
@@ -35,7 +36,7 @@ void AsyncDiffuseGiScroller::request(std::shared_ptr<const StaticVoxelSceneCache
 }
 
 void AsyncDiffuseGiScroller::requestCascades(CascadeRequest req) {
-  if (!req.cache || !req.cache->meshes || (!req.updateNear && !req.updateFar)) return;
+  if (!req.cache || !req.cache->meshes || (!req.updateNear && !req.updateFar && !req.updateFarField)) return;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (stop_) return;
@@ -43,6 +44,7 @@ void AsyncDiffuseGiScroller::requestCascades(CascadeRequest req) {
       activeGeneration_ = req.sceneGeneration;
       completed_.reset();
       completedFar_.reset();
+      completedFarField_.reset();
     } else if (req.sceneGeneration < activeGeneration_) {
       return;
     }
@@ -82,6 +84,11 @@ void AsyncDiffuseGiScroller::requestCascades(CascadeRequest req) {
         pending_->farSnapCenter = req.farSnapCenter;
         pending_->farUploadRevision = req.farUploadRevision;
       }
+      if (req.updateFarField) {
+        pending_->updateFarField = true;
+        pending_->farFieldFocusXZ = req.farFieldFocusXZ;
+        pending_->farFieldUploadRevision = req.farFieldUploadRevision;
+      }
     } else {
       pending_ = std::move(req);
     }
@@ -98,6 +105,7 @@ void AsyncDiffuseGiScroller::invalidate(std::uint64_t activeSceneGeneration) {
   if (pending_ && pending_->sceneGeneration < activeGeneration_) pending_.reset();
   if (completed_ && completed_->sceneGeneration < activeGeneration_) completed_.reset();
   if (completedFar_ && completedFar_->sceneGeneration < activeGeneration_) completedFar_.reset();
+  if (completedFarField_ && completedFarField_->sceneGeneration < activeGeneration_) completedFarField_.reset();
   if (seededNearState_ && seededNearState_->sceneGeneration < activeGeneration_) seededNearState_.reset();
 }
 
@@ -124,6 +132,10 @@ AsyncDiffuseGiScroller::CompletedBatch AsyncDiffuseGiScroller::pollCompletedBatc
     if (completedFar_->sceneGeneration == activeSceneGeneration) batch.far = std::move(completedFar_);
     completedFar_.reset();
   }
+  if (completedFarField_) {
+    if (completedFarField_->sceneGeneration == activeSceneGeneration) batch.farField = std::move(completedFarField_);
+    completedFarField_.reset();
+  }
   return batch;
 }
 
@@ -131,6 +143,7 @@ std::optional<atlantis::renderer::SceneSurfaceCacheUpload> AsyncDiffuseGiScrolle
     std::uint64_t activeSceneGeneration) {
   auto batch = pollCompletedBatch(activeSceneGeneration);
   if (batch.near && batch.far) batch.near->farCascade = std::move(batch.far);
+  if (batch.near && batch.farField) batch.near->farField = std::move(batch.farField);
   return std::move(batch.near);
 }
 
@@ -147,6 +160,10 @@ AsyncDiffuseGiScroller::CompletedBatch AsyncDiffuseGiScroller::waitAndTakeBatch(
     if (completedFar_->sceneGeneration == activeSceneGeneration) batch.far = std::move(completedFar_);
     completedFar_.reset();
   }
+  if (completedFarField_) {
+    if (completedFarField_->sceneGeneration == activeSceneGeneration) batch.farField = std::move(completedFarField_);
+    completedFarField_.reset();
+  }
   return batch;
 }
 
@@ -154,6 +171,7 @@ std::optional<atlantis::renderer::SceneSurfaceCacheUpload> AsyncDiffuseGiScrolle
     std::uint64_t activeSceneGeneration) {
   auto batch = waitAndTakeBatch(activeSceneGeneration);
   if (batch.near && batch.far) batch.near->farCascade = std::move(batch.far);
+  if (batch.near && batch.farField) batch.near->farField = std::move(batch.farField);
   return std::move(batch.near);
 }
 
@@ -214,18 +232,33 @@ void AsyncDiffuseGiScroller::workerLoop() {
       }
     }
 
+    std::shared_ptr<atlantis::renderer::FarFieldSkyGiData> farFieldRes;
+    if (req.updateFarField && req.cache->farFieldScrollable) {
+      farFieldRes = recenterFarFieldSkyGi(*req.cache, req.farFieldFocusXZ, req.sceneGeneration,
+                                          req.farFieldUploadRevision);
+    }
+
     {
       std::lock_guard<std::mutex> lock(mutex_);
       inFlight_ = false;
       if (!stop_ && req.sceneGeneration == activeGeneration_) {
         if (farRes) completedFar_ = farRes;
+        if (farFieldRes) completedFarField_ = farFieldRes;
         if (nearRes && nearRes->refusal.empty() && !nearRes->bomWords.empty()) {
           if (completedFar_ && completedFar_->sceneGeneration == activeGeneration_) {
             nearRes->farCascade = completedFar_;
           }
+          if (completedFarField_ && completedFarField_->sceneGeneration == activeGeneration_) {
+            nearRes->farField = completedFarField_;
+          }
           completed_ = std::move(*nearRes);
-        } else if (farRes && completed_ && completed_->sceneGeneration == activeGeneration_) {
-          completed_->farCascade = farRes;
+        } else {
+          if (farRes && completed_ && completed_->sceneGeneration == activeGeneration_) {
+            completed_->farCascade = farRes;
+          }
+          if (farFieldRes && completed_ && completed_->sceneGeneration == activeGeneration_) {
+            completed_->farField = farFieldRes;
+          }
         }
       }
     }

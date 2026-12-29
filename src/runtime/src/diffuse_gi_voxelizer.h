@@ -25,6 +25,7 @@ struct VoxelMeshInstance {
   bool hasWorldBounds = false;
   bool pureMetal = false;
   bool blendTransparent = false;
+  bool doubleSided = false;
 };
 
 // Decodes linear RGB diffuse reflectance from lowest mip (Rgba8 or 1x1 BC7) * baseColorFactor * (1 - metallic).
@@ -118,6 +119,15 @@ struct IncrementalNearVoxelState {
     const std::array<float, 3>* farCenter = nullptr, const std::array<float, 3>* farHalfExtents = nullptr,
     const StaticVoxelMeshMap* extraMeshes = nullptr, std::vector<std::uint8_t>* seenScratch = nullptr,
     float nearMoveThreshold = 0.25f, float farMoveThreshold = 1.0f);
+
+// Spec 0352 / ADR 0386: CPU dual-layer elevation + 8-azimuth horizon Far-Field Sky Visibility & Macro-Bounce builder.
+[[nodiscard]] std::shared_ptr<atlantis::renderer::FarFieldSkyGiData> buildFarFieldSkyGi(
+    std::span<const VoxelMeshInstance> instances, std::uint32_t dim, const std::array<float, 2>& focusXZ,
+    std::uint64_t sceneGeneration, std::uint64_t uploadRevision = 1U, bool* outNeedsScrolling = nullptr);
+
+[[nodiscard]] std::shared_ptr<atlantis::renderer::FarFieldSkyGiData> recenterFarFieldSkyGi(
+    const StaticVoxelSceneCache& cache, const std::array<float, 2>& focusXZ, std::uint64_t sceneGeneration,
+    std::uint64_t uploadRevision);
 
 // Collects opaque/mask renderables from a BakedScene and builds an auto-placed local volume surface cache
 // plus an optional scrollable StaticVoxelSceneCache (populated for large scenes only).
