@@ -72,7 +72,7 @@ using atlantis::rhi::VertexInputLayout;
 using atlantis::shader_system::loadShaderManifest;
 using atlantis::shader_system::ShaderManifest;
 
-constexpr std::size_t kCameraUniformBytes = 14704;
+constexpr std::size_t kCameraUniformBytes = 14816;
 
 struct PbrVertex {
   float pos[3];

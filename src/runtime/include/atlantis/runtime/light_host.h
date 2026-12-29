@@ -129,6 +129,37 @@ struct VolumetricFogSettings {
 [[nodiscard]] renderer::ViewVolumetricFogSettings toRendererVolumetricFog(
     const VolumetricFogSettings& settings) noexcept;
 
+// Spec 0355 / ADR 0389: Analytical physical sky atmosphere & lockstep drifting cloud shadow controls.
+struct SkyAtmosphereSettings {
+  bool enabled = false;
+  bool driveAmbientSh = false;
+  float turbidity = 2.5f;
+  float rayleighScale = 1.0f;
+  float mieScale = 1.0f;
+  float mieG = 0.76f;
+  float sunDiskIntensity = 18.0f;
+  float sunDiskAngularRadiusDeg = 0.65f;
+  float exposure = 1.0f;
+  std::array<float, 3> zenithTint{1.0f, 1.0f, 1.0f};
+  std::array<float, 3> horizonTint{0.82f, 0.88f, 0.96f};
+  std::array<float, 3> groundAlbedo{0.14f, 0.15f, 0.13f};
+  float groundHorizonBlend = 0.18f;
+  float cloudCoverage = 0.0f;
+  float cloudShadowStrength = 0.0f;
+  float cloudLayerOpacity = 0.0f;
+  float cloudScaleMeters = 180.0f;
+  float cloudSharpness = 2.0f;
+  float cloudAltitudeMeters = 450.0f;
+  float cloudSilverLining = 0.6f;
+  std::array<float, 2> cloudWindOffsetXZ{0.0f, 0.0f};
+
+  [[nodiscard]] bool active() const noexcept {
+    return enabled || (cloudShadowStrength > 0.0f && cloudCoverage > 0.0f);
+  }
+};
+
+[[nodiscard]] SkyAtmosphereData toGpuSkyAtmosphereData(const SkyAtmosphereSettings& settings) noexcept;
+
 // Pure-CPU, zero-GPU-allocation Runtime host for dynamic Point/Spot/Area lights and live atmosphere overrides.
 // Frame-thread-only; not thread-safe.
 class DynamicLightHost {
@@ -142,6 +173,7 @@ class DynamicLightHost {
   [[nodiscard]] static bool validateContactShadows(const ContactShadowSettings& settings) noexcept;
   [[nodiscard]] static bool validateColorGrading(const ColorGradingSettings& settings) noexcept;
   [[nodiscard]] static bool validateVolumetricFog(const VolumetricFogSettings& settings) noexcept;
+  [[nodiscard]] static bool validateSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept;
 
   // Atomically validates and replaces active dynamic lights; leaves prior list untouched on failure.
   [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
@@ -176,6 +208,18 @@ class DynamicLightHost {
   [[nodiscard]] const VolumetricFogSettings& volumetricFog() const noexcept { return volumetricFog_; }
   [[nodiscard]] bool hasVolumetricFog() const noexcept { return volumetricFog_.active(); }
 
+  // Atomically validates and updates procedural physical sky & cloud shadow settings (Spec 0355 / ADR 0389).
+  [[nodiscard]] bool setSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept;
+  void clearSkyAtmosphere() noexcept;
+  [[nodiscard]] const SkyAtmosphereSettings& skyAtmosphere() const noexcept { return skyAtmosphere_; }
+  [[nodiscard]] bool hasSkyAtmosphere() const noexcept { return skyAtmosphere_.enabled; }
+  [[nodiscard]] bool hasCloudShadows() const noexcept {
+    return skyAtmosphere_.cloudShadowStrength > 0.0f && skyAtmosphere_.cloudCoverage > 0.0f;
+  }
+  // Returns cached L2 Sky SH for the active sky/sun; recomputes only when sky or sun changes (ignores wind drift).
+  [[nodiscard]] const std::array<float, 36>& resolveProceduralSkyIrradianceSh(
+      const FrameLightingData& lighting) const noexcept;
+
   void clearAll() noexcept;
 
   [[nodiscard]] bool hasDynamicLights() const noexcept { return !lights_.empty(); }
@@ -204,6 +248,17 @@ class DynamicLightHost {
   ContactShadowSettings contactShadows_{};
   ColorGradingSettings colorGrading_{};
   VolumetricFogSettings volumetricFog_{};
+  SkyAtmosphereSettings skyAtmosphere_{};
+  struct SkyShCacheKey {
+    SkyAtmosphereData gpu{};
+    bool hasSun = false;
+    std::array<float, 3> sunDir{};
+    std::array<float, 3> sunColor{};
+    float sunIntensity = 0.0f;
+  };
+  mutable bool skyShCacheValid_ = false;
+  mutable SkyShCacheKey skyShCacheKey_{};
+  mutable std::array<float, 36> skyShCache_{};
 };
 
 }  // namespace atlantis::runtime

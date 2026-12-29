@@ -21,6 +21,7 @@
 
 #include "../common/local_light_spot.slang"
 #include "../common/vegetation_wind.slang"
+#include "../common/procedural_sky.slang"
 
 struct Varying {
     float4 position : SV_Position;
@@ -100,6 +101,7 @@ struct CameraUniform {
     float4 shadowCascadeParams;
     SpotConeGpu spotCones[64];
     VegetationWindData vegetationWind;
+    SkyAtmosphereData skyAtmosphere;
 #ifdef ATLANTIS_PLANAR_REFLECTION
     float4 planarScreenToUv;
 #endif

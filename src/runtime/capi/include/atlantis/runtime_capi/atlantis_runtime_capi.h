@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 38u
+#define ATLANTIS_CAPI_VERSION_MINOR 39u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1561,6 +1561,38 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_decal_upload_texture_rgba8_ex(AtlantisRunt
                                                                     uint32_t color_space, uint32_t* out_handle);
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_pbr_decals(AtlantisRuntime* rt, const AtlantisPbrDecalV1* decals,
                                                      uint32_t count);
+
+/* Procedural physical sky atmosphere & lockstep drifting cloud shadows C ABI (v1.39, Spec 0355 R3 / ADR 0389). */
+#define ATLANTIS_SKY_ATMOSPHERE_FLAG_ENABLED (1u << 0)
+#define ATLANTIS_SKY_ATMOSPHERE_FLAG_DRIVE_AMBIENT_SH (1u << 1)
+
+typedef struct AtlantisSkyAtmosphereV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  float turbidity;
+  float rayleigh_scale;
+  float mie_scale;
+  float mie_g;
+  float sun_disk_intensity;
+  float sun_disk_angular_radius_deg;
+  float exposure;
+  float zenith_tint[3];
+  float ground_horizon_blend;
+  float horizon_tint[3];
+  float cloud_layer_opacity;
+  float ground_albedo[3];
+  float cloud_silver_lining;
+  float cloud_coverage;
+  float cloud_shadow_strength;
+  float cloud_scale_meters;
+  float cloud_sharpness;
+  float cloud_altitude_meters;
+  float cloud_wind_offset_xz[2];
+} AtlantisSkyAtmosphereV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_sky_atmosphere(AtlantisRuntime* rt,
+                                                         const AtlantisSkyAtmosphereV1* settings);
+ATLANTIS_CAPI_API int32_t atlantis_rt_clear_sky_atmosphere(AtlantisRuntime* rt);
 
 #ifdef __cplusplus
 }

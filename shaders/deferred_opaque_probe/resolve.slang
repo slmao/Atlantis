@@ -165,6 +165,17 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         if (resolve.padding != 0u) return float4(0.0, 0.0, 0.0, 1.0);
 #endif
         if (resolve.blackSkyBackground != 0) return float4(0.0, 0.0, 0.0, 1.0);
+        if (camera.skyAtmosphere.skyParams0.x > 0.5) {
+            float3 viewRay = normalize(float3(ndc.x / camera.projection[0][0], ndc.y / camera.projection[1][1], -1.0));
+            float3 direction = normalize(mul(transpose((float3x3)camera.view), viewRay));
+            bool hasSun = camera.directionalLightCount > 0u;
+            float3 toSun = hasSun ? normalize(-camera.directionalLights[0].direction) : float3(0.0, 1.0, 0.0);
+            float3 sunColor = hasSun ? camera.directionalLights[0].color : float3(1.0, 1.0, 1.0);
+            float sunIntensity = hasSun ? camera.directionalLights[0].intensity : 0.0;
+            return float4(evaluateProceduralSky(direction, toSun, sunColor, sunIntensity, hasSun, camera.skyAtmosphere,
+                                                0.0, camera.cameraWorldPosition.xz),
+                          1.0);
+        }
 #if PROBE_ENVIRONMENT
         float3 viewRay = normalize(float3(ndc.x / camera.projection[0][0], ndc.y / camera.projection[1][1], -1.0));
         float3 direction = normalize(mul(transpose((float3x3)camera.view), viewRay));

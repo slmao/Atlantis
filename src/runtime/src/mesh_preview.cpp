@@ -222,9 +222,11 @@ void writePreviewLighting(MeshPreviewResources& resources, const FramedMeshPrevi
     const DirectionalShadowCascadeData noCascades{};
     const LocalLightSpotData noSpots{};
     const VegetationWindData noWind{};
+    const SkyAtmosphereData noSky{};
     std::memcpy(camera + kCameraUniformShadowCascadeOffsetBytes, &noCascades, sizeof(noCascades));
     std::memcpy(camera + kCameraUniformSpotOffsetBytes, &noSpots, sizeof(noSpots));
     std::memcpy(camera + kCameraUniformWindOffsetBytes, &noWind, sizeof(noWind));
+    std::memcpy(camera + kCameraUniformSkyAtmosphereOffsetBytes, &noSky, sizeof(noSky));
   }
   std::memcpy(resources.light->mappedData(), &lightSpace, sizeof(lightSpace));
 }

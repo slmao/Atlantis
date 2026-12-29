@@ -5,7 +5,13 @@ float directionalVisibilityTap(float2 uv, float receiverDepth) {
 }
 
 // Spec 0265 / ADR 0302 D3: derivative-free CSM/single-map visibility for Compute surface relighting.
+// Spec 0355 / ADR 0389: multiplies by lockstep drifting cloud shadow (exact 1.0 when disabled).
 float computeShadowFactorNoDeriv(float3 worldPosition, float3 surfaceNormal, float ndotl) {
+    float cloudVis = 1.0;
+    if (camera.directionalLightCount > 0u) {
+        cloudVis = evaluateCloudShadowFactor(worldPosition, normalize(-camera.directionalLights[0].direction),
+                                             camera.skyAtmosphere);
+    }
     float sinTheta = sqrt(max(1.0 - ndotl * ndotl, 0.0));
     if (camera._pad1.y > 1u) {
         float tileSize = camera.shadowCascadeParams.x;
@@ -23,18 +29,18 @@ float computeShadowFactorNoDeriv(float3 worldPosition, float3 surfaceNormal, flo
             float2 localUv = ndc.xy * 0.5 + 0.5;
             float2 tilePxOrigin = float2(float(c & 1u), float(c >> 1u)) * tileSize;
             float2 p = (tilePxOrigin + clamp(floor(localUv * tileSize), float2(0.0, 0.0), maxTexel) + 0.5) * invAtlasSize;
-            return directionalVisibilityTap(p, receiverDepth);
+            return directionalVisibilityTap(p, receiverDepth) * cloudVis;
         }
-        return 1.0;
+        return cloudVis;
     }
     float3 biasedPos = worldPosition + surfaceNormal * 0.04;
     float4 shadowClip = mul(camera.lightSpaceProjection, mul(camera.lightSpaceView, float4(biasedPos, 1.0)));
     float3 shadowNdc = shadowClip.xyz / shadowClip.w;
     float2 shadowUv = shadowNdc.xy * 0.5 + 0.5;
     if (any(shadowUv < float2(0.0, 0.0)) || any(shadowUv > float2(1.0, 1.0)) || shadowNdc.z < 0.0 || shadowNdc.z > 1.0) {
-        return 1.0;
+        return cloudVis;
     }
-    return directionalVisibilityTap(shadowUv, shadowNdc.z - kShadowBias * 2.0);
+    return directionalVisibilityTap(shadowUv, shadowNdc.z - kShadowBias * 2.0) * cloudVis;
 }
 
 #ifndef ATLANTIS_COMPUTE_SHADOW_ONLY
@@ -158,6 +164,11 @@ float sampleDirectionalCascade(uint cascadeIndex, float3 worldPosition, float3 s
 
 float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndotl,
                           float3 dWorldDx, float3 dWorldDy) {
+    float cloudVis = 1.0;
+    if (camera.directionalLightCount > 0u) {
+        cloudVis = evaluateCloudShadowFactor(worldPosition, normalize(-camera.directionalLights[0].direction),
+                                             camera.skyAtmosphere);
+    }
     if (camera._pad1.y > 1u) {
         float vis = -1.0;
         float3 chosenNdc = float3(0.0, 0.0, 0.0);
@@ -176,7 +187,7 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
             }
         }
         if (chosenCascade == 4u) {
-            return 1.0;
+            return cloudVis;
         }
         float edge = max(abs(chosenNdc.x), abs(chosenNdc.y));
         if (chosenCascade < 3u && (edge > 0.90 || chosenNdc.z > 0.97)) {
@@ -194,7 +205,7 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
             float fade = saturate((viewZ - maxDist * 0.90) / max(maxDist * 0.10, 0.001));
             vis = lerp(vis, 1.0, fade);
         }
-        return vis;
+        return vis * cloudVis;
     }
 
     float4 shadowClip = mul(camera.lightSpaceProjection, mul(camera.lightSpaceView, float4(worldPosition, 1.0)));
@@ -203,11 +214,11 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
     bool inBounds = all(shadowUv >= float2(0.0, 0.0)) && all(shadowUv <= float2(1.0, 1.0)) &&
                      shadowNdc.z >= 0.0 && shadowNdc.z <= 1.0;
     if (!inBounds) {
-        return 1.0;
+        return cloudVis;
     }
     float receiverDepth = shadowNdc.z - kShadowBias;
     if (camera.directionalLights[0].shadowPcf == 0.0) {
-        return receiverDepth <= shadowMapSampler.Sample(shadowUv).r ? 1.0 : 0.0;
+        return (receiverDepth <= shadowMapSampler.Sample(shadowUv).r ? 1.0 : 0.0) * cloudVis;
     }
 
     // ADR 0245: interpolate visibility at texel centers after the individual comparisons.
@@ -218,6 +229,6 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
     float v10 = directionalVisibilityTap(shadowUv + float2( halfTexel, -halfTexel), receiverDepth);
     float v01 = directionalVisibilityTap(shadowUv + float2(-halfTexel,  halfTexel), receiverDepth);
     float v11 = directionalVisibilityTap(shadowUv + float2( halfTexel,  halfTexel), receiverDepth);
-    return lerp(lerp(v00, v10, f.x), lerp(v01, v11, f.x), f.y);
+    return lerp(lerp(v00, v10, f.x), lerp(v01, v11, f.x), f.y) * cloudVis;
 }
 #endif

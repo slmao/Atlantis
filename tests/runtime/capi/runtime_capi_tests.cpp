@@ -3513,3 +3513,109 @@ TEST_CASE("Standalone C ABI v1.37 3D physics complex shapes, cooking, V3 LocalCe
 
   atlantis_physics_world_destroy(world);
 }
+
+TEST_CASE("Spec 0355 C ABI v1.39 procedural sky atmosphere & cloud shadows validation and headless capture",
+          "[runtime_capi][spec0355]") {
+  auto makeSky = [](uint32_t flags) {
+    AtlantisSkyAtmosphereV1 s{};
+    s.struct_size = sizeof(AtlantisSkyAtmosphereV1);
+    s.flags = flags;
+    s.turbidity = 2.6f;
+    s.rayleigh_scale = 1.05f;
+    s.mie_scale = 1.1f;
+    s.mie_g = 0.78f;
+    s.sun_disk_intensity = 22.0f;
+    s.sun_disk_angular_radius_deg = 0.7f;
+    s.exposure = 1.05f;
+    s.zenith_tint[0] = 0.85f;
+    s.zenith_tint[1] = 0.94f;
+    s.zenith_tint[2] = 1.06f;
+    s.ground_horizon_blend = 0.18f;
+    s.horizon_tint[0] = 0.95f;
+    s.horizon_tint[1] = 0.84f;
+    s.horizon_tint[2] = 0.72f;
+    s.cloud_layer_opacity = 0.85f;
+    s.ground_albedo[0] = 0.15f;
+    s.ground_albedo[1] = 0.15f;
+    s.ground_albedo[2] = 0.13f;
+    s.cloud_silver_lining = 0.9f;
+    s.cloud_coverage = 0.48f;
+    s.cloud_shadow_strength = 0.55f;
+    s.cloud_scale_meters = 180.0f;
+    s.cloud_sharpness = 2.4f;
+    s.cloud_altitude_meters = 420.0f;
+    s.cloud_wind_offset_xz[0] = 14.0f;
+    s.cloud_wind_offset_xz[1] = -8.0f;
+    return s;
+  };
+
+  const AtlantisSkyAtmosphereV1 validSky =
+      makeSky(ATLANTIS_SKY_ATMOSPHERE_FLAG_ENABLED | ATLANTIS_SKY_ATMOSPHERE_FLAG_DRIVE_AMBIENT_SH);
+  CHECK(atlantis_rt_set_sky_atmosphere(nullptr, &validSky) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_clear_sky_atmosphere(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "Spec 0355 Procedural Sky C ABI";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_LEGACY;
+  opts.specular_gi_mode = ATLANTIS_SPECULAR_GI_OFF;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 160u;
+  opts.headless_height = 90u;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  AtlantisSkyAtmosphereV1 bad = validSky;
+  bad.struct_size = 32u;
+  CHECK(atlantis_rt_set_sky_atmosphere(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = validSky;
+  bad.flags = 0xFFu;
+  CHECK(atlantis_rt_set_sky_atmosphere(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = validSky;
+  bad.turbidity = 0.2f;
+  CHECK(atlantis_rt_set_sky_atmosphere(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = validSky;
+  bad.cloud_scale_meters = 0.5f;
+  CHECK(atlantis_rt_set_sky_atmosphere(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_spec0355_capi_sky";
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+  auto capture = [&](const char* tag) {
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    const auto p = capDir / (std::string(tag) + ".png");
+    uint32_t w = 0u, h = 0u;
+    REQUIRE(atlantis_rt_capture_frame_png(rt, p.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+    CHECK(w == 160u);
+    CHECK(h == 90u);
+    std::ifstream in(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+
+  const std::string pngBase = capture("base");
+  REQUIRE(atlantis_rt_set_sky_atmosphere(rt, &validSky) == ATLANTIS_RESULT_OK);
+  const std::string pngSky = capture("sky");
+  CHECK(pngSky != pngBase);
+
+  REQUIRE(atlantis_rt_clear_sky_atmosphere(rt) == ATLANTIS_RESULT_OK);
+  const std::string pngCleared = capture("cleared");
+  CHECK(pngCleared == pngBase);
+
+  std::filesystem::remove_all(capDir, ec);
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}

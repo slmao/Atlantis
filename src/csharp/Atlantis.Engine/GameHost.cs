@@ -1742,6 +1742,10 @@ public static class GameHost
 
         public void ClearVolumetricFog() => _bridge.ClearVolumetricFog();
 
+        public void SetSkyAtmosphere(in SkyAtmosphereSettings settings) => _bridge.SetSkyAtmosphere(in settings);
+
+        public void ClearSkyAtmosphere() => _bridge.ClearSkyAtmosphere();
+
         internal void ResetAfterSceneTransition()
         {
             _count = 0;

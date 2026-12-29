@@ -531,7 +531,7 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float causticsStrength = max(rec.flowMapParams.w, 0.0);
     if (causticsStrength > 1e-4 && !isSky && camera.directionalLightCount > 0u) {
         float3 Lc = normalize(-camera.directionalLights[0].direction);
-        float sunUp = saturate(dot(baseUp, Lc));
+        float sunUp = saturate(dot(baseUp, Lc)) * evaluateCloudShadowFactor(input.worldPos, Lc, camera.skyAtmosphere);
         float cScale = max(rec.planarAndCausticsParams.z, 0.05);
         float caust = evaluateShallowCaustics(underwaterWorldPos.xz, cScale, rec.lightingAndTime.z * max(rec.waveParams.z, 0.2));
         float depthFade = shallowWeight * smoothstep(0.02, 0.25, waterDepth);
@@ -551,13 +551,26 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float3 fallbackSky = lerp(float3(0.32, 0.42, 0.52), float3(0.14, 0.24, 0.38), skyGrad);
     float3 skyReflection = (shMag > 1e-4) ? (shRefl * 1.15) : fallbackSky;
 
+    bool useProcSky = camera.skyAtmosphere.skyParams0.x > 0.5 && (push.flags & kWaterFlagBlackSky) == 0u;
+    bool waterHasSun = camera.directionalLightCount > 0u;
+    float3 waterToSun = waterHasSun ? normalize(-camera.directionalLights[0].direction) : float3(0.0, 1.0, 0.0);
+    float3 waterSunCol = waterHasSun ? camera.directionalLights[0].color : float3(1.0, 1.0, 1.0);
+    float waterSunInt = waterHasSun ? camera.directionalLights[0].intensity : 0.0;
+    if (useProcSky) {
+        float3 rSky = normalize(float3(R.x, max(R.y, 0.01), R.z));
+        skyReflection = evaluateProceduralSky(rSky, waterToSun, waterSunCol, waterSunInt, waterHasSun,
+                                              camera.skyAtmosphere, roughness, input.worldPos.xz);
+    }
+
 #ifdef ATLANTIS_WATER_GI
     float3 rEnv = normalize(float3(R.x, max(R.y, 0.01), R.z));
     float3 envReflection = ((push.flags & kWaterFlagBlackSky) != 0u)
         ? float3(0.0)
-        : (((push.flags & kWaterFlagHasEnvironment) != 0u)
-               ? environmentSampler.SampleLevel(rEnv, roughness * 4.0).rgb
-               : skyReflection);
+        : (useProcSky
+               ? skyReflection
+               : (((push.flags & kWaterFlagHasEnvironment) != 0u)
+                      ? environmentSampler.SampleLevel(rEnv, roughness * 4.0).rgb
+                      : skyReflection));
     float3 waterDiffuseIrr = float3(0.0);
     float waterDiffuseW = 0.0;
     bool hasProbeGi = (push.flags & kWaterFlagProbeGi) != 0u;
@@ -614,9 +627,12 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
         float3 rRefl = reflect(-V, nRefl);
         rRefl = normalize(float3(rRefl.x, max(rRefl.y, 0.01), rRefl.z));
 
-        float3 envFallback = ((push.flags & kWaterFlagHasEnvironment) != 0u)
-            ? environmentSampler.SampleLevel(rRefl, roughness * 4.0).rgb
-            : skyReflection;
+        float3 envFallback = useProcSky
+            ? evaluateProceduralSky(rRefl, waterToSun, waterSunCol, waterSunInt, waterHasSun,
+                                    camera.skyAtmosphere, roughness, input.worldPos.xz)
+            : (((push.flags & kWaterFlagHasEnvironment) != 0u)
+                   ? environmentSampler.SampleLevel(rRefl, roughness * 4.0).rgb
+                   : skyReflection);
 
         float maxDist = max(rec.reflectionParams.y, 0.5);
         float baseThick = max(rec.reflectionParams.z, 0.05);
@@ -648,7 +664,8 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
         float3 L = normalize(-camera.directionalLights[0].direction);
         float NoL = max(dot(N, L), 0.0);
         if (NoL > 0.0) {
-            float3 sunRad = camera.directionalLights[0].color * camera.directionalLights[0].intensity;
+            float cloudVis = evaluateCloudShadowFactor(input.worldPos, L, camera.skyAtmosphere);
+            float3 sunRad = camera.directionalLights[0].color * (camera.directionalLights[0].intensity * cloudVis);
             float3 H = normalize(V + L);
             float NoH = max(dot(N, H), 0.0);
             float VoH = max(dot(V, H), 0.0);

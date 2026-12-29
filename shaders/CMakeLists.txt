@@ -16,6 +16,7 @@ set(_atlantis_common_filmic "${_atlantis_shader_src_root}/common/filmic_tonemap.
 set(_atlantis_common_aerial_fog "${_atlantis_shader_src_root}/common/aerial_fog.slang")
 set(_atlantis_common_spot "${_atlantis_shader_src_root}/common/local_light_spot.slang")
 set(_atlantis_common_wind "${_atlantis_shader_src_root}/common/vegetation_wind.slang")
+set(_atlantis_common_procedural_sky "${_atlantis_shader_src_root}/common/procedural_sky.slang")
 set(_atlantis_common_terrain_splat "${_atlantis_shader_src_root}/common/terrain_splat.slang")
 set(_atlantis_common_terrain_splat_array "${_atlantis_shader_src_root}/common/terrain_splat_array.slang")
 set(_atlantis_deferred_records "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang")
@@ -431,7 +432,7 @@ atlantis_declare_base_shader(
   ID pbr_direct_lit NAME pbr_direct_lit SUBDIR pbr_direct_lit
   SOURCE "${_atlantis_shader_src_root}/pbr_direct_lit/pbr_direct_lit.slang"
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 3 VERTEX_PUSH_BYTES 128 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -439,7 +440,7 @@ atlantis_declare_base_shader(
   ID pbr_direct_lit_normal_map NAME pbr_direct_lit_normal_map SUBDIR pbr_direct_lit_normal_map
   SOURCE "${_atlantis_shader_src_root}/pbr_direct_lit_normal_map/pbr_direct_lit_normal_map.slang"
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 4 VERTEX_PUSH_BYTES 128 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -447,7 +448,7 @@ atlantis_declare_base_shader(
   ID pbr_ibl NAME pbr_ibl SUBDIR pbr_ibl
   SOURCE "${_atlantis_shader_src_root}/pbr_ibl/pbr_ibl.slang"
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 5 VERTEX_PUSH_BYTES 128 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -455,7 +456,7 @@ atlantis_declare_base_shader(
   ID pbr_ibl_normal_map NAME pbr_ibl_normal_map SUBDIR pbr_ibl_normal_map
   SOURCE "${_atlantis_shader_src_root}/pbr_ibl_normal_map/pbr_ibl_normal_map.slang"
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 6 VERTEX_PUSH_BYTES 128 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -468,14 +469,14 @@ foreach(brdf IN ITEMS clearcoat sheen anisotropic)
     ID "pbr_${brdf}_ibl" NAME "pbr_${brdf}_ibl" SUBDIR "pbr_${brdf}_ibl"
     SOURCE "${_atlantis_shader_src_root}/pbr_${brdf}_ibl/pbr_${brdf}_ibl.slang"
     UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 4 VERTEX_PUSH_BYTES ${push_bytes} FRAGMENT_PUSH_BYTES ${push_bytes}
-    SOURCE_DEPENDENCY "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+    SOURCE_DEPENDENCY "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
     GROUPS core runtime android
   )
   atlantis_declare_base_shader(
     ID "pbr_${brdf}_ibl_normal_map" NAME "pbr_${brdf}_ibl_normal_map" SUBDIR "pbr_${brdf}_ibl_normal_map"
     SOURCE "${_atlantis_shader_src_root}/pbr_${brdf}_ibl_normal_map/pbr_${brdf}_ibl_normal_map.slang"
     UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 5 VERTEX_PUSH_BYTES ${push_bytes} FRAGMENT_PUSH_BYTES ${push_bytes}
-    SOURCE_DEPENDENCY "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+    SOURCE_DEPENDENCY "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
     GROUPS core runtime android
   )
 endforeach()
@@ -492,6 +493,7 @@ atlantis_declare_base_shader(
     "${_atlantis_common_pbr}"
     "${_atlantis_common_spot}"
     "${_atlantis_common_wind}"
+    "${_atlantis_common_procedural_sky}"
     "${_atlantis_common_terrain_splat}"
   GROUPS core runtime android
 )
@@ -507,6 +509,7 @@ atlantis_declare_fragment_variant(
     "${_atlantis_common_pbr}"
     "${_atlantis_common_spot}"
     "${_atlantis_common_wind}"
+    "${_atlantis_common_procedural_sky}"
     "${_atlantis_common_terrain_splat}"
   GROUPS core runtime android
 )
@@ -523,6 +526,7 @@ atlantis_declare_base_shader(
     "${_atlantis_common_pbr}"
     "${_atlantis_common_spot}"
     "${_atlantis_common_wind}"
+    "${_atlantis_common_procedural_sky}"
     "${_atlantis_common_terrain_splat_array}"
   GROUPS core runtime android
 )
@@ -538,6 +542,7 @@ atlantis_declare_fragment_variant(
     "${_atlantis_common_pbr}"
     "${_atlantis_common_spot}"
     "${_atlantis_common_wind}"
+    "${_atlantis_common_procedural_sky}"
     "${_atlantis_common_terrain_splat_array}"
   GROUPS core runtime android
 )
@@ -547,6 +552,19 @@ atlantis_declare_base_shader(
   SOURCE "${_atlantis_shader_src_root}/sky/sky.slang"
   UNIFORM_STAGES fragment SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 0
   SOURCE_DEPENDENCY "${_atlantis_common_gi}"
+  GROUPS core runtime android
+)
+
+# Spec 0355 / ADR 0389: Fragment-only Forward/Android procedural physical sky + drifting cloud dome.
+atlantis_declare_fragment_variant(
+  ID sky/procedural_sky NAME procedural_sky SUBDIR sky
+  SOURCE "${_atlantis_shader_src_root}/sky/procedural_sky.slang"
+  VERTEX_ID sky
+  UNIFORM_STAGES fragment SAMPLER_COUNT 0
+  SOURCE_DEPENDENCY
+    "${_atlantis_common_gi}"
+    "${_atlantis_common_procedural_sky}"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
   GROUPS core runtime android
 )
 
@@ -594,6 +612,7 @@ atlantis_declare_base_shader(
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
     "${_atlantis_common_spot}"
     "${_atlantis_common_wind}"
+    "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -999,7 +1018,7 @@ atlantis_declare_fragment_variant(
   VERTEX_ID pbr_direct_lit
   DEFINES ATLANTIS_METALLIC_ROUGHNESS=1
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 4 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -1010,7 +1029,7 @@ atlantis_declare_fragment_variant(
   VERTEX_ID pbr_direct_lit_normal_map
   DEFINES ATLANTIS_METALLIC_ROUGHNESS=1
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 5 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -1020,7 +1039,7 @@ atlantis_declare_fragment_variant(
   VERTEX_ID pbr_ibl
   DEFINES ATLANTIS_OCCLUSION=1
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -1030,7 +1049,7 @@ atlantis_declare_fragment_variant(
   VERTEX_ID pbr_ibl
   DEFINES ATLANTIS_OCCLUSION=1 ATLANTIS_METALLIC_ROUGHNESS=1
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -1040,7 +1059,7 @@ atlantis_declare_fragment_variant(
   VERTEX_ID pbr_ibl_normal_map
   DEFINES ATLANTIS_OCCLUSION=1
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -1050,7 +1069,7 @@ atlantis_declare_fragment_variant(
   VERTEX_ID pbr_ibl_normal_map
   DEFINES ATLANTIS_OCCLUSION=1 ATLANTIS_METALLIC_ROUGHNESS=1
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 8 FRAGMENT_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
   GROUPS core runtime android
 )
 
@@ -1179,7 +1198,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
     SOURCE "${src_path}" VERTEX_ID "${v_id}"
     DEFINES ${base_defines} ATLANTIS_LOCAL_SHADOW=1
     UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 128
-    SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+    SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
     GROUPS core runtime android
   )
 
@@ -1189,7 +1208,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
     SOURCE "${src_path}" VERTEX_ID "${v_id}"
     DEFINES ${base_defines} ATLANTIS_PLANAR_REFLECTION=1
     UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 128
-    SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_planar}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+    SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_planar}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
     GROUPS core runtime
   )
 
@@ -1199,7 +1218,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
     SOURCE "${src_path}" VERTEX_ID "${v_id}"
     DEFINES ${base_defines} ATLANTIS_SSGI=1
     UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${base_samplers} FRAGMENT_PUSH_BYTES 128
-    SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+    SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
     GROUPS core runtime
   )
 
@@ -1209,7 +1228,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
     SOURCE "${src_path}" VERTEX_ID "${v_id}"
     DEFINES ${base_defines} ATLANTIS_SSGI=1 ATLANTIS_LOCAL_SHADOW=1
     UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 128
-    SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+    SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
     GROUPS core runtime
   )
 
@@ -1220,7 +1239,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
       SOURCE "${src_path}" VERTEX_ID "${v_id}"
       DEFINES ${base_defines} ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
       UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 128
-      SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+      SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
       GROUPS core runtime
     )
     atlantis_declare_fragment_variant(
@@ -1228,7 +1247,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
       SOURCE "${src_path}" VERTEX_ID "${v_id}"
       DEFINES ${base_defines} ATLANTIS_SSGI=1 ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
       UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 128
-      SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+      SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
       GROUPS core runtime
     )
     # Normal + packed-MR + occlusion already uses 8 samplers; +local_shadow +screen_ao exceeds 9.
@@ -1238,7 +1257,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
         SOURCE "${src_path}" VERTEX_ID "${v_id}"
         DEFINES ${base_defines} ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0 ATLANTIS_LOCAL_SHADOW=1
         UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus2} FRAGMENT_PUSH_BYTES 128
-        SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+        SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
         GROUPS core runtime
       )
       atlantis_declare_fragment_variant(
@@ -1246,7 +1265,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
         SOURCE "${src_path}" VERTEX_ID "${v_id}"
         DEFINES ${base_defines} ATLANTIS_SSGI=1 ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0 ATLANTIS_LOCAL_SHADOW=1
         UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus2} FRAGMENT_PUSH_BYTES 128
-        SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+        SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}" "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}"
         GROUPS core runtime
       )
     endif()
@@ -1416,6 +1435,7 @@ if(ATLANTIS_HOST_DESKTOP)
     "${_atlantis_common_ls}"
     "${_atlantis_common_spot}"
     "${_atlantis_common_wind}"
+    "${_atlantis_common_procedural_sky}"
   )
   foreach(key IN ITEMS 0 1 2 3 5 7)
     math(EXPR has_env "${key} & 1")
@@ -1523,6 +1543,7 @@ if(ATLANTIS_HOST_DESKTOP)
       "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
       "${_atlantis_common_spot}"
       "${_atlantis_common_wind}"
+      "${_atlantis_common_procedural_sky}"
     GROUPS windows_deferred runtime
   )
 
@@ -1610,7 +1631,7 @@ if(ATLANTIS_HOST_DESKTOP)
       UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${base_samplers} FRAGMENT_PUSH_BYTES 128 FRAGMENT_STORAGE_BUFFER_COUNT 2
       SOURCE_DEPENDENCY
         "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}"
-        "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+        "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
       GROUPS windows_deferred runtime android
     )
     atlantis_declare_fragment_variant(
@@ -1620,7 +1641,7 @@ if(ATLANTIS_HOST_DESKTOP)
       UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 128 FRAGMENT_STORAGE_BUFFER_COUNT 2
       SOURCE_DEPENDENCY
         "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}"
-        "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+        "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_common_procedural_sky}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
       GROUPS windows_deferred runtime android
     )
   endforeach()
@@ -1824,6 +1845,7 @@ if(ATLANTIS_HOST_DESKTOP)
       "${_atlantis_common_ls}"
       "${_atlantis_common_spot}"
       "${_atlantis_common_wind}"
+      "${_atlantis_common_procedural_sky}"
     GROUPS windows_compute runtime android
   )
   atlantis_declare_compute_shader(
@@ -2012,6 +2034,7 @@ if(ATLANTIS_HOST_DESKTOP)
       "${_atlantis_common_ls}"
       "${_atlantis_common_spot}"
       "${_atlantis_common_wind}"
+      "${_atlantis_common_procedural_sky}"
     GROUPS windows_compute runtime
   )
   atlantis_declare_compute_shader(

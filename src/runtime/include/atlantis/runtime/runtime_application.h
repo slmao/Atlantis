@@ -600,6 +600,10 @@ class RuntimeApplication {
   [[nodiscard]] bool setVolumetricFog(const VolumetricFogSettings& settings) noexcept;
   void clearVolumetricFog() noexcept;
   [[nodiscard]] const VolumetricFogSettings& volumetricFog() const noexcept;
+  // Procedural physical sky atmosphere & lockstep drifting cloud shadows (Spec 0355 / ADR 0389).
+  [[nodiscard]] bool setSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept;
+  void clearSkyAtmosphere() noexcept;
+  [[nodiscard]] const SkyAtmosphereSettings& skyAtmosphere() const noexcept;
   // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
   [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
   [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }

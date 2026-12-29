@@ -836,4 +836,118 @@ std::vector<atlantis::asset_system::AssetId> collectReferencedMaterialIds(
   return referenced;
 }
 
+std::array<float, 36> computeProceduralSkyIrradianceSh(const SkyAtmosphereData& sky, const Vec3& sunDirToLight,
+                                                       const std::array<float, 3>& sunColor, float sunIntensity,
+                                                       bool hasSun) noexcept {
+  // Mirrors shaders/common/procedural_sky.slang Rayleigh/Mie/Ground sky without the solar disk delta.
+  constexpr int kSamples = 256;
+  constexpr double kGoldenAngle = 2.39996322972865332;
+  const float sunLen = length(sunDirToLight);
+  const Vec3 toSun = (hasSun && sunLen > 1e-6f) ? normalize(sunDirToLight, sunLen) : Vec3{0.0f, 1.0f, 0.0f};
+  const float sunScale = hasSun ? std::max(sunIntensity, 0.0f) : 0.0f;
+
+  const float turbidity = std::clamp(sky.skyParams0[1], 1.0f, 10.0f);
+  const float rayleighScale = std::max(sky.skyParams0[2], 0.0f);
+  const float mieScale = std::max(sky.skyParams0[3], 0.0f);
+  const float mieG = std::clamp(sky.skyParams1[0], 0.0f, 0.95f) * 0.65f;  // soften forward peak for diffuse L2 SH
+  const float exposure = std::clamp(sky.skyParams1[3], 0.05f, 8.0f);
+  const float sunElev = std::clamp(toSun.y, 0.0f, 1.0f);
+
+  const float rayleighZenith[3] = {
+      0.20f * std::max(sky.skyParams2[0], 0.0f) * rayleighScale,
+      0.48f * std::max(sky.skyParams2[1], 0.0f) * rayleighScale,
+      1.00f * std::max(sky.skyParams2[2], 0.0f) * rayleighScale,
+  };
+  const float turbMix = 0.45f + 0.55f * std::clamp(turbidity * 0.25f, 0.0f, 1.0f);
+  const float horizonBase[3] = {
+      std::max(sky.skyParams3[0], 0.0f) * turbMix,
+      std::max(sky.skyParams3[1], 0.0f) * turbMix,
+      std::max(sky.skyParams3[2], 0.0f) * turbMix,
+  };
+  const float groundScale = 0.25f + 0.75f * sunElev;
+  const float groundCol[3] = {
+      std::max(sky.skyParams4[0], 0.0f) * groundScale,
+      std::max(sky.skyParams4[1], 0.0f) * groundScale,
+      std::max(sky.skyParams4[2], 0.0f) * groundScale,
+  };
+  const float cloudBlend = std::clamp(sky.cloudParams0[0], 0.0f, 1.0f) * std::clamp(sky.skyParams3[3], 0.0f, 1.0f);
+  const float blendWidth = std::max(sky.skyParams2[3], 0.02f);
+
+  std::array<std::array<double, 3>, 9> sums{};
+  for (int i = 0; i < kSamples; ++i) {
+    const double y = 1.0 - (2.0 * (static_cast<double>(i) + 0.5)) / static_cast<double>(kSamples);
+    const double r = std::sqrt(std::max(0.0, 1.0 - y * y));
+    const double phi = static_cast<double>(i) * kGoldenAngle;
+    const float dx = static_cast<float>(r * std::cos(phi));
+    const float dy = static_cast<float>(y);
+    const float dz = static_cast<float>(r * std::sin(phi));
+
+    const float muY = std::max(dy, 0.0f);
+    const float airmass = 1.0f / (muY + 0.15f * std::pow(std::max(muY + 0.06f, 0.01f), 0.72f));
+    const float horizonMix = 1.0f - std::exp(-airmass * 0.185f * turbidity);
+    const float cosSun = dx * toSun.x + dy * toSun.y + dz * toSun.z;
+    const float duskWarmth = (1.0f - sunElev) * (1.0f - sunElev) * std::clamp(cosSun * 0.5f + 0.5f, 0.0f, 1.0f);
+
+    float rgb[3];
+    for (int c = 0; c < 3; ++c) {
+      const float warmCol = horizonBase[c] * std::max(sunColor[c], 0.2f) * 1.35f;
+      const float hCol = horizonBase[c] + (warmCol - horizonBase[c]) * (duskWarmth * 0.65f);
+      rgb[c] = rayleighZenith[c] + (hCol - rayleighZenith[c]) * horizonMix;
+      if (dy < 0.0f) {
+        const float t = std::clamp((-dy) / blendWidth, 0.0f, 1.0f);
+        const float gMix = t * t * (3.0f - 2.0f * t);
+        rgb[c] = hCol + (groundCol[c] - hCol) * gMix;
+      }
+    }
+    if (dy >= 0.0f && sunScale > 0.0f && mieScale > 0.0f) {
+      const float g2 = mieG * mieG;
+      const float denom = std::max(1.0f + g2 - 2.0f * mieG * cosSun, 1e-3f);
+      const float phase = (1.0f - g2) / (4.0f * kPi * denom * std::sqrt(denom));
+      const float mieAir = 1.0f - std::exp(-airmass * 0.12f * turbidity);
+      const float mieAmt = sunScale * 0.045f * mieScale * phase * (0.35f + 0.65f * mieAir);
+      for (int c = 0; c < 3; ++c) rgb[c] += sunColor[c] * mieAmt;
+    }
+    if (dy > 0.012f && cloudBlend > 1e-4f) {
+      const float t = std::clamp((dy - 0.012f) / (0.17f - 0.012f), 0.0f, 1.0f);
+      const float distFade = t * t * (3.0f - 2.0f * t);
+      const float alpha = std::clamp(cloudBlend * distFade * 0.65f, 0.0f, 1.0f);
+      for (int c = 0; c < 3; ++c) {
+        const float cloudAmb = rayleighZenith[c] * 0.55f + (horizonBase[c] * 0.72f - rayleighZenith[c] * 0.55f) * 0.65f;
+        const float cloudLit = cloudAmb + sunColor[c] * (sunScale * 0.09f);
+        rgb[c] = rgb[c] + (cloudLit - rgb[c]) * alpha;
+      }
+    }
+    for (int c = 0; c < 3; ++c) rgb[c] = std::max(rgb[c] * exposure, 0.0f);
+
+    // Basis order matches shaders/deferred_opaque_probe/diffuse_lighting.slang & environment_processing.cpp.
+    const double basis[9] = {
+        0.282095,
+        0.488603 * dz,
+        0.488603 * dy,
+        0.488603 * dx,
+        1.092548 * dx * dz,
+        1.092548 * dz * dy,
+        0.315392 * (3.0 * dy * dy - 1.0),
+        1.092548 * dx * dy,
+        0.546274 * (dx * dx - dz * dz),
+    };
+    for (int b = 0; b < 9; ++b) {
+      for (int c = 0; c < 3; ++c) sums[b][c] += static_cast<double>(rgb[c]) * basis[b];
+    }
+  }
+
+  std::array<float, 36> out{};
+  const double solidAngleScale = (4.0 * static_cast<double>(kPi)) / static_cast<double>(kSamples);
+  for (int b = 0; b < 9; ++b) {
+    const double conv = (b == 0) ? static_cast<double>(kPi)
+                                 : (b <= 3 ? (2.0 * static_cast<double>(kPi) / 3.0) : (static_cast<double>(kPi) / 4.0));
+    for (int c = 0; c < 3; ++c) {
+      out[static_cast<std::size_t>(b) * 4 + static_cast<std::size_t>(c)] =
+          static_cast<float>(sums[b][c] * solidAngleScale * conv);
+    }
+    out[static_cast<std::size_t>(b) * 4 + 3] = 0.0f;
+  }
+  return out;
+}
+
 }  // namespace atlantis::runtime

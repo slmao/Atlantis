@@ -4055,4 +4055,66 @@ int32_t atlantis_rt_get_entity_parent(const AtlantisRuntime* rt,
   }
 }
 
+int32_t atlantis_rt_set_sky_atmosphere(AtlantisRuntime* rt, const AtlantisSkyAtmosphereV1* settings) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisSkyAtmosphereV1) == 112u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (settings == nullptr) {
+      rt->app->clearSkyAtmosphere();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (settings->struct_size != sizeof(AtlantisSkyAtmosphereV1)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisSkyAtmosphereV1 struct_size mismatch");
+    }
+    constexpr uint32_t kValidFlags = ATLANTIS_SKY_ATMOSPHERE_FLAG_ENABLED | ATLANTIS_SKY_ATMOSPHERE_FLAG_DRIVE_AMBIENT_SH;
+    if ((settings->flags & ~kValidFlags) != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "unknown AtlantisSkyAtmosphereV1 flags");
+    }
+    atlantis::runtime::SkyAtmosphereSettings s{};
+    s.enabled = (settings->flags & ATLANTIS_SKY_ATMOSPHERE_FLAG_ENABLED) != 0u;
+    s.driveAmbientSh = (settings->flags & ATLANTIS_SKY_ATMOSPHERE_FLAG_DRIVE_AMBIENT_SH) != 0u;
+    s.turbidity = settings->turbidity;
+    s.rayleighScale = settings->rayleigh_scale;
+    s.mieScale = settings->mie_scale;
+    s.mieG = settings->mie_g;
+    s.sunDiskIntensity = settings->sun_disk_intensity;
+    s.sunDiskAngularRadiusDeg = settings->sun_disk_angular_radius_deg;
+    s.exposure = settings->exposure;
+    s.zenithTint = {settings->zenith_tint[0], settings->zenith_tint[1], settings->zenith_tint[2]};
+    s.groundHorizonBlend = settings->ground_horizon_blend;
+    s.horizonTint = {settings->horizon_tint[0], settings->horizon_tint[1], settings->horizon_tint[2]};
+    s.cloudLayerOpacity = settings->cloud_layer_opacity;
+    s.groundAlbedo = {settings->ground_albedo[0], settings->ground_albedo[1], settings->ground_albedo[2]};
+    s.cloudSilverLining = settings->cloud_silver_lining;
+    s.cloudCoverage = settings->cloud_coverage;
+    s.cloudShadowStrength = settings->cloud_shadow_strength;
+    s.cloudScaleMeters = settings->cloud_scale_meters;
+    s.cloudSharpness = settings->cloud_sharpness;
+    s.cloudAltitudeMeters = settings->cloud_altitude_meters;
+    s.cloudWindOffsetXZ = {settings->cloud_wind_offset_xz[0], settings->cloud_wind_offset_xz[1]};
+    if (!rt->app->setSkyAtmosphere(s)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid sky atmosphere parameters");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_sky_atmosphere");
+  }
+}
+
+int32_t atlantis_rt_clear_sky_atmosphere(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    rt->app->clearSkyAtmosphere();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_sky_atmosphere");
+  }
+}
+
 }  // extern "C"

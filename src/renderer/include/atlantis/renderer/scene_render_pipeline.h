@@ -847,6 +847,8 @@ struct LiveViewRecordBindings {
   const DeferredFoliageScatterInput* foliageScatter = nullptr;
   // Spec 0352 / ADR 0386: optional pre-resolve Deferred PBR G-Buffer decals input.
   const DeferredPbrDecalsInput* deferredPbrDecals = nullptr;
+  // Spec 0355 / ADR 0389: true when Forward/Android should bind sky/procedural_sky instead of cubemap sky.
+  bool useProceduralSky = false;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).
@@ -904,6 +906,7 @@ class SceneRenderPipeline {
   [[nodiscard]] rhi::Pipeline& shadowCastPipeline() noexcept { return *shadowCastPipeline_; }
   [[nodiscard]] rhi::Buffer& shadowLightSpaceBuffer() noexcept { return *shadowLightSpaceBuffer_; }
   [[nodiscard]] rhi::Pipeline* skyPipeline() noexcept { return skyPipeline_.get(); }
+  [[nodiscard]] rhi::Pipeline* ensureProceduralSkyPipeline();
   [[nodiscard]] const BloomPipelineArray& bloomPipelines() const noexcept { return bloomPipelines_; }
   [[nodiscard]] bool hasBloomPipelines() const noexcept;
   [[nodiscard]] rhi::Pipeline* localShadowCaster() noexcept { return localShadowCaster_.get(); }
@@ -1070,6 +1073,8 @@ class SceneRenderPipeline {
       filmicOutputPipelines_;
 
   std::unique_ptr<rhi::Pipeline> skyPipeline_;
+  std::unique_ptr<rhi::Pipeline> proceduralSkyPipeline_;
+  bool proceduralSkyAttempted_ = false;
   std::unique_ptr<rhi::ShadowMap> shadowMap_;
   std::unique_ptr<rhi::Sampler> shadowMapSampler_;
   std::unique_ptr<rhi::Pipeline> shadowCastPipeline_;

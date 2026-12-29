@@ -213,11 +213,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197..0352 artifact budgets:
-  // <= 67 unique vertex SPIR-Vs (+1 deferred/pbr_decal_accum VS),
-  // <= 278 total graphics SPIR-Vs (+1 volumetric_fog/compose FS, +1 VS & +3 FS for deferred PBR decals).
+  // Spec 0197..0355 artifact budgets:
+  // <= 67 unique vertex SPIR-Vs, <= 279 total graphics SPIR-Vs (+1 sky/procedural_sky FS).
   CHECK(uniqueVertexSpirv.size() <= 67);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 278);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 279);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -249,9 +248,11 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   // Spec 0343 adds 1 Android filmic output transform fragment shader (output_transform_filmic; 67 -> 68).
   // Spec 0345 adds 20 existing Forward PBR ProbeWorld GI fragment variants (deferred/probe_gi/*; 68 -> 88, +0 VS) and
   // 3 existing ProbeWorld compute shaders (roma_rotate, light_surfaces, world_probe_update_scene; 0 -> 3) to "android".
+  // Spec 0355 adds 1 Android procedural sky fragment variant (sky/procedural_sky; 88 -> 89, +0 VS).
   const auto androidEntries = manifest.entriesInGroup("android");
-  CHECK(androidEntries.size() == 88);
+  CHECK(androidEntries.size() == 89);
   CHECK(manifest.find("output_transform_filmic") != nullptr);
+  CHECK(manifest.find("sky/procedural_sky") != nullptr);
   std::size_t androidProbeGiCount = 0;
   for (const auto* entry : androidEntries) {
     const bool isForwardProbeGi = entry->id.rfind("deferred/probe_gi/", 0) == 0;
