@@ -1,0 +1,6 @@
+atlantis_asset_catalog_source_version: 1
+entry_count: 4
+asset: guid=35400000-0000-4000-8000-000000000004 type=mesh root=assets path=meshes/crystal.mesh.txt
+asset: guid=35400000-0000-4000-8000-000000000003 type=mesh root=assets path=meshes/hero_body.mesh.txt
+asset: guid=35400000-0000-4000-8000-000000000002 type=mesh root=assets path=meshes/unit_box.mesh.txt
+asset: guid=35400000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/ruins_p3_level.scene.txt

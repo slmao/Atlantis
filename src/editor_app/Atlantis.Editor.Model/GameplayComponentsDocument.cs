@@ -229,6 +229,7 @@ public static class GameplayComponentsCodec
         bool isCapsule3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInCapsuleCollider3DTypeName, StringComparison.Ordinal);
         bool isMesh3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName, StringComparison.Ordinal);
         bool isHf3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName, StringComparison.Ordinal);
+        bool isChar3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, StringComparison.Ordinal);
 
         foreach (GameplayFieldSchema f in schema.Fields)
         {
@@ -271,6 +272,24 @@ public static class GameplayComponentsCodec
                 if (f.Name == "LayerBits") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 1UL); continue; }
                 if (f.Name == "CollisionMask") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 0xFFFFFFFFUL); continue; }
                 if (f.Name == "Enabled") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 1UL); continue; }
+            }
+            else if (isChar3D)
+            {
+                if (f.Name == "Radius") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.35); continue; }
+                if (f.Name == "Height") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.80); continue; }
+                if (f.Name == "Mass") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 70.0); continue; }
+                if (f.Name == "MaxStrength") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 150.0); continue; }
+                if (f.Name == "MaxSlopeDegrees") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 45.0); continue; }
+                if (f.Name == "MaxStepHeight") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.40); continue; }
+                if (f.Name == "StickToFloorStepDown") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.50); continue; }
+                if (f.Name == "MoveSpeed") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 5.5); continue; }
+                if (f.Name == "JumpSpeed") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 8.0); continue; }
+                if (f.Name == "AirControl") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.35); continue; }
+                if (f.Name is "CoyoteTime" or "JumpBufferTime") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.12); continue; }
+                if (f.Name == "GravityFactor") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.0); continue; }
+                if (f.Name == "LayerBits") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 2UL); continue; }
+                if (f.Name == "CollisionMask") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 0xFFFFFFFFUL); continue; }
+                if (f.Name == "Flags") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 0x3DUL); continue; }
             }
 
             fields[f.Name] = kind switch
@@ -778,6 +797,43 @@ public static class GameplayComponentsCodec
                 (scv.UIntValue < blockSize * 2UL || (scv.UIntValue % blockSize) != 0UL))
             {
                 diags.Add(new("GSC005", entStr, comp.TypeName, "SampleCount", $"{cPtr}/fields/SampleCount", "SampleCount must be 0 (auto) or a multiple of BlockSize >= 2 * BlockSize."));
+            }
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, StringComparison.Ordinal))
+        {
+            CheckPos("Radius");
+            CheckPos("Height");
+            CheckPos("Mass");
+            CheckNonNeg("MaxStrength");
+            CheckNonNeg("MaxStepHeight");
+            CheckNonNeg("StickToFloorStepDown");
+            CheckNonNeg("MoveSpeed");
+            CheckNonNeg("JumpSpeed");
+            CheckNonNeg("CoyoteTime");
+            CheckNonNeg("JumpBufferTime");
+            if (comp.Fields.TryGetValue("Radius", out GameplayFieldValue rv) && comp.Fields.TryGetValue("Height", out GameplayFieldValue hv) &&
+                double.IsFinite(rv.FloatValue) && double.IsFinite(hv.FloatValue) && rv.FloatValue > 0.0 &&
+                hv.FloatValue < 2.0 * (rv.FloatValue + 0.01) - 1e-5)
+            {
+                diags.Add(new("GSC005", entStr, comp.TypeName, "Height", $"{cPtr}/fields/Height", "Height must be >= 2 * (Radius + 0.01)."));
+            }
+            if (comp.Fields.TryGetValue("MaxSlopeDegrees", out GameplayFieldValue sv) &&
+                (!double.IsFinite(sv.FloatValue) || sv.FloatValue <= 0.0 || sv.FloatValue > 89.0))
+            {
+                diags.Add(new("GSC005", entStr, comp.TypeName, "MaxSlopeDegrees", $"{cPtr}/fields/MaxSlopeDegrees", "MaxSlopeDegrees must be in (0, 89]."));
+            }
+            if (comp.Fields.TryGetValue("AirControl", out GameplayFieldValue av) &&
+                (!double.IsFinite(av.FloatValue) || av.FloatValue < 0.0 || av.FloatValue > 1.0))
+            {
+                diags.Add(new("GSC005", entStr, comp.TypeName, "AirControl", $"{cPtr}/fields/AirControl", "AirControl must be in [0, 1]."));
+            }
+            if (comp.Fields.TryGetValue("GravityFactor", out GameplayFieldValue gv) && !double.IsFinite(gv.FloatValue))
+            {
+                diags.Add(new("GSC005", entStr, comp.TypeName, "GravityFactor", $"{cPtr}/fields/GravityFactor", "GravityFactor must be finite."));
+            }
+            if (comp.Fields.TryGetValue("Flags", out GameplayFieldValue fv) && (fv.UIntValue & ~0x3FUL) != 0UL)
+            {
+                diags.Add(new("GSC005", entStr, comp.TypeName, "Flags", $"{cPtr}/fields/Flags", "Flags contains unsupported bitflags (valid mask 0x3F)."));
             }
         }
     }

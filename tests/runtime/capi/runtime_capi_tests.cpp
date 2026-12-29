@@ -3690,3 +3690,137 @@ TEST_CASE("Spec 0352 Large-World Far-Field Sky Visibility & Long-Range GI (Forwa
           "[runtime_capi][gpu][headless][spec0352][forward]") {
   runSpec0352OpenWorldCheck(ATLANTIS_RENDER_PATH_FORWARD, ATLANTIS_GI_QUALITY_LOW, "fwd_low");
 }
+
+TEST_CASE("Standalone C ABI v1.39 3D physics character controller lifecycle, controls, teleport & reread work zero-GPU",
+          "[runtime_capi][physics3d]") {
+  REQUIRE(atlantis_physics_is_available() == 1u);
+
+  uint32_t major = 0u, minor = 0u, patch = 0u;
+  atlantis_rt_abi_version(&major, &minor, &patch);
+  CHECK(major == 1u);
+  CHECK(minor >= 39u);
+
+  AtlantisPhysicsWorldConfigV1 cfg{};
+  cfg.struct_size = sizeof(AtlantisPhysicsWorldConfigV1);
+  cfg.gravity[1] = -9.81f;
+  cfg.max_bodies = 32u;
+  cfg.max_body_pairs = 256u;
+  cfg.max_contact_constraints = 256u;
+  cfg.temp_allocator_bytes = 256u * 1024u;
+
+  AtlantisPhysicsWorld* world = nullptr;
+  REQUIRE(atlantis_physics_world_create(&cfg, &world) == ATLANTIS_RESULT_OK);
+
+  // Static floor at y=0 (top face).
+  AtlantisPhysicsCommandV3 floorCmd{};
+  floorCmd.struct_size = sizeof(AtlantisPhysicsCommandV3);
+  floorCmd.kind = ATLANTIS_PHYSICS_CMD_CREATE_BODY;
+  floorCmd.entity_guid.bytes[15] = 1u;
+  floorCmd.entity_generation = 1u;
+  floorCmd.motion_type = ATLANTIS_PHYSICS_MOTION_STATIC;
+  floorCmd.shape_kind = ATLANTIS_PHYSICS_SHAPE_BOX;
+  floorCmd.flags = ATLANTIS_PHYSICS_CMD_V2_FLAG_ENABLED;
+  floorCmd.layer_bits = 1u;
+  floorCmd.collision_mask = 0xFFFFFFFFu;
+  floorCmd.position[1] = -0.5f;
+  floorCmd.rotation[3] = 1.0f;
+  floorCmd.shape_params[0] = 20.0f;
+  floorCmd.shape_params[1] = 0.5f;
+  floorCmd.shape_params[2] = 20.0f;
+  floorCmd.scale[0] = 1.0f;
+  floorCmd.scale[1] = 1.0f;
+  floorCmd.scale[2] = 1.0f;
+  AtlantisPhysicsBodyHandle floorHandle{};
+  REQUIRE(atlantis_physics_apply_commands_v3(world, &floorCmd, 1u, &floorHandle, nullptr) == ATLANTIS_RESULT_OK);
+
+  // Reject bad struct_size and bad reserved cleanly.
+  AtlantisPhysicsCharacterCreateDescV1 desc{};
+  desc.struct_size = 16u;
+  AtlantisPhysicsCharacterHandle ch{};
+  CHECK(atlantis_physics_character_create(world, &desc, &ch) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  desc = AtlantisPhysicsCharacterCreateDescV1{};
+  desc.struct_size = sizeof(AtlantisPhysicsCharacterCreateDescV1);
+  desc.flags = ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_ENABLE_INNER_BODY |
+               ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_INHERIT_GROUND_VELOCITY |
+               ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_PUSH_DYNAMIC_BODIES |
+               ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_SYNC_TRANSFORM_TO_WORLD;
+  desc.entity.bytes[0] = 0x39u;
+  desc.entity.bytes[15] = 2u;
+  desc.entity_generation = 4u;
+  desc.position[1] = 0.05f;
+  desc.rotation[3] = 1.0f;
+  desc.radius = 0.35f;
+  desc.height = 1.80f;
+  desc.mass = 70.0f;
+  desc.max_strength = 150.0f;
+  desc.max_slope_radians = 0.78539816f;
+  desc.max_step_height = 0.40f;
+  desc.stick_to_floor_step_down = 0.50f;
+  desc.character_padding = 0.02f;
+  desc.predictive_contact_distance = 0.10f;
+  desc.penetration_recovery_speed = 1.0f;
+  desc.layer_bits = 2u;
+  desc.collision_mask = 0xFFFFFFFFu;
+  desc.tag_id = 88u;
+  desc.collider_id = 1u;
+  REQUIRE(atlantis_physics_character_create(world, &desc, &ch) == ATLANTIS_RESULT_OK);
+  CHECK(ch.generation != 0u);
+
+  // Atomic batch validation on set_controls: index 1 invalid handle fails with zero mutation.
+  AtlantisPhysicsCharacterControlV1 badCtrls[2]{};
+  badCtrls[0].struct_size = sizeof(AtlantisPhysicsCharacterControlV1);
+  badCtrls[0].character = ch;
+  badCtrls[0].desired_velocity[0] = 4.0f;
+  badCtrls[0].gravity_factor = 1.0f;
+  badCtrls[0].air_control = 0.35f;
+  badCtrls[0].facing_rotation[3] = 1.0f;
+  badCtrls[0].jump_speed = 7.0f;
+  badCtrls[1] = badCtrls[0];
+  badCtrls[1].character.slot = 999u;
+  uint32_t failedIdx = 99u;
+  CHECK(atlantis_physics_character_set_controls(world, badCtrls, 2u, &failedIdx) == ATLANTIS_RESULT_NOT_FOUND);
+  CHECK(failedIdx == 1u);
+
+  // Valid movement across 20 ticks.
+  for (uint64_t tick = 1u; tick <= 20u; ++tick) {
+    AtlantisPhysicsCharacterControlV1 ctrl = badCtrls[0];
+    REQUIRE(atlantis_physics_character_set_controls(world, &ctrl, 1u, &failedIdx) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_physics_step(world, 1.0f / 60.0f, tick) == ATLANTIS_RESULT_OK);
+  }
+
+  // Buffer-too-small reread safety on read_states.
+  uint32_t stateCount = 99u, stateReq = 0u;
+  CHECK(atlantis_physics_character_read_states(world, nullptr, 0u, &stateCount, &stateReq) == ATLANTIS_RESULT_REFUSED);
+  CHECK(stateCount == 0u);
+  CHECK(stateReq == 1u);
+
+  AtlantisPhysicsCharacterStateV1 st{};
+  REQUIRE(atlantis_physics_character_read_states(world, &st, 1u, &stateCount, &stateReq) == ATLANTIS_RESULT_OK);
+  CHECK(stateCount == 1u);
+  CHECK(st.struct_size == sizeof(AtlantisPhysicsCharacterStateV1));
+  CHECK(st.ground_state == ATLANTIS_PHYSICS_CHAR_GROUND_ON_GROUND);
+  CHECK(st.entity.bytes[15] == 2u);
+  CHECK(st.entity_generation == 4u);
+  CHECK(st.inner_body.generation != 0u);
+  CHECK(st.position[0] > 1.0f);
+  CHECK(st.actual_displacement[0] > 0.04f);
+
+  // Teleport and verify refreshed pose.
+  AtlantisPhysicsCharacterTeleportV1 tp{};
+  tp.struct_size = sizeof(AtlantisPhysicsCharacterTeleportV1);
+  tp.flags = ATLANTIS_PHYSICS_CHAR_TP_FLAG_CLEAR_VELOCITY | ATLANTIS_PHYSICS_CHAR_TP_FLAG_RESET_TIMERS;
+  tp.character = ch;
+  tp.position[0] = -4.0f;
+  tp.position[1] = 0.0f;
+  tp.rotation[3] = 1.0f;
+  REQUIRE(atlantis_physics_character_teleport(world, &tp) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_physics_step(world, 1.0f / 60.0f, 21u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_physics_character_read_states(world, &st, 1u, &stateCount, &stateReq) == ATLANTIS_RESULT_OK);
+  CHECK(st.position[0] < -3.9f);
+  CHECK((st.flags & ATLANTIS_PHYSICS_CHAR_STATE_FLAG_TELEPORTED) != 0u);
+
+  REQUIRE(atlantis_physics_character_destroy(world, ch) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_physics_character_destroy(world, ch) == ATLANTIS_RESULT_NOT_FOUND);
+  atlantis_physics_world_destroy(world);
+}

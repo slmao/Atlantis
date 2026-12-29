@@ -196,6 +196,7 @@ public static class BuiltInComponents
     public const string BoxCollider3DTypeName = "Atlantis.Engine.BoxCollider3D";
     public const string SphereCollider3DTypeName = "Atlantis.Engine.SphereCollider3D";
     public const string CapsuleCollider3DTypeName = "Atlantis.Engine.CapsuleCollider3D";
+    public const string CharacterController3DTypeName = "Atlantis.Engine.CharacterController3D";
     public const string MeshCollider3DTypeName = "Atlantis.Engine.MeshCollider3D";
     public const string HeightFieldCollider3DTypeName = "Atlantis.Engine.HeightFieldCollider3D";
 
@@ -341,12 +342,37 @@ public static class BuiltInComponents
             new("Enabled", ComponentFieldKind.UInt8, 1, 1),
         });
 
+    public static ComponentLayoutDescriptor CharacterController3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        CharacterController3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("Radius", ComponentFieldKind.Float32, 4, 4),
+            new("Height", ComponentFieldKind.Float32, 4, 4),
+            new("Mass", ComponentFieldKind.Float32, 4, 4),
+            new("MaxStrength", ComponentFieldKind.Float32, 4, 4),
+            new("MaxSlopeDegrees", ComponentFieldKind.Float32, 4, 4),
+            new("MaxStepHeight", ComponentFieldKind.Float32, 4, 4),
+            new("StickToFloorStepDown", ComponentFieldKind.Float32, 4, 4),
+            new("MoveSpeed", ComponentFieldKind.Float32, 4, 4),
+            new("JumpSpeed", ComponentFieldKind.Float32, 4, 4),
+            new("AirControl", ComponentFieldKind.Float32, 4, 4),
+            new("CoyoteTime", ComponentFieldKind.Float32, 4, 4),
+            new("JumpBufferTime", ComponentFieldKind.Float32, 4, 4),
+            new("GravityFactor", ComponentFieldKind.Float32, 4, 4),
+            new("LayerBits", ComponentFieldKind.UInt32, 4, 4),
+            new("CollisionMask", ComponentFieldKind.UInt32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("ColliderId", ComponentFieldKind.UInt32, 4, 4),
+            new("Flags", ComponentFieldKind.UInt32, 4, 4),
+        });
+
     public static IReadOnlyList<ComponentLayoutDescriptor> Layouts { get; } =
         new[]
         {
             BoxColliderLayout,
             BoxCollider3DLayout,
             CapsuleCollider3DLayout,
+            CharacterController3DLayout,
             HeightFieldCollider3DLayout,
             MeshCollider3DLayout,
             PhysicsMaterial3DLayout,
@@ -371,6 +397,7 @@ public static class BuiltInComponents
         ComponentLayout.VerifyLayout<CapsuleCollider3D>(CapsuleCollider3DLayout);
         ComponentLayout.VerifyLayout<MeshCollider3D>(MeshCollider3DLayout);
         ComponentLayout.VerifyLayout<HeightFieldCollider3D>(HeightFieldCollider3DLayout);
+        ComponentLayout.VerifyLayout<CharacterController3D>(CharacterController3DLayout);
     }
 
     public static void RegisterAll(SceneComponentBinderRegistry registry)
@@ -396,6 +423,8 @@ public static class BuiltInComponents
             registry.Register(MeshCollider3DLayout, BindMeshCollider3D);
         if (!registry.TryGet(HeightFieldCollider3DTypeName, out _, out _))
             registry.Register(HeightFieldCollider3DLayout, BindHeightFieldCollider3D);
+        if (!registry.TryGet(CharacterController3DTypeName, out _, out _))
+            registry.Register(CharacterController3DLayout, BindCharacterController3D);
     }
 
     public static SceneComponentBinderRegistry CreateDefaultRegistry()
@@ -609,6 +638,32 @@ public static class BuiltInComponents
             TagId = fields.ReadUInt32("TagId"),
             ColliderId = fields.ReadUInt32("ColliderId"),
             Enabled = fields.ReadUInt8("Enabled"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindCharacterController3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new CharacterController3D
+        {
+            Radius = fields.ReadFloat32("Radius"),
+            Height = fields.ReadFloat32("Height"),
+            Mass = fields.ReadFloat32("Mass"),
+            MaxStrength = fields.ReadFloat32("MaxStrength"),
+            MaxSlopeDegrees = fields.ReadFloat32("MaxSlopeDegrees"),
+            MaxStepHeight = fields.ReadFloat32("MaxStepHeight"),
+            StickToFloorStepDown = fields.ReadFloat32("StickToFloorStepDown"),
+            MoveSpeed = fields.ReadFloat32("MoveSpeed"),
+            JumpSpeed = fields.ReadFloat32("JumpSpeed"),
+            AirControl = fields.ReadFloat32("AirControl"),
+            CoyoteTime = fields.ReadFloat32("CoyoteTime"),
+            JumpBufferTime = fields.ReadFloat32("JumpBufferTime"),
+            GravityFactor = fields.ReadFloat32("GravityFactor"),
+            LayerBits = fields.ReadUInt32("LayerBits"),
+            CollisionMask = fields.ReadUInt32("CollisionMask"),
+            TagId = fields.ReadUInt32("TagId"),
+            ColliderId = fields.ReadUInt32("ColliderId"),
+            Flags = fields.ReadUInt32("Flags"),
         };
         target.Set(entity, in value);
     }
@@ -1177,7 +1232,8 @@ public static class SceneComponents
                                  TypeName == BuiltInComponents.SphereCollider3DTypeName ||
                                  TypeName == BuiltInComponents.CapsuleCollider3DTypeName ||
                                  TypeName == BuiltInComponents.MeshCollider3DTypeName ||
-                                 TypeName == BuiltInComponents.HeightFieldCollider3DTypeName;
+                                 TypeName == BuiltInComponents.HeightFieldCollider3DTypeName ||
+                                 TypeName == BuiltInComponents.CharacterController3DTypeName;
             int n = layout.Fields.Count;
             Fields = new ComponentFieldDescriptor[n];
             FieldNames = new string[n];
@@ -2327,6 +2383,44 @@ public static class SceneComponents
             {
                 if (blockSize >= 2UL && blockSize <= 8UL && (sc.UIntValue < blockSize * 2UL || (sc.UIntValue % blockSize) != 0UL))
                     AddErr("SampleCount", "Field 'SampleCount' must be 0 (auto) or a multiple of BlockSize >= 2 * BlockSize.");
+            }
+        }
+        else if (plan.TypeName == BuiltInComponents.CharacterController3DTypeName)
+        {
+            CheckPositiveFloat("Radius");
+            CheckPositiveFloat("Height");
+            CheckPositiveFloat("Mass");
+            CheckNonNegativeFloat("MaxStrength");
+            CheckNonNegativeFloat("MaxStepHeight");
+            CheckNonNegativeFloat("StickToFloorStepDown");
+            CheckNonNegativeFloat("MoveSpeed");
+            CheckNonNegativeFloat("JumpSpeed");
+            CheckNonNegativeFloat("CoyoteTime");
+            CheckNonNegativeFloat("JumpBufferTime");
+            if (TryReadSeen("Radius", out var rv) && TryReadSeen("Height", out var hv) &&
+                rv.Kind == ComponentFieldKind.Float32 && hv.Kind == ComponentFieldKind.Float32 &&
+                double.IsFinite(rv.FloatValue) && double.IsFinite(hv.FloatValue) && rv.FloatValue > 0.0 &&
+                hv.FloatValue < 2.0 * (rv.FloatValue + 0.01) - 1e-5)
+            {
+                AddErr("Height", "Field 'Height' must be >= 2 * (Radius + 0.01).");
+            }
+            if (TryReadSeen("MaxSlopeDegrees", out var sv) && sv.Kind == ComponentFieldKind.Float32 &&
+                (!double.IsFinite(sv.FloatValue) || sv.FloatValue <= 0.0 || sv.FloatValue > 89.0))
+            {
+                AddErr("MaxSlopeDegrees", "Field 'MaxSlopeDegrees' must be in (0, 89].");
+            }
+            if (TryReadSeen("AirControl", out var av) && av.Kind == ComponentFieldKind.Float32 &&
+                (!double.IsFinite(av.FloatValue) || av.FloatValue < 0.0 || av.FloatValue > 1.0))
+            {
+                AddErr("AirControl", "Field 'AirControl' must be in [0, 1].");
+            }
+            if (TryReadSeen("GravityFactor", out var gv) && gv.Kind == ComponentFieldKind.Float32 && !double.IsFinite(gv.FloatValue))
+            {
+                AddErr("GravityFactor", "Field 'GravityFactor' must be finite.");
+            }
+            if (TryReadSeen("Flags", out var fv) && fv.Kind == ComponentFieldKind.UInt32 && (fv.UIntValue & ~0x3FUL) != 0UL)
+            {
+                AddErr("Flags", "Field 'Flags' contains unsupported bitflags (valid mask 0x3F).");
             }
         }
         entityStr = localEntityStr;

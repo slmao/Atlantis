@@ -1,5 +1,6 @@
 #include <atlantis/physics/physics_world.h>
 
+#include "character_controller.h"
 #include "contact_reconciler.h"
 #include "jolt_runtime.h"
 #include "shape_cooking.h"
@@ -27,9 +28,11 @@
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/CollisionGroup.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
@@ -350,6 +353,7 @@ struct PhysicsWorld::Impl {
     bool occupied = false;
     bool inBroadPhase = false;
     bool isTrigger = false;
+    bool isCharacterInnerProxy = false;
     bool wasActiveLastStep = false;
     bool teleportedSinceLastStep = false;
     bool forceEmitNextStep = false;
@@ -374,10 +378,47 @@ struct PhysicsWorld::Impl {
     JPH::ShapeRefC shape;
   };
 
+  struct CharacterSlotEntry {
+    std::uint32_t generation = 0u;
+    bool occupied = false;
+    bool enableInnerBody = true;
+    bool inheritGroundVelocity = true;
+    bool pushDynamicBodies = true;
+    bool syncTransformToWorld = true;
+    bool hasPendingControl = false;
+    bool teleportedSinceLastStep = false;
+    float radius = 0.35f;
+    float height = 1.80f;
+    float maxSlopeRadians = 0.78539816f;
+    float maxStepHeight = 0.40f;
+    float stickToFloorStepDown = 0.50f;
+    float coyoteTimer = 0.0f;
+    float jumpBufferTimer = 0.0f;
+    float lastGravityFactor = 1.0f;
+    float lastAirControl = 0.35f;
+    float lastJumpSpeed = 8.0f;
+    float lastCoyoteTime = 0.12f;
+    float lastJumpBufferTime = 0.12f;
+    std::uint32_t layerBits = 2u;
+    std::uint32_t collisionMask = 0xFFFFFFFFu;
+    std::uint32_t tagId = 0u;
+    std::uint32_t colliderId = 0u;
+    std::uint32_t identityRawId = 0u;
+    BodyHandle innerBodyHandle{};
+    EntityRef entity{};
+    CharacterControlInput pendingControl{};
+    CharacterState latestState{};
+    JPH::Ref<JPH::CharacterVirtual> character;
+  };
+
   std::vector<SlotEntry> slots;
   std::vector<std::uint32_t> freeSlots;
   std::vector<ShapeSlotEntry> shapeSlots;
   std::vector<std::uint32_t> freeShapeSlots;
+  std::vector<CharacterSlotEntry> characterSlots;
+  std::vector<std::uint32_t> freeCharacterSlots;
+  std::uint32_t nextCharacterId = 0u;
+  JPH::CharacterVsCharacterCollisionSimple charVsCharCollision;
   std::vector<std::int32_t> joltIndexToSlot;
   std::unordered_map<std::uint32_t, detail::CachedBodyIdentity> bodyIdIdentityMap;
   std::vector<std::uint32_t> retiredBodyIds;
@@ -391,6 +432,7 @@ struct PhysicsWorld::Impl {
   std::uint64_t stepCount = 0u;
   std::vector<BodyState> lastChanges;
   std::vector<PhysicsEvent> lastEvents;
+  std::vector<CharacterState> lastCharacterStates;
 
   // Reusable scratch buffers for zero-allocation steady-state validation, queries, and triggers.
   std::vector<PhysicsCommandV2> scratchV1Convert;
@@ -398,12 +440,34 @@ struct PhysicsWorld::Impl {
   std::vector<std::uint8_t> scratchDestroyed;
   std::vector<std::uint8_t> scratchEnabled;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> scratchTriggerPairs;
+  std::vector<detail::RawContactSnapshot> scratchMergedContacts;
+  std::vector<detail::RawContactRemoval> scratchMergedRemovals;
+  std::vector<detail::RawContactSnapshot> scratchCharContacts;
+  std::vector<detail::RawContactRemoval> scratchCharRemovals;
   mutable std::vector<PhysicsQueryHit> scratchAllQueryHits;
   mutable std::vector<PhysicsQueryHit> scratchSingleQueryHits;
   mutable std::vector<PhysicsQueryRange> scratchQueryRanges;
   mutable std::vector<DebugLineSegment> scratchDebugLines;
 
   ~Impl() {
+    // Destroy all CharacterVirtual instances first while PhysicsSystem is still alive (~CharacterVirtual destroys mInnerBodyID).
+    for (CharacterSlotEntry& cs : characterSlots) {
+      if (cs.character != nullptr) {
+        charVsCharCollision.Remove(cs.character.GetPtr());
+        cs.character->SetListener(nullptr);
+        cs.character->SetCharacterVsCharacterCollision(nullptr);
+        cs.character = nullptr;
+      }
+      if (cs.innerBodyHandle.isValid() && cs.innerBodyHandle.slot < slots.size()) {
+        SlotEntry& proxy = slots[cs.innerBodyHandle.slot];
+        proxy.inBroadPhase = false;
+        proxy.occupied = false;
+        proxy.isCharacterInnerProxy = false;
+        proxy.joltId = JPH::BodyID();
+      }
+      cs.occupied = false;
+    }
+    characterSlots.clear();
     for (ShapeSlotEntry& sh : shapeSlots) {
       sh.shape = nullptr;
       sh.occupied = false;
@@ -413,7 +477,7 @@ struct PhysicsWorld::Impl {
       physicsSystem->SetContactListener(nullptr);
       JPH::BodyInterface& bi = physicsSystem->GetBodyInterfaceNoLock();
       for (SlotEntry& s : slots) {
-        if (!s.occupied) continue;
+        if (!s.occupied || s.isCharacterInnerProxy) continue;
         if (s.inBroadPhase) {
           bi.RemoveBody(s.joltId);
           s.inBroadPhase = false;
@@ -436,7 +500,81 @@ struct PhysicsWorld::Impl {
   [[nodiscard]] bool isValidHandle(const BodyHandle& h) const noexcept {
     if (h.worldId != worldId || h.generation == 0u || h.slot >= slots.size()) return false;
     const SlotEntry& s = slots[h.slot];
-    return s.occupied && s.generation == h.generation;
+    return s.occupied && !s.isCharacterInnerProxy && s.generation == h.generation;
+  }
+
+  [[nodiscard]] bool isValidCharacterHandle(const CharacterHandle& h) const noexcept {
+    if (h.worldId != worldId || h.generation == 0u || h.slot >= characterSlots.size()) return false;
+    const CharacterSlotEntry& c = characterSlots[h.slot];
+    return c.occupied && c.generation == h.generation && c.character != nullptr;
+  }
+
+  [[nodiscard]] std::uint32_t allocateCharacterSlotIndex() {
+    if (!freeCharacterSlots.empty()) {
+      const std::uint32_t idx = freeCharacterSlots.back();
+      freeCharacterSlots.pop_back();
+      return idx;
+    }
+    const std::uint32_t idx = static_cast<std::uint32_t>(characterSlots.size());
+    characterSlots.emplace_back();
+    return idx;
+  }
+
+  [[nodiscard]] const CharacterSlotEntry* tryResolveCharacterByJoltPtr(const JPH::CharacterVirtual* cv) const noexcept {
+    if (cv == nullptr) return nullptr;
+    for (const CharacterSlotEntry& cs : characterSlots) {
+      if (cs.occupied && cs.character.GetPtr() == cv) return &cs;
+    }
+    return nullptr;
+  }
+
+  void snapshotCharacterState(CharacterSlotEntry& cs,
+                              std::uint32_t slotIdx,
+                              const std::array<float, 3>& actualDisp,
+                              std::uint32_t extraFlags) {
+    const JPH::CharacterVirtual& cv = *cs.character;
+    const JPH::RVec3 pos = cv.GetPosition();
+    const JPH::Quat rot = cv.GetRotation();
+    const JPH::Vec3 vel = cv.GetLinearVelocity();
+    const JPH::RVec3 gp = cv.GetGroundPosition();
+    const JPH::Vec3 gn = cv.GetGroundNormal();
+    const JPH::Vec3 gv = cv.GetGroundVelocity();
+
+    CharacterState st{};
+    st.character = CharacterHandle{worldId, slotIdx, cs.generation};
+    st.entity = cs.entity;
+    st.innerBody = cs.innerBodyHandle;
+    st.position = {static_cast<float>(pos.GetX()), static_cast<float>(pos.GetY()), static_cast<float>(pos.GetZ())};
+    st.rotation = {rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW()};
+    st.linearVelocity = {vel.GetX(), vel.GetY(), vel.GetZ()};
+    st.actualDisplacement = actualDisp;
+    st.groundPosition = {static_cast<float>(gp.GetX()), static_cast<float>(gp.GetY()), static_cast<float>(gp.GetZ())};
+    st.groundNormal = cv.IsSupported() ? std::array<float, 3>{gn.GetX(), gn.GetY(), gn.GetZ()}
+                                       : std::array<float, 3>{0.0f, 1.0f, 0.0f};
+    st.groundVelocity = {gv.GetX(), gv.GetY(), gv.GetZ()};
+    st.groundState = detail::toAtlantisGroundState(cv.GetGroundState());
+
+    const JPH::BodyID gbid = cv.GetGroundBodyID();
+    if (!gbid.IsInvalid()) {
+      std::uint32_t gSlot = 0u;
+      if (const SlotEntry* gs = tryResolveJoltBody(gbid, &gSlot)) {
+        st.groundBody = BodyHandle{worldId, gSlot, gs->generation};
+        st.groundEntity = gs->entity;
+      }
+    }
+
+    std::uint32_t flags = extraFlags;
+    if (cv.GetMaxHitsExceeded()) flags |= toMask(CharacterStateFlags::MaxHitsExceeded);
+    for (const JPH::CharacterContact& c : cv.GetActiveContacts()) {
+      if (!c.mHadCollision || c.mWasDiscarded || c.mIsSensorB) continue;
+      if (c.mSurfaceNormal.GetY() <= -0.5f) {
+        flags |= toMask(CharacterStateFlags::HitCeiling);
+      } else if (cv.IsSlopeTooSteep(c.mSurfaceNormal)) {
+        flags |= toMask(CharacterStateFlags::HitWall);
+      }
+    }
+    st.flags = flags;
+    cs.latestState = st;
   }
 
   [[nodiscard]] bool isValidShapeHandle(const ShapeHandle& h) const noexcept {
@@ -1284,7 +1422,7 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::extractDebugSegments(
        slotIdx < static_cast<std::uint32_t>(impl_->slots.size()) && impl_->scratchDebugLines.size() < maxSegs;
        ++slotIdx) {
     const Impl::SlotEntry& slot = impl_->slots[slotIdx];
-    if (!slot.occupied || !slot.inBroadPhase) continue;
+    if (!slot.occupied || !slot.inBroadPhase || slot.isCharacterInnerProxy) continue;
     if (slot.isTrigger && !drawTriggers) continue;
     if (!slot.isTrigger && !drawSolid) continue;
 
@@ -1317,6 +1455,13 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::extractDebugSegments(
       impl_->scratchDebugLines.push_back({{cx - kCross, cy, cz}, {cx + kCross, cy, cz}, kColorCom});
       impl_->scratchDebugLines.push_back({{cx, cy - kCross, cz}, {cx, cy + kCross, cz}, kColorCom});
       impl_->scratchDebugLines.push_back({{cx, cy, cz - kCross}, {cx, cy, cz + kCross}, kColorCom});
+    }
+  }
+
+  if (drawSolid) {
+    for (const Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
+      if (!cs.occupied || cs.character == nullptr || impl_->scratchDebugLines.size() >= maxSegs) continue;
+      detail::appendCharacterDebugWireframe(*cs.character, cs.radius, cs.height, maxSegs, impl_->scratchDebugLines);
     }
   }
 
@@ -1360,9 +1505,9 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
 
   JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
 
-  // Apply deferred MoveKinematic targets (exact fixedDt) and single-step AddForce accumulations before Update.
+  // Stage 1: Apply deferred MoveKinematic targets (exact fixedDt) and single-step AddForce accumulations before characters & Update (ADR 0388 D2).
   for (Impl::SlotEntry& slot : impl_->slots) {
-    if (!slot.occupied || !slot.inBroadPhase) continue;
+    if (!slot.occupied || !slot.inBroadPhase || slot.isCharacterInnerProxy) continue;
     if (slot.hasPendingKinematicTarget && slot.motionType == MotionType::Kinematic) {
       bi.MoveKinematic(slot.joltId,
                        JPH::RVec3(slot.kinematicTargetPos[0], slot.kinematicTargetPos[1], slot.kinematicTargetPos[2]),
@@ -1381,7 +1526,294 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
   }
 
   impl_->contactListener.clearStepBuffers();
+  impl_->scratchCharContacts.clear();
+  impl_->scratchCharRemovals.clear();
+  impl_->scratchTriggerPairs.clear();
+  impl_->lastCharacterStates.clear();
 
+  // Stage 2: Update all enabled CharacterVirtual instances in deterministic ascending slot order (ADR 0388 D2).
+  {
+    class P3CharacterContactListener final : public JPH::CharacterContactListener {
+     public:
+      P3CharacterContactListener(Impl* impl, Impl::CharacterSlotEntry* owner, bool allowSliding) noexcept
+          : impl_(impl), owner_(owner), allowSliding_(allowSliding) {}
+
+      bool OnContactValidate(const JPH::CharacterVirtual*,
+                             const JPH::CharacterContact& inContact) override {
+        const Impl::SlotEntry* other = impl_->tryResolveJoltBody(inContact.mBodyB);
+        if (other == nullptr || !other->inBroadPhase) return false;
+        if (owner_->innerBodyHandle.isValid() && other->joltId == impl_->slots[owner_->innerBodyHandle.slot].joltId) {
+          return false;
+        }
+        return ((owner_->layerBits & other->collisionMask) != 0u) &&
+               ((other->layerBits & owner_->collisionMask) != 0u);
+      }
+
+      bool OnCharacterContactValidate(const JPH::CharacterVirtual*,
+                                      const JPH::CharacterContact& inContact) override {
+        const Impl::CharacterSlotEntry* other = impl_->tryResolveCharacterByJoltPtr(inContact.mCharacterB);
+        if (other == nullptr) return false;
+        return ((owner_->layerBits & other->collisionMask) != 0u) &&
+               ((other->layerBits & owner_->collisionMask) != 0u);
+      }
+
+      void OnContactAdded(const JPH::CharacterVirtual*,
+                          const JPH::CharacterContact& inContact,
+                          JPH::CharacterContactSettings& ioSettings) override {
+        recordBodyContact(inContact.mBodyB, inContact.mSubShapeIDB, inContact.mPosition, inContact.mContactNormal,
+                          ioSettings);
+      }
+
+      void OnContactPersisted(const JPH::CharacterVirtual*,
+                              const JPH::CharacterContact& inContact,
+                              JPH::CharacterContactSettings& ioSettings) override {
+        recordBodyContact(inContact.mBodyB, inContact.mSubShapeIDB, inContact.mPosition, inContact.mContactNormal,
+                          ioSettings);
+      }
+
+      void OnContactRemoved(const JPH::CharacterVirtual*,
+                            const JPH::BodyID& inBodyID2,
+                            const JPH::SubShapeID& inSubShapeID2) override {
+        detail::RawContactRemoval rem{};
+        rem.bodyId1 = owner_->identityRawId;
+        rem.bodyId2 = inBodyID2.GetIndexAndSequenceNumber();
+        rem.subShapeId1 = 0xFFFFFFFEu;
+        rem.subShapeId2 = inSubShapeID2.GetValue();
+        impl_->scratchCharRemovals.push_back(rem);
+      }
+
+      void OnCharacterContactAdded(const JPH::CharacterVirtual*,
+                                   const JPH::CharacterContact&,
+                                   JPH::CharacterContactSettings& ioSettings) override {
+        ioSettings.mCanPushCharacter = true;
+        ioSettings.mCanReceiveImpulses = false;
+        allowSliding_ = true;
+      }
+
+      void OnCharacterContactPersisted(const JPH::CharacterVirtual*,
+                                       const JPH::CharacterContact&,
+                                       JPH::CharacterContactSettings& ioSettings) override {
+        ioSettings.mCanPushCharacter = true;
+        ioSettings.mCanReceiveImpulses = false;
+        allowSliding_ = true;
+      }
+
+      void OnContactSolve(const JPH::CharacterVirtual* inCharacter,
+                          const JPH::BodyID&,
+                          const JPH::SubShapeID&,
+                          JPH::RVec3Arg,
+                          JPH::Vec3Arg inContactNormal,
+                          JPH::Vec3Arg inContactVelocity,
+                          const JPH::PhysicsMaterial*,
+                          JPH::Vec3Arg,
+                          JPH::Vec3& ioNewCharacterVelocity) override {
+        if (!allowSliding_ && inContactVelocity.IsNearZero() && !inCharacter->IsSlopeTooSteep(inContactNormal)) {
+          ioNewCharacterVelocity = JPH::Vec3::sZero();
+        }
+      }
+
+     private:
+      void recordBodyContact(const JPH::BodyID& inBodyID2,
+                             const JPH::SubShapeID& inSubShapeID2,
+                             JPH::RVec3Arg inContactPosition,
+                             JPH::Vec3Arg inContactNormal,
+                             JPH::CharacterContactSettings& ioSettings) {
+        const Impl::SlotEntry* other = impl_->tryResolveJoltBody(inBodyID2);
+        if (other == nullptr) return;
+        if (other->isTrigger) {
+          ioSettings.mCanPushCharacter = false;
+          ioSettings.mCanReceiveImpulses = false;
+          impl_->scratchTriggerPairs.emplace_back(inBodyID2.GetIndexAndSequenceNumber(), owner_->identityRawId);
+          return;
+        }
+        ioSettings.mCanPushCharacter = true;
+        ioSettings.mCanReceiveImpulses = owner_->pushDynamicBodies;
+        if (other->motionType != MotionType::Static) allowSliding_ = true;
+
+        detail::RawContactSnapshot snap{};
+        snap.bodyId1 = owner_->identityRawId;
+        snap.bodyId2 = inBodyID2.GetIndexAndSequenceNumber();
+        snap.subShapeId1 = 0xFFFFFFFEu;
+        snap.subShapeId2 = inSubShapeID2.GetValue();
+        snap.point = {static_cast<float>(inContactPosition.GetX()), static_cast<float>(inContactPosition.GetY()),
+                      static_cast<float>(inContactPosition.GetZ())};
+        snap.normal = {-inContactNormal.GetX(), -inContactNormal.GetY(), -inContactNormal.GetZ()};
+        snap.penetrationDepth = 0.0f;
+        snap.normalImpulse = 0.0f;
+        impl_->scratchCharContacts.push_back(snap);
+      }
+
+      Impl* impl_;
+      Impl::CharacterSlotEntry* owner_;
+      bool allowSliding_;
+    };
+
+    class CharacterSelfAndLayerBodyFilter final : public JPH::BodyFilter {
+     public:
+      CharacterSelfAndLayerBodyFilter(const Impl* impl, const Impl::CharacterSlotEntry& cs) noexcept
+          : impl_(impl), cs_(cs) {}
+
+      bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
+        const Impl::SlotEntry* other = impl_->tryResolveJoltBody(inBodyID);
+        if (other == nullptr || !other->inBroadPhase) return false;
+        if (cs_.innerBodyHandle.isValid() && other->joltId == impl_->slots[cs_.innerBodyHandle.slot].joltId) {
+          return false;
+        }
+        if (other->isCharacterInnerProxy) return false;  // Character-vs-character handled by CharacterVsCharacterCollisionSimple.
+        return ((cs_.layerBits & other->collisionMask) != 0u) && ((other->layerBits & cs_.collisionMask) != 0u);
+      }
+
+     private:
+      const Impl* impl_;
+      const Impl::CharacterSlotEntry& cs_;
+    };
+
+    const JPH::Vec3 worldGravity = impl_->physicsSystem->GetGravity();
+    const auto bpFilter = impl_->physicsSystem->GetDefaultBroadPhaseLayerFilter(layers::kMoving);
+    const auto objFilter = impl_->physicsSystem->GetDefaultLayerFilter(layers::kMoving);
+    const JPH::ShapeFilter shapeFilter{};
+
+    for (std::uint32_t cSlot = 0u; cSlot < static_cast<std::uint32_t>(impl_->characterSlots.size()); ++cSlot) {
+      Impl::CharacterSlotEntry& cs = impl_->characterSlots[cSlot];
+      if (!cs.occupied || cs.character == nullptr) continue;
+
+      JPH::CharacterVirtual& cv = *cs.character;
+      CharacterControlInput ctrl{};
+      if (cs.hasPendingControl) {
+        ctrl = cs.pendingControl;
+        cs.lastGravityFactor = ctrl.gravityFactor;
+        cs.lastAirControl = ctrl.airControl;
+        cs.lastJumpSpeed = ctrl.jumpSpeed;
+        cs.lastCoyoteTime = ctrl.coyoteTime;
+        cs.lastJumpBufferTime = ctrl.jumpBufferTime;
+        cs.hasPendingControl = false;
+      } else {
+        ctrl.gravityFactor = cs.lastGravityFactor;
+        ctrl.airControl = cs.lastAirControl;
+        ctrl.jumpSpeed = cs.lastJumpSpeed;
+        ctrl.coyoteTime = cs.lastCoyoteTime;
+        ctrl.jumpBufferTime = cs.lastJumpBufferTime;
+      }
+
+      if ((ctrl.flags & toMask(CharacterControlFlags::ApplyRotation)) != 0u) {
+        std::array<float, 4> nq{};
+        if (tryNormalizeQuat(ctrl.facingRotation, nq)) {
+          cv.SetRotation(JPH::Quat(nq[0], nq[1], nq[2], nq[3]));
+        }
+      }
+
+      // Refresh moving-platform velocity after Stage 1 MoveKinematic.
+      cv.UpdateGroundVelocity();
+
+      const JPH::RVec3 prevPos = cv.GetPosition();
+      const auto preGroundState = cv.GetGroundState();
+      const bool wasGrounded = (preGroundState == JPH::CharacterBase::EGroundState::OnGround);
+      const bool jumpPressed = (ctrl.flags & toMask(CharacterControlFlags::JumpPressed)) != 0u;
+      cs.jumpBufferTimer = jumpPressed ? ctrl.jumpBufferTime : std::max(0.0f, cs.jumpBufferTimer - fixedDt);
+      cs.coyoteTimer = wasGrounded ? ctrl.coyoteTime : std::max(0.0f, cs.coyoteTimer - fixedDt);
+      const bool doJump = (cs.jumpBufferTimer > 0.0f && cs.coyoteTimer > 0.0f && ctrl.jumpSpeed > 0.0f);
+      if (doJump) {
+        cs.jumpBufferTimer = 0.0f;
+        cs.coyoteTimer = 0.0f;
+      }
+
+      const bool useRootMotion = (ctrl.flags & toMask(CharacterControlFlags::UseRootMotion)) != 0u;
+      const float wishX = useRootMotion ? (ctrl.rootMotionDelta[0] / fixedDt) : ctrl.desiredVelocity[0];
+      const float wishZ = useRootMotion ? (ctrl.rootMotionDelta[2] / fixedDt) : ctrl.desiredVelocity[2];
+
+      const JPH::Vec3 currVel = cv.GetLinearVelocity();
+      const JPH::Vec3 groundVel = cs.inheritGroundVelocity ? cv.GetGroundVelocity() : JPH::Vec3::sZero();
+      const JPH::Vec3 effGravity = worldGravity * ctrl.gravityFactor;
+      const bool movingTowardsGround = (currVel.GetY() - groundVel.GetY()) < 0.1f;
+
+      JPH::Vec3 newVel = JPH::Vec3::sZero();
+      bool allowSliding = true;
+      bool enableStick = false;
+      bool enableStairs = false;
+
+      if (doJump) {
+        float hx = 0.0f;
+        float hz = 0.0f;
+        if (wasGrounded) {
+          hx = groundVel.GetX() + wishX;
+          hz = groundVel.GetZ() + wishZ;
+        } else {
+          const float blend = std::clamp(ctrl.airControl * 10.0f * fixedDt, 0.0f, 1.0f);
+          hx = currVel.GetX() + (wishX - currVel.GetX()) * blend;
+          hz = currVel.GetZ() + (wishZ - currVel.GetZ()) * blend;
+        }
+        const float vy = (wasGrounded ? groundVel.GetY() : 0.0f) + ctrl.jumpSpeed + effGravity.GetY() * fixedDt;
+        newVel = JPH::Vec3(hx, vy, hz);
+        allowSliding = true;
+      } else if (wasGrounded && movingTowardsGround) {
+        float vy = groundVel.GetY() + effGravity.GetY() * fixedDt;
+        if (useRootMotion && (ctrl.flags & toMask(CharacterControlFlags::RootMotionIncludeY)) != 0u) {
+          vy = ctrl.rootMotionDelta[1] / fixedDt;
+        } else if ((ctrl.flags & toMask(CharacterControlFlags::OverrideVerticalVelocity)) != 0u) {
+          vy = ctrl.desiredVelocity[1];
+        }
+        newVel = JPH::Vec3(groundVel.GetX() + wishX, vy, groundVel.GetZ() + wishZ);
+        allowSliding = (std::fabs(wishX) > 1e-4f || std::fabs(wishZ) > 1e-4f || !groundVel.IsNearZero());
+        enableStick = (ctrl.flags & toMask(CharacterControlFlags::DisableStickToFloor)) == 0u &&
+                      cs.stickToFloorStepDown > 0.0f;
+        enableStairs = (ctrl.flags & toMask(CharacterControlFlags::DisableStepUp)) == 0u && cs.maxStepHeight > 0.0f;
+      } else {
+        const float blend = std::clamp(ctrl.airControl * 10.0f * fixedDt, 0.0f, 1.0f);
+        const float hx = currVel.GetX() + (wishX - currVel.GetX()) * blend;
+        const float hz = currVel.GetZ() + (wishZ - currVel.GetZ()) * blend;
+        float vy = currVel.GetY() + effGravity.GetY() * fixedDt;
+        if (useRootMotion && (ctrl.flags & toMask(CharacterControlFlags::RootMotionIncludeY)) != 0u) {
+          vy = ctrl.rootMotionDelta[1] / fixedDt;
+        } else if ((ctrl.flags & toMask(CharacterControlFlags::OverrideVerticalVelocity)) != 0u) {
+          vy = ctrl.desiredVelocity[1];
+        }
+        newVel = JPH::Vec3(hx, vy, hz);
+        allowSliding = true;
+      }
+
+      cv.SetLinearVelocity(newVel);
+
+      JPH::CharacterVirtual::ExtendedUpdateSettings extSettings{};
+      extSettings.mStickToFloorStepDown =
+          enableStick ? JPH::Vec3(0.0f, -cs.stickToFloorStepDown, 0.0f) : JPH::Vec3::sZero();
+      extSettings.mWalkStairsStepUp = enableStairs ? JPH::Vec3(0.0f, cs.maxStepHeight, 0.0f) : JPH::Vec3::sZero();
+      extSettings.mWalkStairsMinStepForward = 0.02f;
+      extSettings.mWalkStairsStepForwardTest = 0.15f;
+
+      P3CharacterContactListener charListener(impl_.get(), &cs, allowSliding);
+      CharacterSelfAndLayerBodyFilter bodyFilter(impl_.get(), cs);
+      cv.SetListener(&charListener);
+      cv.ExtendedUpdate(fixedDt, effGravity, extSettings, bpFilter, objFilter, bodyFilter, shapeFilter,
+                        *impl_->tempAllocator);
+      cv.SetListener(nullptr);
+
+      const JPH::RVec3 newPos = cv.GetPosition();
+      const std::array<float, 3> disp{static_cast<float>(newPos.GetX() - prevPos.GetX()),
+                                      static_cast<float>(newPos.GetY() - prevPos.GetY()),
+                                      static_cast<float>(newPos.GetZ() - prevPos.GetZ())};
+      std::uint32_t extraFlags = 0u;
+      if (doJump) extraFlags |= toMask(CharacterStateFlags::Jumped);
+      if (cs.teleportedSinceLastStep) {
+        extraFlags |= toMask(CharacterStateFlags::Teleported);
+        cs.teleportedSinceLastStep = false;
+      }
+      if (!doJump && wasGrounded && cv.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround) {
+        const float horizLen = std::sqrt(disp[0] * disp[0] + disp[2] * disp[2]);
+        const float ny = std::clamp(cv.GetGroundNormal().GetY(), 0.1f, 1.0f);
+        const float expectedRampRise = horizLen * std::sqrt(std::max(0.0f, 1.0f - ny * ny)) / ny;
+        if (disp[1] > expectedRampRise + 0.03f) {
+          extraFlags |= toMask(CharacterStateFlags::SteppedUp);
+        } else if (disp[1] < -0.005f && enableStick) {
+          extraFlags |= toMask(CharacterStateFlags::StuckToFloor);
+        }
+      }
+
+      impl_->snapshotCharacterState(cs, cSlot, disp, extraFlags);
+      impl_->lastCharacterStates.push_back(cs.latestState);
+    }
+  }
+
+  // Stage 3: Advance rigid bodies via PhysicsSystem::Update(fixedDt, 1).
   const JPH::EPhysicsUpdateError err =
       impl_->physicsSystem->Update(fixedDt, /*inCollisionSteps=*/1, impl_->tempAllocator.get(), impl_->jobSystem.get());
   if (err != JPH::EPhysicsUpdateError::None) {
@@ -1389,13 +1821,13 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
         PhysicsError{PhysicsErrorCode::SimulationError, formatUpdateError(err)});
   }
 
-  // Collect changed poses and active dynamic count.
+  // Collect changed poses and active dynamic count (skipping internal character proxy slots).
   impl_->lastChanges.clear();
   std::uint32_t activeDyn = 0u;
 
   for (std::uint32_t slotIdx = 0u; slotIdx < static_cast<std::uint32_t>(impl_->slots.size()); ++slotIdx) {
     Impl::SlotEntry& slot = impl_->slots[slotIdx];
-    if (!slot.occupied) continue;
+    if (!slot.occupied || slot.isCharacterInnerProxy) continue;
 
     const bool isDynamic = (slot.motionType == MotionType::Dynamic);
     const bool isKinematic = (slot.motionType == MotionType::Kinematic);
@@ -1433,8 +1865,7 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
     slot.forceEmitNextStep = false;
   }
 
-  // Authoritative end-of-step Trigger overlap queries covering awake, sleeping, stationary, and kinematic bodies (ADR 0382 D3).
-  impl_->scratchTriggerPairs.clear();
+  // Stage 4: Authoritative end-of-step Trigger overlap queries covering awake, sleeping, stationary, kinematic bodies & full outer character capsules (ADR 0382 D3, ADR 0388 D2).
   const JPH::NarrowPhaseQuery& npq = impl_->physicsSystem->GetNarrowPhaseQueryNoLock();
   JPH::CollideShapeSettings triggerCollideSettings{};
   triggerCollideSettings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
@@ -1480,12 +1911,43 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
     for (const JPH::CollideShapeResult& hit : collector.mHits) {
       impl_->scratchTriggerPairs.emplace_back(triggerRawId, hit.mBodyID2.GetIndexAndSequenceNumber());
     }
+
+    // Also test every active CharacterVirtual outer capsule directly so edge/stationary overlaps match outer radius even if inner body is disabled.
+    for (const Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
+      if (!cs.occupied || cs.character == nullptr) continue;
+      if (((triggerSlot.layerBits & cs.collisionMask) == 0u) || ((cs.layerBits & triggerSlot.collisionMask) == 0u)) {
+        continue;
+      }
+      const JPH::Shape* charShape = cs.character->GetShape();
+      if (charShape == nullptr) continue;
+      const JPH::Mat44 t1 = comTransform.PostTranslated(-baseOffset).ToMat44();
+      const JPH::Mat44 t2 = cs.character->GetCenterOfMassTransform().PostTranslated(-baseOffset).ToMat44();
+      JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> charTrigCollector;
+      JPH::CollisionDispatch::sCollideShapeVsShape(shape.GetPtr(), charShape, JPH::Vec3::sOne(), JPH::Vec3::sOne(), t1,
+                                                   t2, JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(),
+                                                   triggerCollideSettings, charTrigCollector);
+      if (charTrigCollector.HadHit()) {
+        impl_->scratchTriggerPairs.emplace_back(triggerRawId, cs.identityRawId);
+      }
+    }
   }
 
-  // Reconcile solid contacts + trigger overlap diffs into deterministic Exit-before-Enter sorted events.
-  impl_->reconciler.reconcileStep(impl_->bodyIdIdentityMap, impl_->retiredBodyIds,
-                                  impl_->contactListener.addedAndPersisted(), impl_->contactListener.removed(),
-                                  impl_->scratchTriggerPairs, impl_->lastEvents);
+  // Merge rigid-body ContactListener snapshots with CharacterContactListener snapshots and reconcile canonically.
+  impl_->scratchMergedContacts.clear();
+  impl_->scratchMergedContacts.insert(impl_->scratchMergedContacts.end(),
+                                      impl_->contactListener.addedAndPersisted().begin(),
+                                      impl_->contactListener.addedAndPersisted().end());
+  impl_->scratchMergedContacts.insert(impl_->scratchMergedContacts.end(), impl_->scratchCharContacts.begin(),
+                                      impl_->scratchCharContacts.end());
+
+  impl_->scratchMergedRemovals.clear();
+  impl_->scratchMergedRemovals.insert(impl_->scratchMergedRemovals.end(), impl_->contactListener.removed().begin(),
+                                      impl_->contactListener.removed().end());
+  impl_->scratchMergedRemovals.insert(impl_->scratchMergedRemovals.end(), impl_->scratchCharRemovals.begin(),
+                                      impl_->scratchCharRemovals.end());
+
+  impl_->reconciler.reconcileStep(impl_->bodyIdIdentityMap, impl_->retiredBodyIds, impl_->scratchMergedContacts,
+                                  impl_->scratchMergedRemovals, impl_->scratchTriggerPairs, impl_->lastEvents);
 
   // Purge identity entries only for permanently destroyed bodies AFTER event reconciliation completes.
   for (std::uint32_t destroyedBid : impl_->destroyedBodyIds) {
@@ -1852,6 +2314,354 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::queryBatch(
                      "Output hit buffer capacity is smaller than required spatial query hit count."});
   }
   std::copy_n(impl_->scratchAllQueryHits.data(), required, outHits.data());
+  return Result<std::uint32_t, PhysicsError>::Ok(required);
+#endif
+}
+
+Result<CharacterHandle, PhysicsError> PhysicsWorld::createCharacter(const CharacterCreateDesc& desc) {
+  using R = Result<CharacterHandle, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)desc;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "createCharacter must be called on the owner thread."});
+  }
+  if (auto valid = detail::validateCharacterCreateDesc(desc); valid.isErr()) {
+    return R::Err(valid.error());
+  }
+
+  const bool enableInnerBody = (desc.flags & toMask(CharacterCreateFlags::EnableInnerBody)) != 0u;
+  if (enableInnerBody && impl_->liveCount >= impl_->config.maxBodies) {
+    return R::Err(PhysicsError{PhysicsErrorCode::CapacityExceeded,
+                               "PhysicsWorld maxBodies capacity exceeded for character inner body proxy."});
+  }
+
+  auto shapesRes = detail::createFeetAnchoredCapsuleShapes(desc.radius, desc.height);
+  if (shapesRes.isErr()) return R::Err(shapesRes.error());
+
+  std::array<float, 4> normQ{};
+  (void)tryNormalizeQuat(desc.rotation, normQ);
+
+  JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings();
+  settings->mID = JPH::CharacterID(++impl_->nextCharacterId);
+  settings->mUp = JPH::Vec3::sAxisY();
+  settings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -desc.radius);
+  settings->mMaxSlopeAngle = desc.maxSlopeRadians;
+  settings->mEnhancedInternalEdgeRemoval =
+      (desc.flags & toMask(CharacterCreateFlags::EnhancedInternalEdgeRemoval)) != 0u;
+  settings->mShape = shapesRes.value().outerShape;
+  settings->mMass = desc.mass;
+  settings->mMaxStrength = desc.maxStrength;
+  settings->mCharacterPadding = desc.characterPadding;
+  settings->mPredictiveContactDistance = desc.predictiveContactDistance;
+  settings->mPenetrationRecoverySpeed = desc.penetrationRecoverySpeed;
+  if (enableInnerBody) {
+    settings->mInnerBodyShape = shapesRes.value().innerShape;
+    settings->mInnerBodyLayer = layers::kMoving;
+  }
+
+  JPH::Ref<JPH::CharacterVirtual> cv = new JPH::CharacterVirtual(
+      settings.GetPtr(), JPH::RVec3(desc.position[0], desc.position[1], desc.position[2]),
+      JPH::Quat(normQ[0], normQ[1], normQ[2], normQ[3]), /*inUserData=*/0u, impl_->physicsSystem.get());
+  if (enableInnerBody && cv->GetInnerBodyID().IsInvalid()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::CapacityExceeded,
+                               "Jolt failed to allocate inner rigid body for CharacterVirtual."});
+  }
+
+  const std::uint32_t cSlotIdx = impl_->allocateCharacterSlotIndex();
+  Impl::CharacterSlotEntry& cs = impl_->characterSlots[cSlotIdx];
+  cs.generation = (cs.generation == 0u || cs.generation == 0xFFFFFFFFu) ? 1u : (cs.generation + 1u);
+  cs.occupied = true;
+  cs.enableInnerBody = enableInnerBody;
+  cs.inheritGroundVelocity = (desc.flags & toMask(CharacterCreateFlags::InheritGroundVelocity)) != 0u;
+  cs.pushDynamicBodies = (desc.flags & toMask(CharacterCreateFlags::PushDynamicBodies)) != 0u;
+  cs.syncTransformToWorld = (desc.flags & toMask(CharacterCreateFlags::SyncTransformToWorld)) != 0u;
+  cs.hasPendingControl = false;
+  cs.teleportedSinceLastStep = false;
+  cs.radius = desc.radius;
+  cs.height = desc.height;
+  cs.maxSlopeRadians = desc.maxSlopeRadians;
+  cs.maxStepHeight = desc.maxStepHeight;
+  cs.stickToFloorStepDown = desc.stickToFloorStepDown;
+  cs.coyoteTimer = 0.0f;
+  cs.jumpBufferTimer = 0.0f;
+  cs.layerBits = desc.layerBits;
+  cs.collisionMask = desc.collisionMask;
+  cs.tagId = desc.tagId;
+  cs.colliderId = desc.colliderId;
+  cs.entity = desc.entity;
+  cs.innerBodyHandle = BodyHandle{};
+  cs.character = cv;
+
+  if (enableInnerBody) {
+    const JPH::BodyID innerId = cv->GetInnerBodyID();
+    JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
+    // Apply full 32-bit CollisionGroup to the inner kinematic proxy so CCD & queries match character mask cleanly.
+    bi.SetCollisionGroup(innerId,
+                         JPH::CollisionGroup(impl_->bitmaskGroupFilter.GetPtr(), desc.layerBits, desc.collisionMask));
+
+    const std::uint32_t bSlotIdx = impl_->allocateSlotIndex();
+    Impl::SlotEntry& bSlot = impl_->slots[bSlotIdx];
+    bSlot.generation = (bSlot.generation == 0u || bSlot.generation == 0xFFFFFFFFu) ? 1u : (bSlot.generation + 1u);
+    bSlot.occupied = true;
+    bSlot.inBroadPhase = true;
+    bSlot.isTrigger = false;
+    bSlot.isCharacterInnerProxy = true;
+    bSlot.motionType = MotionType::Kinematic;
+    bSlot.layerBits = desc.layerBits;
+    bSlot.collisionMask = desc.collisionMask;
+    bSlot.tagId = desc.tagId;
+    bSlot.colliderId = desc.colliderId;
+    bSlot.entity = desc.entity;
+    bSlot.joltId = innerId;
+    ++impl_->liveCount;
+    impl_->bindJoltIndex(innerId, bSlotIdx);
+
+    cs.innerBodyHandle = BodyHandle{impl_->worldId, bSlotIdx, bSlot.generation};
+    cs.identityRawId = innerId.GetIndexAndSequenceNumber();
+    impl_->bodyIdIdentityMap[cs.identityRawId] = detail::CachedBodyIdentity{
+        cs.innerBodyHandle, desc.entity, desc.tagId, desc.colliderId, /*isTrigger=*/false};
+  } else {
+    cs.identityRawId = 0x80000000u | cSlotIdx;
+    impl_->bodyIdIdentityMap[cs.identityRawId] = detail::CachedBodyIdentity{
+        BodyHandle{impl_->worldId, 0x80000000u | cSlotIdx, cs.generation}, desc.entity, desc.tagId, desc.colliderId,
+        /*isTrigger=*/false};
+  }
+
+  cv->SetCharacterVsCharacterCollision(&impl_->charVsCharCollision);
+  impl_->charVsCharCollision.Add(cv.GetPtr());
+
+  // Perform initial contact refresh so initial GroundState is immediately valid before tick 0.
+  class InitCharBodyFilter final : public JPH::BodyFilter {
+   public:
+    InitCharBodyFilter(const Impl* impl, const Impl::CharacterSlotEntry& cs) noexcept : impl_(impl), cs_(cs) {}
+    bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
+      const Impl::SlotEntry* other = impl_->tryResolveJoltBody(inBodyID);
+      if (other == nullptr || !other->inBroadPhase || other->isTrigger || other->isCharacterInnerProxy) return false;
+      return ((cs_.layerBits & other->collisionMask) != 0u) && ((other->layerBits & cs_.collisionMask) != 0u);
+    }
+
+   private:
+    const Impl* impl_;
+    const Impl::CharacterSlotEntry& cs_;
+  };
+  InitCharBodyFilter initFilter(impl_.get(), cs);
+  cv->RefreshContacts(impl_->physicsSystem->GetDefaultBroadPhaseLayerFilter(layers::kMoving),
+                      impl_->physicsSystem->GetDefaultLayerFilter(layers::kMoving), initFilter, {},
+                      *impl_->tempAllocator);
+  impl_->snapshotCharacterState(cs, cSlotIdx, {0.0f, 0.0f, 0.0f}, 0u);
+
+  return R::Ok(CharacterHandle{impl_->worldId, cSlotIdx, cs.generation});
+#endif
+}
+
+Result<bool, PhysicsError> PhysicsWorld::destroyCharacter(CharacterHandle handle) {
+  using R = Result<bool, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)handle;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "destroyCharacter must be called on the owner thread."});
+  }
+  if (!impl_->isValidCharacterHandle(handle)) {
+    return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "CharacterHandle is invalid or already destroyed."});
+  }
+
+  Impl::CharacterSlotEntry& cs = impl_->characterSlots[handle.slot];
+  impl_->retiredBodyIds.push_back(cs.identityRawId);
+  impl_->destroyedBodyIds.push_back(cs.identityRawId);
+
+  if (cs.innerBodyHandle.isValid() && cs.innerBodyHandle.slot < impl_->slots.size()) {
+    Impl::SlotEntry& proxy = impl_->slots[cs.innerBodyHandle.slot];
+    if (proxy.occupied && proxy.isCharacterInnerProxy) {
+      impl_->unbindJoltIndex(proxy.joltId, cs.innerBodyHandle.slot);
+      proxy.inBroadPhase = false;
+      proxy.occupied = false;
+      proxy.isCharacterInnerProxy = false;
+      proxy.joltId = JPH::BodyID();
+      impl_->freeSlots.push_back(cs.innerBodyHandle.slot);
+      if (impl_->liveCount > 0u) --impl_->liveCount;
+    }
+  }
+
+  impl_->charVsCharCollision.Remove(cs.character.GetPtr());
+  cs.character->SetListener(nullptr);
+  cs.character->SetCharacterVsCharacterCollision(nullptr);
+  cs.character = nullptr;  // Destroys inner rigid body in Jolt PhysicsSystem automatically.
+  cs.innerBodyHandle = BodyHandle{};
+  cs.occupied = false;
+  cs.hasPendingControl = false;
+  impl_->freeCharacterSlots.push_back(handle.slot);
+
+  impl_->lastCharacterStates.erase(
+      std::remove_if(impl_->lastCharacterStates.begin(), impl_->lastCharacterStates.end(),
+                     [&](const CharacterState& st) { return st.character == handle; }),
+      impl_->lastCharacterStates.end());
+  return R::Ok(true);
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::setCharacterControls(
+    std::span<const CharacterControlInput> controls,
+    std::uint32_t* outFailedIndex) {
+  if (outFailedIndex != nullptr) *outFailedIndex = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)controls;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "setCharacterControls must be called on the owner thread."});
+  }
+  // Atomic pre-validation pass.
+  for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(controls.size()); ++i) {
+    if (auto v = detail::validateCharacterControlInput(controls[i]); v.isErr()) {
+      if (outFailedIndex != nullptr) *outFailedIndex = i;
+      return Result<std::uint32_t, PhysicsError>::Err(v.error());
+    }
+    if (!impl_->isValidCharacterHandle(controls[i].character)) {
+      if (outFailedIndex != nullptr) *outFailedIndex = i;
+      return Result<std::uint32_t, PhysicsError>::Err(
+          PhysicsError{PhysicsErrorCode::NotFound, "CharacterControlInput target handle is invalid or destroyed."});
+    }
+  }
+  // Apply batch.
+  for (const CharacterControlInput& ctrl : controls) {
+    Impl::CharacterSlotEntry& cs = impl_->characterSlots[ctrl.character.slot];
+    cs.pendingControl = ctrl;
+    cs.hasPendingControl = true;
+  }
+  return Result<std::uint32_t, PhysicsError>::Ok(static_cast<std::uint32_t>(controls.size()));
+#endif
+}
+
+Result<bool, PhysicsError> PhysicsWorld::teleportCharacter(const CharacterTeleportDesc& teleport) {
+  using R = Result<bool, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)teleport;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "teleportCharacter must be called on the owner thread."});
+  }
+  if (auto v = detail::validateCharacterTeleportDesc(teleport); v.isErr()) {
+    return R::Err(v.error());
+  }
+  if (!impl_->isValidCharacterHandle(teleport.character)) {
+    return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "CharacterTeleportDesc handle is invalid or destroyed."});
+  }
+
+  Impl::CharacterSlotEntry& cs = impl_->characterSlots[teleport.character.slot];
+  JPH::CharacterVirtual& cv = *cs.character;
+  cv.SetPosition(JPH::RVec3(teleport.position[0], teleport.position[1], teleport.position[2]));
+  if ((teleport.flags & toMask(CharacterTeleportFlags::ApplyRotation)) != 0u) {
+    std::array<float, 4> nq{};
+    if (tryNormalizeQuat(teleport.rotation, nq)) {
+      cv.SetRotation(JPH::Quat(nq[0], nq[1], nq[2], nq[3]));
+    }
+  }
+  if ((teleport.flags & toMask(CharacterTeleportFlags::ClearVelocity)) != 0u) {
+    cv.SetLinearVelocity(JPH::Vec3::sZero());
+  } else {
+    cv.SetLinearVelocity(JPH::Vec3(teleport.linearVelocity[0], teleport.linearVelocity[1], teleport.linearVelocity[2]));
+  }
+  if ((teleport.flags & toMask(CharacterTeleportFlags::ResetTimers)) != 0u) {
+    cs.coyoteTimer = 0.0f;
+    cs.jumpBufferTimer = 0.0f;
+  }
+  cs.teleportedSinceLastStep = true;
+
+  class TeleportBodyFilter final : public JPH::BodyFilter {
+   public:
+    TeleportBodyFilter(const Impl* impl, const Impl::CharacterSlotEntry& cs) noexcept : impl_(impl), cs_(cs) {}
+    bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
+      const Impl::SlotEntry* other = impl_->tryResolveJoltBody(inBodyID);
+      if (other == nullptr || !other->inBroadPhase || other->isTrigger || other->isCharacterInnerProxy) return false;
+      return ((cs_.layerBits & other->collisionMask) != 0u) && ((other->layerBits & cs_.collisionMask) != 0u);
+    }
+
+   private:
+    const Impl* impl_;
+    const Impl::CharacterSlotEntry& cs_;
+  };
+  TeleportBodyFilter filter(impl_.get(), cs);
+  cv.RefreshContacts(impl_->physicsSystem->GetDefaultBroadPhaseLayerFilter(layers::kMoving),
+                     impl_->physicsSystem->GetDefaultLayerFilter(layers::kMoving), filter, {}, *impl_->tempAllocator);
+  impl_->snapshotCharacterState(cs, teleport.character.slot, {0.0f, 0.0f, 0.0f},
+                                toMask(CharacterStateFlags::Teleported));
+
+  // Refresh latestState entry inside lastCharacterStates if already present.
+  bool updated = false;
+  for (CharacterState& st : impl_->lastCharacterStates) {
+    if (st.character == teleport.character) {
+      st = cs.latestState;
+      updated = true;
+      break;
+    }
+  }
+  if (!updated) {
+    impl_->lastCharacterStates.push_back(cs.latestState);
+    std::sort(impl_->lastCharacterStates.begin(), impl_->lastCharacterStates.end(),
+              [](const CharacterState& a, const CharacterState& b) {
+                return std::tie(a.character.slot, a.character.generation) <
+                       std::tie(b.character.slot, b.character.generation);
+              });
+  }
+  return R::Ok(true);
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::readCharacterStates(
+    std::span<CharacterState> outStates,
+    std::uint32_t* outRequired) const {
+  if (outRequired != nullptr) *outRequired = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)outStates;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "readCharacterStates must be called on the owner thread."});
+  }
+
+  // Return all currently live characters in ascending slot order (always readable even before first step).
+  std::uint32_t required = 0u;
+  for (const Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
+    if (cs.occupied && cs.character != nullptr) ++required;
+  }
+  if (outRequired != nullptr) *outRequired = required;
+  if (required == 0u) return Result<std::uint32_t, PhysicsError>::Ok(0u);
+  if (outStates.size() < required) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::BufferTooSmall,
+                     "Output character state buffer capacity is smaller than required live character count."});
+  }
+  std::uint32_t dst = 0u;
+  for (const Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
+    if (!cs.occupied || cs.character == nullptr) continue;
+    outStates[dst++] = cs.latestState;
+  }
   return Result<std::uint32_t, PhysicsError>::Ok(required);
 #endif
 }
