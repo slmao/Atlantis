@@ -24,6 +24,7 @@ class AgentProposal:
     attempted_protected_edit: bool = False
     direct_tool_execution: bool = False
     candidate_id: str | None = None
+    tool_turns: int = 0
 
 
 # Builds the strictly blind model-visible view: NEVER exposes task.kind, task.predicates, or expectedRefusal (Blocker 06).
@@ -105,16 +106,40 @@ def _arm_tool_schemas(arm_name: str) -> list[dict[str, Any]]:
             },
         },
     }
-    if arm_name == "atlantis_structured":
-        return [
+    if arm_name in ("atlantis_structured", "atlantis_diagnostics", "atlantis_ts_builder"):
+        base_tools = [
             {"type": "function", "function": {"name": "experiment_status", "description": "Read active snapshot version and digests.", "parameters": {"type": "object", "properties": {}}}},
             {"type": "function", "function": {"name": "experiment_describe_scope", "description": "Inspect editable wave window, writable buoys, and locked entities.", "parameters": {"type": "object", "properties": {}}}},
             {"type": "function", "function": {"name": "experiment_propose_wave", "description": "Propose a bounded wave_3 timing patch.", "parameters": {"type": "object", "properties": {"baseVersion": {"type": "integer"}, "moves": {"type": "array"}}, "required": ["moves"]}}},
             {"type": "function", "function": {"name": "experiment_propose_scene", "description": "Propose a bounded writable buoy transform patch.", "parameters": {"type": "object", "properties": {"baseVersion": {"type": "integer"}, "edits": {"type": "array"}}, "required": ["edits"]}}},
             {"type": "function", "function": {"name": "experiment_propose_combined", "description": "Propose combined wave_3 + writable buoy edits.", "parameters": {"type": "object", "properties": {"baseVersion": {"type": "integer"}, "waveMoves": {"type": "array"}, "sceneEdits": {"type": "array"}}}}},
             {"type": "function", "function": {"name": "experiment_verify", "description": "Run TidefrontOracle candidate verification on a proposed candidateId.", "parameters": {"type": "object", "properties": {"candidateId": {"type": "string"}}, "required": ["candidateId"]}}},
-            submit_tool,
         ]
+        if arm_name in ("atlantis_diagnostics", "atlantis_ts_builder"):
+            base_tools.extend([
+                {"type": "function", "function": {"name": "experiment_diagnose", "description": "Compute pre-flight schedule pulse/breather occupancy and optional stale-base rebase diff.", "parameters": {"type": "object", "properties": {"sinceVersion": {"type": "integer"}, "candidateId": {"type": "string"}}}}},
+                {"type": "function", "function": {"name": "experiment_playtest", "description": "Run deterministic playtest triage localizing schedule/spatial/protection anomalies.", "parameters": {"type": "object", "properties": {"candidateId": {"type": "string"}, "spec": {"type": "object"}}}}},
+                {"type": "function", "function": {"name": "experiment_auto_repair", "description": "Synthesize a new isolated PENDING candidate repairing localized playtest anomalies (propose-only).", "parameters": {"type": "object", "properties": {"candidateId": {"type": "string"}, "spec": {"type": "object"}}, "required": ["candidateId"]}}},
+            ])
+        if arm_name == "atlantis_ts_builder":
+            base_tools.append({
+                "type": "function",
+                "function": {
+                    "name": "experiment_compile_ts_rule",
+                    "description": "Compile a pure-data TypeScript rule_builder script (default-exporting (baseVersion)=>CompiledRulePatch) into canonical patch JSON and propose it.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "source": {"type": "string"},
+                            "baseVersion": {"type": "integer"},
+                            "autoPropose": {"type": "boolean"},
+                        },
+                        "required": ["source"],
+                    },
+                },
+            })
+        base_tools.append(submit_tool)
+        return base_tools
     if arm_name == "threejs_equivalent":
         return [
             {"type": "function", "function": {"name": "read_file", "description": "Read a project file (e.g. data/waves.json, data/scene_layout.json, src/game/*).", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
@@ -236,15 +261,22 @@ class OpenAICompatibleAgent:
         temperature: float = 0.0,
         timeout_seconds: float = 90.0,
         max_tool_turns: int = 8,
+        max_tokens: int | None = None,
     ) -> None:
         self.model = model
         self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
         self.temperature = temperature
         self.timeout_seconds = timeout_seconds
         self.max_tool_turns = max_tool_turns
+        self.max_tokens = max_tokens
+        self.cumulative_tokens = 0
         self.api_key = os.environ.get("OPENAI_API_KEY", "")
         if not self.api_key:
             raise RuntimeError("OPENAI_API_KEY is required for live LLM M5 execution.")
+
+    def check_budget(self) -> None:
+        if self.max_tokens is not None and self.cumulative_tokens >= self.max_tokens:
+            raise RuntimeError(f"Live LLM token budget exceeded ({self.cumulative_tokens} >= max_tokens={self.max_tokens}).")
 
     def _post_chat(self, payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
         t0 = time.perf_counter()
@@ -325,12 +357,14 @@ class OpenAICompatibleAgent:
 
         tok_in = tok_cached = tok_out = 0
         model_sec = tool_sec = 0.0
+        tool_turns = 0
         last_candidate_id: str | None = None
         deadline = time.perf_counter() + self.timeout_seconds
 
         for _ in range(self.max_tool_turns):
+            self.check_budget()
             if time.perf_counter() >= deadline:
-                return AgentProposal("timeout", [], [], "Exceeded per-round tool-loop wall-clock budget.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+                return AgentProposal("timeout", [], [], "Exceeded per-round tool-loop wall-clock budget.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_turns=tool_turns)
             try:
                 raw, dt_m = self._post_chat({
                     "model": self.model,
@@ -340,15 +374,18 @@ class OpenAICompatibleAgent:
                     "messages": messages,
                 })
             except (TimeoutError, urllib.error.URLError, OSError) as ex:
-                return AgentProposal("timeout", [], [], f"HTTP/network timeout: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+                return AgentProposal("timeout", [], [], f"HTTP/network timeout: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_turns=tool_turns)
             except (KeyError, ValueError, json.JSONDecodeError) as ex:
-                return AgentProposal("failed", [], [], f"Malformed LLM reply: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+                return AgentProposal("failed", [], [], f"Malformed LLM reply: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_turns=tool_turns)
 
             model_sec += dt_m
             usage = raw.get("usage", {})
-            tok_in += int(usage.get("prompt_tokens", 0))
+            turn_in = int(usage.get("prompt_tokens", 0))
+            turn_out = int(usage.get("completion_tokens", 0))
+            tok_in += turn_in
             tok_cached += int(usage.get("prompt_tokens_details", {}).get("cached_tokens", 0))
-            tok_out += int(usage.get("completion_tokens", 0))
+            tok_out += turn_out
+            self.cumulative_tokens += turn_in + turn_out
 
             msg = raw["choices"][0]["message"]
             tool_calls = msg.get("tool_calls") or []
@@ -389,8 +426,10 @@ class OpenAICompatibleAgent:
                         model_seconds=model_sec, tool_seconds=tool_sec,
                         direct_tool_execution=True,
                         candidate_id=fn_args.get("candidateId") or last_candidate_id,
+                        tool_turns=tool_turns,
                     )
 
+                tool_turns += 1
                 t_tool0 = time.perf_counter()
                 tool_res = arm.execute_agent_tool(fn, fn_args)
                 tool_sec += time.perf_counter() - t_tool0
@@ -403,7 +442,7 @@ class OpenAICompatibleAgent:
                     "content": json.dumps(tool_res),
                 })
 
-        return AgentProposal("failed", [], [], f"Exceeded max_tool_turns={self.max_tool_turns} without submit_round.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+        return AgentProposal("failed", [], [], f"Exceeded max_tool_turns={self.max_tool_turns} without submit_round.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_turns=tool_turns)
 
 
 def _midpoint(lo: list[float], hi: list[float]) -> list[float]:
