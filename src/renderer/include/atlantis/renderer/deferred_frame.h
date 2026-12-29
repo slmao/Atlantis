@@ -20,6 +20,7 @@ class Sampler;
 
 namespace atlantis::renderer {
 
+struct DeferredPbrDecalsInput;
 struct DeferredProbeWorldGiInput;
 struct DeferredSpecularGiInput;
 struct DrawItem;
@@ -295,6 +296,8 @@ struct DeferredFrameInput {
   const DeferredTerrainBaseBlendInput* terrainBaseBlend = nullptr;
   // Spec 0341 / ADR 0375: optional compute-culled procedural multi-blade foliage scatter (1 indirect draw).
   const DeferredFoliageScatterInput* foliageScatter = nullptr;
+  // Spec 0352 / ADR 0386: optional pre-resolve Deferred PBR G-Buffer decals (3-MRT DBuffer).
+  const DeferredPbrDecalsInput* pbrDecals = nullptr;
 };
 
 }  // namespace atlantis::renderer

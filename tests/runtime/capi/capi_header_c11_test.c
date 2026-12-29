@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 37u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 38u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -342,6 +342,15 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_physics_extract_debug_lines, 317);
   CAPI_REQUIRE_FN(atlantis_rt_set_debug_lines, 318);
   CAPI_REQUIRE_FN(atlantis_rt_get_entity_parent, 319);
+  /* Spec 0352 R4 / C ABI v1.38 Deferred PBR G-Buffer decals layout & linkage check. */
+  if (sizeof(AtlantisPbrDecalV1) != 136u) return 320;
+  if (offsetof(AtlantisPbrDecalV1, struct_size) != 0u) return 321;
+  if (offsetof(AtlantisPbrDecalV1, base_color) != 40u) return 322;
+  if (offsetof(AtlantisPbrDecalV1, roughness) != 84u) return 323;
+  if (offsetof(AtlantisPbrDecalV1, receiver_mask) != 116u) return 324;
+  if (offsetof(AtlantisPbrDecalV1, sort_order) != 132u) return 325;
+  CAPI_REQUIRE_FN(atlantis_rt_decal_upload_texture_rgba8_ex, 326);
+  CAPI_REQUIRE_FN(atlantis_rt_set_pbr_decals, 327);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

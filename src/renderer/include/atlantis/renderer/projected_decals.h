@@ -105,9 +105,71 @@ inline constexpr std::uint32_t kProjectedDecalCubeIndexCount = 36;
 // 36 uint16 indices forming 12 CCW outward-facing triangles (so CullMode::Front rasterizes back faces).
 [[nodiscard]] std::array<std::uint16_t, 36> projectedDecalCubeIndices() noexcept;
 
+// Spec 0352 / ADR 0386: surface receiver mask bits matching Deferred records[2].a (payload.a).
+inline constexpr std::uint32_t kDecalReceiverTerrain = 1U << 0U;
+inline constexpr std::uint32_t kDecalReceiverGeometry = 1U << 1U;
+inline constexpr std::uint32_t kDecalReceiverFoliage = 1U << 2U;
+inline constexpr std::uint32_t kDecalReceiverDefault = kDecalReceiverTerrain | kDecalReceiverGeometry;
+
+// Normative 208-byte std430 record read by shaders/deferred_opaque_probe/pbr_decal_accum.slang.
+struct PbrDecalGpuRecord {
+  std::array<float, 16> decalToWorld{};
+  std::array<float, 16> worldToDecal{};
+  std::array<float, 4> baseColor{1.0f, 1.0f, 1.0f, 1.0f};  // linear albedo RGB + master opacity [0, 1]
+  std::array<float, 4> shapeParams{};                      // x: shapeKind, y: p0, z: p1, w: p2
+  std::array<float, 4> fadeAndUv{0.25f, 0.15f, 1.0f, 1.0f};
+  std::array<float, 4> pbrFactors{0.8f, 0.0f, 1.0f, 1.0f};  // x: rough, y: metal, z: aoStrength, w: normalStrength
+  float albedoWeight = 1.0f;
+  float normalWeight = 1.0f;
+  float pbrWeight = 1.0f;
+  std::uint32_t receiverMask = kDecalReceiverDefault;
+};
+static_assert(sizeof(PbrDecalGpuRecord) == 208);
+static_assert(offsetof(PbrDecalGpuRecord, pbrFactors) == 176);
+static_assert(offsetof(PbrDecalGpuRecord, albedoWeight) == 192);
+static_assert(offsetof(PbrDecalGpuRecord, receiverMask) == 204);
+
+// One contiguous instanced PBR decal draw sharing (albedo, normal, arm) texture bindings.
+struct DeferredPbrDecalBatch {
+  std::uint32_t firstInstance = 0;
+  std::uint32_t instanceCount = 0;
+  const rhi::SampledTexture* albedoTexture = nullptr;  // nullptr selects defaultWhiteTexture
+  const rhi::Sampler* albedoSampler = nullptr;
+  const rhi::SampledTexture* normalTexture = nullptr;  // nullptr selects defaultFlatNormalTexture
+  const rhi::Sampler* normalSampler = nullptr;
+  const rhi::SampledTexture* armTexture = nullptr;     // nullptr selects defaultLinearWhiteTexture
+  const rhi::Sampler* armSampler = nullptr;
+  rhi::Pipeline* pipeline = nullptr;                   // distinct pipeline slot per batch for descriptor isolation
+};
+
+// Borrowed per-frame view into prepared Deferred PBR DBuffer decal GPU resources (Spec 0352 / ADR 0386).
+struct DeferredPbrDecalsInput {
+  std::array<rhi::HdrColorTarget*, 3> dbufferTargets{};  // [0]=albedo, [1]=normal, [2]=rma
+  rhi::Pipeline& accumPipeline;
+  rhi::Pipeline& applySurfacePipeline;
+  rhi::Pipeline& applyShadingPipeline;
+  rhi::Sampler& gbufferSampler;
+  const rhi::SampledTexture& defaultWhiteTexture;
+  const rhi::SampledTexture& defaultFlatNormalTexture;
+  const rhi::SampledTexture& defaultLinearWhiteTexture;
+  const rhi::Sampler& defaultSampler;
+  rhi::Buffer& cubeVertexBuffer;
+  rhi::Buffer& cubeIndexBuffer;
+  rhi::Buffer& instanceStorageBuffer;
+  ProjectedDecalPushConstants pushConstants{};
+  std::span<const DeferredPbrDecalBatch> batches{};
+};
+
 // Records all projected decal instanced batches into commandList and returns GPU draw calls issued.
 [[nodiscard]] std::uint32_t recordProjectedDecals(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                   const rhi::Texture& depthTarget,
                                                   const ProjectedDecalsInput& decals);
+
+// Records Deferred PBR DBuffer decal instanced batches and returns GPU draw calls issued (Spec 0352).
+[[nodiscard]] std::uint32_t recordDeferredPbrDecals(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                                    const rhi::Texture& depthTarget,
+                                                    const rhi::HdrColorTarget& shadingRecord,
+                                                    const rhi::HdrColorTarget& payloadRecord,
+                                                    const DeferredPbrDecalsInput& decals);
 
 }  // namespace atlantis::renderer

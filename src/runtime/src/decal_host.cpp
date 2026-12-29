@@ -61,9 +61,21 @@ void DecalHost::setShaderPaths(std::string decalVertexSpirvPath, std::string dec
   initFailed_ = false;
 }
 
+void DecalHost::setDeferredPbrShaderPaths(std::string accumVertexSpirvPath, std::string accumFragmentSpirvPath,
+                                          std::string fullscreenVertexSpirvPath,
+                                          std::string applySurfaceFragmentSpirvPath,
+                                          std::string applyShadingFragmentSpirvPath) {
+  pbrAccumVertexSpirvPath_ = std::move(accumVertexSpirvPath);
+  pbrAccumFragmentSpirvPath_ = std::move(accumFragmentSpirvPath);
+  pbrFullscreenVertexSpirvPath_ = std::move(fullscreenVertexSpirvPath);
+  pbrApplySurfaceFragmentSpirvPath_ = std::move(applySurfaceFragmentSpirvPath);
+  pbrApplyShadingFragmentSpirvPath_ = std::move(applyShadingFragmentSpirvPath);
+  pbrInitFailed_ = false;
+}
+
 std::optional<std::uint32_t> DecalHost::registerTextureRgba8(std::uint32_t width, std::uint32_t height,
                                                              std::span<const std::uint8_t> rgbaPixels,
-                                                             bool nearestFilter) {
+                                                             bool nearestFilter, bool linearColorSpace) {
   if (width == 0u || height == 0u || width > kMaxTextureDim || height > kMaxTextureDim) return std::nullopt;
   const std::size_t expectedBytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
   if (rgbaPixels.size() != expectedBytes) return std::nullopt;
@@ -73,6 +85,7 @@ std::optional<std::uint32_t> DecalHost::registerTextureRgba8(std::uint32_t width
     if (slot.occupied) continue;
     slot.occupied = true;
     slot.nearestFilter = nearestFilter;
+    slot.linearColorSpace = linearColorSpace;
     slot.width = width;
     slot.height = height;
     slot.pendingPixels.assign(rgbaPixels.begin(), rgbaPixels.end());
@@ -145,6 +158,51 @@ bool DecalHost::setDecals(std::span<const ProjectedDecalCommand> commands) {
 void DecalHost::clearDecals() noexcept {
   commands_.clear();
   scratchBatches_.clear();
+}
+
+bool DecalHost::setPbrDecals(std::span<const DeferredPbrDecalCommand> commands) {
+  if (commands.empty()) {
+    clearPbrDecals();
+    return true;
+  }
+  if (commands.size() > kMaxDecals) return false;
+  constexpr std::uint32_t kAllReceivers =
+      atlantis::renderer::kDecalReceiverTerrain | atlantis::renderer::kDecalReceiverGeometry |
+      atlantis::renderer::kDecalReceiverFoliage;
+
+  for (const DeferredPbrDecalCommand& c : commands) {
+    if (!finite3(c.position) || !finite3(c.eulerRadians) || !finite3(c.halfExtents) || !finite4(c.baseColor) ||
+        !finite3(c.shapeParams) || !std::isfinite(c.normalFadeMin) || !std::isfinite(c.verticalFade) ||
+        !finite2(c.uvScale) || !std::isfinite(c.roughness) || !std::isfinite(c.metallic) ||
+        !std::isfinite(c.aoStrength) || !std::isfinite(c.normalStrength) || !std::isfinite(c.albedoWeight) ||
+        !std::isfinite(c.normalWeight) || !std::isfinite(c.pbrWeight)) {
+      return false;
+    }
+    if (c.halfExtents[0] <= 0.0f || c.halfExtents[1] <= 0.0f || c.halfExtents[2] <= 0.0f) return false;
+    if (c.baseColor[0] < 0.0f || c.baseColor[1] < 0.0f || c.baseColor[2] < 0.0f || c.baseColor[3] < 0.0f ||
+        c.baseColor[3] > 1.0f) {
+      return false;
+    }
+    if (c.roughness < 0.04f || c.roughness > 1.0f || c.metallic < 0.0f || c.metallic > 1.0f ||
+        c.aoStrength < 0.0f || c.aoStrength > 1.0f || c.normalStrength < 0.0f || c.normalStrength > 2.0f ||
+        c.albedoWeight < 0.0f || c.albedoWeight > 1.0f || c.normalWeight < 0.0f || c.normalWeight > 1.0f ||
+        c.pbrWeight < 0.0f || c.pbrWeight > 1.0f) {
+      return false;
+    }
+    if (!isValidShape(c.shape) || c.receiverMask == 0u || (c.receiverMask & ~kAllReceivers) != 0u) return false;
+    if (!isValidTextureHandle(c.albedoTextureHandle) || !isValidTextureHandle(c.normalTextureHandle) ||
+        !isValidTextureHandle(c.armTextureHandle)) {
+      return false;
+    }
+  }
+
+  pbrCommands_.assign(commands.begin(), commands.end());
+  return true;
+}
+
+void DecalHost::clearPbrDecals() noexcept {
+  pbrCommands_.clear();
+  scratchPbrBatches_.clear();
 }
 
 void DecalHost::composeObbTransforms(const std::array<float, 3>& position, const std::array<float, 3>& eulerRadians,
@@ -273,12 +331,91 @@ PreparedDecalCpuData DecalHost::buildPreparedBatches(
   return result;
 }
 
+PreparedPbrDecalCpuData DecalHost::buildPreparedPbrBatches(
+    const std::optional<std::array<float, 16>>& primaryFrustumClip) const {
+  PreparedPbrDecalCpuData result;
+  if (pbrCommands_.empty()) return result;
+
+  struct SurvivingPbr {
+    std::int32_t sortOrder = 0;
+    std::uint32_t albedoHandle = 0;
+    std::uint32_t normalHandle = 0;
+    std::uint32_t armHandle = 0;
+    atlantis::renderer::PbrDecalGpuRecord record{};
+  };
+
+  std::vector<SurvivingPbr> survivors;
+  survivors.reserve(pbrCommands_.size());
+  constexpr std::array<float, 3> kUnitMin{-0.5f, -0.5f, -0.5f};
+  constexpr std::array<float, 3> kUnitMax{+0.5f, +0.5f, +0.5f};
+
+  for (const DeferredPbrDecalCommand& c : pbrCommands_) {
+    if (c.baseColor[3] <= 0.0f) continue;
+    if (c.albedoWeight <= 0.0f && c.normalWeight <= 0.0f && c.pbrWeight <= 0.0f) continue;
+
+    atlantis::renderer::PbrDecalGpuRecord rec{};
+    composeObbTransforms(c.position, c.eulerRadians, c.halfExtents, rec.decalToWorld, rec.worldToDecal);
+    if (primaryFrustumClip.has_value() &&
+        !atlantis::renderer::overlapsPlanarFrustum(*primaryFrustumClip, rec.decalToWorld, kUnitMin, kUnitMax)) {
+      continue;
+    }
+
+    rec.baseColor = c.baseColor;
+    rec.shapeParams = {static_cast<float>(static_cast<std::uint8_t>(c.shape)), c.shapeParams[0], c.shapeParams[1],
+                       c.shapeParams[2]};
+    rec.fadeAndUv = {c.normalFadeMin, c.verticalFade, c.uvScale[0], c.uvScale[1]};
+    rec.pbrFactors = {c.roughness, c.metallic, c.aoStrength, c.normalStrength};
+    rec.albedoWeight = c.albedoWeight;
+    rec.normalWeight = c.normalWeight;
+    rec.pbrWeight = c.pbrWeight;
+    rec.receiverMask = c.receiverMask;
+
+    survivors.push_back(SurvivingPbr{
+        .sortOrder = c.sortOrder,
+        .albedoHandle = isValidTextureHandle(c.albedoTextureHandle) ? c.albedoTextureHandle : 0u,
+        .normalHandle = isValidTextureHandle(c.normalTextureHandle) ? c.normalTextureHandle : 0u,
+        .armHandle = isValidTextureHandle(c.armTextureHandle) ? c.armTextureHandle : 0u,
+        .record = rec,
+    });
+  }
+
+  if (survivors.empty()) return result;
+
+  std::stable_sort(survivors.begin(), survivors.end(), [](const SurvivingPbr& a, const SurvivingPbr& b) {
+    if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
+    if (a.albedoHandle != b.albedoHandle) return a.albedoHandle < b.albedoHandle;
+    if (a.normalHandle != b.normalHandle) return a.normalHandle < b.normalHandle;
+    return a.armHandle < b.armHandle;
+  });
+
+  result.records.reserve(survivors.size());
+  for (std::size_t i = 0; i < survivors.size(); ++i) {
+    const SurvivingPbr& e = survivors[i];
+    result.records.push_back(e.record);
+    if (result.batches.empty() || result.batches.back().albedoTextureHandle != e.albedoHandle ||
+        result.batches.back().normalTextureHandle != e.normalHandle ||
+        result.batches.back().armTextureHandle != e.armHandle) {
+      result.batches.push_back(PreparedPbrDecalBatchPlan{
+          .firstInstance = static_cast<std::uint32_t>(i),
+          .instanceCount = 1u,
+          .albedoTextureHandle = e.albedoHandle,
+          .normalTextureHandle = e.normalHandle,
+          .armTextureHandle = e.armHandle,
+      });
+    } else {
+      ++result.batches.back().instanceCount;
+    }
+  }
+  return result;
+}
+
 bool DecalHost::uploadPendingTexture(atlantis::rhi::Device& device, TextureSlot& slot, const char* debugName) {
   (void)debugName;
   if (slot.pendingPixels.empty()) return slot.gpuTexture != nullptr;
   auto tex = device.createSampledTexture({
       .extent = {slot.width, slot.height},
-      .format = atlantis::rhi::SampledTextureFormat::Rgba8Srgb,
+      .format = slot.linearColorSpace ? atlantis::rhi::SampledTextureFormat::Rgba8Unorm
+                                      : atlantis::rhi::SampledTextureFormat::Rgba8Srgb,
       .debugName = ATL_DEBUG_NAME(debugName),
   });
   auto staging = device.createBuffer({
@@ -322,18 +459,8 @@ bool DecalHost::uploadPendingTexture(atlantis::rhi::Device& device, TextureSlot&
   return true;
 }
 
-bool DecalHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
+bool DecalHost::ensureSharedGpuResources(atlantis::rhi::Device& device) {
   if (whiteTexture_) return true;
-
-  decalVertexSpirv_ = loadSpirvWords(decalVertexSpirvPath_);
-  decalFragmentSpirv_ = loadSpirvWords(decalFragmentSpirvPath_);
-  const std::vector<std::uint32_t> copyVert = loadSpirvWords(copyVertexSpirvPath_);
-  const std::vector<std::uint32_t> copyFrag = loadSpirvWords(copyFragmentSpirvPath_);
-  if (decalVertexSpirv_.empty() || decalFragmentSpirv_.empty() || copyVert.empty() || copyFrag.empty()) {
-    ATLANTIS_LOG_WARN("DecalHost: projected_decal or copy SPIR-V missing; projected decals disabled");
-    initFailed_ = true;
-    return false;
-  }
 
   auto lin = device.createSampler({
       .filter = atlantis::rhi::Filter::Linear,
@@ -345,17 +472,25 @@ bool DecalHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
       .addressMode = atlantis::rhi::AddressMode::ClampToEdge,
       .debugName = ATL_DEBUG_NAME("decal_nearest_sampler"),
   });
-  if (lin.isErr() || near.isErr()) {
-    initFailed_ = true;
-    return false;
-  }
+  if (lin.isErr() || near.isErr()) return false;
 
   TextureSlot whiteSlot;
   whiteSlot.width = 1u;
   whiteSlot.height = 1u;
   whiteSlot.pendingPixels = {255u, 255u, 255u, 255u};
-  if (!uploadPendingTexture(device, whiteSlot, "decal_white_1x1")) {
-    initFailed_ = true;
+  TextureSlot flatNormalSlot;
+  flatNormalSlot.width = 1u;
+  flatNormalSlot.height = 1u;
+  flatNormalSlot.linearColorSpace = true;
+  flatNormalSlot.pendingPixels = {128u, 128u, 255u, 255u};
+  TextureSlot linearWhiteSlot;
+  linearWhiteSlot.width = 1u;
+  linearWhiteSlot.height = 1u;
+  linearWhiteSlot.linearColorSpace = true;
+  linearWhiteSlot.pendingPixels = {255u, 255u, 255u, 255u};
+  if (!uploadPendingTexture(device, whiteSlot, "decal_white_1x1") ||
+      !uploadPendingTexture(device, flatNormalSlot, "decal_flat_normal_1x1") ||
+      !uploadPendingTexture(device, linearWhiteSlot, "decal_linear_white_1x1")) {
     return false;
   }
 
@@ -372,12 +507,36 @@ bool DecalHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
       .indexType = atlantis::rhi::IndexType::Uint16,
       .debugName = ATL_DEBUG_NAME("decal_cube_ib"),
   });
-  if (vb.isErr() || ib.isErr()) {
+  if (vb.isErr() || ib.isErr()) return false;
+  std::memcpy(vb.value()->mappedData(), cubeVerts.data(), sizeof(cubeVerts));
+  std::memcpy(ib.value()->mappedData(), cubeIndices.data(), sizeof(cubeIndices));
+
+  whiteTexture_ = std::move(whiteSlot.gpuTexture);
+  flatNormalTexture_ = std::move(flatNormalSlot.gpuTexture);
+  linearWhiteTexture_ = std::move(linearWhiteSlot.gpuTexture);
+  linearSampler_ = std::move(lin.value());
+  nearestSampler_ = std::move(near.value());
+  cubeVertexBuffer_ = std::move(vb.value());
+  cubeIndexBuffer_ = std::move(ib.value());
+  return true;
+}
+
+bool DecalHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
+  if (copyPipeline_) return true;
+  if (!ensureSharedGpuResources(device)) {
     initFailed_ = true;
     return false;
   }
-  std::memcpy(vb.value()->mappedData(), cubeVerts.data(), sizeof(cubeVerts));
-  std::memcpy(ib.value()->mappedData(), cubeIndices.data(), sizeof(cubeIndices));
+
+  decalVertexSpirv_ = loadSpirvWords(decalVertexSpirvPath_);
+  decalFragmentSpirv_ = loadSpirvWords(decalFragmentSpirvPath_);
+  const std::vector<std::uint32_t> copyVert = loadSpirvWords(copyVertexSpirvPath_);
+  const std::vector<std::uint32_t> copyFrag = loadSpirvWords(copyFragmentSpirvPath_);
+  if (decalVertexSpirv_.empty() || decalFragmentSpirv_.empty() || copyVert.empty() || copyFrag.empty()) {
+    ATLANTIS_LOG_WARN("DecalHost: projected_decal or copy SPIR-V missing; projected decals disabled");
+    initFailed_ = true;
+    return false;
+  }
 
   const atlantis::rhi::VertexInputLayout fullscreenLayout{
       sizeof(float) * 2u, {{0u, 0u, atlantis::rhi::VertexAttributeFormat::Float2}}};
@@ -418,13 +577,136 @@ bool DecalHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
     return false;
   }
 
-  whiteTexture_ = std::move(whiteSlot.gpuTexture);
-  linearSampler_ = std::move(lin.value());
-  nearestSampler_ = std::move(near.value());
-  cubeVertexBuffer_ = std::move(vb.value());
-  cubeIndexBuffer_ = std::move(ib.value());
   copyPipeline_ = std::move(copyPipe.value());
   blendCopyPipeline_ = std::move(blendCopyPipe.value());
+  return true;
+}
+
+bool DecalHost::ensurePbrGpuResources(atlantis::rhi::Device& device) {
+  if (pbrApplySurfacePipeline_ && pbrApplyShadingPipeline_) return true;
+  if (!ensureSharedGpuResources(device)) {
+    pbrInitFailed_ = true;
+    return false;
+  }
+
+  pbrAccumVertexSpirv_ = loadSpirvWords(pbrAccumVertexSpirvPath_);
+  pbrAccumFragmentSpirv_ = loadSpirvWords(pbrAccumFragmentSpirvPath_);
+  const std::vector<std::uint32_t> fsVert = loadSpirvWords(pbrFullscreenVertexSpirvPath_);
+  const std::vector<std::uint32_t> surfaceFrag = loadSpirvWords(pbrApplySurfaceFragmentSpirvPath_);
+  const std::vector<std::uint32_t> shadingFrag = loadSpirvWords(pbrApplyShadingFragmentSpirvPath_);
+  if (pbrAccumVertexSpirv_.empty() || pbrAccumFragmentSpirv_.empty() || fsVert.empty() || surfaceFrag.empty() ||
+      shadingFrag.empty()) {
+    ATLANTIS_LOG_WARN("DecalHost: deferred PBR decal SPIR-V missing; Deferred PBR decals disabled");
+    pbrInitFailed_ = true;
+    return false;
+  }
+
+  const atlantis::rhi::VertexInputLayout fullscreenLayout{
+      sizeof(float) * 2u, {{0u, 0u, atlantis::rhi::VertexAttributeFormat::Float2}}};
+  auto surfPipe = device.createPipeline({
+      .vertexShader = {fsVert.data(), fsVert.size()},
+      .fragmentShader = {surfaceFrag.data(), surfaceFrag.size()},
+      .vertexInputLayout = fullscreenLayout,
+      .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
+      .pushConstantSizeBytes = 0u,
+      .sampledTextureBindingCount = 1u,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = false,
+      .depthWriteEnabled = false,
+      .depthTestEnabled = false,
+      .colorBlendMode = atlantis::rhi::ColorBlendMode::PremultipliedAlphaRgbOnly,
+      .debugName = ATL_DEBUG_NAME("pipeline:deferred_pbr_decal_apply_surface"),
+  });
+  auto shadPipe = device.createPipeline({
+      .vertexShader = {fsVert.data(), fsVert.size()},
+      .fragmentShader = {shadingFrag.data(), shadingFrag.size()},
+      .vertexInputLayout = fullscreenLayout,
+      .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
+      .pushConstantSizeBytes = 0u,
+      .sampledTextureBindingCount = 3u,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = false,
+      .depthWriteEnabled = false,
+      .depthTestEnabled = false,
+      .colorBlendMode = atlantis::rhi::ColorBlendMode::Disabled,
+      .debugName = ATL_DEBUG_NAME("pipeline:deferred_pbr_decal_apply_shading"),
+  });
+  if (surfPipe.isErr() || shadPipe.isErr()) {
+    pbrInitFailed_ = true;
+    return false;
+  }
+
+  pbrApplySurfacePipeline_ = std::move(surfPipe.value());
+  pbrApplyShadingPipeline_ = std::move(shadPipe.value());
+  return true;
+}
+
+bool DecalHost::ensurePbrAccumPool(atlantis::rhi::Device& device, std::size_t batchCount) {
+  const std::size_t target = std::max<std::size_t>(batchCount, 1u);
+  while (pbrAccumPipelines_.size() < target) {
+    auto pipe = device.createPipeline({
+        .vertexShader = {pbrAccumVertexSpirv_.data(), pbrAccumVertexSpirv_.size()},
+        .fragmentShader = {pbrAccumFragmentSpirv_.data(), pbrAccumFragmentSpirv_.size()},
+        .vertexInputLayout = atlantis::renderer::projectedDecalVertexInputLayout(),
+        .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = sizeof(atlantis::renderer::ProjectedDecalPushConstants),
+        .sampledTextureBindingCount = 6u,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = false,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = false,
+        .colorBlendMode = atlantis::rhi::ColorBlendMode::PremultipliedAlpha,
+        .cullMode = atlantis::rhi::CullMode::Front,
+        .colorAttachmentLayout = atlantis::rhi::ColorAttachmentLayout::ThreeHdr,
+        .hasVertexStorageBuffer = true,
+        .fragmentStorageBufferCount = 1u,
+        .debugName = ATL_DEBUG_NAME("pipeline:deferred_pbr_decal_accum"),
+    });
+    if (pipe.isErr()) return false;
+    pbrAccumPipelines_.push_back(std::move(pipe.value()));
+  }
+  return true;
+}
+
+bool DecalHost::ensurePbrTargets(atlantis::rhi::Device& device, atlantis::rhi::Extent2D extent, bool needThirdTarget) {
+  const bool extentChanged = pbrTargetExtent_.width != extent.width || pbrTargetExtent_.height != extent.height;
+  if (extentChanged) {
+    if (pbrDbufTargets_[0] || pbrDbufTargets_[1] || pbrDbufTargets_[2]) {
+      static_cast<void>(device.waitIdle());
+      for (auto& t : pbrDbufTargets_) t.reset();
+    }
+    pbrTargetExtent_ = extent;
+  }
+  const std::size_t count = needThirdTarget ? 3u : 2u;
+  constexpr std::array<const char*, 3> kNames{"pbr_decal_dbuf_0", "pbr_decal_dbuf_1", "pbr_decal_dbuf_2"};
+  for (std::size_t i = 0; i < count; ++i) {
+    if (pbrDbufTargets_[i]) continue;
+    auto hdr = device.createHdrColorTarget({
+        .extent = extent,
+        .format = atlantis::rhi::HdrFormat::Rgba16Float,
+        .debugName = ATL_DEBUG_NAME(kNames[i]),
+    });
+    if (hdr.isErr()) return false;
+    pbrDbufTargets_[i] = std::move(hdr.value());
+  }
+  return true;
+}
+
+bool DecalHost::ensurePbrInstanceBuffer(atlantis::rhi::Device& device, std::size_t recordCount) {
+  const std::size_t requiredBytes =
+      std::max<std::size_t>(recordCount, 64u) * sizeof(atlantis::renderer::PbrDecalGpuRecord);
+  if (pbrInstanceBuffer_ && pbrInstanceBuffer_->sizeBytes() >= requiredBytes) return true;
+  if (pbrInstanceBuffer_) static_cast<void>(device.waitIdle());
+  std::size_t cap =
+      pbrInstanceBuffer_ ? pbrInstanceBuffer_->sizeBytes() : (64u * sizeof(atlantis::renderer::PbrDecalGpuRecord));
+  while (cap < requiredBytes) cap *= 2u;
+  auto buf = device.createBuffer({
+      .purpose = atlantis::rhi::BufferPurpose::Storage,
+      .sizeBytes = cap,
+      .debugName = ATL_DEBUG_NAME("deferred_pbr_decal_instances"),
+  });
+  if (buf.isErr()) return false;
+  pbrInstanceBuffer_ = std::move(buf.value());
   return true;
 }
 
@@ -604,8 +886,102 @@ std::optional<atlantis::renderer::ProjectedDecalsInput> DecalHost::prepareForFra
   };
 }
 
+std::optional<atlantis::renderer::DeferredPbrDecalsInput> DecalHost::prepareDeferredPbrForFrame(
+    atlantis::rhi::Device& device, atlantis::rhi::Extent2D extent, const std::array<float, 16>& cameraView,
+    const std::array<float, 16>& cameraProjection, const std::optional<std::array<float, 16>>& primaryFrustumClip,
+    atlantis::rhi::HdrColorTarget* externalThirdTarget) {
+  if (pbrCommands_.empty() || pbrInitFailed_ || extent.width == 0u || extent.height == 0u) return std::nullopt;
+
+  const PreparedPbrDecalCpuData cpu = buildPreparedPbrBatches(primaryFrustumClip);
+  if (cpu.records.empty() || cpu.batches.empty()) return std::nullopt;
+
+  if (!retiredTextures_.empty()) {
+    static_cast<void>(device.waitIdle());
+    retiredTextures_.clear();
+  }
+
+  if (!ensurePbrGpuResources(device)) return std::nullopt;
+
+  for (TextureSlot& slot : textureSlots_) {
+    if (slot.occupied && !slot.pendingPixels.empty()) {
+      if (!uploadPendingTexture(device, slot, "decal_texture")) {
+        ATLANTIS_LOG_WARN("DecalHost: failed uploading PBR decal texture");
+        return std::nullopt;
+      }
+    }
+  }
+
+  const bool needThird = (externalThirdTarget == nullptr);
+  if (!ensurePbrAccumPool(device, cpu.batches.size()) || !ensurePbrTargets(device, extent, needThird) ||
+      !ensurePbrInstanceBuffer(device, cpu.records.size())) {
+    return std::nullopt;
+  }
+
+  std::memcpy(pbrInstanceBuffer_->mappedData(), cpu.records.data(),
+              cpu.records.size() * sizeof(atlantis::renderer::PbrDecalGpuRecord));
+
+  auto resolveSlot = [&](std::uint32_t handle, const atlantis::rhi::SampledTexture* fallback,
+                         const atlantis::rhi::SampledTexture*& outTex, const atlantis::rhi::Sampler*& outSmp) {
+    outTex = fallback;
+    outSmp = linearSampler_.get();
+    if (handle != 0u && isValidTextureHandle(handle)) {
+      const TextureSlot& slot = textureSlots_[handleIndex(handle) - 1u];
+      if (slot.gpuTexture) {
+        outTex = slot.gpuTexture.get();
+        outSmp = slot.nearestFilter ? nearestSampler_.get() : linearSampler_.get();
+      }
+    }
+  };
+
+  scratchPbrBatches_.clear();
+  scratchPbrBatches_.reserve(cpu.batches.size());
+  for (std::size_t i = 0; i < cpu.batches.size(); ++i) {
+    const PreparedPbrDecalBatchPlan& plan = cpu.batches[i];
+    atlantis::renderer::DeferredPbrDecalBatch b{};
+    b.firstInstance = plan.firstInstance;
+    b.instanceCount = plan.instanceCount;
+    resolveSlot(plan.albedoTextureHandle, whiteTexture_.get(), b.albedoTexture, b.albedoSampler);
+    resolveSlot(plan.normalTextureHandle, flatNormalTexture_.get(), b.normalTexture, b.normalSampler);
+    resolveSlot(plan.armTextureHandle, linearWhiteTexture_.get(), b.armTexture, b.armSampler);
+    b.pipeline = pbrAccumPipelines_[i].get();
+    scratchPbrBatches_.push_back(b);
+  }
+
+  return atlantis::renderer::DeferredPbrDecalsInput{
+      .dbufferTargets = {pbrDbufTargets_[0].get(), pbrDbufTargets_[1].get(),
+                         externalThirdTarget != nullptr ? externalThirdTarget : pbrDbufTargets_[2].get()},
+      .accumPipeline = *pbrAccumPipelines_[0],
+      .applySurfacePipeline = *pbrApplySurfacePipeline_,
+      .applyShadingPipeline = *pbrApplyShadingPipeline_,
+      .gbufferSampler = *nearestSampler_,
+      .defaultWhiteTexture = *whiteTexture_,
+      .defaultFlatNormalTexture = *flatNormalTexture_,
+      .defaultLinearWhiteTexture = *linearWhiteTexture_,
+      .defaultSampler = *linearSampler_,
+      .cubeVertexBuffer = *cubeVertexBuffer_,
+      .cubeIndexBuffer = *cubeIndexBuffer_,
+      .instanceStorageBuffer = *pbrInstanceBuffer_,
+      .pushConstants =
+          atlantis::renderer::ProjectedDecalPushConstants{
+              .inverseRelativeProjection = atlantis::renderer::inverseRelativeProjection(cameraView, cameraProjection),
+              .inverseExtent = {1.0f / static_cast<float>(extent.width), 1.0f / static_cast<float>(extent.height)},
+              .firstInstance = 0u,
+              .flags = 0u,
+          },
+      .batches = scratchPbrBatches_,
+  };
+}
+
 void DecalHost::releaseGpuResources(atlantis::rhi::Device* device) noexcept {
   if (device != nullptr) static_cast<void>(device->waitIdle());
+  for (auto& t : pbrDbufTargets_) t.reset();
+  pbrTargetExtent_ = {};
+  pbrApplyShadingPipeline_.reset();
+  pbrApplySurfacePipeline_.reset();
+  pbrAccumPipelines_.clear();
+  pbrInstanceBuffer_.reset();
+  pbrAccumVertexSpirv_.clear();
+  pbrAccumFragmentSpirv_.clear();
   blendContinuationTarget_.reset();
   decalHdrTarget_.reset();
   targetExtent_ = {};
@@ -624,11 +1000,15 @@ void DecalHost::releaseGpuResources(atlantis::rhi::Device* device) noexcept {
   }
   nearestSampler_.reset();
   linearSampler_.reset();
+  linearWhiteTexture_.reset();
+  flatNormalTexture_.reset();
   whiteTexture_.reset();
   decalVertexSpirv_.clear();
   decalFragmentSpirv_.clear();
   clearDecals();
+  clearPbrDecals();
   initFailed_ = false;
+  pbrInitFailed_ = false;
 }
 
 }  // namespace atlantis::runtime

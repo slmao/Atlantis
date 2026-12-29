@@ -845,6 +845,8 @@ struct LiveViewRecordBindings {
   const DeferredTerrainBaseBlendInput* terrainBaseBlend = nullptr;
   // Spec 0341 / ADR 0375: optional GPU-instanced procedural foliage scatter input.
   const DeferredFoliageScatterInput* foliageScatter = nullptr;
+  // Spec 0352 / ADR 0386: optional pre-resolve Deferred PBR G-Buffer decals input.
+  const DeferredPbrDecalsInput* deferredPbrDecals = nullptr;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).

@@ -62,15 +62,63 @@ public readonly record struct ProjectedDecal(
     DecalTextureHandle Texture = default,
     int SortOrder = 0);
 
-// Immediate-mode projected ground decal submission surface exposed on IGameContext.Decals (Spec 0274 R6).
+// Color space for uploaded RGBA8 decal textures (Spec 0352 R4 / C ABI v1.38).
+public enum DecalColorSpace : uint
+{
+    Srgb = 0,
+    Linear = 1,
+}
+
+// Surface receiver mask matching Deferred G-Buffer payload.a (Spec 0352 R2, R4).
+[Flags]
+public enum DecalReceiverMask : uint
+{
+    Terrain = 1u << 0,
+    Geometry = 1u << 1,
+    Foliage = 1u << 2,
+    TerrainAndGeometry = Terrain | Geometry,
+    All = Terrain | Geometry | Foliage,
+}
+
+// Immediate-mode Deferred PBR G-Buffer decal command (Spec 0352 R4 / ADR 0386).
+public readonly record struct PbrDecal(
+    Vector3 Position,
+    Vector3 EulerRadians,
+    Vector3 HalfExtents,
+    DecalColor BaseColor,
+    float Roughness = 0.8f,
+    float Metallic = 0.0f,
+    float AoStrength = 1.0f,
+    float NormalStrength = 1.0f,
+    float AlbedoWeight = 1.0f,
+    float NormalWeight = 1.0f,
+    float PbrWeight = 1.0f,
+    DecalShape Shape = DecalShape.Quad,
+    Vector3 ShapeParams = default,
+    float NormalFadeMin = 0.25f,
+    float VerticalFade = 0.15f,
+    float UvScaleX = 1.0f,
+    float UvScaleY = 1.0f,
+    DecalReceiverMask ReceiverMask = DecalReceiverMask.TerrainAndGeometry,
+    DecalTextureHandle AlbedoTexture = default,
+    DecalTextureHandle NormalTexture = default,
+    DecalTextureHandle ArmTexture = default,
+    int SortOrder = 0);
+
+// Immediate-mode projected & Deferred PBR decal submission surface on IGameContext.Decals (Spec 0274 / Spec 0352).
 public interface IDecalView
 {
     int MaxDecals => 2048;
     int Count { get; }
+    int PbrCount => 0;
     DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false);
+    DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter, DecalColorSpace colorSpace) =>
+        UploadTextureRgba8(width, height, rgbaPixels, nearestFilter);
     bool ReleaseTexture(DecalTextureHandle handle);
     void Clear();
     void Draw(in ProjectedDecal decal);
+    void ClearPbr() { }
+    void DrawPbr(in PbrDecal decal) { }
 }
 
 // Ergonomic zero-allocation helpers callable on IDecalView and concrete implementations alike (Spec 0274 R6).
@@ -218,6 +266,52 @@ public static class DecalViewExtensions
             SortOrder: sortOrder);
         decals.Draw(in decal);
     }
+
+    public static void DrawPbrQuad(
+        this IDecalView decals,
+        Vector3 center,
+        Vector3 halfExtents,
+        float yawRadians,
+        DecalColor baseColor,
+        float roughness = 0.8f,
+        float metallic = 0.0f,
+        DecalTextureHandle albedoTexture = default,
+        DecalTextureHandle normalTexture = default,
+        DecalTextureHandle armTexture = default,
+        DecalReceiverMask receiverMask = DecalReceiverMask.TerrainAndGeometry,
+        int sortOrder = 0,
+        float normalStrength = 1.0f,
+        float albedoWeight = 1.0f,
+        float normalWeight = 1.0f,
+        float pbrWeight = 1.0f,
+        float normalFadeMin = 0.25f,
+        float uvScaleX = 1.0f,
+        float uvScaleY = 1.0f)
+    {
+        if (halfExtents.X <= 1e-4f || halfExtents.Y <= 1e-4f || halfExtents.Z <= 1e-4f) return;
+        var decal = new PbrDecal(
+            Position: center,
+            EulerRadians: new Vector3(0.0f, yawRadians, 0.0f),
+            HalfExtents: halfExtents,
+            BaseColor: baseColor,
+            Roughness: Math.Clamp(roughness, 0.04f, 1.0f),
+            Metallic: Math.Clamp(metallic, 0.0f, 1.0f),
+            NormalStrength: Math.Clamp(normalStrength, 0.0f, 2.0f),
+            AlbedoWeight: Math.Clamp(albedoWeight, 0.0f, 1.0f),
+            NormalWeight: Math.Clamp(normalWeight, 0.0f, 1.0f),
+            PbrWeight: Math.Clamp(pbrWeight, 0.0f, 1.0f),
+            Shape: DecalShape.Quad,
+            NormalFadeMin: normalFadeMin,
+            VerticalFade: 0.15f,
+            UvScaleX: uvScaleX,
+            UvScaleY: uvScaleY,
+            ReceiverMask: receiverMask,
+            AlbedoTexture: albedoTexture,
+            NormalTexture: normalTexture,
+            ArmTexture: armTexture,
+            SortOrder: sortOrder);
+        decals.DrawPbr(in decal);
+    }
 }
 
 public sealed class EmptyDecalView : IDecalView
@@ -226,26 +320,37 @@ public sealed class EmptyDecalView : IDecalView
     private EmptyDecalView() { }
 
     public int Count => 0;
+    public int PbrCount => 0;
     public DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false) =>
+        DecalTextureHandle.White;
+    public DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter, DecalColorSpace colorSpace) =>
         DecalTextureHandle.White;
     public bool ReleaseTexture(DecalTextureHandle handle) => false;
     public void Clear() { }
     public void Draw(in ProjectedDecal decal) { }
+    public void ClearPbr() { }
+    public void DrawPbr(in PbrDecal decal) { }
 }
 
-// Pure-managed zero-GPU decal recorder for ReplayRunner and unit tests (Spec 0274 R6).
+// Pure-managed zero-GPU decal recorder for ReplayRunner and unit tests (Spec 0274 / Spec 0352).
 public sealed class HeadlessDecalView : IDecalView
 {
     public const int DefaultMaxDecals = 2048;
     private readonly List<ProjectedDecal> _decals = new(64);
+    private readonly List<PbrDecal> _pbrDecals = new(64);
     private readonly HashSet<uint> _liveTextures = new();
     private uint _nextHandle = 1u;
 
     public int MaxDecals => DefaultMaxDecals;
     public int Count => _decals.Count;
+    public int PbrCount => _pbrDecals.Count;
     public IReadOnlyList<ProjectedDecal> Decals => _decals;
+    public IReadOnlyList<PbrDecal> PbrDecals => _pbrDecals;
 
-    public DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false)
+    public DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false) =>
+        UploadTextureRgba8(width, height, rgbaPixels, nearestFilter, DecalColorSpace.Srgb);
+
+    public DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter, DecalColorSpace colorSpace)
     {
         if (width == 0u || height == 0u || width > 2048u || height > 2048u)
             throw new ArgumentOutOfRangeException(nameof(width), "Decal texture dimensions must be in [1, 2048].");
@@ -268,5 +373,18 @@ public sealed class HeadlessDecalView : IDecalView
         if (decal.Texture.Value != 0u && !_liveTextures.Contains(decal.Texture.Value))
             throw new ArgumentException($"Decal texture handle {decal.Texture.Value} is invalid or released.", nameof(decal));
         _decals.Add(decal);
+    }
+
+    public void ClearPbr() => _pbrDecals.Clear();
+
+    public void DrawPbr(in PbrDecal decal)
+    {
+        if (_pbrDecals.Count >= DefaultMaxDecals)
+            throw new InvalidOperationException($"PBR decal count exceeded limit ({DefaultMaxDecals}).");
+        if ((decal.AlbedoTexture.Value != 0u && !_liveTextures.Contains(decal.AlbedoTexture.Value)) ||
+            (decal.NormalTexture.Value != 0u && !_liveTextures.Contains(decal.NormalTexture.Value)) ||
+            (decal.ArmTexture.Value != 0u && !_liveTextures.Contains(decal.ArmTexture.Value)))
+            throw new ArgumentException("PBR decal references an invalid or released texture handle.", nameof(decal));
+        _pbrDecals.Add(decal);
     }
 }

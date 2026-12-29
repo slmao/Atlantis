@@ -138,6 +138,8 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   void beginThreeColorRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& response,
       atlantis::rhi::HdrColorTarget& fallback, atlantis::rhi::Texture& depth,
       atlantis::rhi::ClearColorValue colorClear, float depthClear) override;
+  void beginThreeColorRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& second,
+      atlantis::rhi::HdrColorTarget& third, atlantis::rhi::ClearColorValue colorClear) override;
   void beginHdrRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
       atlantis::rhi::ClearColorValue colorClear, float depthClear, bool readOnly,
       const VkRenderingAttachmentInfo* attachments = nullptr,

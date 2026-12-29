@@ -1203,6 +1203,16 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       if (decalVs.has_value() && decalFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
         decalHost_.setShaderPaths(decalVs->string(), decalFs->string(), copyVs->string(), copyFs->string());
       }
+      const auto pbrDecalAccumVs = manifest.value().resolveVertexSpirv("deferred/pbr_decal_accum");
+      const auto pbrDecalAccumFs = manifest.value().resolveFragmentSpirv("deferred/pbr_decal_accum");
+      const auto pbrDecalSurfVs = manifest.value().resolveVertexSpirv("deferred/pbr_decal_apply_surface");
+      const auto pbrDecalSurfFs = manifest.value().resolveFragmentSpirv("deferred/pbr_decal_apply_surface");
+      const auto pbrDecalShadFs = manifest.value().resolveFragmentSpirv("deferred/pbr_decal_apply_shading");
+      if (pbrDecalAccumVs && pbrDecalAccumFs && pbrDecalSurfVs && pbrDecalSurfFs && pbrDecalShadFs) {
+        decalHost_.setDeferredPbrShaderPaths(pbrDecalAccumVs->string(), pbrDecalAccumFs->string(),
+                                             pbrDecalSurfVs->string(), pbrDecalSurfFs->string(),
+                                             pbrDecalShadFs->string());
+      }
       if (waterVs.has_value() && waterFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
         waterHost_.setShaderPaths(waterVs->string(), waterFs->string(), copyVs->string(), copyFs->string(),
                                   waterGiFs ? waterGiFs->string() : std::string{});
@@ -1255,6 +1265,16 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     if (decalArt != nullptr && copyArt != nullptr) {
       decalHost_.setShaderPaths(decalArt->vertexSpirv.string(), decalArt->fragmentSpirv.string(),
                                 copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string());
+    }
+    const auto* pbrDecalAccumArt = renderPipeline_->shaders().findArtifact("deferred/pbr_decal_accum");
+    const auto* pbrDecalSurfArt = renderPipeline_->shaders().findArtifact("deferred/pbr_decal_apply_surface");
+    const auto* pbrDecalShadArt = renderPipeline_->shaders().findArtifact("deferred/pbr_decal_apply_shading");
+    if (pbrDecalAccumArt != nullptr && pbrDecalSurfArt != nullptr && pbrDecalShadArt != nullptr) {
+      decalHost_.setDeferredPbrShaderPaths(pbrDecalAccumArt->vertexSpirv.string(),
+                                           pbrDecalAccumArt->fragmentSpirv.string(),
+                                           pbrDecalSurfArt->vertexSpirv.string(),
+                                           pbrDecalSurfArt->fragmentSpirv.string(),
+                                           pbrDecalShadArt->fragmentSpirv.string());
     }
     if (waterArt != nullptr && copyArt != nullptr) {
       const auto* waterGiArt = renderPipeline_->shaders().findArtifact("deferred/water_surface_gi");
@@ -1642,6 +1662,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     hudHost_.setCommands({});
     uiRenderHost_.clearBatches();
     decalHost_.clearDecals();
+    decalHost_.clearPbrDecals();
     waterHost_.clearWaterSurfaces();
     terrainBlendHost_.clearBaseBlend();
     foliageFieldHost_.clearFoliageField();
@@ -3246,6 +3267,12 @@ void RuntimeApplication::runFrame() {
                                               prepared.unjitteredCamera.projection,
                                               prepared.unjitteredCamera.worldPosition)
           : std::nullopt;
+  const std::optional<renderer::DeferredPbrDecalsInput> preparedPbrDecals =
+      (prepared.deferredActive && sampleableLiveDepth && decalHost_.hasPbrDecals())
+          ? decalHost_.prepareDeferredPbrForFrame(*device_, currentExtent, prepared.beautyCamera.view,
+                                                  prepared.beautyCamera.projection, prepared.primaryFrustumClip,
+                                                  liveView_.hdrColorTarget.get())
+          : std::nullopt;
   commandList->beginFrameTiming();
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->recordLiveView(
       liveView_, prepared, *commandList, overlay_ ? overlayViewportTarget() : *target,
@@ -3282,6 +3309,7 @@ void RuntimeApplication::runFrame() {
           .wind = windHost_.isWindActive() ? std::optional(windHost_.toFrameWindParams()) : std::nullopt,
           .terrainBaseBlend = preparedTerrainBlend ? &*preparedTerrainBlend : nullptr,
           .foliageScatter = preparedFoliage ? &*preparedFoliage : nullptr,
+          .deferredPbrDecals = preparedPbrDecals ? &*preparedPbrDecals : nullptr,
       });
   lodHost_.recordFrameStats(sceneEnd.stats);
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
@@ -4659,8 +4687,8 @@ void RuntimeApplication::setSafeAreaInsetsOverride(std::optional<SafeAreaInsets>
 
 std::optional<std::uint32_t> RuntimeApplication::registerDecalTextureRgba8(std::uint32_t width, std::uint32_t height,
                                                                            std::span<const std::uint8_t> rgbaPixels,
-                                                                           bool nearestFilter) {
-  return decalHost_.registerTextureRgba8(width, height, rgbaPixels, nearestFilter);
+                                                                           bool nearestFilter, bool linearColorSpace) {
+  return decalHost_.registerTextureRgba8(width, height, rgbaPixels, nearestFilter, linearColorSpace);
 }
 
 bool RuntimeApplication::releaseDecalTexture(std::uint32_t handle) {
@@ -4674,6 +4702,14 @@ bool RuntimeApplication::setProjectedDecals(std::span<const ProjectedDecalComman
 void RuntimeApplication::clearProjectedDecals() noexcept { decalHost_.clearDecals(); }
 
 std::size_t RuntimeApplication::projectedDecalCount() const noexcept { return decalHost_.decalCount(); }
+
+bool RuntimeApplication::setPbrDecals(std::span<const DeferredPbrDecalCommand> decals) {
+  return decalHost_.setPbrDecals(decals);
+}
+
+void RuntimeApplication::clearPbrDecals() noexcept { decalHost_.clearPbrDecals(); }
+
+std::size_t RuntimeApplication::pbrDecalCount() const noexcept { return decalHost_.pbrDecalCount(); }
 
 std::optional<std::uint32_t> RuntimeApplication::registerWaterTextureRgba8(std::uint32_t width, std::uint32_t height,
                                                                          std::span<const std::uint8_t> rgbaPixels,

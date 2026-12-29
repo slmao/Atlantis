@@ -213,10 +213,11 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197..0349 artifact budgets:
-  // <= 66 unique vertex SPIR-Vs, <= 274 total graphics SPIR-Vs (+1 volumetric_fog/compose FS).
-  CHECK(uniqueVertexSpirv.size() <= 66);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 274);
+  // Spec 0197..0352 artifact budgets:
+  // <= 67 unique vertex SPIR-Vs (+1 deferred/pbr_decal_accum VS),
+  // <= 278 total graphics SPIR-Vs (+1 volumetric_fog/compose FS, +1 VS & +3 FS for deferred PBR decals).
+  CHECK(uniqueVertexSpirv.size() <= 67);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 278);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -304,6 +305,9 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   CHECK(manifest.findCompute("diffuse_gi/specular_gi_filter") != nullptr);
   CHECK(manifest.findCompute("vfx/gpu_sim") != nullptr);
   CHECK(manifest.find("deferred/specular_gi_compose") != nullptr);
+  CHECK(manifest.find("deferred/pbr_decal_accum") != nullptr);
+  CHECK(manifest.find("deferred/pbr_decal_apply_surface") != nullptr);
+  CHECK(manifest.find("deferred/pbr_decal_apply_shading") != nullptr);
   CHECK(manifest.find("deferred/motion_vectors_rigid") != nullptr);
   CHECK(manifest.find("deferred/motion_vectors_rigid_mask") != nullptr);
   CHECK(manifest.find("deferred/motion_vectors_skinned") != nullptr);

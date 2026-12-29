@@ -2549,6 +2549,13 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                                 prepared.unjitteredCamera.projection,
                                                 prepared.unjitteredCamera.worldPosition)
             : std::nullopt;
+    const bool sampleableCaptureGiDepth = liveView_.depthTexture && liveView_.depthTexture->isSampleable();
+    const std::optional<renderer::DeferredPbrDecalsInput> captureGiPbrDecals =
+        (prepared.deferredActive && sampleableCaptureGiDepth && decalHost_.hasPbrDecals())
+            ? decalHost_.prepareDeferredPbrForFrame(*device_, extent, prepared.beautyCamera.view,
+                                                    prepared.beautyCamera.projection, prepared.primaryFrustumClip,
+                                                    liveView_.hdrColorTarget.get())
+            : std::nullopt;
     const auto sceneEnd = renderPipeline_->recordLiveView(
         liveView_, prepared, *commandList.value(), *target,
         renderer::LiveViewRecordBindings{
@@ -2576,6 +2583,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
             .wind = screenshotFrameWind,
             .terrainBaseBlend = captureGiTerrainBlend ? &*captureGiTerrainBlend : nullptr,
             .foliageScatter = captureGiFoliage ? &*captureGiFoliage : nullptr,
+            .deferredPbrDecals = captureGiPbrDecals ? &*captureGiPbrDecals : nullptr,
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(

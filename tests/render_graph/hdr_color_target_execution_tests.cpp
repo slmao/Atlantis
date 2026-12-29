@@ -384,7 +384,6 @@ TEST_CASE("An invalid three-color scope stops before its transitions and consume
   bool wrongType = false;
   SECTION("two colors") { colorCount = 2; }
   SECTION("four colors") { colorCount = 4; }
-  SECTION("missing depth") { depthAccess = DepthAccess::Missing; }
   SECTION("read-only depth") { depthAccess = DepthAccess::ReadOnly; }
   SECTION("mismatched extent") { extentMismatch = true; }
   SECTION("wrong color target type") { wrongType = true; }
@@ -439,4 +438,48 @@ TEST_CASE("An invalid three-color scope stops before its transitions and consume
   CHECK(commands.threeColorAttachments.empty());
   REQUIRE(states.size() == bindings.size());
   CHECK(states[0] == ResourceState::Undefined);
+}
+
+TEST_CASE("Depthless three-color HDR pass executes and transitions cleanly for DBuffer (Spec 0352)",
+          "[render_graph][execution][three_color]") {
+  RenderGraphBuilder builder;
+  const auto depth = builder.declareResource("scene_depth");
+  const auto dbuf0 = builder.declareResource("dbuf_albedo");
+  const auto dbuf1 = builder.declareResource("dbuf_normal");
+  const auto dbuf2 = builder.declareResource("dbuf_rma");
+  const auto consumerOut = builder.declareResource("consumer_out");
+
+  const auto opaque = builder.declarePass("OpaqueDepth");
+  builder.writes(opaque, depth, ResourceState::DepthAttachmentReadWrite);
+
+  const auto accum = builder.declarePass("DeferredDecalsAccum");
+  builder.reads(accum, depth, ResourceState::ShaderRead);
+  builder.writes(accum, dbuf0, ResourceState::ColorAttachmentOutput);
+  builder.writes(accum, dbuf1, ResourceState::ColorAttachmentOutput);
+  builder.writes(accum, dbuf2, ResourceState::ColorAttachmentOutput);
+
+  const auto apply = builder.declarePass("DeferredDecalsApply");
+  builder.reads(apply, dbuf0, ResourceState::ShaderRead);
+  builder.reads(apply, dbuf1, ResourceState::ShaderRead);
+  builder.reads(apply, dbuf2, ResourceState::ShaderRead);
+  builder.writes(apply, consumerOut, ResourceState::ColorAttachmentOutput);
+
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+  FakeTexture fakeDepth("depth", true);
+  FakeHdrColorTarget a("dbuf0"), b("dbuf1"), c("dbuf2"), out("out");
+  FakeCommandList commands;
+  const auto& g = compiled.value();
+  const auto end = execute(g, {{.resource = g.resourceAt(0), .depthTexture = &fakeDepth},
+                               {.resource = g.resourceAt(1), .hdrColorTarget = &a},
+                               {.resource = g.resourceAt(2), .hdrColorTarget = &b},
+                               {.resource = g.resourceAt(3), .hdrColorTarget = &c},
+                               {.resource = g.resourceAt(4), .hdrColorTarget = &out}}, commands);
+  const std::vector<atlantis::rhi::HdrColorTarget*> expected{&a, &b, &c};
+  CHECK(commands.threeColorAttachments == expected);
+  REQUIRE(commands.beginRenderingHdrCalls.size() == 2);
+  CHECK(commands.beginRenderingHdrCalls[0].depth == nullptr);
+  CHECK(end[1] == ResourceState::ShaderRead);
+  CHECK(end[2] == ResourceState::ShaderRead);
+  CHECK(end[3] == ResourceState::ShaderRead);
 }

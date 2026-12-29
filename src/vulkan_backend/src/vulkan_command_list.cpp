@@ -398,6 +398,32 @@ void VulkanCommandList::beginThreeColorRendering(atlantis::rhi::HdrColorTarget& 
   beginHdrRendering(color, &depth, colorClear, depthClear, false, attachments.data());
 }
 
+void VulkanCommandList::beginThreeColorRendering(atlantis::rhi::HdrColorTarget& color,
+    atlantis::rhi::HdrColorTarget& second, atlantis::rhi::HdrColorTarget& third,
+    atlantis::rhi::ClearColorValue colorClear) {
+  using atlantis::rhi::HdrFormat;
+  if (&color == &second || &color == &third || &second == &third ||
+      color.extent() != second.extent() || color.extent() != third.extent() ||
+      color.format() != HdrFormat::Rgba16Float || second.format() != color.format() ||
+      third.format() != color.format()) {
+    ATLANTIS_CHECK_MSG(false, "invalid depthless ordered HDR attachments");
+    recordingValid_ = false;
+    return;
+  }
+  std::array<VkRenderingAttachmentInfo, 3> attachments{};
+  const std::array targets{&color, &second, &third};
+  for (std::size_t i = 0; i < targets.size(); ++i) {
+    auto& attachment = attachments[i];
+    attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    attachment.imageView = static_cast<VulkanHdrColorTarget&>(*targets[i]).imageView();
+    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachment.clearValue.color = {.float32 = {colorClear.r, colorClear.g, colorClear.b, colorClear.a}};
+  }
+  beginHdrRendering(color, nullptr, colorClear, 1.0f, false, attachments.data());
+}
+
 void VulkanCommandList::beginHdrRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
     atlantis::rhi::ClearColorValue colorClear, float depthClear, bool readOnly,
     const VkRenderingAttachmentInfo* attachments, atlantis::rhi::AttachmentLoad colorLoad) {

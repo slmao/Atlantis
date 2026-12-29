@@ -1356,17 +1356,25 @@ public static class GameHost
         private const int MaxSupportedDecals = 2048;
         private readonly NativeRuntimeBridge _bridge;
         private NativeProjectedDecal[] _buffer = new NativeProjectedDecal[64];
+        private NativePbrDecalV1[] _pbrBuffer = new NativePbrDecalV1[64];
         private int _count;
+        private int _pbrCount;
         private bool _dirty;
+        private bool _pbrDirty;
         private bool _submittedNonEmpty;
+        private bool _pbrSubmittedNonEmpty;
 
         public LiveDecalView(NativeRuntimeBridge bridge) => _bridge = bridge;
 
         public int MaxDecals => MaxSupportedDecals;
         public int Count => _count;
+        public int PbrCount => _pbrCount;
 
         public DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false) =>
-            _bridge.UploadDecalTextureRgba8(width, height, rgbaPixels, nearestFilter);
+            _bridge.UploadDecalTextureRgba8(width, height, rgbaPixels, nearestFilter, DecalColorSpace.Srgb);
+
+        public DecalTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter, DecalColorSpace colorSpace) =>
+            _bridge.UploadDecalTextureRgba8(width, height, rgbaPixels, nearestFilter, colorSpace);
 
         public bool ReleaseTexture(DecalTextureHandle handle) =>
             _bridge.ReleaseDecalTexture(handle);
@@ -1390,12 +1398,39 @@ public static class GameHost
             _dirty = true;
         }
 
+        public void ClearPbr()
+        {
+            if (_pbrCount > 0 || _pbrSubmittedNonEmpty) _pbrDirty = true;
+            _pbrCount = 0;
+        }
+
+        public void DrawPbr(in PbrDecal decal)
+        {
+            if (_pbrCount >= MaxSupportedDecals)
+                throw new InvalidOperationException($"PBR decal count exceeded limit ({MaxSupportedDecals}).");
+            if (_pbrCount == _pbrBuffer.Length)
+            {
+                int nextLen = Math.Min(MaxSupportedDecals, _pbrBuffer.Length * 2);
+                Array.Resize(ref _pbrBuffer, nextLen);
+            }
+            _pbrBuffer[_pbrCount++] = NativePbrDecalV1.From(in decal);
+            _pbrDirty = true;
+        }
+
         internal void FlushIfDirty()
         {
-            if (!_dirty) return;
-            _dirty = false;
-            _submittedNonEmpty = _count > 0;
-            _bridge.SetProjectedDecals(_count == 0 ? ReadOnlySpan<NativeProjectedDecal>.Empty : _buffer.AsSpan(0, _count));
+            if (_dirty)
+            {
+                _dirty = false;
+                _submittedNonEmpty = _count > 0;
+                _bridge.SetProjectedDecals(_count == 0 ? ReadOnlySpan<NativeProjectedDecal>.Empty : _buffer.AsSpan(0, _count));
+            }
+            if (_pbrDirty)
+            {
+                _pbrDirty = false;
+                _pbrSubmittedNonEmpty = _pbrCount > 0;
+                _bridge.SetPbrDecals(_pbrCount == 0 ? ReadOnlySpan<NativePbrDecalV1>.Empty : _pbrBuffer.AsSpan(0, _pbrCount));
+            }
         }
     }
 

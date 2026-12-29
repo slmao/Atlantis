@@ -333,3 +333,75 @@ TEST_CASE("DecalHost::buildPreparedBatches frustum-culls, stably sorts, and coal
   CHECK(prepared.records[4].color[0] == Catch::Approx(10.0f));
   CHECK(prepared.records[5].color[0] == Catch::Approx(7.0f));
 }
+
+TEST_CASE("DecalHost PBR decals validate atomically, upload linear maps, sort and coalesce (Spec 0352)",
+          "[runtime][decal_host][pbr_decals]") {
+  using atlantis::runtime::DeferredPbrDecalCommand;
+  DecalHost host;
+  const std::array<std::uint8_t, 4> srgbPx{180, 120, 80, 255};
+  const std::array<std::uint8_t, 4> normalPx{128, 128, 255, 255};
+  const std::array<std::uint8_t, 4> armPx{200, 50, 0, 255};
+  const auto albTex = host.registerTextureRgba8(1u, 1u, srgbPx, false, false);
+  const auto nrmTex = host.registerTextureRgba8(1u, 1u, normalPx, false, true);
+  const auto armTex = host.registerTextureRgba8(1u, 1u, armPx, false, true);
+  REQUIRE(albTex.has_value());
+  REQUIRE(nrmTex.has_value());
+  REQUIRE(armTex.has_value());
+
+  DeferredPbrDecalCommand valid{};
+  valid.position = {0.0f, 0.0f, 0.0f};
+  valid.halfExtents = {2.0f, 1.0f, 2.0f};
+  valid.roughness = 0.25f;
+  valid.metallic = 0.1f;
+  valid.albedoTextureHandle = *albTex;
+  valid.normalTextureHandle = *nrmTex;
+  valid.armTextureHandle = *armTex;
+  valid.receiverMask = atlantis::renderer::kDecalReceiverTerrain;
+  REQUIRE(host.setPbrDecals(std::span<const DeferredPbrDecalCommand>(&valid, 1u)));
+  CHECK(host.hasPbrDecals());
+  CHECK(host.pbrDecalCount() == 1u);
+
+  // Atomic validation rejects bad roughness, empty receiver mask, or stale texture handle without mutating prior list.
+  auto badRough = valid;
+  badRough.roughness = 0.01f;
+  CHECK_FALSE(host.setPbrDecals(std::span<const DeferredPbrDecalCommand>(&badRough, 1u)));
+  auto badMask = valid;
+  badMask.receiverMask = 0u;
+  CHECK_FALSE(host.setPbrDecals(std::span<const DeferredPbrDecalCommand>(&badMask, 1u)));
+  auto badTex = valid;
+  badTex.normalTextureHandle = 999999u;
+  CHECK_FALSE(host.setPbrDecals(std::span<const DeferredPbrDecalCommand>(&badTex, 1u)));
+  CHECK(host.pbrDecalCount() == 1u);
+
+  // Batch coalescing and deterministic sortOrder ordering.
+  auto d1 = valid;
+  d1.sortOrder = 5;
+  d1.baseColor[0] = 0.2f;
+  auto d2 = valid;
+  d2.sortOrder = 1;
+  d2.albedoTextureHandle = 0u;
+  d2.normalTextureHandle = 0u;
+  d2.armTextureHandle = 0u;
+  d2.baseColor[0] = 0.7f;
+  auto d3 = valid;
+  d3.sortOrder = 5;
+  d3.baseColor[0] = 0.4f;
+  const std::array cmds{d1, d2, d3};
+  REQUIRE(host.setPbrDecals(cmds));
+  const auto prep = host.buildPreparedPbrBatches(makeSimpleClipMatrix());
+  REQUIRE(prep.records.size() == 3u);
+  REQUIRE(prep.batches.size() == 2u);
+  CHECK(prep.batches[0].firstInstance == 0u);
+  CHECK(prep.batches[0].instanceCount == 1u);
+  CHECK(prep.records[0].baseColor[0] == Catch::Approx(0.7f));
+  CHECK(prep.batches[1].firstInstance == 1u);
+  CHECK(prep.batches[1].instanceCount == 2u);
+  CHECK(prep.batches[1].albedoTextureHandle == *albTex);
+  CHECK(prep.batches[1].normalTextureHandle == *nrmTex);
+  CHECK(prep.batches[1].armTextureHandle == *armTex);
+  CHECK(prep.records[1].baseColor[0] == Catch::Approx(0.2f));
+  CHECK(prep.records[2].baseColor[0] == Catch::Approx(0.4f));
+
+  host.clearPbrDecals();
+  CHECK_FALSE(host.hasPbrDecals());
+}

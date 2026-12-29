@@ -1521,7 +1521,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   std::array<render_graph::ResourceHandle, 3> deferredRecords{};
   std::optional<render_graph::PassHandle> deferredResolvePass;
   std::optional<std::size_t> terrainBaseBlendResourceIndex;
+  std::optional<std::size_t> pbrDecalsResourceBase;
   std::size_t resolvedSurfaceRecordIdx = opaqueProbeResourceBase + 0U;
+  std::size_t resolvedShadingRecordIdx = opaqueProbeResourceBase + 1U;
+  const DeferredPbrDecalsInput* deferredPbrDecals =
+      (opaqueProbe != nullptr && opaqueProbe->pbrDecals != nullptr && !opaqueProbe->pbrDecals->batches.empty())
+          ? opaqueProbe->pbrDecals
+          : nullptr;
   if (opaqueProbe) {
     const auto resolve = builder.declarePass("DeferredResolve");
     deferredResolvePass = resolve;
@@ -1565,6 +1571,78 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       deferredRecords[0] = blendedSurface;
     }
 
+    if (deferredPbrDecals != nullptr) {
+      ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "DeferredDecalsAccum requires a sampleable main depthTarget");
+      const std::size_t base = bloomResourceBase;
+      pbrDecalsResourceBase = base;
+      bloomResourceBase += 5U;
+
+      const auto dbufAlbedo = builder.declareResource("pbr_decal_dbuf_albedo");
+      const auto dbufNormal = builder.declareResource("pbr_decal_dbuf_normal");
+      const auto dbufRma = builder.declareResource("pbr_decal_dbuf_rma");
+      const auto surfaceDecaled = builder.declareResource("opaque_surface_decaled");
+      const auto shadingDecaled = builder.declareResource("opaque_shading_decaled");
+
+      // 1) Accumulate premultiplied Albedo / WorldNormal / RMA into 3-MRT DBuffer (uniform PremultipliedAlpha).
+      const auto accumPass = builder.declarePass("DeferredDecalsAccum");
+      builder.reads(accumPass, depthResource, rhi::ResourceState::ShaderRead);
+      builder.reads(accumPass, deferredRecords[1], rhi::ResourceState::ShaderRead);
+      builder.reads(accumPass, deferredRecords[2], rhi::ResourceState::ShaderRead);
+      builder.writes(accumPass, dbufAlbedo, rhi::ResourceState::ColorAttachmentOutput);
+      builder.writes(accumPass, dbufNormal, rhi::ResourceState::ColorAttachmentOutput);
+      builder.writes(accumPass, dbufRma, rhi::ResourceState::ColorAttachmentOutput);
+      builder.setExecute(accumPass, [&, deferredPbrDecals, opaqueProbeResourceBase,
+                                     prevShadingIdx = resolvedShadingRecordIdx](rhi::CommandList& cmd) {
+        drawStats.mainPassDrawCalls += recordDeferredPbrDecals(
+            cmd, cameraUniformBuffer, depthTarget,
+            resolveHdr(prevShadingIdx, opaqueProbe->records[1]),
+            resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]),
+            *deferredPbrDecals);
+      });
+
+      // 2) Composite dbufAlbedo in-place onto records[0] (PremultipliedAlphaRgbOnly preserves mesh AO).
+      const auto applySurfacePass = builder.declarePass("DeferredDecalsApplySurface");
+      builder.reads(applySurfacePass, deferredRecords[0]);
+      builder.reads(applySurfacePass, dbufAlbedo, rhi::ResourceState::ShaderRead);
+      builder.writes(applySurfacePass, surfaceDecaled, rhi::ResourceState::ColorAttachmentOutput);
+      builder.setExecute(applySurfacePass, [&, deferredPbrDecals, base](rhi::CommandList& cmd) {
+        cmd.bindPipeline(deferredPbrDecals->applySurfacePipeline);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.bindTexture(0, resolveHdr(base + 0U, deferredPbrDecals->dbufferTargets[0]), deferredPbrDecals->gbufferSampler);
+        cmd.drawIndexed(3);
+      });
+
+      // 3) Merge dbufNormal + dbufRma with records[1] into shadingDecaled (aliases dead dbufAlbedo via ordering edge).
+      const auto applyShadingPass = builder.declarePass("DeferredDecalsApplyShading");
+      builder.reads(applyShadingPass, surfaceDecaled);
+      builder.reads(applyShadingPass, deferredRecords[1], rhi::ResourceState::ShaderRead);
+      builder.reads(applyShadingPass, dbufNormal, rhi::ResourceState::ShaderRead);
+      builder.reads(applyShadingPass, dbufRma, rhi::ResourceState::ShaderRead);
+      builder.writes(applyShadingPass, shadingDecaled, rhi::ResourceState::ColorAttachmentOutput);
+      builder.setExecute(applyShadingPass, [&, deferredPbrDecals, base,
+                                            prevShadingIdx = resolvedShadingRecordIdx](rhi::CommandList& cmd) {
+        cmd.bindPipeline(deferredPbrDecals->applyShadingPipeline);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.bindTexture(0, resolveHdr(prevShadingIdx, opaqueProbe->records[1]), deferredPbrDecals->gbufferSampler);
+        cmd.bindTexture(1, resolveHdr(base + 1U, deferredPbrDecals->dbufferTargets[1]), deferredPbrDecals->gbufferSampler);
+        cmd.bindTexture(2, resolveHdr(base + 2U, deferredPbrDecals->dbufferTargets[2]), deferredPbrDecals->gbufferSampler);
+        cmd.drawIndexed(3);
+      });
+
+      transientHdrCandidates.push_back({base + 0U, std::nullopt, deferredPbrDecals->dbufferTargets[0]});
+      transientHdrCandidates.push_back({base + 1U, std::nullopt, deferredPbrDecals->dbufferTargets[1]});
+      transientHdrCandidates.push_back({base + 2U, std::nullopt, deferredPbrDecals->dbufferTargets[2]});
+      transientHdrCandidates.push_back({base + 3U, resolvedSurfaceRecordIdx, opaqueProbe->records[0]});
+      transientHdrCandidates.push_back({base + 4U, std::nullopt, deferredPbrDecals->dbufferTargets[0]});
+
+      deferredRecords[0] = surfaceDecaled;
+      deferredRecords[1] = shadingDecaled;
+      resolvedSurfaceRecordIdx = base + 3U;
+      resolvedShadingRecordIdx = base + 4U;
+    }
+
     for (std::size_t index = 0; index < deferredRecords.size(); ++index) {
       builder.reads(resolve, deferredRecords[index], rhi::ResourceState::ShaderRead);
     }
@@ -1572,10 +1650,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(resolve, shadowMapResource, rhi::ResourceState::ShaderRead);
     if (opaqueProbeAtlas) builder.reads(resolve, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
     builder.writes(resolve, hdrResource, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(resolve, [&, opaqueProbeResourceBase, resolvedSurfaceRecordIdx](rhi::CommandList& cmd) {
+    builder.setExecute(resolve, [&, opaqueProbeResourceBase, resolvedSurfaceRecordIdx,
+                                 resolvedShadingRecordIdx](rhi::CommandList& cmd) {
       const std::array<const rhi::HdrColorTarget*, 3> resolvedRecs{
           &resolveHdr(resolvedSurfaceRecordIdx, opaqueProbe->records[0]),
-          &resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]),
+          &resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]),
           &resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]),
       };
       resolveOpaqueMaterials(cmd, *opaqueProbe, cameraUniformBuffer, depthTarget, shadowMap,
@@ -1674,7 +1753,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     }
     builder.writes(resolve, aoVisibility, rhi::ResourceState::ColorAttachmentOutput);
     builder.reads(aoConsumer, aoVisibility, rhi::ResourceState::ShaderRead);
-    const auto drawAo = [&ao, &depthTarget, &cameraUniformBuffer, opaqueProbe, opaqueProbeResourceBase, &resolveHdr,
+    const auto drawAo = [&ao, &depthTarget, &cameraUniformBuffer, opaqueProbe, resolvedShadingRecordIdx, &resolveHdr,
                          runMotionVectors, &fullscreenTriangleVertexBuffer,
                          &fullscreenTriangleIndexBuffer](rhi::CommandList& cmd, bool resolving) {
       cmd.bindPipeline(resolving ? ao.resolve : ao.evaluate);
@@ -1696,7 +1775,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           cmd.bindUniformBuffer(cameraUniformBuffer);
           if (ao.depth) cmd.bindTexture(1, *ao.depth, ao.sampler);
           else cmd.bindDepthTexture(1, depthTarget, ao.sampler);
-          cmd.bindTexture(2, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]),
+          cmd.bindTexture(2, resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]),
                           opaqueProbe->recordSampler);
         }
         cmd.pushConstant(&ao.deferredConstants, sizeof(ao.deferredConstants));
@@ -2590,7 +2669,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         auto& sampler = opaqueProbe->recordSampler;
         cmd.bindComputePipeline(*input.screenProbeUpdatePipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeTexture(1, resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]), sampler);
         cmd.bindComputeTexture(2, resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]), sampler);
         if (input.useSurfaceCache) {
           const auto& skyTex =
@@ -2683,7 +2762,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeTexture(
             8,
             runMotionVectors ? opaqueProbe->motionVectors->target
-                             : resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]),
+                             : resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]),
             sampler);
         cmd.dispatch(surfelGroups, 1U, 1U);
       });
@@ -2751,7 +2830,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         const auto& input = *opaqueProbe->probeWorldGi;
         const auto& s = input.surfel;
         auto& sampler = opaqueProbe->recordSampler;
-        const auto& rec1 = resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]);
+        const auto& rec1 = resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]);
         cmd.bindComputePipeline(*s.spawnPipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
         cmd.bindComputeTexture(1, rec1, sampler);
@@ -2876,8 +2955,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
       const auto& hdrResolved = resolveHdr(0U, &hdrColorTarget);
-      const auto& rec0 = resolveHdr(opaqueProbeResourceBase + 0U, opaqueProbe->records[0]);
-      const auto& rec1 = resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]);
+      const auto& rec0 = resolveHdr(resolvedSurfaceRecordIdx, opaqueProbe->records[0]);
+      const auto& rec1 = resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]);
       const auto& rec2 = resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]);
       cmd.bindDepthTexture(1, depthTarget, sampler);
       cmd.bindTexture(2, hdrResolved, sampler);
@@ -2960,7 +3039,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       const auto& srcColor = resolveHdr(specInputIdx, inputColor);
       cmd.bindComputePipeline(s.tracePipeline);
       cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-      cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+      cmd.bindComputeTexture(1, resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]), sampler);
       cmd.bindComputeTexture(2, resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]), sampler);
       cmd.bindComputeTexture(3, srcColor, sampler);
       cmd.bindComputeTexture(4, (hasSharedPrev && temporal && temporal->previous) ? *temporal->previous : srcColor,
@@ -2997,7 +3076,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         const SpecularFilterPush push{.stepSize = 1U, .passIndex = 0U, .flags = 0U, .pad = 0U};
         cmd.bindComputePipeline(s.filterPipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeTexture(1, resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]), sampler);
         cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
         cmd.bindComputeStorageBuffer(3, s.currSpecBuffer);
         cmd.bindComputeStorageBuffer(4, *s.prevSpecBuffer);
@@ -3019,7 +3098,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         const SpecularFilterPush push{.stepSize = 2U, .passIndex = 1U, .flags = 0U, .pad = 0U};
         cmd.bindComputePipeline(s.filterPipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeTexture(1, resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]), sampler);
         cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
         cmd.bindComputeStorageBuffer(3, *s.prevSpecBuffer);
         cmd.bindComputeStorageBuffer(4, s.filteredSpecBuffer);
@@ -3042,7 +3121,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         const SpecularFilterPush push{.stepSize = 1U, .passIndex = 0U, .flags = 1U, .pad = 0U};
         cmd.bindComputePipeline(s.filterPipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeTexture(1, resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]), sampler);
         cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
         cmd.bindComputeStorageBuffer(3, s.currSpecBuffer);
         cmd.bindComputeStorageBuffer(4, s.filteredSpecBuffer);
@@ -3066,8 +3145,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                                          specInputIdx, inputColor, hasAoVis = deferredGiVisibility.has_value()](rhi::CommandList& cmd) {
       const auto& s = *opaqueProbe->specularGi;
       auto& sampler = opaqueProbe->recordSampler;
-      const auto& rec0 = resolveHdr(opaqueProbeResourceBase + 0U, opaqueProbe->records[0]);
-      const auto& rec1 = resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]);
+      const auto& rec0 = resolveHdr(resolvedSurfaceRecordIdx, opaqueProbe->records[0]);
+      const auto& rec1 = resolveHdr(resolvedShadingRecordIdx, opaqueProbe->records[1]);
       const auto& rec2 = resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]);
       const bool hasAo = ambientOcclusion != nullptr && hasAoVis && !opaqueProbe->aoReceivers.empty();
       const auto& envTex = environmentLighting ? environmentLighting->prefilteredEnvironment : s.fallbackBlackCube;
@@ -3955,6 +4034,23 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .hdrColorTarget = opaqueProbe->records[0],
                           .finalState = std::nullopt,
                           .load = rhi::AttachmentLoad::Load});
+    }
+    if (pbrDecalsResourceBase.has_value()) {
+      const std::size_t base = *pbrDecalsResourceBase;
+      for (std::size_t i = 0; i < 3U; ++i) {
+        bindings.push_back({.resource = compileResult.value().resourceAt(base + i),
+                            .colorClear = {0, 0, 0, 0},
+                            .hdrColorTarget = deferredPbrDecals->dbufferTargets[i],
+                            .finalState = std::nullopt});
+      }
+      bindings.push_back({.resource = compileResult.value().resourceAt(base + 3U),
+                          .hdrColorTarget = opaqueProbe->records[0],
+                          .finalState = std::nullopt,
+                          .load = rhi::AttachmentLoad::Load});
+      bindings.push_back({.resource = compileResult.value().resourceAt(base + 4U),
+                          .colorClear = {0, 0, 0, 0},
+                          .hdrColorTarget = deferredPbrDecals->dbufferTargets[0],
+                          .finalState = std::nullopt});
     }
   }
   if (runMotionVectors) {

@@ -92,4 +92,49 @@ std::uint32_t recordProjectedDecals(rhi::CommandList& commandList, rhi::Buffer& 
   return drawCalls;
 }
 
+std::uint32_t recordDeferredPbrDecals(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                      const rhi::Texture& depthTarget, const rhi::HdrColorTarget& shadingRecord,
+                                      const rhi::HdrColorTarget& payloadRecord,
+                                      const DeferredPbrDecalsInput& decals) {
+  ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "recordDeferredPbrDecals(): depthTarget must be sampleable");
+  if (decals.batches.empty()) return 0U;
+
+  std::uint32_t drawCalls = 0U;
+  const rhi::Pipeline* boundPipeline = nullptr;
+
+  for (const DeferredPbrDecalBatch& batch : decals.batches) {
+    if (batch.instanceCount == 0U) continue;
+    rhi::Pipeline& pipeline = batch.pipeline != nullptr ? *batch.pipeline : decals.accumPipeline;
+    const rhi::SampledTexture& albedoTex = batch.albedoTexture ? *batch.albedoTexture : decals.defaultWhiteTexture;
+    const rhi::Sampler& albedoSmp = batch.albedoSampler ? *batch.albedoSampler : decals.defaultSampler;
+    const rhi::SampledTexture& normalTex = batch.normalTexture ? *batch.normalTexture : decals.defaultFlatNormalTexture;
+    const rhi::Sampler& normalSmp = batch.normalSampler ? *batch.normalSampler : decals.defaultSampler;
+    const rhi::SampledTexture& armTex = batch.armTexture ? *batch.armTexture : decals.defaultLinearWhiteTexture;
+    const rhi::Sampler& armSmp = batch.armSampler ? *batch.armSampler : decals.defaultSampler;
+
+    if (boundPipeline != &pipeline) {
+      commandList.bindPipeline(pipeline);
+      commandList.bindUniformBuffer(cameraUniformBuffer);
+      commandList.bindDepthTexture(1U, depthTarget, decals.gbufferSampler);
+      commandList.bindTexture(2U, shadingRecord, decals.gbufferSampler);
+      commandList.bindTexture(3U, payloadRecord, decals.gbufferSampler);
+      commandList.bindStorageBuffer(decals.instanceStorageBuffer);
+      commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, decals.instanceStorageBuffer);
+      commandList.bindVertexBuffer(decals.cubeVertexBuffer);
+      commandList.bindIndexBuffer(decals.cubeIndexBuffer);
+      boundPipeline = &pipeline;
+    }
+    commandList.bindTexture(4U, albedoTex, albedoSmp);
+    commandList.bindTexture(5U, normalTex, normalSmp);
+    commandList.bindTexture(6U, armTex, armSmp);
+
+    ProjectedDecalPushConstants push = decals.pushConstants;
+    push.firstInstance = batch.firstInstance;
+    commandList.pushConstant(&push, sizeof(push));
+    commandList.drawIndexedInstanced(kProjectedDecalCubeIndexCount, batch.instanceCount, 0U, 0, 0U);
+    ++drawCalls;
+  }
+  return drawCalls;
+}
+
 }  // namespace atlantis::renderer

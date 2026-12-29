@@ -312,6 +312,11 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     threeColorAttachments = {&color, &response, &fallback};
     beginRendering(color, &depth, clear, depthClear);
   }
+  void beginThreeColorRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& second,
+      atlantis::rhi::HdrColorTarget& third, atlantis::rhi::ClearColorValue clear) override {
+    threeColorAttachments = {&color, &second, &third};
+    beginRendering(color, nullptr, clear, 1.0f);
+  }
 
   std::vector<atlantis::rhi::HdrColorTarget*> threeColorAttachments;
   void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
