@@ -118,7 +118,8 @@ public static class Program
         int? version = OptInt(opts, "--version");
         opts.TryGetValue("--candidate", out string? candId);
         int? compareBase = OptInt(opts, "--compare-base");
-        var webOpts = new WebExportOptions(outDir, version, candId, compareBase, threeBase);
+        opts.TryGetValue("--scene", out string? sceneRel);
+        var webOpts = new WebExportOptions(outDir, version, candId, compareBase, threeBase, sceneRel);
 
         bool hasWs = opts.TryGetValue("--workspace", out string? ws) && !string.IsNullOrWhiteSpace(ws);
         bool hasProj = opts.TryGetValue("--project", out string? proj) && !string.IsNullOrWhiteSpace(proj);

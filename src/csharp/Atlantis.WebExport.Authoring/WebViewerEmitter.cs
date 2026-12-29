@@ -2,7 +2,7 @@ using System;
 
 namespace Atlantis.WebExport.Authoring;
 
-// Emits a zero-build static Three.js browser review shell with locked/writable visuals and atlantis.web_intent/1 export.
+// Emits a zero-build static Three.js browser review shell with PBR/Protection toggle, AnimationMixer playback, and atlantis.web_intent/1 export.
 internal static class WebViewerEmitter
 {
     public static string BuildIndexHtml(string threeModuleBase)
@@ -28,7 +28,7 @@ internal static class WebViewerEmitter
     .writable { background: #0e7490; color: #cffafe; }
     .read_only { background: #475569; color: #e2e8f0; }
     .row { display: grid; grid-template-columns: 72px 1fr 1fr 1fr; gap: 4px; margin: 6px 0; align-items: center; }
-    input[type="number"], textarea { width: 100%; box-sizing: border-box; background: #0f172a; color: #f8fafc; border: 1px solid #475569; padding: 4px; border-radius: 4px; }
+    input[type="number"], textarea, select { width: 100%; box-sizing: border-box; background: #0f172a; color: #f8fafc; border: 1px solid #475569; padding: 4px; border-radius: 4px; }
     button { background: #0284c7; color: #fff; border: 0; border-radius: 4px; padding: 6px 10px; cursor: pointer; margin: 4px 4px 4px 0; }
     button.secondary { background: #334155; }
     pre { background: #0f172a; padding: 8px; border-radius: 4px; overflow-x: auto; font-size: 11px; }
@@ -53,9 +53,17 @@ internal static class WebViewerEmitter
         <button id="modeTranslate" class="secondary">Translate</button>
         <button id="modeRotate" class="secondary">Rotate</button>
         <button id="modeScale" class="secondary">Scale</button>
+        <button id="toggleMaterialMode" class="secondary">Mode: PBR</button>
         <button id="exportIntent">Export Intent JSON</button>
       </div>
-      <div id="selectionInfo">Click a node in the viewport to inspect. Locked entities are read-only (red); writable entities (cyan) support gizmo editing.</div>
+      <div id="animControls" style="display:none; margin:8px 0;">
+        <label for="animClipSelect">Animation Clip:</label>
+        <div style="display:flex; gap:6px; margin-top:4px;">
+          <select id="animClipSelect"></select>
+          <button id="animPlayPause" class="secondary" style="margin:0;">Pause</button>
+        </div>
+      </div>
+      <div id="selectionInfo">Click a node in the viewport to inspect. Locked entities show red wireframes; writable entities support gizmo editing.</div>
       <div id="trsControls" style="display:none;">
         <div class="row"><span>Position</span><input id="px" type="number" step="0.1" /><input id="py" type="number" step="0.1" /><input id="pz" type="number" step="0.1" /></div>
         <div class="row"><span>Rotation</span><input id="rx" type="number" step="0.05" /><input id="ry" type="number" step="0.05" /><input id="rz" type="number" step="0.05" /></div>
@@ -86,11 +94,12 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 const viewport = document.getElementById("viewport");
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 viewport.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0f172a);
-scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+scene.add(new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.85));
 const dirLight = new THREE.DirectionalLight(0xfffaf0, 2.5);
 dirLight.position.set(12, 24, 16);
 scene.add(dirLight);
@@ -118,6 +127,9 @@ document.getElementById("diffView").textContent = diffOverlay ? JSON.stringify(d
 const nodeMetaByGuid = new Map(objectMap.nodes.map((n) => [n.entityGuid.toLowerCase(), n]));
 const objByGuid = new Map();
 const editedByGuid = new Map();
+const pbrMaterials = new Map();
+const protectionMaterials = new Map();
+let showProtectionColors = !(objectMap.materials && objectMap.materials.length > 0);
 let selectedGuid = null;
 
 const loader = new GLTFLoader();
@@ -131,14 +143,59 @@ gltf.scene.traverse((obj) => {
   objByGuid.set(guid, obj);
   const meta = nodeMetaByGuid.get(guid);
   if (obj.isMesh && meta) {
+    pbrMaterials.set(obj, obj.material);
     const color = meta.protectionMode === "locked" ? 0xef4444 : meta.protectionMode === "writable" ? 0x22d3ee : 0x64748b;
-    obj.material = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
+    const protMat = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
+    protectionMaterials.set(obj, protMat);
+    if (showProtectionColors) obj.material = protMat;
     if (meta.protectionMode === "locked") {
       const box = new THREE.LineSegments(new THREE.EdgesGeometry(obj.geometry), new THREE.LineBasicMaterial({ color: 0xf87171 }));
       obj.add(box);
     }
   }
 });
+
+const modeBtn = document.getElementById("toggleMaterialMode");
+function applyMaterialMode() {
+  modeBtn.textContent = showProtectionColors ? "Mode: Protection" : "Mode: PBR";
+  for (const [mesh, pbrMat] of pbrMaterials.entries()) {
+    mesh.material = showProtectionColors ? protectionMaterials.get(mesh) : pbrMat;
+  }
+}
+applyMaterialMode();
+modeBtn.onclick = () => { showProtectionColors = !showProtectionColors; applyMaterialMode(); };
+
+// AnimationMixer playback controls for skinned/animated glTF exports.
+let mixer = null;
+let activeAction = null;
+let animPlaying = true;
+const clock = new THREE.Clock();
+if (gltf.animations && gltf.animations.length > 0) {
+  mixer = new THREE.AnimationMixer(gltf.scene);
+  const animControls = document.getElementById("animControls");
+  const clipSelect = document.getElementById("animClipSelect");
+  const playBtn = document.getElementById("animPlayPause");
+  animControls.style.display = "block";
+  gltf.animations.forEach((clip, idx) => {
+    const opt = document.createElement("option");
+    opt.value = String(idx);
+    opt.textContent = `${clip.name} (${clip.duration.toFixed(2)}s)`;
+    clipSelect.appendChild(opt);
+  });
+  function playClip(index) {
+    if (activeAction) activeAction.stop();
+    activeAction = mixer.clipAction(gltf.animations[index]);
+    activeAction.reset().play();
+    activeAction.paused = !animPlaying;
+  }
+  playClip(0);
+  clipSelect.onchange = () => playClip(Number(clipSelect.value));
+  playBtn.onclick = () => {
+    animPlaying = !animPlaying;
+    playBtn.textContent = animPlaying ? "Pause" : "Play";
+    if (activeAction) activeAction.paused = !animPlaying;
+  };
+}
 
 if (diffOverlay?.changedEntities?.length) {
   for (const ch of diffOverlay.changedEntities) {
@@ -246,6 +303,8 @@ window.addEventListener("resize", () => {
 
 (function animate() {
   requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  if (mixer && animPlaying) mixer.update(dt);
   orbit.update();
   renderer.render(scene, camera);
 })();

@@ -17,7 +17,8 @@ public sealed record SceneNodeView(
     float[] Rotation,
     float[] Scale,
     string? MeshGuid,
-    string TrailingTokens);
+    string TrailingTokens,
+    string? MaterialGuid = null);
 
 // Lossless parser and line-preserving serializer for atlantis_scene_source_version 7.
 public sealed class SceneSourceDocument
@@ -115,6 +116,7 @@ public sealed class SceneSourceDocument
             EntityGuid? guid = null;
             float[] pos = { 0f, 0f, 0f }, rot = { 0f, 0f, 0f }, scl = { 1f, 1f, 1f };
             string? mesh = null;
+            string? material = null;
             var trailing = new List<string>();
 
             for (int i = 0; i < tokens.Length; ++i)
@@ -138,6 +140,7 @@ public sealed class SceneSourceDocument
                 else
                 {
                     if (tok.StartsWith("mesh=", StringComparison.Ordinal)) mesh = tok["mesh=".Length..];
+                    else if (tok.StartsWith("material=", StringComparison.Ordinal)) material = tok["material=".Length..];
                     trailing.Add(tok);
                 }
             }
@@ -147,7 +150,7 @@ public sealed class SceneSourceDocument
                 throw new InvalidDataException($"[SC001] Duplicate node_id={nodeId.Value} in scene source.");
             if (!seenGuids.Add(guid.Value))
                 throw new InvalidDataException($"[SC002] Duplicate guid={guid.Value} in scene source.");
-            nodes.Add(new SceneNodeView(idx, nodeId.Value, guid.Value, parent, pos, rot, scl, mesh, string.Join(" ", trailing)));
+            nodes.Add(new SceneNodeView(idx, nodeId.Value, guid.Value, parent, pos, rot, scl, mesh, string.Join(" ", trailing), material));
         }
         if (declaredCount.HasValue && declaredCount.Value != nodes.Count)
             throw new InvalidDataException($"[SC008] Declared node_count={declaredCount.Value} != actual {nodes.Count}.");

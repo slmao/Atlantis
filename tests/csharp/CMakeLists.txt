@@ -368,7 +368,7 @@ if(ATLANTIS_CSHARP_ENABLED)
             --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
   set_tests_properties("csharp: experiment-workspace" PROPERTIES LABELS csharp TIMEOUT 180)
 
-  # Spec 0347 (P1-A): GPU-free, Node-free deterministic WebExporter & closed-loop intent test suite (WE-01..WE-08).
+  # Spec 0347 (P1-A) + Spec 0355 (P2-B): GPU-free, Node-free deterministic WebExporter PBR/skinned/animation & intent test suite (WE-01..WE-14).
   atlantis_add_dotnet_project(
     NAME atlantis_csharp_webexport_tests
     PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.WebExport.Tests/Atlantis.WebExport.Tests.csproj"
@@ -382,7 +382,8 @@ if(ATLANTIS_CSHARP_ENABLED)
     COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_webexport_tests_DLL}"
             --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront"
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}"
-            --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
+            --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}"
+            --repo-root "${CMAKE_SOURCE_DIR}")
   set_tests_properties("csharp: webexport" PROPERTIES LABELS csharp TIMEOUT 180)
 
   # Spec 0351 (P1-C): GPU-free, Node-free multi-game Atlantis.Rules.Core, SignalOutpost & diagnostics suite (RC-01..RC-07).
