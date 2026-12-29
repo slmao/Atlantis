@@ -35,6 +35,8 @@ public static class PhysicsColliderOverlay
     public static readonly OverlayColor KinematicColor = new(1.00f, 0.74f, 0.22f, 0.95f);
     public static readonly OverlayColor TriggerColor = new(0.96f, 0.36f, 0.92f, 0.94f);
     public static readonly OverlayColor CharacterColor = new(0.18f, 0.96f, 0.88f, 0.96f);
+    public static readonly OverlayColor JointColor = new(1.00f, 0.78f, 0.16f, 0.96f);
+    public static readonly OverlayColor JointAxisColor = new(0.22f, 0.92f, 1.00f, 0.96f);
     public static readonly OverlayColor InvalidColor = new(0.98f, 0.22f, 0.22f, 0.98f);
 
     public static PhysicsColliderOverlayBuildResult Build(
@@ -43,6 +45,14 @@ public static class PhysicsColliderOverlay
     {
         if (entities is null || entities.Count == 0)
             return new PhysicsColliderOverlayBuildResult(null, 0, 0, 0);
+
+        var entityPoses = new Dictionary<EntityGuid, (Vector3 Pos, Quaternion Rot, Vector3 Scale, bool Valid)>(entities.Count);
+        foreach (var (entry, world) in entities)
+        {
+            if (world is not { Length: >= 16 }) continue;
+            bool ok = TryDecomposeColumnMajor(world, out Vector3 p, out Quaternion r, out Vector3 s);
+            entityPoses[entry.Entity] = (ok ? p : new Vector3(world[12], world[13], world[14]), r, s, ok);
+        }
 
         var segments = new List<OverlaySegment>(Math.Min(MaxTotalSegments, entities.Count * 24));
         int colliderCount = 0;
@@ -196,6 +206,102 @@ public static class PhysicsColliderOverlay
                         float h = MathF.Max(r * 2.0f, MathF.Abs(height));
                         EmitAxisAlignedFallback(segments, fallbackOrigin + new Vector3(0.0f, h * 0.5f, 0.0f), new Vector3(r, h * 0.5f, r), InvalidColor, lineWidth);
                     }
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName, StringComparison.Ordinal))
+                {
+                    uint jFlags = ReadUInt(comp, "Flags", 0x07u);
+                    if ((jFlags & 1u) == 0u) continue;
+                    colliderCount++;
+                    EntityGuid conn = ReadEntityGuid(comp, "ConnectedEntity");
+                    bool autoDetect = (jFlags & (1u << 2)) != 0u;
+                    bool worldSpace = (jFlags & (1u << 3)) != 0u;
+                    Vector3 localAnchor = ReadVec3(comp, "LocalAnchor", Vector3.Zero);
+                    Vector3 connLocalAnchor = ReadVec3(comp, "ConnectedLocalAnchor", Vector3.Zero);
+                    float breakForce = ReadFloat(comp, "BreakForce", 0.0f);
+                    float breakTorque = ReadFloat(comp, "BreakTorque", 0.0f);
+
+                    Vector3 anchorB = worldSpace
+                        ? localAnchor
+                        : (worldValid ? worldPos + Vector3.Transform(localAnchor * worldScale, worldRot) : fallbackOrigin + localAnchor);
+                    ResolveJointAnchor(conn, connLocalAnchor, worldSpace, anchorB, autoDetect, entityPoses, out Vector3 anchorA, out bool connValid);
+                    bool selfLink = !conn.IsNil && conn == entry.Entity;
+                    bool valid = worldValid && connValid && !selfLink && breakForce >= 0.0f && breakTorque >= 0.0f;
+                    if (!valid) invalidCount++;
+                    OverlayColor color = valid ? JointColor : InvalidColor;
+                    EmitCrosshair(segments, anchorB, 0.16f, color, lineWidth);
+                    if (Vector3.DistanceSquared(anchorA, anchorB) > 1e-6f)
+                    {
+                        EmitCrosshair(segments, anchorA, 0.12f, color, lineWidth);
+                        AddSeg(segments, anchorA, anchorB, color, lineWidth);
+                    }
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, StringComparison.Ordinal))
+                {
+                    byte jFlags = ReadByte(comp, "Flags", 0x03);
+                    if ((jFlags & 1) == 0) continue;
+                    colliderCount++;
+                    EntityGuid conn = ReadEntityGuid(comp, "ConnectedEntity");
+                    bool useLimits = (jFlags & (1 << 2)) != 0;
+                    bool worldSpace = (jFlags & (1 << 3)) != 0;
+                    Vector3 localAnchor = ReadVec3(comp, "LocalAnchor", Vector3.Zero);
+                    Vector3 localAxis = ReadVec3(comp, "LocalAxis", Vector3.UnitY);
+                    Vector3 connLocalAnchor = ReadVec3(comp, "ConnectedLocalAnchor", Vector3.Zero);
+                    Vector3 connLocalAxis = ReadVec3(comp, "ConnectedLocalAxis", Vector3.UnitY);
+                    float minDeg = ReadFloat(comp, "LimitsMinDegrees", -180.0f);
+                    float maxDeg = ReadFloat(comp, "LimitsMaxDegrees", 180.0f);
+                    float springFreq = ReadFloat(comp, "LimitSpringFrequency", 0.0f);
+                    float breakForce = ReadFloat(comp, "BreakForce", 0.0f);
+                    float breakTorque = ReadFloat(comp, "BreakTorque", 0.0f);
+
+                    Vector3 anchorB = worldSpace
+                        ? localAnchor
+                        : (worldValid ? worldPos + Vector3.Transform(localAnchor * worldScale, worldRot) : fallbackOrigin + localAnchor);
+                    ResolveJointAnchor(conn, connLocalAnchor, worldSpace, anchorB, autoDetect: false, entityPoses, out Vector3 anchorA, out bool connValid);
+                    bool selfLink = !conn.IsNil && conn == entry.Entity;
+                    bool axesOk = localAxis.LengthSquared() > 1e-10f && connLocalAxis.LengthSquared() > 1e-10f;
+                    bool limitsOk = !useLimits || (minDeg >= -180.001f && minDeg <= 0.0f && maxDeg >= 0.0f && maxDeg <= 180.001f && (minDeg != maxDeg || springFreq > 0.0f));
+                    bool valid = worldValid && connValid && !selfLink && axesOk && limitsOk && breakForce >= 0.0f && breakTorque >= 0.0f;
+                    if (!valid) invalidCount++;
+
+                    OverlayColor jointColor = valid ? JointColor : InvalidColor;
+                    OverlayColor axisColor = valid ? JointAxisColor : InvalidColor;
+                    EmitCrosshair(segments, anchorB, 0.14f, jointColor, lineWidth);
+                    if (Vector3.DistanceSquared(anchorA, anchorB) > 1e-6f)
+                    {
+                        AddSeg(segments, anchorA, anchorB, jointColor, lineWidth);
+                    }
+                    Vector3 axisW = axesOk
+                        ? Vector3.Normalize(worldSpace ? localAxis : (worldValid ? Vector3.Transform(localAxis, worldRot) : localAxis))
+                        : Vector3.UnitY;
+                    EmitHingeAxisAndLimits(segments, anchorB, axisW, useLimits && limitsOk, minDeg, maxDeg, axisColor, jointColor, lineWidth);
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, StringComparison.Ordinal))
+                {
+                    byte jFlags = ReadByte(comp, "Flags", 0x07);
+                    if ((jFlags & 1) == 0) continue;
+                    colliderCount++;
+                    EntityGuid conn = ReadEntityGuid(comp, "ConnectedEntity");
+                    bool autoDist = (jFlags & (1 << 2)) != 0;
+                    bool worldSpace = (jFlags & (1 << 3)) != 0;
+                    Vector3 localAnchor = ReadVec3(comp, "LocalAnchor", Vector3.Zero);
+                    Vector3 connLocalAnchor = ReadVec3(comp, "ConnectedLocalAnchor", Vector3.Zero);
+                    float minD = ReadFloat(comp, "MinDistance", -1.0f);
+                    float maxD = ReadFloat(comp, "MaxDistance", -1.0f);
+                    float springFreq = ReadFloat(comp, "SpringFrequency", 0.0f);
+                    float breakForce = ReadFloat(comp, "BreakForce", 0.0f);
+
+                    Vector3 anchorB = worldSpace
+                        ? localAnchor
+                        : (worldValid ? worldPos + Vector3.Transform(localAnchor * worldScale, worldRot) : fallbackOrigin + localAnchor);
+                    ResolveJointAnchor(conn, connLocalAnchor, worldSpace, anchorB, autoDetect: false, entityPoses, out Vector3 anchorA, out bool connValid);
+                    bool selfLink = !conn.IsNil && conn == entry.Entity;
+                    bool distOk = autoDist || (minD < 0.0f && maxD < 0.0f) || (minD >= 0.0f && maxD >= minD);
+                    bool valid = worldValid && connValid && !selfLink && distOk && springFreq >= 0.0f && breakForce >= 0.0f;
+                    if (!valid) invalidCount++;
+                    OverlayColor color = valid ? JointColor : InvalidColor;
+                    EmitCrosshair(segments, anchorB, 0.12f, color, lineWidth);
+                    EmitCrosshair(segments, anchorA, 0.12f, color, lineWidth);
+                    EmitDistanceCoil(segments, anchorA, anchorB, springFreq > 0.0f, color, lineWidth);
                 }
                 else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName, StringComparison.Ordinal) ||
                          string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName, StringComparison.Ordinal))
@@ -566,8 +672,105 @@ public static class PhysicsColliderOverlay
     private static Vector3 ReadVec3(GameplayComponentData comp, string name, Vector3 fallback) =>
         comp.Fields.TryGetValue(name, out GameplayFieldValue v) ? new Vector3(v.VectorValue.X, v.VectorValue.Y, v.VectorValue.Z) : fallback;
 
+    private static void ResolveJointAnchor(
+        EntityGuid connected,
+        Vector3 connectedLocalAnchor,
+        bool worldSpace,
+        Vector3 ownerAnchorWorld,
+        bool autoDetect,
+        Dictionary<EntityGuid, (Vector3 Pos, Quaternion Rot, Vector3 Scale, bool Valid)> poses,
+        out Vector3 anchorA,
+        out bool connectedValid)
+    {
+        if (worldSpace)
+        {
+            anchorA = connectedLocalAnchor;
+            connectedValid = connected.IsNil || poses.ContainsKey(connected);
+            return;
+        }
+        if (connected.IsNil)
+        {
+            anchorA = autoDetect ? ownerAnchorWorld : connectedLocalAnchor;
+            connectedValid = true;
+            return;
+        }
+        if (poses.TryGetValue(connected, out var cp))
+        {
+            connectedValid = cp.Valid;
+            anchorA = autoDetect
+                ? ownerAnchorWorld
+                : (cp.Valid ? cp.Pos + Vector3.Transform(connectedLocalAnchor * cp.Scale, cp.Rot) : cp.Pos + connectedLocalAnchor);
+            return;
+        }
+        anchorA = ownerAnchorWorld;
+        connectedValid = false;
+    }
+
+    private static void EmitCrosshair(List<OverlaySegment> segments, Vector3 center, float halfLen, OverlayColor color, float width)
+    {
+        AddSeg(segments, center - Vector3.UnitX * halfLen, center + Vector3.UnitX * halfLen, color, width);
+        AddSeg(segments, center - Vector3.UnitY * halfLen, center + Vector3.UnitY * halfLen, color, width);
+        AddSeg(segments, center - Vector3.UnitZ * halfLen, center + Vector3.UnitZ * halfLen, color, width);
+    }
+
+    private static void EmitHingeAxisAndLimits(
+        List<OverlaySegment> segments, Vector3 pivot, Vector3 axis, bool useLimits,
+        float minDeg, float maxDeg, OverlayColor axisColor, OverlayColor limitColor, float width)
+    {
+        Vector3 u = axis.LengthSquared() > 1e-10f ? Vector3.Normalize(axis) : Vector3.UnitY;
+        Vector3 refUp = MathF.Abs(u.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX;
+        Vector3 tangent = Vector3.Normalize(Vector3.Cross(refUp, u));
+        Vector3 bitangent = Vector3.Normalize(Vector3.Cross(u, tangent));
+
+        Vector3 tail = pivot - u * 0.35f;
+        Vector3 tip = pivot + u * 0.45f;
+        AddSeg(segments, tail, tip, axisColor, width);
+        AddSeg(segments, tip, tip - u * 0.12f + tangent * 0.08f, axisColor, width);
+        AddSeg(segments, tip, tip - u * 0.12f - tangent * 0.08f, axisColor, width);
+
+        if (useLimits)
+        {
+            const float radius = 0.42f;
+            float minRad = minDeg * (MathF.PI / 180.0f);
+            float maxRad = maxDeg * (MathF.PI / 180.0f);
+            Vector3 pMin = pivot + (tangent * MathF.Cos(minRad) + bitangent * MathF.Sin(minRad)) * radius;
+            Vector3 pMax = pivot + (tangent * MathF.Cos(maxRad) + bitangent * MathF.Sin(maxRad)) * radius;
+            AddSeg(segments, pivot, pMin, limitColor, width);
+            AddSeg(segments, pivot, pMax, limitColor, width);
+            EmitArc(segments, pivot, tangent, bitangent, radius, minRad, maxRad, 16, limitColor, width);
+        }
+    }
+
+    private static void EmitDistanceCoil(
+        List<OverlaySegment> segments, Vector3 a, Vector3 b, bool isSpring, OverlayColor color, float width)
+    {
+        Vector3 delta = b - a;
+        float dist = delta.Length();
+        if (!isSpring || dist < 0.05f)
+        {
+            AddSeg(segments, a, b, color, width);
+            return;
+        }
+        Vector3 dir = delta / dist;
+        Vector3 side = Vector3.Cross(dir, MathF.Abs(dir.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX);
+        side = Vector3.Normalize(side) * MathF.Min(0.10f, dist * 0.12f);
+        const int coils = 8;
+        Vector3 prev = a;
+        for (int i = 1; i <= coils; ++i)
+        {
+            float t = (float)i / coils;
+            Vector3 p = Vector3.Lerp(a, b, t);
+            if (i < coils) p += ((i & 1) == 0 ? side : -side);
+            AddSeg(segments, prev, p, color, width);
+            prev = p;
+        }
+    }
+
     private static AssetGuid ReadAssetGuid(GameplayComponentData comp, string name) =>
         comp.Fields.TryGetValue(name, out GameplayFieldValue v) ? v.AssetGuidValue : default;
+
+    private static EntityGuid ReadEntityGuid(GameplayComponentData comp, string name) =>
+        comp.Fields.TryGetValue(name, out GameplayFieldValue v) ? v.EntityGuidValue : default;
 
     private static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 }

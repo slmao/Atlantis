@@ -78,6 +78,8 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventure/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/TimedRacing/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsPlayground/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventurePhysics3D/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsJointsPlayground/src/GameLogic"
     DEPENDS atlantis_csharp_engine atlantis_csharp_engine_generators)
   add_dependencies(atlantis_csharp_engine_tests atlantis_csharp_tests)
 
@@ -333,6 +335,25 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine physics3d-p3-ruins-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    # Spec 0356 R1-R4: P4-A T10c Fixed/Hinge/DistanceJoint3D scene sync, PHYS401-PHYS402, PhysicsJointBrokenEvent,
+    # 0 B/tick steady-state alloc, and standalone PhysicsJointsPlayground Live Vulkan (Fatal VVL, DebugDrawFlags.Joints) vs zero-GPU parity.
+    add_test(NAME "csharp: engine physics3d-p4a-joints-and-sync"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p4a-joints-and-sync
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsJointsPlayground"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --components-cli "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}")
+    set_tests_properties("csharp: engine physics3d-p4a-joints-and-sync" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 240)
+
+    add_test(NAME "csharp: engine physics3d-p4a-playground-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p4a-playground-live
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsJointsPlayground"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --components-cli "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine physics3d-p4a-playground-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 
   # Spec 0328 (P0-A): Tidefront vertical slice verification oracle (Static, Tier A, FI-01..FI-10, Tier B1/B2).

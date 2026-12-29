@@ -102,6 +102,16 @@ class PhysicsWorld {
       std::span<CharacterState> outStates,
       std::uint32_t* outRequired = nullptr) const;
 
+  // P4-A two-body joint lifecycle, batched runtime motor/limit controls & handle-sorted state readback (Spec 0356 R1 / ADR 0390).
+  [[nodiscard]] Result<JointHandle, PhysicsError> createJoint(const JointCreateDesc& desc);
+  [[nodiscard]] Result<bool, PhysicsError> destroyJoint(JointHandle handle);
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> setJointControls(
+      std::span<const JointControlInput> controls,
+      std::uint32_t* outFailedIndex = nullptr);
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> readJointStates(
+      std::span<JointState> outStates,
+      std::uint32_t* outRequired = nullptr) const;
+
   [[nodiscard]] PhysicsWorldStats stats() const noexcept;
 
  private:

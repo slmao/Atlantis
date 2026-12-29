@@ -139,4 +139,30 @@ internal static unsafe partial class NativePhysicsMethods
         uint capacity,
         out uint outCount,
         out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_joint_create(
+        nint world,
+        in NativePhysicsJointCreateDesc desc,
+        out NativePhysicsJointHandle outJoint);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_joint_destroy(
+        nint world,
+        NativePhysicsJointHandle joint);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_joint_set_controls(
+        nint world,
+        NativePhysicsJointControl* controls,
+        uint count,
+        out uint outFailedIndex);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_joint_read_states(
+        nint world,
+        NativePhysicsJointState* outStates,
+        uint capacity,
+        out uint outCount,
+        out uint outRequired);
 }

@@ -20,6 +20,8 @@ public static class Physics3DTransformMath
     public const string CodeCookedShapeError = "PHYS206";
     public const string CodeCharacterWithRigidbody = "PHYS301";
     public const string CodeInvalidCharacterController = "PHYS302";
+    public const string CodeInvalidJointBodyPairing = "PHYS401";
+    public const string CodeInvalidJointParameters = "PHYS402";
 
     private const float MinScale = 1e-4f;
     private const float ShearTolerance = 1e-3f;
@@ -261,6 +263,12 @@ internal static class Physics3DSceneSync
         Character3DCreateDesc Desc,
         Vector3 AuthoredLocalScale);
 
+    internal readonly record struct PreparedJointPlan(
+        EntityGuid OwnerEntity,
+        EntityGuid ConnectedEntity,
+        Joint3DCreateDesc Desc,
+        Joint3DControl? InitialControl);
+
     internal static bool HasAnyPhysics3DComponents(ComponentStore components) =>
         components.Count<Rigidbody3D>() > 0 ||
         components.Count<BoxCollider3D>() > 0 ||
@@ -268,7 +276,10 @@ internal static class Physics3DSceneSync
         components.Count<CapsuleCollider3D>() > 0 ||
         components.Count<MeshCollider3D>() > 0 ||
         components.Count<HeightFieldCollider3D>() > 0 ||
-        components.Count<CharacterController3D>() > 0;
+        components.Count<CharacterController3D>() > 0 ||
+        components.Count<FixedJoint3D>() > 0 ||
+        components.Count<HingeJoint3D>() > 0 ||
+        components.Count<DistanceJoint3D>() > 0;
 
     internal static Physics3DSceneSyncResult SyncIntoHost(
         Physics3DHost host,
@@ -280,6 +291,7 @@ internal static class Physics3DSceneSync
         var createdShapes = new List<Physics3DShapeHandle>();
         var plans = new List<PreparedBodyPlan>();
         var characterPlans = new List<PreparedCharacterPlan>();
+        var jointPlans = new List<PreparedJointPlan>();
 
         bool ok = PrepareSceneBodies(
             world,
@@ -297,6 +309,7 @@ internal static class Physics3DSceneSync
             tryCookCompound: host.TryCookCompoundShape,
             plans,
             characterPlans,
+            jointPlans,
             diagnostics);
 
         if (!ok || diagnostics.Count > 0)
@@ -309,10 +322,10 @@ internal static class Physics3DSceneSync
             return new Physics3DSceneSyncResult(false, diagnostics, 0, 0);
         }
 
-        return host.CommitSyncedScene(plans, createdShapes, characterPlans);
+        return host.CommitSyncedScene(plans, createdShapes, characterPlans, jointPlans);
     }
 
-    // Validates a target transition scene BEFORE committing native LoadScene / swapping worlds (Spec 0350 R2 / Spec 0354 R3).
+    // Validates a target transition scene BEFORE committing native LoadScene / swapping worlds (Spec 0350 R2 / Spec 0354 R3 / Spec 0356 R3).
     internal static IReadOnlyList<Physics3DSceneDiagnostic> ValidateTransitionScene(
         Native.NativePhysicsBridge preparedBridge,
         SceneComponentsManifestScene manifestScene,
@@ -326,6 +339,7 @@ internal static class Physics3DSceneSync
         var tempNativeShapes = new List<Native.NativePhysicsShapeHandle>();
         var plans = new List<PreparedBodyPlan>();
         var characterPlans = new List<PreparedCharacterPlan>();
+        var jointPlans = new List<PreparedJointPlan>();
         try
         {
             _ = PrepareSceneBodies(
@@ -346,6 +360,7 @@ internal static class Physics3DSceneSync
                 tryCookCompound: Native.NativePhysicsBridge.TryCookCompoundShape,
                 plans,
                 characterPlans,
+                jointPlans,
                 diagnostics);
         }
         finally
@@ -369,11 +384,15 @@ internal static class Physics3DSceneSync
         CookCompoundFn tryCookCompound,
         List<PreparedBodyPlan> outPlans,
         List<PreparedCharacterPlan> outCharacterPlans,
+        List<PreparedJointPlan> outJointPlans,
         List<Physics3DSceneDiagnostic> diagnostics)
     {
         var rigidbodies = new Dictionary<EntityGuid, Rigidbody3D>();
         var materials = new Dictionary<EntityGuid, PhysicsMaterial3D>();
         var characters = new Dictionary<EntityGuid, CharacterController3D>();
+        var fixedJoints = new Dictionary<EntityGuid, FixedJoint3D>();
+        var hingeJoints = new Dictionary<EntityGuid, HingeJoint3D>();
+        var distanceJoints = new Dictionary<EntityGuid, DistanceJoint3D>();
         var collidersByEntity = new Dictionary<EntityGuid, List<ColliderRecord>>();
         var allEntities = new HashSet<EntityGuid>();
 
@@ -388,6 +407,24 @@ internal static class Physics3DSceneSync
         {
             if ((cc.Flags & (uint)CharacterController3DFlags.Enabled) == 0u || !world.Exists(e) || !world.IsActive(e)) return;
             characters[e] = cc;
+            allEntities.Add(e);
+        });
+        components.ForEach((EntityGuid e, ref FixedJoint3D fj) =>
+        {
+            if (!world.Exists(e) || !world.IsActive(e)) return;
+            fixedJoints[e] = fj;
+            allEntities.Add(e);
+        });
+        components.ForEach((EntityGuid e, ref HingeJoint3D hj) =>
+        {
+            if (!world.Exists(e) || !world.IsActive(e)) return;
+            hingeJoints[e] = hj;
+            allEntities.Add(e);
+        });
+        components.ForEach((EntityGuid e, ref DistanceJoint3D dj) =>
+        {
+            if (!world.Exists(e) || !world.IsActive(e)) return;
+            distanceJoints[e] = dj;
             allEntities.Add(e);
         });
 
@@ -813,6 +850,228 @@ internal static class Physics3DSceneSync
 
             Character3DCreateDesc charDesc = Character3DCreateDesc.FromComponent(in cc, charPos, charRot, world.GetRef(e));
             outCharacterPlans.Add(new PreparedCharacterPlan(e, charDesc, world.GetTransform(e).Scale));
+        }
+
+        // 6. Pass 2: Validate and prepare FixedJoint3D, HingeJoint3D, DistanceJoint3D after all Pass-1 bodies are resolved (Spec 0356 R3 / PHYS401 / PHYS402).
+        if (fixedJoints.Count > 0 || hingeJoints.Count > 0 || distanceJoints.Count > 0)
+        {
+            var bodyPlanByEntity = new Dictionary<EntityGuid, PreparedBodyPlan>(outPlans.Count);
+            for (int i = 0; i < outPlans.Count; ++i) bodyPlanByEntity[outPlans[i].Entity] = outPlans[i];
+
+            bool ValidateJointPairing(EntityGuid owner, EntityGuid connected, string compName)
+            {
+                if (!bodyPlanByEntity.TryGetValue(owner, out PreparedBodyPlan ownerBody))
+                {
+                    diagnostics.Add(new Physics3DSceneDiagnostic(
+                        Physics3DTransformMath.CodeInvalidJointBodyPairing, owner, compName,
+                        $"{compName} on entity '{owner}' requires a collider/rigidbody on the owner entity."));
+                    return false;
+                }
+                if (!connected.IsNil && connected == owner)
+                {
+                    diagnostics.Add(new Physics3DSceneDiagnostic(
+                        Physics3DTransformMath.CodeInvalidJointBodyPairing, owner, compName,
+                        $"{compName} on entity '{owner}' cannot connect an entity to itself."));
+                    return false;
+                }
+                bool ownerDyn = ownerBody.Desc.MotionType == Physics3DMotionType.Dynamic;
+                bool connDyn = false;
+                if (!connected.IsNil)
+                {
+                    if (!bodyPlanByEntity.TryGetValue(connected, out PreparedBodyPlan connBody))
+                    {
+                        diagnostics.Add(new Physics3DSceneDiagnostic(
+                            Physics3DTransformMath.CodeInvalidJointBodyPairing, owner, compName,
+                            $"{compName} on entity '{owner}' references ConnectedEntity '{connected}' which has no physics body."));
+                        return false;
+                    }
+                    connDyn = connBody.Desc.MotionType == Physics3DMotionType.Dynamic;
+                }
+                if (!ownerDyn && !connDyn)
+                {
+                    diagnostics.Add(new Physics3DSceneDiagnostic(
+                        Physics3DTransformMath.CodeInvalidJointBodyPairing, owner, compName,
+                        $"{compName} on entity '{owner}' requires at least one Dynamic rigid body."));
+                    return false;
+                }
+                return true;
+            }
+
+            static bool IsFiniteV3(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
+            for (int i = 0; i < sortedEntities.Count; ++i)
+            {
+                EntityGuid e = sortedEntities[i];
+
+                if (fixedJoints.TryGetValue(e, out FixedJoint3D fj))
+                {
+                    if (ValidateJointPairing(e, fj.ConnectedEntity, BuiltInComponents.FixedJoint3DTypeName))
+                    {
+                        if (!IsFiniteV3(fj.LocalAnchor) || !IsFiniteV3(fj.ConnectedLocalAnchor) ||
+                            !float.IsFinite(fj.BreakForce) || fj.BreakForce < 0.0f ||
+                            !float.IsFinite(fj.BreakTorque) || fj.BreakTorque < 0.0f)
+                        {
+                            diagnostics.Add(new Physics3DSceneDiagnostic(
+                                Physics3DTransformMath.CodeInvalidJointParameters, e, BuiltInComponents.FixedJoint3DTypeName,
+                                $"FixedJoint3D on entity '{e}' has invalid anchor or negative break threshold."));
+                        }
+                        else
+                        {
+                            bool enabled = (fj.Flags & (uint)FixedJoint3DFlags.Enabled) != 0u;
+                            bool disableCol = (fj.Flags & (uint)FixedJoint3DFlags.DisableConnectedCollision) != 0u;
+                            bool autoDetect = (fj.Flags & (uint)FixedJoint3DFlags.AutoDetectAnchor) != 0u;
+                            var space = (fj.Flags & (uint)FixedJoint3DFlags.WorldSpaceAnchors) != 0u
+                                ? Physics3DJointSpace.WorldSpace
+                                : Physics3DJointSpace.LocalToEntity;
+                            var desc = Joint3DCreateDesc.CreateFixed(
+                                default, default,
+                                anchorA: fj.ConnectedLocalAnchor,
+                                anchorB: fj.LocalAnchor,
+                                space: space,
+                                autoDetectAnchor: autoDetect,
+                                breakForce: fj.BreakForce,
+                                breakTorque: fj.BreakTorque,
+                                tagId: fj.TagId,
+                                disableConnectedCollision: disableCol,
+                                enabled: enabled);
+                            outJointPlans.Add(new PreparedJointPlan(e, fj.ConnectedEntity, desc, null));
+                        }
+                    }
+                }
+
+                if (hingeJoints.TryGetValue(e, out HingeJoint3D hj))
+                {
+                    if (ValidateJointPairing(e, hj.ConnectedEntity, BuiltInComponents.HingeJoint3DTypeName))
+                    {
+                        bool useLimits = (hj.Flags & (byte)HingeJoint3DFlags.UseLimits) != 0;
+                        float limMinDeg = useLimits ? hj.LimitsMinDegrees : -180.0f;
+                        float limMaxDeg = useLimits ? hj.LimitsMaxDegrees : 180.0f;
+                        bool paramsValid =
+                            IsFiniteV3(hj.LocalAnchor) && IsFiniteV3(hj.LocalAxis) &&
+                            IsFiniteV3(hj.ConnectedLocalAnchor) && IsFiniteV3(hj.ConnectedLocalAxis) &&
+                            hj.LocalAxis.LengthSquared() > 1e-10f && hj.ConnectedLocalAxis.LengthSquared() > 1e-10f &&
+                            float.IsFinite(limMinDeg) && float.IsFinite(limMaxDeg) &&
+                            limMinDeg >= -180.001f && limMinDeg <= 0.0f &&
+                            limMaxDeg >= 0.0f && limMaxDeg <= 180.001f &&
+                            (limMinDeg != limMaxDeg || hj.LimitSpringFrequency > 0.0f) &&
+                            float.IsFinite(hj.LimitSpringFrequency) && hj.LimitSpringFrequency >= 0.0f &&
+                            float.IsFinite(hj.LimitSpringDamping) && hj.LimitSpringDamping >= 0.0f &&
+                            float.IsFinite(hj.MaxFrictionTorque) && hj.MaxFrictionTorque >= 0.0f &&
+                            float.IsFinite(hj.MotorTargetVelocity) && float.IsFinite(hj.MotorTargetAngleDegrees) &&
+                            float.IsFinite(hj.MotorMaxTorque) && hj.MotorMaxTorque >= 0.0f &&
+                            float.IsFinite(hj.BreakForce) && hj.BreakForce >= 0.0f &&
+                            float.IsFinite(hj.BreakTorque) && hj.BreakTorque >= 0.0f &&
+                            hj.MotorMode <= 3;
+
+                        if (!paramsValid)
+                        {
+                            diagnostics.Add(new Physics3DSceneDiagnostic(
+                                Physics3DTransformMath.CodeInvalidJointParameters, e, BuiltInComponents.HingeJoint3DTypeName,
+                                $"HingeJoint3D on entity '{e}' has invalid axis, limits [{limMinDeg:G4}, {limMaxDeg:G4}], motor, or break parameters."));
+                        }
+                        else
+                        {
+                            const float degToRad = MathF.PI / 180.0f;
+                            bool enabled = (hj.Flags & (byte)HingeJoint3DFlags.Enabled) != 0;
+                            bool disableCol = (hj.Flags & (byte)HingeJoint3DFlags.DisableConnectedCollision) != 0;
+                            var space = (hj.Flags & (byte)HingeJoint3DFlags.WorldSpaceAnchors) != 0
+                                ? Physics3DJointSpace.WorldSpace
+                                : Physics3DJointSpace.LocalToEntity;
+                            var desc = Joint3DCreateDesc.CreateHinge(
+                                default, default,
+                                anchorA: hj.ConnectedLocalAnchor,
+                                anchorB: hj.LocalAnchor,
+                                axisA: hj.ConnectedLocalAxis,
+                                axisB: hj.LocalAxis,
+                                space: space,
+                                limitsMinRadians: limMinDeg * degToRad,
+                                limitsMaxRadians: limMaxDeg * degToRad,
+                                limitSpringFrequency: hj.LimitSpringFrequency,
+                                limitSpringDamping: hj.LimitSpringDamping,
+                                maxFrictionTorque: hj.MaxFrictionTorque,
+                                motorFrequency: 6.0f,
+                                motorDamping: 1.0f,
+                                motorMaxTorque: hj.MotorMaxTorque,
+                                breakForce: hj.BreakForce,
+                                breakTorque: hj.BreakTorque,
+                                tagId: hj.TagId,
+                                disableConnectedCollision: disableCol,
+                                enabled: enabled);
+                            Joint3DControl? initCtrl = null;
+                            var mode = (Physics3DMotorMode)hj.MotorMode;
+                            if (mode == Physics3DMotorMode.Velocity)
+                            {
+                                initCtrl = Joint3DControl.SetHingeVelocityMotor(hj.MotorTargetVelocity, hj.MotorMaxTorque);
+                            }
+                            else if (mode == Physics3DMotorMode.Position)
+                            {
+                                initCtrl = Joint3DControl.SetHingePositionMotor(hj.MotorTargetAngleDegrees * degToRad, hj.MotorMaxTorque);
+                            }
+                            else if (mode == Physics3DMotorMode.PositionAndVelocity)
+                            {
+                                initCtrl = new Joint3DControl
+                                {
+                                    Flags = Physics3DJointControlFlags.SetMotor | Physics3DJointControlFlags.WakeBodies,
+                                    MotorTX = Physics3DMotorMode.PositionAndVelocity,
+                                    TargetAngularScalar = hj.MotorTargetAngleDegrees * degToRad,
+                                    TargetAngularVelocity = new Vector3(hj.MotorTargetVelocity, 0.0f, 0.0f),
+                                    MotorMaxTorqueOrForce = hj.MotorMaxTorque,
+                                    TargetOrientation = Quaternion.Identity,
+                                };
+                            }
+                            outJointPlans.Add(new PreparedJointPlan(e, hj.ConnectedEntity, desc, initCtrl));
+                        }
+                    }
+                }
+
+                if (distanceJoints.TryGetValue(e, out DistanceJoint3D dj))
+                {
+                    if (ValidateJointPairing(e, dj.ConnectedEntity, BuiltInComponents.DistanceJoint3DTypeName))
+                    {
+                        bool autoDist = (dj.Flags & (byte)DistanceJoint3DFlags.AutoDetectDistance) != 0;
+                        float minD = autoDist ? -1.0f : dj.MinDistance;
+                        float maxD = autoDist ? -1.0f : dj.MaxDistance;
+                        bool distRangeOk = (minD < 0.0f && maxD < 0.0f) || (minD >= 0.0f && maxD >= minD);
+                        bool paramsValid =
+                            IsFiniteV3(dj.LocalAnchor) && IsFiniteV3(dj.ConnectedLocalAnchor) &&
+                            float.IsFinite(minD) && float.IsFinite(maxD) && distRangeOk &&
+                            float.IsFinite(dj.SpringFrequency) && dj.SpringFrequency >= 0.0f &&
+                            float.IsFinite(dj.SpringDamping) && dj.SpringDamping >= 0.0f &&
+                            float.IsFinite(dj.BreakForce) && dj.BreakForce >= 0.0f &&
+                            dj.SpringMode <= 2;
+
+                        if (!paramsValid)
+                        {
+                            diagnostics.Add(new Physics3DSceneDiagnostic(
+                                Physics3DTransformMath.CodeInvalidJointParameters, e, BuiltInComponents.DistanceJoint3DTypeName,
+                                $"DistanceJoint3D on entity '{e}' has invalid range [{minD:G4}, {maxD:G4}], spring, or break parameters."));
+                        }
+                        else
+                        {
+                            bool enabled = (dj.Flags & (byte)DistanceJoint3DFlags.Enabled) != 0;
+                            bool disableCol = (dj.Flags & (byte)DistanceJoint3DFlags.DisableConnectedCollision) != 0;
+                            var space = (dj.Flags & (byte)DistanceJoint3DFlags.WorldSpaceAnchors) != 0
+                                ? Physics3DJointSpace.WorldSpace
+                                : Physics3DJointSpace.LocalToEntity;
+                            var desc = Joint3DCreateDesc.CreateDistance(
+                                default, default,
+                                anchorA: dj.ConnectedLocalAnchor,
+                                anchorB: dj.LocalAnchor,
+                                space: space,
+                                minDistance: minD,
+                                maxDistance: maxD,
+                                springMode: (Physics3DSpringMode)dj.SpringMode,
+                                springFrequency: dj.SpringFrequency,
+                                springDamping: dj.SpringDamping,
+                                breakForce: dj.BreakForce,
+                                tagId: dj.TagId,
+                                disableConnectedCollision: disableCol,
+                                enabled: enabled);
+                            outJointPlans.Add(new PreparedJointPlan(e, dj.ConnectedEntity, desc, null));
+                        }
+                    }
+                }
+            }
         }
 
         return diagnostics.Count == 0;

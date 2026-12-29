@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Atlantis.Engine.Native;
 
-// Blittable C ABI v1.34/v1.35/v1.37/v1.39 3D physics structs matching atlantis_runtime_capi.h byte-for-byte (Specs 0344, 0348, 0350 & 0354).
+// Blittable C ABI v1.34/v1.35/v1.37/v1.39/v1.42 3D physics structs matching atlantis_runtime_capi.h byte-for-byte (Specs 0344, 0348, 0350, 0354 & 0356).
 
 internal static class NativePhysicsConstants
 {
@@ -10,6 +10,7 @@ internal static class NativePhysicsConstants
     internal const uint RequiredP1AbiMinor = 35u;
     internal const uint RequiredP2AbiMinor = 37u;
     internal const uint RequiredP3AbiMinor = 39u;
+    internal const uint RequiredP4AAbiMinor = 42u;
 
     internal const uint CmdCreateBoxBody = 1u;
     internal const uint CmdDestroyBody = 2u;
@@ -49,6 +50,7 @@ internal static class NativePhysicsConstants
     internal const uint DebugFlagTriggers = 1u << 1;
     internal const uint DebugFlagSleeping = 1u << 2;
     internal const uint DebugFlagCenterOfMass = 1u << 3;
+    internal const uint DebugFlagJoints = 1u << 4;
 
     internal const uint CharCreateFlagEnableInnerBody = 1u << 0;
     internal const uint CharCreateFlagEnhancedInternalEdge = 1u << 1;
@@ -68,6 +70,31 @@ internal static class NativePhysicsConstants
     internal const uint CharTpFlagClearVelocity = 1u << 0;
     internal const uint CharTpFlagApplyRotation = 1u << 1;
     internal const uint CharTpFlagResetTimers = 1u << 2;
+
+    internal const uint JointKindFixed = 1u;
+    internal const uint JointKindHinge = 2u;
+    internal const uint JointKindDistance = 3u;
+    internal const uint JointKindSixDof = 4u;
+
+    internal const uint JointCreateFlagEnabled = 1u << 0;
+    internal const uint JointCreateFlagDisableConnectedCollision = 1u << 1;
+    internal const uint JointCreateFlagAutoDetectAnchor = 1u << 2;
+    internal const uint JointCreateFlagSwingPyramid = 1u << 3;
+
+    internal const uint JointCtrlFlagSetEnabled = 1u << 0;
+    internal const uint JointCtrlFlagEnabledValue = 1u << 1;
+    internal const uint JointCtrlFlagSetMotor = 1u << 2;
+    internal const uint JointCtrlFlagSetLimits = 1u << 3;
+    internal const uint JointCtrlFlagSetSpring = 1u << 4;
+    internal const uint JointCtrlFlagSetFriction = 1u << 5;
+    internal const uint JointCtrlFlagWakeBodies = 1u << 6;
+
+    internal const uint JointStateFlagEnabled = 1u << 0;
+    internal const uint JointStateFlagBroken = 1u << 1;
+    internal const uint JointStateFlagJustBroke = 1u << 2;
+    internal const uint JointStateFlagMotorActive = 1u << 3;
+    internal const uint JointStateFlagAtMinLimit = 1u << 4;
+    internal const uint JointStateFlagAtMaxLimit = 1u << 5;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -572,4 +599,115 @@ internal struct NativePhysicsCharacterState
     public float GroundVelY;
     public float GroundVelZ;
     public uint Reserved4;
+}
+
+// 16-byte sequential layout matching AtlantisPhysicsJointHandle in atlantis_runtime_capi.h (Spec 0356 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsJointHandle
+{
+    public uint WorldId;
+    public uint Slot;
+    public uint Generation;
+    public uint Reserved;
+}
+
+// 256-byte sequential layout matching AtlantisPhysicsJointCreateDescV1 in atlantis_runtime_capi.h (Spec 0356 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativePhysicsJointCreateDesc
+{
+    public uint StructSize;
+    public uint Kind;
+    public uint Space;
+    public uint Flags;
+    public NativePhysicsBodyHandle BodyA;
+    public NativePhysicsBodyHandle BodyB;
+    public float AnchorAX;
+    public float AnchorAY;
+    public float AnchorAZ;
+    public uint TagId;
+    public float AnchorBX;
+    public float AnchorBY;
+    public float AnchorBZ;
+    public uint SpringMode;
+    public float AxisAX;
+    public float AxisAY;
+    public float AxisAZ;
+    public float MotorFrequency;
+    public float NormalAX;
+    public float NormalAY;
+    public float NormalAZ;
+    public float MotorDamping;
+    public float AxisBX;
+    public float AxisBY;
+    public float AxisBZ;
+    public float MotorMaxForce;
+    public float NormalBX;
+    public float NormalBY;
+    public float NormalBZ;
+    public float MotorMaxTorque;
+    public fixed float LimitsMin[6];
+    public fixed float LimitsMax[6];
+    public fixed float SpringFrequency[3];
+    public float BreakForce;
+    public fixed float SpringDamping[3];
+    public float BreakTorque;
+    public fixed float MaxFriction[6];
+    public byte VelocityStepsOverride;
+    public byte PositionStepsOverride;
+    public byte Reserved0;
+    public byte Reserved1;
+    public uint Reserved2;
+}
+
+// 112-byte sequential layout matching AtlantisPhysicsJointControlV1 in atlantis_runtime_capi.h (Spec 0356 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativePhysicsJointControl
+{
+    public uint StructSize;
+    public uint Flags;
+    public NativePhysicsJointHandle Joint;
+    public fixed byte MotorStates[6];
+    public byte SpringMode;
+    public byte Reserved0;
+    public float TargetLinVelX;
+    public float TargetLinVelY;
+    public float TargetLinVelZ;
+    public float TargetAngularScalar;
+    public float TargetPosX;
+    public float TargetPosY;
+    public float TargetPosZ;
+    public float MaxFrictionScalar;
+    public float TargetAngVelX;
+    public float TargetAngVelY;
+    public float TargetAngVelZ;
+    public float SpringFrequency;
+    public float TargetOrientX;
+    public float TargetOrientY;
+    public float TargetOrientZ;
+    public float TargetOrientW;
+    public float LimitMin;
+    public float LimitMax;
+    public float SpringDamping;
+    public float MotorMaxTorqueOrForce;
+}
+
+// 128-byte sequential layout matching AtlantisPhysicsJointStateV1 in atlantis_runtime_capi.h (Spec 0356 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsJointState
+{
+    public uint StructSize;
+    public uint Kind;
+    public uint Flags;
+    public uint TagId;
+    public NativePhysicsJointHandle Joint;
+    public NativePhysicsBodyHandle BodyA;
+    public NativePhysicsBodyHandle BodyB;
+    public NativeGuid EntityA;
+    public NativeGuid EntityB;
+    public ulong EntityAGeneration;
+    public ulong EntityBGeneration;
+    public float CurrentAngle;
+    public float CurrentDistance;
+    public float AppliedForce;
+    public float AppliedTorque;
 }

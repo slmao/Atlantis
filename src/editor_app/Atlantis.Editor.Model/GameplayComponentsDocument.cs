@@ -212,9 +212,27 @@ public static class GameplayComponentsCodec
             choices = [(0, "StaticTriangleMesh"), (1, "ConvexHull")];
             return true;
         }
+        else if (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, StringComparison.Ordinal) &&
+                 fieldName == "MotorMode")
+        {
+            choices = [(0, "Off"), (1, "Velocity"), (2, "Position"), (3, "PositionAndVelocity")];
+            return true;
+        }
+        else if (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, StringComparison.Ordinal) &&
+                 fieldName == "SpringMode")
+        {
+            choices = [(0, "FrequencyAndDamping"), (1, "StiffnessAndDamping"), (2, "MassNormalizedStiffnessAndDamping")];
+            return true;
+        }
         choices = Array.Empty<(byte, string)>();
         return false;
     }
+
+    public static bool IsOptionalWorldJointEntityField(string componentTypeName, string fieldName) =>
+        fieldName == "ConnectedEntity" &&
+        (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName, StringComparison.Ordinal) ||
+         string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, StringComparison.Ordinal) ||
+         string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, StringComparison.Ordinal));
 
     public static GameplayComponentData CreateDefaultComponent(GameplayComponentSchema schema, EntityGuid ownerEntity)
     {
@@ -230,6 +248,9 @@ public static class GameplayComponentsCodec
         bool isMesh3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName, StringComparison.Ordinal);
         bool isHf3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName, StringComparison.Ordinal);
         bool isChar3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, StringComparison.Ordinal);
+        bool isFixedJoint3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName, StringComparison.Ordinal);
+        bool isHingeJoint3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, StringComparison.Ordinal);
+        bool isDistanceJoint3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, StringComparison.Ordinal);
 
         foreach (GameplayFieldSchema f in schema.Fields)
         {
@@ -291,6 +312,25 @@ public static class GameplayComponentsCodec
                 if (f.Name == "CollisionMask") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 0xFFFFFFFFUL); continue; }
                 if (f.Name == "Flags") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 0x3DUL); continue; }
             }
+            else if (isFixedJoint3D)
+            {
+                if (f.Name == "ConnectedEntity") { fields[f.Name] = GameplayFieldValue.FromEntityGuid(default); continue; }
+                if (f.Name == "Flags") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 0x07UL); continue; }
+            }
+            else if (isHingeJoint3D)
+            {
+                if (f.Name == "ConnectedEntity") { fields[f.Name] = GameplayFieldValue.FromEntityGuid(default); continue; }
+                if (f.Name is "LocalAxis" or "ConnectedLocalAxis") { fields[f.Name] = GameplayFieldValue.FromVector(GameplayFieldKind.Vector3, new Vector4(0.0f, 1.0f, 0.0f, 0.0f)); continue; }
+                if (f.Name == "LimitsMinDegrees") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, -180.0); continue; }
+                if (f.Name == "LimitsMaxDegrees") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 180.0); continue; }
+                if (f.Name == "Flags") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 0x03UL); continue; }
+            }
+            else if (isDistanceJoint3D)
+            {
+                if (f.Name == "ConnectedEntity") { fields[f.Name] = GameplayFieldValue.FromEntityGuid(default); continue; }
+                if (f.Name is "MinDistance" or "MaxDistance") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, -1.0); continue; }
+                if (f.Name == "Flags") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 0x07UL); continue; }
+            }
 
             fields[f.Name] = kind switch
             {
@@ -314,7 +354,10 @@ public static class GameplayComponentsCodec
         return new GameplayComponentData(schema.Name, fields);
     }
 
-    public static bool TryParseScalarInput(GameplayFieldKind kind, string text, out GameplayFieldValue value, out string? error)
+    public static bool TryParseScalarInput(GameplayFieldKind kind, string text, out GameplayFieldValue value, out string? error) =>
+        TryParseScalarInput(kind, text, allowNilEntityGuid: false, out value, out error);
+
+    public static bool TryParseScalarInput(GameplayFieldKind kind, string text, bool allowNilEntityGuid, out GameplayFieldValue value, out string? error)
     {
         value = default;
         error = null;
@@ -354,9 +397,13 @@ public static class GameplayComponentsCodec
                 { value = GameplayFieldValue.FromFloat(kind, f64 == 0.0 ? 0.0 : f64); return true; }
                 error = "Expected finite Float64 number."; return false;
             case GameplayFieldKind.EntityGuid:
-                if (TryParseStrictGuid(s, out Guid eg) && eg != Guid.Empty)
-                { value = GameplayFieldValue.FromEntityGuid(EntityGuid.Parse(eg.ToString("D"))); return true; }
-                error = "Expected non-nil canonical EntityGuid."; return false;
+                if (allowNilEntityGuid && string.IsNullOrEmpty(s))
+                { value = GameplayFieldValue.FromEntityGuid(default); return true; }
+                if (TryParseStrictGuid(s, out Guid eg) && (allowNilEntityGuid || eg != Guid.Empty))
+                { value = GameplayFieldValue.FromEntityGuid(eg == Guid.Empty ? default : EntityGuid.Parse(eg.ToString("D"))); return true; }
+                error = allowNilEntityGuid
+                    ? "Expected canonical EntityGuid or empty/nil (00000000-0000-0000-0000-000000000000) for world anchor."
+                    : "Expected non-nil canonical EntityGuid."; return false;
             case GameplayFieldKind.AssetGuid:
                 if (TryParseStrictGuid(s, out Guid ag) && ag != Guid.Empty)
                 { value = GameplayFieldValue.FromAssetGuid(AssetGuid.Parse(ag.ToString("D"))); return true; }
@@ -836,6 +883,53 @@ public static class GameplayComponentsCodec
                 diags.Add(new("GSC005", entStr, comp.TypeName, "Flags", $"{cPtr}/fields/Flags", "Flags contains unsupported bitflags (valid mask 0x3F)."));
             }
         }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName, StringComparison.Ordinal))
+        {
+            CheckNonNeg("BreakForce");
+            CheckNonNeg("BreakTorque");
+            if (comp.Fields.TryGetValue("Flags", out GameplayFieldValue fv) && (fv.UIntValue & ~0x0FUL) != 0UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "Flags", $"{cPtr}/fields/Flags", "Flags contains unsupported bitflags (valid mask 0x0F)."));
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, StringComparison.Ordinal))
+        {
+            CheckNonNeg("LimitSpringFrequency");
+            CheckNonNeg("LimitSpringDamping");
+            CheckNonNeg("MaxFrictionTorque");
+            CheckNonNeg("MotorMaxTorque");
+            CheckNonNeg("BreakForce");
+            CheckNonNeg("BreakTorque");
+            if (comp.Fields.TryGetValue("LocalAxis", out GameplayFieldValue la) &&
+                new Vector3(la.VectorValue.X, la.VectorValue.Y, la.VectorValue.Z).LengthSquared() <= 1e-10f)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "LocalAxis", $"{cPtr}/fields/LocalAxis", "Field 'LocalAxis' must be non-zero."));
+            if (comp.Fields.TryGetValue("ConnectedLocalAxis", out GameplayFieldValue cla) &&
+                new Vector3(cla.VectorValue.X, cla.VectorValue.Y, cla.VectorValue.Z).LengthSquared() <= 1e-10f)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "ConnectedLocalAxis", $"{cPtr}/fields/ConnectedLocalAxis", "Field 'ConnectedLocalAxis' must be non-zero."));
+            if (comp.Fields.TryGetValue("LimitsMinDegrees", out GameplayFieldValue lmin) &&
+                (!double.IsFinite(lmin.FloatValue) || lmin.FloatValue < -180.001 || lmin.FloatValue > 0.0))
+                diags.Add(new("GSC005", entStr, comp.TypeName, "LimitsMinDegrees", $"{cPtr}/fields/LimitsMinDegrees", "LimitsMinDegrees must be in [-180, 0]."));
+            if (comp.Fields.TryGetValue("LimitsMaxDegrees", out GameplayFieldValue lmax) &&
+                (!double.IsFinite(lmax.FloatValue) || lmax.FloatValue < 0.0 || lmax.FloatValue > 180.001))
+                diags.Add(new("GSC005", entStr, comp.TypeName, "LimitsMaxDegrees", $"{cPtr}/fields/LimitsMaxDegrees", "LimitsMaxDegrees must be in [0, 180]."));
+            if (comp.Fields.TryGetValue("MotorMode", out GameplayFieldValue mm) && mm.UIntValue > 3UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "MotorMode", $"{cPtr}/fields/MotorMode", "MotorMode must be 0, 1, 2, or 3."));
+            if (comp.Fields.TryGetValue("Flags", out GameplayFieldValue fv) && (fv.UIntValue & ~0x0FUL) != 0UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "Flags", $"{cPtr}/fields/Flags", "Flags contains unsupported bitflags (valid mask 0x0F)."));
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, StringComparison.Ordinal))
+        {
+            CheckNonNeg("SpringFrequency");
+            CheckNonNeg("SpringDamping");
+            CheckNonNeg("BreakForce");
+            if (comp.Fields.TryGetValue("MinDistance", out GameplayFieldValue dmin) &&
+                comp.Fields.TryGetValue("MaxDistance", out GameplayFieldValue dmax) &&
+                (dmin.FloatValue >= 0.0 || dmax.FloatValue >= 0.0) &&
+                (dmin.FloatValue < 0.0 || dmax.FloatValue < 0.0 || dmin.FloatValue > dmax.FloatValue))
+                diags.Add(new("GSC005", entStr, comp.TypeName, "MaxDistance", $"{cPtr}/fields/MaxDistance", "MinDistance/MaxDistance must both be < 0 (auto) or satisfy 0 <= MinDistance <= MaxDistance."));
+            if (comp.Fields.TryGetValue("SpringMode", out GameplayFieldValue sm) && sm.UIntValue > 2UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "SpringMode", $"{cPtr}/fields/SpringMode", "SpringMode must be 0, 1, or 2."));
+            if (comp.Fields.TryGetValue("Flags", out GameplayFieldValue fv) && (fv.UIntValue & ~0x0FUL) != 0UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "Flags", $"{cPtr}/fields/Flags", "Flags contains unsupported bitflags (valid mask 0x0F)."));
+        }
     }
 
     // Deterministic canonical UTF-8 JSON matching Atlantis.Engine.SceneComponents.WriteCanonicalJson byte-for-byte.
@@ -961,9 +1055,14 @@ public static class GameplayComponentsCodec
                 break;
             case GameplayFieldKind.EntityGuid:
                 if (val.EntityGuidValue.IsNil)
-                    diags.Add(new("GSC002", entStr, typeName, fieldName, ptr, $"EntityGuid field '{fieldName}' must not be nil."));
+                {
+                    if (!IsOptionalWorldJointEntityField(typeName, fieldName))
+                        diags.Add(new("GSC002", entStr, typeName, fieldName, ptr, $"EntityGuid field '{fieldName}' must not be nil."));
+                }
                 else if (liveSceneEntities is not null && !liveSceneEntities.Contains(val.EntityGuidValue))
+                {
                     diags.Add(new("GSC002", entStr, typeName, fieldName, ptr, $"EntityGuid '{val.EntityGuidValue}' does not exist in this scene."));
+                }
                 break;
             case GameplayFieldKind.AssetGuid:
                 if (val.AssetGuidValue.IsNil)
@@ -1020,9 +1119,12 @@ public static class GameplayComponentsCodec
                 if (TryReadVec(val, 4, out Vector4 v4)) { result = GameplayFieldValue.FromVector(kind, v4); return true; }
                 break;
             case GameplayFieldKind.EntityGuid:
-                if (val.Kind == StrictKind.String && TryParseStrictGuid(val.Str!, out Guid eg) && eg != Guid.Empty)
-                { result = GameplayFieldValue.FromEntityGuid(EntityGuid.Parse(eg.ToString("D"))); return true; }
+            {
+                bool allowNil = IsOptionalWorldJointEntityField(typeName, fieldName);
+                if (val.Kind == StrictKind.String && TryParseStrictGuid(val.Str!, out Guid eg) && (allowNil || eg != Guid.Empty))
+                { result = GameplayFieldValue.FromEntityGuid(eg == Guid.Empty ? default : EntityGuid.Parse(eg.ToString("D"))); return true; }
                 break;
+            }
             case GameplayFieldKind.AssetGuid:
                 if (val.Kind == StrictKind.String && TryParseStrictGuid(val.Str!, out Guid ag) && ag != Guid.Empty)
                 { result = GameplayFieldValue.FromAssetGuid(AssetGuid.Parse(ag.ToString("D"))); return true; }

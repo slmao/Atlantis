@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 41u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 42u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -392,6 +392,23 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_rt_set_gi_debug_view, 363);
   CAPI_REQUIRE_FN(atlantis_rt_get_gi_debug_view, 364);
   CAPI_REQUIRE_FN(atlantis_rt_get_gi_stats, 365);
+  /* Spec 0356 R2 / C ABI v1.42 3D physics P4-A joint & constraint layout & linkage check. */
+  if (sizeof(AtlantisPhysicsJointHandle) != 16u) return 366;
+  if (sizeof(AtlantisPhysicsJointCreateDescV1) != 256u) return 367;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, body_a) != 16u) return 368;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, anchor_a) != 48u) return 369;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, limits_min) != 144u) return 370;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, break_force) != 204u) return 371;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, max_friction) != 224u) return 372;
+  if (sizeof(AtlantisPhysicsJointControlV1) != 112u) return 373;
+  if (offsetof(AtlantisPhysicsJointControlV1, target_linear_velocity) != 32u) return 374;
+  if (offsetof(AtlantisPhysicsJointControlV1, target_orientation) != 80u) return 375;
+  if (sizeof(AtlantisPhysicsJointStateV1) != 128u) return 376;
+  if (offsetof(AtlantisPhysicsJointStateV1, entity_a_generation) != 96u) return 377;
+  CAPI_REQUIRE_FN(atlantis_physics_joint_create, 378);
+  CAPI_REQUIRE_FN(atlantis_physics_joint_destroy, 379);
+  CAPI_REQUIRE_FN(atlantis_physics_joint_set_controls, 380);
+  CAPI_REQUIRE_FN(atlantis_physics_joint_read_states, 381);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

@@ -50,6 +50,18 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public Physics3DCharacterState CachedState;
     }
 
+    private struct JointEntry
+    {
+        public uint Generation;
+        public bool Occupied;
+        public bool HasPendingControl;
+        public Physics3DBodyHandle BodyA;
+        public Physics3DBodyHandle BodyB;
+        public NativePhysicsJointHandle NativeHandle;
+        public NativePhysicsJointControl PendingControl;
+        public Physics3DJointState CachedState;
+    }
+
     private struct PendingCommand
     {
         public uint Kind;
@@ -88,9 +100,22 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     private Physics3DCharacterState[] _lastCharacterStates = new Physics3DCharacterState[16];
     private int _lastCharacterStateCount;
 
+    private JointEntry[] _jointEntries = new JointEntry[16];
+    private int _jointEntryCount;
+    private int[] _freeJointSlots = new int[16];
+    private int _freeJointSlotCount;
+    private int[] _nativeJointSlotToManaged = new int[16];
+    private NativePhysicsJointControl[] _flushJointControlScratch = new NativePhysicsJointControl[16];
+    private NativePhysicsJointState[] _nativeJointStateScratch = new NativePhysicsJointState[16];
+    private Physics3DJointState[] _lastJointStates = new Physics3DJointState[16];
+    private int _lastJointStateCount;
+    private PhysicsJointBrokenEvent[] _jointBrokenEvents = new PhysicsJointBrokenEvent[16];
+    private int _jointBrokenEventCount;
+
     private readonly System.Collections.Generic.List<Physics3DBodyHandle> _syncedSceneBodies = new();
     private readonly System.Collections.Generic.List<Physics3DShapeHandle> _syncedSceneShapes = new();
     private readonly System.Collections.Generic.List<Physics3DCharacterHandle> _syncedSceneCharacters = new();
+    private readonly System.Collections.Generic.List<Physics3DJointHandle> _syncedSceneJoints = new();
 
     private PendingCommand[] _pending = new PendingCommand[64];
     private int _pendingCount;
@@ -156,6 +181,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _triggerEvents = new PhysicsTriggerEvent[Math.Min(eventCap, 512)];
         Array.Fill(_nativeSlotToManaged, -1);
         Array.Fill(_nativeCharSlotToManaged, -1);
+        Array.Fill(_nativeJointSlotToManaged, -1);
     }
 
     internal static (Physics3DHost? Host, string? Error) Create(Physics3DWorldConfig config, string? sdkRoot)
@@ -185,6 +211,8 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     public ReadOnlySpan<PhysicsContactEvent> LastContactEvents => _contactEvents.AsSpan(0, _contactEventCount);
     public ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents => _triggerEvents.AsSpan(0, _triggerEventCount);
     public ReadOnlySpan<Physics3DCharacterState> LastCharacterStates => _lastCharacterStates.AsSpan(0, _lastCharacterStateCount);
+    public ReadOnlySpan<Physics3DJointState> LastJointStates => _lastJointStates.AsSpan(0, _lastJointStateCount);
+    public ReadOnlySpan<PhysicsJointBrokenEvent> LastJointBrokenEvents => _jointBrokenEvents.AsSpan(0, _jointBrokenEventCount);
     internal long BoundaryTicks => _bridge?.BoundaryTicks ?? 0L;
     internal long BoundaryCrossings => _bridge?.BoundaryCrossings ?? 0L;
     internal bool SteppedThisTick => _steppedThisTick;
@@ -221,6 +249,11 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _charEntryCount = 0;
         _freeCharSlotCount = 0;
         _lastCharacterStateCount = 0;
+        _jointEntryCount = 0;
+        _freeJointSlotCount = 0;
+        _lastJointStateCount = 0;
+        _jointBrokenEventCount = 0;
+        _syncedSceneJoints.Clear();
         _syncedSceneBodies.Clear();
         _syncedSceneShapes.Clear();
         _syncedSceneCharacters.Clear();
@@ -234,6 +267,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _steppedThisTick = false;
         Array.Fill(_nativeSlotToManaged, -1);
         Array.Fill(_nativeCharSlotToManaged, -1);
+        Array.Fill(_nativeJointSlotToManaged, -1);
     }
 
     internal void BeginTick(IWorldView world, IEventBus? events, float fixedDt)
@@ -242,6 +276,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         {
             bus.Reserve<PhysicsContactEvent>(_initialEventCapacity);
             bus.Reserve<PhysicsTriggerEvent>(Math.Min(_initialEventCapacity, 512));
+            bus.Reserve<PhysicsJointBrokenEvent>(Math.Min(_initialEventCapacity, 256));
             _eventBusReserved = true;
         }
         _activeWorld = world;
@@ -501,9 +536,17 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     internal Physics3DSceneSyncResult CommitSyncedScene(
         System.Collections.Generic.List<Physics3DSceneSync.PreparedBodyPlan> plans,
         System.Collections.Generic.List<Physics3DShapeHandle> newShapes,
-        System.Collections.Generic.List<Physics3DSceneSync.PreparedCharacterPlan> characterPlans)
+        System.Collections.Generic.List<Physics3DSceneSync.PreparedCharacterPlan> characterPlans,
+        System.Collections.Generic.List<Physics3DSceneSync.PreparedJointPlan> jointPlans)
     {
-        // Destroy previously synced scene characters, bodies & shapes only after the new scene passed all validation & loading.
+        // Destroy previously synced joints, characters, bodies & shapes only after the new scene passed all validation.
+        for (int i = 0; i < _syncedSceneJoints.Count; ++i)
+        {
+            Physics3DJointHandle oldJoint = _syncedSceneJoints[i];
+            if (TryGetJointState(oldJoint, out _)) DestroyJoint(oldJoint);
+        }
+        _syncedSceneJoints.Clear();
+
         for (int i = 0; i < _syncedSceneCharacters.Count; ++i)
         {
             Physics3DCharacterHandle oldChar = _syncedSceneCharacters[i];
@@ -547,8 +590,26 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             _syncedSceneCharacters.Add(ch);
             charMap[cp.Entity] = ch;
         }
+
+        var jointMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DJointHandle>(jointPlans.Count);
+        for (int i = 0; i < jointPlans.Count; ++i)
+        {
+            Physics3DSceneSync.PreparedJointPlan jp = jointPlans[i];
+            Joint3DCreateDesc jDesc = jp.Desc;
+            jDesc.BodyB = entityMap[jp.OwnerEntity];
+            jDesc.BodyA = jp.ConnectedEntity.IsNil ? default : entityMap[jp.ConnectedEntity];
+            Physics3DJointHandle jh = CreateJoint(in jDesc);
+            if (jp.InitialControl is Joint3DControl initCtrl)
+            {
+                SetJointControl(jh, in initCtrl);
+            }
+            _syncedSceneJoints.Add(jh);
+            jointMap[jp.OwnerEntity] = jh;
+        }
+
         return new Physics3DSceneSyncResult(
-            true, Array.Empty<Physics3DSceneDiagnostic>(), plans.Count, newShapes.Count, entityMap, characterPlans.Count, charMap);
+            true, Array.Empty<Physics3DSceneDiagnostic>(), plans.Count, newShapes.Count, entityMap,
+            characterPlans.Count, charMap, jointPlans.Count, jointMap);
     }
 
     public Physics3DCharacterHandle CreateCharacter(in Character3DCreateDesc desc) =>
@@ -749,6 +810,73 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             return true;
         }
         feedback = default;
+        return false;
+    }
+
+    public Physics3DJointHandle CreateJoint(in Joint3DCreateDesc desc)
+    {
+        EnsureLive();
+        FlushInitialCommands();
+
+        NativePhysicsBodyHandle nativeB = ResolveValidEntry(desc.BodyB).NativeHandle;
+        NativePhysicsBodyHandle nativeA = default;
+        if (desc.BodyA.IsValid)
+        {
+            nativeA = ResolveValidEntry(desc.BodyA).NativeHandle;
+        }
+
+        NativePhysicsJointCreateDesc nativeDesc = NativePhysicsBridge.PackJointCreateDesc(in desc, nativeA, nativeB);
+        NativePhysicsJointHandle nativeJoint = _bridge!.CreateJoint(in nativeDesc);
+
+        int slot = AllocateJointSlot();
+        ref JointEntry je = ref _jointEntries[slot];
+        je.Generation = (je.Generation == 0u || je.Generation == uint.MaxValue) ? 1u : (je.Generation + 1u);
+        je.Occupied = true;
+        je.HasPendingControl = false;
+        je.BodyA = desc.BodyA;
+        je.BodyB = desc.BodyB;
+        je.NativeHandle = nativeJoint;
+        EnsureNativeJointSlotMap((int)nativeJoint.Slot + 1);
+        _nativeJointSlotToManaged[nativeJoint.Slot] = slot;
+
+        var managedHandle = new Physics3DJointHandle(_managedWorldId, (uint)slot, je.Generation);
+        je.CachedState = new Physics3DJointState(
+            managedHandle, desc.Kind, Physics3DJointStateFlags.Enabled, desc.TagId,
+            desc.BodyA, desc.BodyB, default, default, 0.0f, 0.0f, 0.0f, 0.0f);
+        RefreshJointStatesFromNative(events: null);
+        return managedHandle;
+    }
+
+    public void DestroyJoint(Physics3DJointHandle handle)
+    {
+        EnsureLive();
+        ref JointEntry je = ref ResolveValidJoint(handle);
+        NativePhysicsJointHandle native = je.NativeHandle;
+        ReleaseManagedJointSlot((int)handle.Slot, native);
+        _bridge!.DestroyJoint(native);
+        RefreshJointStatesFromNative(events: null);
+    }
+
+    public void SetJointControl(Physics3DJointHandle handle, in Joint3DControl control)
+    {
+        EnsureLive();
+        ref JointEntry je = ref ResolveValidJoint(handle);
+        je.PendingControl = NativePhysicsBridge.PackJointControl(je.NativeHandle, in control);
+        je.HasPendingControl = true;
+    }
+
+    public bool TryGetJointState(Physics3DJointHandle handle, out Physics3DJointState state)
+    {
+        if (IsEnabled && handle.WorldId == _managedWorldId && handle.Generation != 0u && handle.Slot < (uint)_jointEntryCount)
+        {
+            ref readonly JointEntry je = ref _jointEntries[handle.Slot];
+            if (je.Occupied && je.Generation == handle.Generation)
+            {
+                state = je.CachedState;
+                return true;
+            }
+        }
+        state = default;
         return false;
     }
 
@@ -1096,6 +1224,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         EnsureLive();
         FlushPendingCommands();
         FlushPendingCharacterControls();
+        FlushPendingJointControls();
         _bridge!.Step(fixedDt, tickIndex);
 
         int count = _bridge.ReadChanges(ref _nativeStateScratch);
@@ -1232,6 +1361,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 
         // Retired handles are only needed through this step's Exit event translation.
         _retiredHandleCount = 0;
+
+        // Read handle-sorted joint states and emit PhysicsJointBrokenEvent onto IEventBus (0 B/tick; ADR 0390 D2-D3).
+        RefreshJointStatesFromNative(canPublish ? events : null);
     }
 
     private void FlushPendingCommands()
@@ -1339,6 +1471,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                 e.PendingDestroy = false;
                 e.CreatedInNative = false;
                 e.NativeHandle = default;
+                DetachManagedJointsForBody(new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation));
                 if (_freeSlotCount == _freeSlots.Length) Array.Resize(ref _freeSlots, _freeSlots.Length * 2);
                 _freeSlots[_freeSlotCount++] = slot;
             }
@@ -1471,6 +1604,129 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         if (!ce.Occupied || ce.Generation != handle.Generation)
             throw new ArgumentException($"Invalid or stale Physics3DCharacterHandle ({handle}).", nameof(handle));
         return ref ce;
+    }
+
+    private void FlushPendingJointControls()
+    {
+        if (_jointEntryCount == 0) return;
+        int count = 0;
+        for (int i = 0; i < _jointEntryCount; ++i)
+        {
+            ref JointEntry je = ref _jointEntries[i];
+            if (!je.Occupied || !je.HasPendingControl) continue;
+            if (count == _flushJointControlScratch.Length)
+                Array.Resize(ref _flushJointControlScratch, _flushJointControlScratch.Length * 2);
+            _flushJointControlScratch[count++] = je.PendingControl;
+            je.HasPendingControl = false;
+        }
+        if (count > 0)
+        {
+            _bridge!.SetJointControls(_flushJointControlScratch.AsSpan(0, count));
+        }
+    }
+
+    private void RefreshJointStatesFromNative(IEventBus? events)
+    {
+        _jointBrokenEventCount = 0;
+        if (_bridge is null || !_bridge.SupportsP4A || _jointEntryCount == 0)
+        {
+            _lastJointStateCount = 0;
+            return;
+        }
+        int jointCount = _bridge.ReadJointStates(ref _nativeJointStateScratch);
+        if (_lastJointStates.Length < jointCount)
+            _lastJointStates = new Physics3DJointState[Math.Max(jointCount, _lastJointStates.Length * 2)];
+        int outIdx = 0;
+        for (int i = 0; i < jointCount; ++i)
+        {
+            ref readonly NativePhysicsJointState ns = ref _nativeJointStateScratch[i];
+            int managedSlot = (ns.Joint.Slot < (uint)_nativeJointSlotToManaged.Length)
+                ? _nativeJointSlotToManaged[ns.Joint.Slot]
+                : -1;
+            if (managedSlot < 0 || managedSlot >= _jointEntryCount || !_jointEntries[managedSlot].Occupied) continue;
+
+            ref JointEntry je = ref _jointEntries[managedSlot];
+            var handle = new Physics3DJointHandle(_managedWorldId, (uint)managedSlot, je.Generation);
+            var st = new Physics3DJointState(
+                handle,
+                (Physics3DJointKind)ns.Kind,
+                (Physics3DJointStateFlags)ns.Flags,
+                ns.TagId,
+                TranslateNativeHandle(ns.BodyA),
+                TranslateNativeHandle(ns.BodyB),
+                new EntityRef(ns.EntityA.ToEntity(), ns.EntityAGeneration),
+                new EntityRef(ns.EntityB.ToEntity(), ns.EntityBGeneration),
+                ns.CurrentAngle,
+                ns.CurrentDistance,
+                ns.AppliedForce,
+                ns.AppliedTorque);
+            je.CachedState = st;
+            _lastJointStates[outIdx++] = st;
+
+            if (st.JustBroke)
+            {
+                var ev = new PhysicsJointBrokenEvent(
+                    st.Joint, st.Kind, st.EntityA, st.EntityB, st.TagId, st.AppliedForce, st.AppliedTorque);
+                if (_jointBrokenEventCount == _jointBrokenEvents.Length)
+                    Array.Resize(ref _jointBrokenEvents, _jointBrokenEvents.Length * 2);
+                _jointBrokenEvents[_jointBrokenEventCount++] = ev;
+                if (events is not null) events.Publish(in ev);
+            }
+        }
+        _lastJointStateCount = outIdx;
+    }
+
+    private void ReleaseManagedJointSlot(int slot, NativePhysicsJointHandle native)
+    {
+        if (native.Slot < (uint)_nativeJointSlotToManaged.Length && _nativeJointSlotToManaged[native.Slot] == slot)
+            _nativeJointSlotToManaged[native.Slot] = -1;
+        ref JointEntry je = ref _jointEntries[slot];
+        je.Occupied = false;
+        je.HasPendingControl = false;
+        je.BodyA = default;
+        je.BodyB = default;
+        je.NativeHandle = default;
+        if (_freeJointSlotCount == _freeJointSlots.Length)
+            Array.Resize(ref _freeJointSlots, _freeJointSlots.Length * 2);
+        _freeJointSlots[_freeJointSlotCount++] = slot;
+    }
+
+    private void DetachManagedJointsForBody(Physics3DBodyHandle body)
+    {
+        for (int i = 0; i < _jointEntryCount; ++i)
+        {
+            if (!_jointEntries[i].Occupied) continue;
+            if (_jointEntries[i].BodyA == body || _jointEntries[i].BodyB == body)
+            {
+                ReleaseManagedJointSlot(i, _jointEntries[i].NativeHandle);
+            }
+        }
+    }
+
+    private int AllocateJointSlot()
+    {
+        if (_freeJointSlotCount > 0) return _freeJointSlots[--_freeJointSlotCount];
+        if (_jointEntryCount == _jointEntries.Length) Array.Resize(ref _jointEntries, _jointEntryCount * 2);
+        return _jointEntryCount++;
+    }
+
+    private void EnsureNativeJointSlotMap(int needed)
+    {
+        if (_nativeJointSlotToManaged.Length >= needed) return;
+        int oldLen = _nativeJointSlotToManaged.Length;
+        int next = Math.Max(needed, oldLen * 2);
+        Array.Resize(ref _nativeJointSlotToManaged, next);
+        Array.Fill(_nativeJointSlotToManaged, -1, oldLen, next - oldLen);
+    }
+
+    private ref JointEntry ResolveValidJoint(Physics3DJointHandle handle)
+    {
+        if (handle.WorldId != _managedWorldId || handle.Generation == 0u || handle.Slot >= (uint)_jointEntryCount)
+            throw new ArgumentException($"Invalid or stale Physics3DJointHandle ({handle}).", nameof(handle));
+        ref JointEntry je = ref _jointEntries[handle.Slot];
+        if (!je.Occupied || je.Generation != handle.Generation)
+            throw new ArgumentException($"Invalid or stale Physics3DJointHandle ({handle}).", nameof(handle));
+        return ref je;
     }
 
     private void Enqueue(uint kind, uint slot, uint gen, in NativePhysicsCommandV3 nativeCmd)

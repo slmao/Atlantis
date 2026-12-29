@@ -51,14 +51,22 @@ public static partial class Program
         Check(byName.TryGetValue(GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, out var sChar) &&
               sChar.SizeBytes == 72 && sChar.Fields.Any(f => f.Name == "Flags" && f.OffsetBytes == 68),
             "physics3d editor: zero-DLL schema exposes CharacterController3D (72 B, Flags@+68)");
+        Check(byName.TryGetValue(GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName, out var sFix) && sFix.SizeBytes == 56 &&
+              byName.TryGetValue(GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, out var sHinge) && sHinge.SizeBytes == 112 &&
+              byName.TryGetValue(GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, out var sDist) && sDist.SizeBytes == 68,
+            "physics3d p4a editor: zero-DLL schema exposes FixedJoint3D (56 B), HingeJoint3D (112 B), DistanceJoint3D (68 B)");
 
         Check(GameplayComponentsCodec.IsBuiltInPhysics3DFlag(GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, "AllowSleep") &&
               GameplayComponentsCodec.IsBuiltInPhysics3DFlag(GameplaySchemaInspectorModel.BuiltInBoxCollider3DTypeName, "IsTrigger") &&
               GameplayComponentsCodec.TryGetBuiltInPhysics3DEnumChoices(GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, "MotionType", out var mtChoices) &&
               mtChoices.Length == 3 &&
               GameplayComponentsCodec.TryGetBuiltInPhysics3DEnumChoices(GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName, "ShapeMode", out var smChoices) &&
-              smChoices.Length == 2,
-            "physics3d editor: typed checkboxes & enum dropdown descriptors registered");
+              smChoices.Length == 2 &&
+              GameplayComponentsCodec.TryGetBuiltInPhysics3DEnumChoices(GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, "MotorMode", out var mmChoices) &&
+              mmChoices.Length == 4 &&
+              GameplayComponentsCodec.TryGetBuiltInPhysics3DEnumChoices(GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, "SpringMode", out var spChoices) &&
+              spChoices.Length == 3,
+            "physics3d editor: typed checkboxes & enum dropdown descriptors registered (incl. MotorMode & SpringMode)");
 
         // 2. Zero-DLL Inspector Add/Edit/Remove, CombinedUndoRouter Undo/Redo, validation & atomic Save/Reload.
         string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_p2_editor_{Guid.NewGuid():N}");
@@ -247,6 +255,110 @@ public static partial class Program
                   badCharOverlay.Group is not null &&
                   badCharOverlay.Group.Segments.All(s => s.Color == PhysicsColliderOverlay.InvalidColor),
                 "physics3d p3 editor: non-unit scale and CharacterController3D+Rigidbody3D highlight in InvalidColor red");
+
+            // 3c. Spec 0356 T10d: Zero-DLL FixedJoint3D/HingeJoint3D/DistanceJoint3D add/edit/Undo/Redo/Save/Reload & joint wireframes.
+            var eDoor = EntityGuid.Parse("35600000-0000-4000-8000-000000000020");
+            var eCrate = EntityGuid.Parse("35600000-0000-4000-8000-000000000021");
+            var ePendulum = EntityGuid.Parse("35600000-0000-4000-8000-000000000022");
+            var eAnchor = EntityGuid.Parse("35600000-0000-4000-8000-000000000023");
+            var jointLiveEntities = new HashSet<EntityGuid> { eDoor, eCrate, ePendulum, eAnchor };
+            string jointSidecar = Path.Combine(tmpDir, "joints_p4a.components.json");
+            var jointSession = GameplayComponentsSession.Load(sceneGuid, jointSidecar, noDllSnapshot);
+            var jointRouter = new CombinedUndoRouter();
+
+            // World-anchored HingeJoint3D door (nil ConnectedEntity allowed by scalar parser and codec).
+            Check(GameplayComponentsCodec.TryParseScalarInput(GameplayFieldKind.EntityGuid, "", allowNilEntityGuid: true, out var nilEg, out _) &&
+                  nilEg.EntityGuidValue.IsNil &&
+                  GameplayComponentsCodec.TryParseScalarInput(GameplayFieldKind.EntityGuid, "00000000-0000-0000-0000-000000000000", allowNilEntityGuid: true, out var nilEg2, out _) &&
+                  nilEg2.EntityGuidValue.IsNil,
+                "physics3d p4a editor: optional ConnectedEntity accepts empty/nil EntityGuid for static world anchor");
+            Check(jointSession.TryAddComponent(eDoor, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, out _),
+                "physics3d p4a editor: add HingeJoint3D zero-DLL");
+            jointRouter.RecordGameplayEdit();
+            Check(jointSession.TrySetField(eDoor, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, "LimitsMinDegrees",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, -5.0), out _),
+                "physics3d p4a editor: edit HingeJoint3D.LimitsMinDegrees");
+            jointRouter.RecordGameplayEdit();
+            Check(jointSession.TrySetField(eDoor, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, "LimitsMaxDegrees",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 95.0), out _),
+                "physics3d p4a editor: edit HingeJoint3D.LimitsMaxDegrees");
+            jointRouter.RecordGameplayEdit();
+            Check(jointSession.TrySetField(eDoor, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, "Flags",
+                GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 0x07UL), out _),
+                "physics3d p4a editor: enable UseLimits on HingeJoint3D");
+            jointRouter.RecordGameplayEdit();
+
+            // Undo/Redo round-trip on HingeJoint3D.Flags.
+            Check(jointRouter.ExecuteUndo(jointSession, () => { }, out _) == UndoLane.GameplayComponents &&
+                  jointSession.GetComponents(eDoor)[0].Fields["Flags"].UIntValue == 0x03UL,
+                "physics3d p4a editor: Undo restores HingeJoint3D.Flags=0x03");
+            Check(jointRouter.ExecuteRedo(jointSession, () => { }, out _) == UndoLane.GameplayComponents &&
+                  jointSession.GetComponents(eDoor)[0].Fields["Flags"].UIntValue == 0x07UL,
+                "physics3d p4a editor: Redo restores HingeJoint3D.Flags=0x07");
+
+            // Add FixedJoint3D (world-anchored breakable latch) & DistanceJoint3D (entity-to-entity damped spring).
+            Check(jointSession.TryAddComponent(eCrate, GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName, out _),
+                "physics3d p4a editor: add FixedJoint3D zero-DLL");
+            Check(jointSession.TrySetField(eCrate, GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName, "BreakForce",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 80.0), out _),
+                "physics3d p4a editor: set FixedJoint3D.BreakForce=80");
+            Check(jointSession.TryAddComponent(ePendulum, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, out _),
+                "physics3d p4a editor: add DistanceJoint3D zero-DLL");
+            Check(jointSession.TrySetField(ePendulum, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, "ConnectedEntity",
+                GameplayFieldValue.FromEntityGuid(eAnchor), out _),
+                "physics3d p4a editor: set DistanceJoint3D.ConnectedEntity");
+            Check(jointSession.TrySetField(ePendulum, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, "SpringFrequency",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 2.5), out _),
+                "physics3d p4a editor: set DistanceJoint3D.SpringFrequency=2.5");
+
+            // Negative validation refuses zero LocalAxis before Save.
+            Check(jointSession.TrySetField(eDoor, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, "LocalAxis",
+                GameplayFieldValue.FromVector(GameplayFieldKind.Vector3, Vector4.Zero), out _),
+                "physics3d p4a editor: set invalid zero LocalAxis");
+            Check(!jointSession.TrySave(jointLiveEntities, out var badJointDiags, out _) &&
+                  badJointDiags.Any(d => d.Field == "LocalAxis"),
+                "physics3d p4a editor: zero HingeJoint3D.LocalAxis refuses Save");
+            Check(jointSession.TrySetField(eDoor, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, "LocalAxis",
+                GameplayFieldValue.FromVector(GameplayFieldKind.Vector3, new Vector4(0f, 1f, 0f, 0f)), out _),
+                "physics3d p4a editor: restore valid LocalAxis=(0,1,0)");
+
+            // Atomic Save & byte-identical Reload round-trip for all 3 joint types.
+            Check(jointSession.TrySave(jointLiveEntities, out var okJointDiags, out string? jointIoErr) &&
+                  okJointDiags.Count == 0 && jointIoErr is null,
+                "physics3d p4a editor: atomic Save succeeds for Fixed/Hinge/DistanceJoint3D");
+            string savedJointJson = File.ReadAllText(jointSidecar);
+            var jointReloaded = GameplayComponentsSession.Load(sceneGuid, jointSidecar, noDllSnapshot);
+            Check(!jointReloaded.ReadOnlyError && jointReloaded.Validate(jointLiveEntities).Count == 0 &&
+                  GameplayComponentsCodec.WriteCanonicalJson(jointReloaded.CurrentDocument) == savedJointJson,
+                "physics3d p4a editor: Reload matches saved joint canonical JSON byte-for-byte");
+
+            // Joint wireframes: Hinge axis (JointAxisColor) + limit arc (JointColor), Fixed crosshair, Distance coil.
+            PhysicsColliderOverlayBuildResult jointOverlay = PhysicsColliderOverlay.Build(
+                new (PhysicsColliderOverlayEntity, float[])[]
+                {
+                    (new(eDoor, jointReloaded.GetComponents(eDoor), Selected: true), IdentityAt(0f, 1f, -2f)),
+                    (new(eCrate, jointReloaded.GetComponents(eCrate), Selected: false), IdentityAt(2f, 2f, 0f)),
+                    (new(ePendulum, jointReloaded.GetComponents(ePendulum), Selected: false), IdentityAt(-2f, 1f, 0f)),
+                    (new(eAnchor, Array.Empty<GameplayComponentData>(), Selected: false), IdentityAt(-2f, 3f, 0f)),
+                });
+            Check(jointOverlay.Group is not null && jointOverlay.ColliderCount == 3 && jointOverlay.InvalidTransformCount == 0 &&
+                  jointOverlay.Group.Segments.Any(s => s.Color == PhysicsColliderOverlay.JointColor) &&
+                  jointOverlay.Group.Segments.Any(s => s.Color == PhysicsColliderOverlay.JointAxisColor) &&
+                  jointOverlay.SegmentCount > 30,
+                "physics3d p4a editor: PhysicsColliderOverlay renders Fixed/Hinge/Distance wireframes + Hinge axis & limit arc");
+
+            // Invalid self-linked DistanceJoint3D highlights in InvalidColor red.
+            Check(jointSession.TrySetField(ePendulum, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, "ConnectedEntity",
+                GameplayFieldValue.FromEntityGuid(ePendulum), out _),
+                "physics3d p4a editor: set self-linked ConnectedEntity for overlay check");
+            PhysicsColliderOverlayBuildResult badJointOverlay = PhysicsColliderOverlay.Build(
+                new (PhysicsColliderOverlayEntity, float[])[]
+                {
+                    (new(ePendulum, jointSession.GetComponents(ePendulum), Selected: false), IdentityAt(-2f, 1f, 0f)),
+                });
+            Check(badJointOverlay.InvalidTransformCount == 1 && badJointOverlay.Group is not null &&
+                  badJointOverlay.Group.Segments.All(s => s.Color == PhysicsColliderOverlay.InvalidColor),
+                "physics3d p4a editor: self-linked joint highlights in InvalidColor red");
 
             // 4. Zero-Jolt isolation scan on Editor assemblies & source directories.
             Assembly modelAsm = typeof(PhysicsColliderOverlay).Assembly;

@@ -199,6 +199,9 @@ public static class BuiltInComponents
     public const string CharacterController3DTypeName = "Atlantis.Engine.CharacterController3D";
     public const string MeshCollider3DTypeName = "Atlantis.Engine.MeshCollider3D";
     public const string HeightFieldCollider3DTypeName = "Atlantis.Engine.HeightFieldCollider3D";
+    public const string FixedJoint3DTypeName = "Atlantis.Engine.FixedJoint3D";
+    public const string HingeJoint3DTypeName = "Atlantis.Engine.HingeJoint3D";
+    public const string DistanceJoint3DTypeName = "Atlantis.Engine.DistanceJoint3D";
 
     public static ComponentLayoutDescriptor BoxColliderLayout { get; } = ComponentLayout.ComputeC11Layout(
         BoxColliderTypeName,
@@ -366,6 +369,60 @@ public static class BuiltInComponents
             new("Flags", ComponentFieldKind.UInt32, 4, 4),
         });
 
+    public static ComponentLayoutDescriptor FixedJoint3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        FixedJoint3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("ConnectedEntity", ComponentFieldKind.EntityGuid, 16, 4),
+            new("LocalAnchor", ComponentFieldKind.Vector3, 12, 4),
+            new("ConnectedLocalAnchor", ComponentFieldKind.Vector3, 12, 4),
+            new("BreakForce", ComponentFieldKind.Float32, 4, 4),
+            new("BreakTorque", ComponentFieldKind.Float32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("Flags", ComponentFieldKind.UInt32, 4, 4),
+        });
+
+    public static ComponentLayoutDescriptor HingeJoint3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        HingeJoint3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("ConnectedEntity", ComponentFieldKind.EntityGuid, 16, 4),
+            new("LocalAnchor", ComponentFieldKind.Vector3, 12, 4),
+            new("LocalAxis", ComponentFieldKind.Vector3, 12, 4),
+            new("ConnectedLocalAnchor", ComponentFieldKind.Vector3, 12, 4),
+            new("ConnectedLocalAxis", ComponentFieldKind.Vector3, 12, 4),
+            new("LimitsMinDegrees", ComponentFieldKind.Float32, 4, 4),
+            new("LimitsMaxDegrees", ComponentFieldKind.Float32, 4, 4),
+            new("LimitSpringFrequency", ComponentFieldKind.Float32, 4, 4),
+            new("LimitSpringDamping", ComponentFieldKind.Float32, 4, 4),
+            new("MaxFrictionTorque", ComponentFieldKind.Float32, 4, 4),
+            new("MotorTargetVelocity", ComponentFieldKind.Float32, 4, 4),
+            new("MotorTargetAngleDegrees", ComponentFieldKind.Float32, 4, 4),
+            new("MotorMaxTorque", ComponentFieldKind.Float32, 4, 4),
+            new("BreakForce", ComponentFieldKind.Float32, 4, 4),
+            new("BreakTorque", ComponentFieldKind.Float32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("MotorMode", ComponentFieldKind.UInt8, 1, 1),
+            new("Flags", ComponentFieldKind.UInt8, 1, 1),
+        });
+
+    public static ComponentLayoutDescriptor DistanceJoint3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        DistanceJoint3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("ConnectedEntity", ComponentFieldKind.EntityGuid, 16, 4),
+            new("LocalAnchor", ComponentFieldKind.Vector3, 12, 4),
+            new("ConnectedLocalAnchor", ComponentFieldKind.Vector3, 12, 4),
+            new("MinDistance", ComponentFieldKind.Float32, 4, 4),
+            new("MaxDistance", ComponentFieldKind.Float32, 4, 4),
+            new("SpringFrequency", ComponentFieldKind.Float32, 4, 4),
+            new("SpringDamping", ComponentFieldKind.Float32, 4, 4),
+            new("BreakForce", ComponentFieldKind.Float32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("SpringMode", ComponentFieldKind.UInt8, 1, 1),
+            new("Flags", ComponentFieldKind.UInt8, 1, 1),
+        });
+
     public static IReadOnlyList<ComponentLayoutDescriptor> Layouts { get; } =
         new[]
         {
@@ -373,7 +430,10 @@ public static class BuiltInComponents
             BoxCollider3DLayout,
             CapsuleCollider3DLayout,
             CharacterController3DLayout,
+            DistanceJoint3DLayout,
+            FixedJoint3DLayout,
             HeightFieldCollider3DLayout,
+            HingeJoint3DLayout,
             MeshCollider3DLayout,
             PhysicsMaterial3DLayout,
             Rigidbody3DLayout,
@@ -398,6 +458,9 @@ public static class BuiltInComponents
         ComponentLayout.VerifyLayout<MeshCollider3D>(MeshCollider3DLayout);
         ComponentLayout.VerifyLayout<HeightFieldCollider3D>(HeightFieldCollider3DLayout);
         ComponentLayout.VerifyLayout<CharacterController3D>(CharacterController3DLayout);
+        ComponentLayout.VerifyLayout<FixedJoint3D>(FixedJoint3DLayout);
+        ComponentLayout.VerifyLayout<HingeJoint3D>(HingeJoint3DLayout);
+        ComponentLayout.VerifyLayout<DistanceJoint3D>(DistanceJoint3DLayout);
     }
 
     public static void RegisterAll(SceneComponentBinderRegistry registry)
@@ -425,6 +488,12 @@ public static class BuiltInComponents
             registry.Register(HeightFieldCollider3DLayout, BindHeightFieldCollider3D);
         if (!registry.TryGet(CharacterController3DTypeName, out _, out _))
             registry.Register(CharacterController3DLayout, BindCharacterController3D);
+        if (!registry.TryGet(FixedJoint3DTypeName, out _, out _))
+            registry.Register(FixedJoint3DLayout, BindFixedJoint3D);
+        if (!registry.TryGet(HingeJoint3DTypeName, out _, out _))
+            registry.Register(HingeJoint3DLayout, BindHingeJoint3D);
+        if (!registry.TryGet(DistanceJoint3DTypeName, out _, out _))
+            registry.Register(DistanceJoint3DLayout, BindDistanceJoint3D);
     }
 
     public static SceneComponentBinderRegistry CreateDefaultRegistry()
@@ -664,6 +733,66 @@ public static class BuiltInComponents
             TagId = fields.ReadUInt32("TagId"),
             ColliderId = fields.ReadUInt32("ColliderId"),
             Flags = fields.ReadUInt32("Flags"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindFixedJoint3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new FixedJoint3D
+        {
+            ConnectedEntity = fields.ReadEntityGuid("ConnectedEntity"),
+            LocalAnchor = fields.ReadVector3("LocalAnchor"),
+            ConnectedLocalAnchor = fields.ReadVector3("ConnectedLocalAnchor"),
+            BreakForce = fields.ReadFloat32("BreakForce"),
+            BreakTorque = fields.ReadFloat32("BreakTorque"),
+            TagId = fields.ReadUInt32("TagId"),
+            Flags = fields.ReadUInt32("Flags"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindHingeJoint3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new HingeJoint3D
+        {
+            ConnectedEntity = fields.ReadEntityGuid("ConnectedEntity"),
+            LocalAnchor = fields.ReadVector3("LocalAnchor"),
+            LocalAxis = fields.ReadVector3("LocalAxis"),
+            ConnectedLocalAnchor = fields.ReadVector3("ConnectedLocalAnchor"),
+            ConnectedLocalAxis = fields.ReadVector3("ConnectedLocalAxis"),
+            LimitsMinDegrees = fields.ReadFloat32("LimitsMinDegrees"),
+            LimitsMaxDegrees = fields.ReadFloat32("LimitsMaxDegrees"),
+            LimitSpringFrequency = fields.ReadFloat32("LimitSpringFrequency"),
+            LimitSpringDamping = fields.ReadFloat32("LimitSpringDamping"),
+            MaxFrictionTorque = fields.ReadFloat32("MaxFrictionTorque"),
+            MotorTargetVelocity = fields.ReadFloat32("MotorTargetVelocity"),
+            MotorTargetAngleDegrees = fields.ReadFloat32("MotorTargetAngleDegrees"),
+            MotorMaxTorque = fields.ReadFloat32("MotorMaxTorque"),
+            BreakForce = fields.ReadFloat32("BreakForce"),
+            BreakTorque = fields.ReadFloat32("BreakTorque"),
+            TagId = fields.ReadUInt32("TagId"),
+            MotorMode = fields.ReadUInt8("MotorMode"),
+            Flags = fields.ReadUInt8("Flags"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindDistanceJoint3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new DistanceJoint3D
+        {
+            ConnectedEntity = fields.ReadEntityGuid("ConnectedEntity"),
+            LocalAnchor = fields.ReadVector3("LocalAnchor"),
+            ConnectedLocalAnchor = fields.ReadVector3("ConnectedLocalAnchor"),
+            MinDistance = fields.ReadFloat32("MinDistance"),
+            MaxDistance = fields.ReadFloat32("MaxDistance"),
+            SpringFrequency = fields.ReadFloat32("SpringFrequency"),
+            SpringDamping = fields.ReadFloat32("SpringDamping"),
+            BreakForce = fields.ReadFloat32("BreakForce"),
+            TagId = fields.ReadUInt32("TagId"),
+            SpringMode = fields.ReadUInt8("SpringMode"),
+            Flags = fields.ReadUInt8("Flags"),
         };
         target.Set(entity, in value);
     }
@@ -909,7 +1038,7 @@ public static class SceneComponents
             {
                 foreach (var kv in comp.Fields)
                 {
-                    if (kv.Value.Kind == ComponentFieldKind.EntityGuid)
+                    if (kv.Value.Kind == ComponentFieldKind.EntityGuid && !kv.Value.EntityGuidValue.IsNil)
                     {
                         refs.Add(new SceneComponentEntityReference(
                             logicalPath, doc.SceneGuid, ent.EntityGuid, comp.TypeName, kv.Key, kv.Value.EntityGuidValue));
@@ -1233,7 +1362,10 @@ public static class SceneComponents
                                  TypeName == BuiltInComponents.CapsuleCollider3DTypeName ||
                                  TypeName == BuiltInComponents.MeshCollider3DTypeName ||
                                  TypeName == BuiltInComponents.HeightFieldCollider3DTypeName ||
-                                 TypeName == BuiltInComponents.CharacterController3DTypeName;
+                                 TypeName == BuiltInComponents.CharacterController3DTypeName ||
+                                 TypeName == BuiltInComponents.FixedJoint3DTypeName ||
+                                 TypeName == BuiltInComponents.HingeJoint3DTypeName ||
+                                 TypeName == BuiltInComponents.DistanceJoint3DTypeName;
             int n = layout.Fields.Count;
             Fields = new ComponentFieldDescriptor[n];
             FieldNames = new string[n];
@@ -2423,6 +2555,53 @@ public static class SceneComponents
                 AddErr("Flags", "Field 'Flags' contains unsupported bitflags (valid mask 0x3F).");
             }
         }
+        else if (plan.TypeName == BuiltInComponents.FixedJoint3DTypeName)
+        {
+            CheckNonNegativeFloat("BreakForce");
+            CheckNonNegativeFloat("BreakTorque");
+            if (TryReadSeen("Flags", out var fv) && fv.Kind == ComponentFieldKind.UInt32 && (fv.UIntValue & ~0x0FUL) != 0UL)
+                AddErr("Flags", "Field 'Flags' contains unsupported bitflags (valid mask 0x0F).");
+        }
+        else if (plan.TypeName == BuiltInComponents.HingeJoint3DTypeName)
+        {
+            CheckNonNegativeFloat("LimitSpringFrequency");
+            CheckNonNegativeFloat("LimitSpringDamping");
+            CheckNonNegativeFloat("MaxFrictionTorque");
+            CheckNonNegativeFloat("MotorMaxTorque");
+            CheckNonNegativeFloat("BreakForce");
+            CheckNonNegativeFloat("BreakTorque");
+            if (TryReadSeen("LocalAxis", out var la) && la.Kind == ComponentFieldKind.Vector3 &&
+                new Vector3(la.VectorValue.X, la.VectorValue.Y, la.VectorValue.Z).LengthSquared() <= 1e-10f)
+                AddErr("LocalAxis", "Field 'LocalAxis' must be non-zero.");
+            if (TryReadSeen("ConnectedLocalAxis", out var cla) && cla.Kind == ComponentFieldKind.Vector3 &&
+                new Vector3(cla.VectorValue.X, cla.VectorValue.Y, cla.VectorValue.Z).LengthSquared() <= 1e-10f)
+                AddErr("ConnectedLocalAxis", "Field 'ConnectedLocalAxis' must be non-zero.");
+            if (TryReadSeen("LimitsMinDegrees", out var lmin) && lmin.Kind == ComponentFieldKind.Float32 &&
+                (!double.IsFinite(lmin.FloatValue) || lmin.FloatValue < -180.001 || lmin.FloatValue > 0.0))
+                AddErr("LimitsMinDegrees", "Field 'LimitsMinDegrees' must be in [-180, 0].");
+            if (TryReadSeen("LimitsMaxDegrees", out var lmax) && lmax.Kind == ComponentFieldKind.Float32 &&
+                (!double.IsFinite(lmax.FloatValue) || lmax.FloatValue < 0.0 || lmax.FloatValue > 180.001))
+                AddErr("LimitsMaxDegrees", "Field 'LimitsMaxDegrees' must be in [0, 180].");
+            if (TryReadSeen("MotorMode", out var mm) && mm.Kind == ComponentFieldKind.UInt8 && mm.UIntValue > 3UL)
+                AddErr("MotorMode", "Field 'MotorMode' must be 0 (Off), 1 (Velocity), 2 (Position), or 3 (PositionAndVelocity).");
+            if (TryReadSeen("Flags", out var fv) && fv.Kind == ComponentFieldKind.UInt8 && (fv.UIntValue & ~0x0FUL) != 0UL)
+                AddErr("Flags", "Field 'Flags' contains unsupported bitflags (valid mask 0x0F).");
+        }
+        else if (plan.TypeName == BuiltInComponents.DistanceJoint3DTypeName)
+        {
+            CheckNonNegativeFloat("SpringFrequency");
+            CheckNonNegativeFloat("SpringDamping");
+            CheckNonNegativeFloat("BreakForce");
+            if (TryReadSeen("MinDistance", out var dmin) && TryReadSeen("MaxDistance", out var dmax) &&
+                dmin.Kind == ComponentFieldKind.Float32 && dmax.Kind == ComponentFieldKind.Float32 &&
+                (dmin.FloatValue >= 0.0 || dmax.FloatValue >= 0.0) &&
+                (dmin.FloatValue < 0.0 || dmax.FloatValue < 0.0 || dmin.FloatValue > dmax.FloatValue))
+                AddErr("MaxDistance", "MinDistance/MaxDistance must both be < 0 (auto) or satisfy 0 <= MinDistance <= MaxDistance.");
+            if (TryReadSeen("SpringMode", out var sm) && sm.Kind == ComponentFieldKind.UInt8 && sm.UIntValue > 2UL)
+                AddErr("SpringMode", "Field 'SpringMode' must be 0, 1, or 2.");
+            if (TryReadSeen("Flags", out var fv) && fv.Kind == ComponentFieldKind.UInt8 && (fv.UIntValue & ~0x0FUL) != 0UL)
+                AddErr("Flags", "Field 'Flags' contains unsupported bitflags (valid mask 0x0F).");
+        }
         entityStr = localEntityStr;
     }
 
@@ -2441,6 +2620,12 @@ public static class SceneComponents
                 FieldPtr(ei, ci, name), $"Field '{name}' must be 0 or 1."));
         }
     }
+
+    private static bool IsOptionalWorldJointEntityField(string componentType, string fieldName) =>
+        fieldName == "ConnectedEntity" &&
+        (componentType == BuiltInComponents.FixedJoint3DTypeName ||
+         componentType == BuiltInComponents.HingeJoint3DTypeName ||
+         componentType == BuiltInComponents.DistanceJoint3DTypeName);
 
     private static string FieldPtr(int ei, int ci, string fieldName) =>
         $"/entities/{ei}/components/{ci}/fields/{EscapePointer(fieldName)}";
@@ -2501,10 +2686,15 @@ public static class SceneComponents
             case ComponentFieldKind.Quaternion:
                 return TryReadVectorFieldStreaming(ref reader, fd, 4, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, diags, out result);
             case ComponentFieldKind.EntityGuid:
-                if (reader.TokenType != JsonTokenType.String || !TryReadStrictGuid(ref reader, out Guid egRaw) || egRaw == Guid.Empty)
-                    return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects a non-nil canonical EntityGuid string.", diags);
+            {
+                bool allowNil = IsOptionalWorldJointEntityField(component, fd.Name);
+                if (reader.TokenType != JsonTokenType.String || !TryReadStrictGuid(ref reader, out Guid egRaw) || (!allowNil && egRaw == Guid.Empty))
+                    return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name,
+                        allowNil
+                            ? $"Field '{fd.Name}' expects a canonical EntityGuid string (or nil 00000000-0000-0000-0000-000000000000 for static world anchor)."
+                            : $"Field '{fd.Name}' expects a non-nil canonical EntityGuid string.", diags);
                 var eg = new EntityGuid(egRaw);
-                if (!sceneEntities.Contains(eg))
+                if (!eg.IsNil && !sceneEntities.Contains(eg))
                 {
                     diags.Add(Diag("GSC002", path, scene, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, component, FieldPtr(ei, ci, fd.Name),
                         $"EntityGuid field '{fd.Name}' references '{eg}', which does not exist in scene '{scene}'."));
@@ -2512,6 +2702,7 @@ public static class SceneComponents
                 }
                 result = SceneComponentFieldValue.FromEntityGuid(eg);
                 return true;
+            }
             case ComponentFieldKind.AssetGuid:
                 if (reader.TokenType != JsonTokenType.String || !TryReadStrictGuid(ref reader, out Guid agRaw) || agRaw == Guid.Empty)
                     return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects a non-nil canonical AssetGuid string.", diags);

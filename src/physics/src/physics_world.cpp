@@ -2,6 +2,7 @@
 
 #include "character_controller.h"
 #include "contact_reconciler.h"
+#include "joint_constraints.h"
 #include "jolt_runtime.h"
 #include "shape_cooking.h"
 
@@ -209,13 +210,43 @@ class BitmaskGroupFilter final : public JPH::GroupFilter {
   }
 };
 
-// Non-reentrant native ContactListener collecting raw POD contact snapshots only (Spec 0348 R4 / ADR 0382 D3).
+// Non-reentrant native ContactListener collecting raw POD contact snapshots only (Spec 0348 R4 / ADR 0382 D3, ADR 0390 D2).
 class P1ContactListener final : public JPH::ContactListener {
  public:
   void clearStepBuffers() {
     std::lock_guard<std::mutex> lock(mutex_);
     addedAndPersisted_.clear();
     removed_.clear();
+  }
+
+  void addDisabledBodyPair(std::uint64_t pairKey) {
+    ++disabledBodyPairs_[pairKey];
+    hasDisabledPairs_.store(true, std::memory_order_release);
+  }
+
+  void removeDisabledBodyPair(std::uint64_t pairKey) {
+    auto it = disabledBodyPairs_.find(pairKey);
+    if (it == disabledBodyPairs_.end()) return;
+    if (it->second <= 1u) {
+      disabledBodyPairs_.erase(it);
+    } else {
+      --it->second;
+    }
+    hasDisabledPairs_.store(!disabledBodyPairs_.empty(), std::memory_order_release);
+  }
+
+  JPH::ValidateResult OnContactValidate(const JPH::Body& inBody1,
+                                        const JPH::Body& inBody2,
+                                        JPH::RVec3Arg,
+                                        const JPH::CollideShapeResult&) override {
+    if (hasDisabledPairs_.load(std::memory_order_acquire)) {
+      const std::uint64_t key =
+          detail::makeBodyPairKey(inBody1.GetID().GetIndexAndSequenceNumber(), inBody2.GetID().GetIndexAndSequenceNumber());
+      if (disabledBodyPairs_.find(key) != disabledBodyPairs_.end()) {
+        return JPH::ValidateResult::RejectAllContactsForThisBodyPair;
+      }
+    }
+    return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
   }
 
   void OnContactAdded(const JPH::Body& inBody1,
@@ -281,6 +312,8 @@ class P1ContactListener final : public JPH::ContactListener {
   std::mutex mutex_;
   std::vector<detail::RawContactSnapshot> addedAndPersisted_;
   std::vector<detail::RawContactRemoval> removed_;
+  std::atomic<bool> hasDisabledPairs_{false};
+  std::unordered_map<std::uint64_t, std::uint32_t> disabledBodyPairs_;
 };
 
 [[nodiscard]] JPH::ShapeSettings::ShapeResult createJoltShape(ShapeKind kind,
@@ -411,13 +444,35 @@ struct PhysicsWorld::Impl {
     JPH::Ref<JPH::CharacterVirtual> character;
   };
 
+  struct JointSlotEntry {
+    std::uint32_t generation = 0u;
+    bool occupied = false;
+    bool broken = false;
+    bool configDisablesCollision = false;
+    bool activeDisabledPair = false;
+    JointKind kind = JointKind::Fixed;
+    BodyHandle bodyA{};
+    BodyHandle bodyB{};
+    EntityRef entityA{};
+    EntityRef entityB{};
+    std::uint32_t tagId = 0u;
+    std::uint64_t disabledPairKey = 0u;
+    float breakForce = 0.0f;
+    float breakTorque = 0.0f;
+    JointState latestState{};
+    JPH::Ref<JPH::TwoBodyConstraint> constraint;
+  };
+
   std::vector<SlotEntry> slots;
   std::vector<std::uint32_t> freeSlots;
   std::vector<ShapeSlotEntry> shapeSlots;
   std::vector<std::uint32_t> freeShapeSlots;
   std::vector<CharacterSlotEntry> characterSlots;
   std::vector<std::uint32_t> freeCharacterSlots;
+  std::vector<JointSlotEntry> jointSlots;
+  std::vector<std::uint32_t> freeJointSlots;
   std::uint32_t nextCharacterId = 0u;
+  std::uint32_t nextConstraintPriority = 1u;
   JPH::CharacterVsCharacterCollisionSimple charVsCharCollision;
   std::vector<std::int32_t> joltIndexToSlot;
   std::unordered_map<std::uint32_t, detail::CachedBodyIdentity> bodyIdIdentityMap;
@@ -450,7 +505,20 @@ struct PhysicsWorld::Impl {
   mutable std::vector<DebugLineSegment> scratchDebugLines;
 
   ~Impl() {
-    // Destroy all CharacterVirtual instances first while PhysicsSystem is still alive (~CharacterVirtual destroys mInnerBodyID).
+    // Remove all TwoBodyConstraints first so Jolt never dereferences a destroyed Body* (ADR 0390 D1).
+    for (JointSlotEntry& js : jointSlots) {
+      if (js.occupied && js.constraint != nullptr) {
+        if (physicsSystem) physicsSystem->RemoveConstraint(js.constraint.GetPtr());
+        if (js.activeDisabledPair) {
+          contactListener.removeDisabledBodyPair(js.disabledPairKey);
+          js.activeDisabledPair = false;
+        }
+        js.constraint = nullptr;
+      }
+      js.occupied = false;
+    }
+    jointSlots.clear();
+    // Destroy all CharacterVirtual instances next while PhysicsSystem is still alive (~CharacterVirtual destroys mInnerBodyID).
     for (CharacterSlotEntry& cs : characterSlots) {
       if (cs.character != nullptr) {
         charVsCharCollision.Remove(cs.character.GetPtr());
@@ -507,6 +575,69 @@ struct PhysicsWorld::Impl {
     if (h.worldId != worldId || h.generation == 0u || h.slot >= characterSlots.size()) return false;
     const CharacterSlotEntry& c = characterSlots[h.slot];
     return c.occupied && c.generation == h.generation && c.character != nullptr;
+  }
+
+  [[nodiscard]] bool isValidJointHandle(const JointHandle& h) const noexcept {
+    if (h.worldId != worldId || h.generation == 0u || h.slot >= jointSlots.size()) return false;
+    const JointSlotEntry& j = jointSlots[h.slot];
+    return j.occupied && j.generation == h.generation && j.constraint != nullptr;
+  }
+
+  [[nodiscard]] std::uint32_t allocateJointSlotIndex() {
+    if (!freeJointSlots.empty()) {
+      const std::uint32_t idx = freeJointSlots.back();
+      freeJointSlots.pop_back();
+      return idx;
+    }
+    const std::uint32_t idx = static_cast<std::uint32_t>(jointSlots.size());
+    jointSlots.emplace_back();
+    return idx;
+  }
+
+  void wakeJointBodies(const JointSlotEntry& js) {
+    if (!physicsSystem) return;
+    JPH::BodyInterface& bi = physicsSystem->GetBodyInterfaceNoLock();
+    if (js.bodyA.isValid() && isValidHandle(js.bodyA)) {
+      const SlotEntry& sa = slots[js.bodyA.slot];
+      if (sa.inBroadPhase && sa.motionType == MotionType::Dynamic) bi.ActivateBody(sa.joltId);
+    }
+    if (js.bodyB.isValid() && isValidHandle(js.bodyB)) {
+      const SlotEntry& sb = slots[js.bodyB.slot];
+      if (sb.inBroadPhase && sb.motionType == MotionType::Dynamic) bi.ActivateBody(sb.joltId);
+    }
+  }
+
+  void releaseJointSlot(std::uint32_t jSlotIdx) {
+    JointSlotEntry& js = jointSlots[jSlotIdx];
+    if (!js.occupied) return;
+    if (js.constraint != nullptr) {
+      if (physicsSystem) physicsSystem->RemoveConstraint(js.constraint.GetPtr());
+      js.constraint = nullptr;
+    }
+    if (js.activeDisabledPair) {
+      contactListener.removeDisabledBodyPair(js.disabledPairKey);
+      js.activeDisabledPair = false;
+    }
+    wakeJointBodies(js);
+    js.occupied = false;
+    js.broken = false;
+    js.configDisablesCollision = false;
+    js.bodyA = BodyHandle{};
+    js.bodyB = BodyHandle{};
+    js.entityA = EntityRef{};
+    js.entityB = EntityRef{};
+    js.disabledPairKey = 0u;
+    freeJointSlots.push_back(jSlotIdx);
+  }
+
+  void detachJointsForBody(const BodyHandle& bodyHandle) {
+    for (std::uint32_t jIdx = 0u; jIdx < static_cast<std::uint32_t>(jointSlots.size()); ++jIdx) {
+      const JointSlotEntry& js = jointSlots[jIdx];
+      if (!js.occupied) continue;
+      if (js.bodyA == bodyHandle || js.bodyB == bodyHandle) {
+        releaseJointSlot(jIdx);
+      }
+    }
   }
 
   [[nodiscard]] std::uint32_t allocateCharacterSlotIndex() {
@@ -1186,6 +1317,8 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV3(
       }
 
       case PhysicsCommandKind::DestroyBody: {
+        // Auto-detach any TwoBodyConstraints referencing this body BEFORE Jolt destroys it (ADR 0390 D1).
+        impl_->detachJointsForBody(cmd.handle);
         Impl::SlotEntry& slot = impl_->slots[cmd.handle.slot];
         const std::uint32_t rawBid = slot.joltId.GetIndexAndSequenceNumber();
         impl_->retiredBodyIds.push_back(rawBid);
@@ -1407,6 +1540,7 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::extractDebugSegments(
   const bool drawTriggers = (options.flags & toMask(DebugDrawFlags::Triggers)) != 0u;
   const bool drawSleeping = (options.flags & toMask(DebugDrawFlags::Sleeping)) != 0u;
   const bool drawCom = (options.flags & toMask(DebugDrawFlags::CenterOfMass)) != 0u;
+  const bool drawJoints = (options.flags & toMask(DebugDrawFlags::Joints)) != 0u;
 
   impl_->scratchDebugLines.clear();
   const JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
@@ -1462,6 +1596,13 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::extractDebugSegments(
     for (const Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
       if (!cs.occupied || cs.character == nullptr || impl_->scratchDebugLines.size() >= maxSegs) continue;
       detail::appendCharacterDebugWireframe(*cs.character, cs.radius, cs.height, maxSegs, impl_->scratchDebugLines);
+    }
+  }
+
+  if (drawJoints) {
+    for (const Impl::JointSlotEntry& js : impl_->jointSlots) {
+      if (!js.occupied || js.constraint == nullptr || impl_->scratchDebugLines.size() >= maxSegs) continue;
+      detail::appendJointDebugWireframe(*js.constraint, js.kind, js.broken, maxSegs, impl_->scratchDebugLines);
     }
   }
 
@@ -1863,6 +2004,21 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
     slot.wasActiveLastStep = isActiveNow;
     slot.teleportedSinceLastStep = false;
     slot.forceEmitNextStep = false;
+  }
+
+  // Evaluate post-step joint state and break thresholds in deterministic ascending slot order (ADR 0390 D2).
+  for (std::uint32_t jIdx = 0u; jIdx < static_cast<std::uint32_t>(impl_->jointSlots.size()); ++jIdx) {
+    Impl::JointSlotEntry& js = impl_->jointSlots[jIdx];
+    if (!js.occupied || js.constraint == nullptr) continue;
+    const bool brokeNow = detail::evaluateJoltJointStateAndBreak(
+        *js.constraint, js.kind, fixedDt, js.breakForce, js.breakTorque, js.broken, js.latestState);
+    if (brokeNow) {
+      if (js.activeDisabledPair) {
+        impl_->contactListener.removeDisabledBodyPair(js.disabledPairKey);
+        js.activeDisabledPair = false;
+      }
+      impl_->wakeJointBodies(js);
+    }
   }
 
   // Stage 4: Authoritative end-of-step Trigger overlap queries covering awake, sleeping, stationary, kinematic bodies & full outer character capsules (ADR 0382 D3, ADR 0388 D2).
@@ -2661,6 +2817,231 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::readCharacterStates(
   for (const Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
     if (!cs.occupied || cs.character == nullptr) continue;
     outStates[dst++] = cs.latestState;
+  }
+  return Result<std::uint32_t, PhysicsError>::Ok(required);
+#endif
+}
+
+Result<JointHandle, PhysicsError> PhysicsWorld::createJoint(const JointCreateDesc& desc) {
+  using R = Result<JointHandle, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)desc;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "createJoint must be called on the owner thread."});
+  }
+  if (auto valid = detail::validateJointCreateDesc(desc); valid.isErr()) {
+    return R::Err(valid.error());
+  }
+
+  if (!desc.bodyB.isValid() || !impl_->isValidHandle(desc.bodyB)) {
+    return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "Joint bodyB handle is invalid or not found."});
+  }
+  const bool bodyAIsWorld = !desc.bodyA.isValid();
+  if (!bodyAIsWorld && !impl_->isValidHandle(desc.bodyA)) {
+    return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "Joint bodyA handle is invalid or not found."});
+  }
+  if (!bodyAIsWorld && desc.bodyA == desc.bodyB) {
+    return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument, "Joint bodyA and bodyB must be distinct bodies."});
+  }
+
+  const Impl::SlotEntry& slotB = impl_->slots[desc.bodyB.slot];
+  const bool bodyBDynamic = (slotB.motionType == MotionType::Dynamic);
+  const bool bodyADynamic = !bodyAIsWorld && (impl_->slots[desc.bodyA.slot].motionType == MotionType::Dynamic);
+  if (!bodyADynamic && !bodyBDynamic) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused,
+                               "Joint requires at least one Dynamic rigid body (Static/Kinematic/World pairs refused)."});
+  }
+
+  const JPH::BodyLockInterface& lockIf = impl_->physicsSystem->GetBodyLockInterfaceNoLock();
+  JPH::Body* jBodyB = lockIf.TryGetBody(slotB.joltId);
+  if (jBodyB == nullptr) {
+    return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "Joint bodyB native Jolt body not found."});
+  }
+  JPH::Body* jBodyA = &JPH::Body::sFixedToWorld;
+  EntityRef entityA{};
+  if (!bodyAIsWorld) {
+    const Impl::SlotEntry& slotA = impl_->slots[desc.bodyA.slot];
+    jBodyA = lockIf.TryGetBody(slotA.joltId);
+    if (jBodyA == nullptr) {
+      return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "Joint bodyA native Jolt body not found."});
+    }
+    entityA = slotA.entity;
+  }
+
+  const std::uint32_t priority = impl_->nextConstraintPriority++;
+  auto cRes = detail::createJoltTwoBodyConstraint(desc, *jBodyA, bodyAIsWorld, *jBodyB, priority);
+  if (cRes.isErr()) return R::Err(cRes.error());
+
+  const std::uint32_t jSlotIdx = impl_->allocateJointSlotIndex();
+  Impl::JointSlotEntry& js = impl_->jointSlots[jSlotIdx];
+  js.generation = (js.generation == 0u || js.generation == 0xFFFFFFFFu) ? 1u : (js.generation + 1u);
+  js.occupied = true;
+  js.broken = false;
+  js.kind = desc.kind;
+  js.bodyA = bodyAIsWorld ? BodyHandle{} : desc.bodyA;
+  js.bodyB = desc.bodyB;
+  js.entityA = entityA;
+  js.entityB = slotB.entity;
+  js.tagId = desc.tagId;
+  js.breakForce = desc.breakForce;
+  js.breakTorque = desc.breakTorque;
+  js.constraint = cRes.value();
+
+  const bool enabled = (desc.flags & toMask(JointCreateFlags::Enabled)) != 0u;
+  js.configDisablesCollision =
+      !bodyAIsWorld && ((desc.flags & toMask(JointCreateFlags::DisableConnectedCollision)) != 0u);
+  js.disabledPairKey =
+      bodyAIsWorld ? 0u
+                   : detail::makeBodyPairKey(impl_->slots[desc.bodyA.slot].joltId.GetIndexAndSequenceNumber(),
+                                             slotB.joltId.GetIndexAndSequenceNumber());
+  js.activeDisabledPair = false;
+  if (js.configDisablesCollision && enabled) {
+    impl_->contactListener.addDisabledBodyPair(js.disabledPairKey);
+    js.activeDisabledPair = true;
+  }
+
+  impl_->physicsSystem->AddConstraint(js.constraint.GetPtr());
+
+  const JointHandle minted{impl_->worldId, jSlotIdx, js.generation};
+  js.latestState = JointState{};
+  js.latestState.joint = minted;
+  js.latestState.kind = js.kind;
+  js.latestState.tagId = js.tagId;
+  js.latestState.bodyA = js.bodyA;
+  js.latestState.bodyB = js.bodyB;
+  js.latestState.entityA = js.entityA;
+  js.latestState.entityB = js.entityB;
+  // Populate initial distance/angle/enabled flags immediately so state is valid before tick 0.
+  bool dummyBroken = false;
+  (void)detail::evaluateJoltJointStateAndBreak(*js.constraint, js.kind, /*fixedDt=*/0.0f, 0.0f, 0.0f, dummyBroken,
+                                               js.latestState);
+  impl_->wakeJointBodies(js);
+  return R::Ok(minted);
+#endif
+}
+
+Result<bool, PhysicsError> PhysicsWorld::destroyJoint(JointHandle handle) {
+  using R = Result<bool, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)handle;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "destroyJoint must be called on the owner thread."});
+  }
+  if (!impl_->isValidJointHandle(handle)) {
+    return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "Joint handle not found or stale."});
+  }
+  impl_->releaseJointSlot(handle.slot);
+  return R::Ok(true);
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::setJointControls(
+    std::span<const JointControlInput> controls,
+    std::uint32_t* outFailedIndex) {
+  if (outFailedIndex != nullptr) *outFailedIndex = 0u;
+  using R = Result<std::uint32_t, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)controls;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "setJointControls must be called on the owner thread."});
+  }
+  if (controls.empty()) return R::Ok(0u);
+
+  // Atomic Phase 1: Validate every control command before mutating any constraint.
+  for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(controls.size()); ++i) {
+    const JointControlInput& c = controls[i];
+    if (!impl_->isValidJointHandle(c.joint)) {
+      if (outFailedIndex != nullptr) *outFailedIndex = i;
+      return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "Joint control references unknown or stale handle."});
+    }
+    const Impl::JointSlotEntry& js = impl_->jointSlots[c.joint.slot];
+    if (auto valid = detail::validateJointControlInput(c, js.kind); valid.isErr()) {
+      if (outFailedIndex != nullptr) *outFailedIndex = i;
+      return R::Err(valid.error());
+    }
+  }
+
+  // Atomic Phase 2: Apply validated controls.
+  for (const JointControlInput& c : controls) {
+    Impl::JointSlotEntry& js = impl_->jointSlots[c.joint.slot];
+    detail::applyJoltJointControl(*js.constraint, js.kind, c);
+    if ((c.flags & toMask(JointControlFlags::SetEnabled)) != 0u) {
+      const bool nowEnabled = (c.flags & toMask(JointControlFlags::EnabledValue)) != 0u;
+      if (nowEnabled) {
+        js.broken = false;
+        if (js.configDisablesCollision && !js.activeDisabledPair) {
+          impl_->contactListener.addDisabledBodyPair(js.disabledPairKey);
+          js.activeDisabledPair = true;
+        }
+      } else if (js.activeDisabledPair) {
+        impl_->contactListener.removeDisabledBodyPair(js.disabledPairKey);
+        js.activeDisabledPair = false;
+      }
+      if (nowEnabled) {
+        js.latestState.flags |= toMask(JointStateFlags::Enabled);
+        js.latestState.flags &= ~(toMask(JointStateFlags::Broken) | toMask(JointStateFlags::JustBroke));
+      } else {
+        js.latestState.flags &= ~toMask(JointStateFlags::Enabled);
+      }
+    }
+    if ((c.flags & toMask(JointControlFlags::WakeBodies)) != 0u ||
+        (c.flags & toMask(JointControlFlags::SetMotor)) != 0u ||
+        (c.flags & toMask(JointControlFlags::SetLimits)) != 0u) {
+      impl_->wakeJointBodies(js);
+    }
+  }
+  return R::Ok(static_cast<std::uint32_t>(controls.size()));
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::readJointStates(
+    std::span<JointState> outStates,
+    std::uint32_t* outRequired) const {
+  if (outRequired != nullptr) *outRequired = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)outStates;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "readJointStates must be called on the owner thread."});
+  }
+
+  std::uint32_t required = 0u;
+  for (const Impl::JointSlotEntry& js : impl_->jointSlots) {
+    if (js.occupied && js.constraint != nullptr) ++required;
+  }
+  if (outRequired != nullptr) *outRequired = required;
+  if (required == 0u) return Result<std::uint32_t, PhysicsError>::Ok(0u);
+  if (outStates.size() < required) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::BufferTooSmall,
+                     "Output joint state buffer capacity is smaller than required live joint count."});
+  }
+  std::uint32_t dst = 0u;
+  for (const Impl::JointSlotEntry& js : impl_->jointSlots) {
+    if (!js.occupied || js.constraint == nullptr) continue;
+    outStates[dst++] = js.latestState;
   }
   return Result<std::uint32_t, PhysicsError>::Ok(required);
 #endif
