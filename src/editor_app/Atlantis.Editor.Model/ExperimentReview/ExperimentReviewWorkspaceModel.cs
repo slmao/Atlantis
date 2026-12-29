@@ -32,6 +32,7 @@ public sealed class ExperimentReviewWorkspaceModel
     public WebDiffOverlayDocument? SelectedDiffOverlay { get; private set; }
     public ExperimentProtectionOverlayModel? ProtectionOverlay { get; private set; }
     public WorkspaceDiagnosticsReport? Diagnostics { get; private set; }
+    public PlaytestTriageReport? SelectedPlaytestTriage { get; private set; }
 
     public string LastActionCode { get; private set; } = "OK";
     public string LastActionMessage { get; private set; } = "No experiment workspace open.";
@@ -238,6 +239,40 @@ public sealed class ExperimentReviewWorkspaceModel
         return refRes with { CandidateId = prop.Data.CandidateId };
     }
 
+    public ExperimentReviewActionResult RunPlaytest(PlaytestSpec? spec = null, string? candidateId = null, string? tracePath = null)
+    {
+        if (_workspace is null || Active is null)
+            return RecordFailure("EX_WORKSPACE_UNINITIALIZED", "No workspace open.");
+
+        string? targetCand = candidateId ?? SelectedCandidateId;
+        var res = _workspace.EvaluatePlaytest(targetCand, spec, tracePath);
+        if (!res.Ok) return RecordFailure(res.Code, res.Message, res.FieldPath, res.ConflictEntity, targetCand);
+
+        PlaytestTriageReport triage = res.Data!;
+        SelectedPlaytestTriage = triage;
+        if (targetCand is not null) SelectedCandidateId = targetCand;
+        InspectedHistoricalVersion = null;
+        string summary = $"Playtest {triage.Verdict} (score={triage.Score}, status={triage.TriageStatus}, anomalies={triage.Anomalies.Count}).";
+        return RebuildInspection(summary, overrideOk: triage.Verdict == "PASS", overrideCode: triage.Verdict == "PASS" ? "OK" : "PT_ANOMALIES_FOUND", preserveTriage: true);
+    }
+
+    public ExperimentReviewActionResult RunAutoRepair(string candidateId, PlaytestSpec? spec = null)
+    {
+        if (_workspace is null || Active is null)
+            return RecordFailure("EX_WORKSPACE_UNINITIALIZED", "No workspace open.");
+
+        var rep = _workspace.ProposeAutoRepairCandidate(candidateId, spec);
+        if (!rep.Ok) return RecordFailure(rep.Code, rep.Message, rep.FieldPath, rep.ConflictEntity, candidateId);
+
+        string repairedId = rep.Data!.CandidateId;
+        SelectedCandidateId = repairedId;
+        InspectedHistoricalVersion = null;
+        var recheck = _workspace.EvaluatePlaytest(repairedId, spec);
+        SelectedPlaytestTriage = recheck.Ok ? recheck.Data : null;
+        var refRes = RefreshInternal($"Auto-repaired {candidateId} -> {repairedId} ({recheck.Data?.TriageStatus ?? "PENDING"}).");
+        return refRes with { CandidateId = repairedId };
+    }
+
     public static string? TryDiscoverDefaultOracleDll(string? hintDir = null)
     {
         foreach (string? seed in new[] { hintDir, AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
@@ -300,7 +335,7 @@ public sealed class ExperimentReviewWorkspaceModel
         return res;
     }
 
-    private ExperimentReviewActionResult RebuildInspection(string okMessage, bool overrideOk = true, string overrideCode = "OK")
+    private ExperimentReviewActionResult RebuildInspection(string okMessage, bool overrideOk = true, string overrideCode = "OK", bool preserveTriage = false)
     {
         if (_workspace is null || Active is null || ActiveObjectMap is null)
             return RecordFailure("EX_WORKSPACE_UNINITIALIZED", "No workspace open.");
@@ -318,23 +353,27 @@ public sealed class ExperimentReviewWorkspaceModel
                 var bi = WebExporter.InspectWorkspaceSnapshot(_workspace, version: selCand.Manifest.BaseVersion);
                 if (bi.Ok) baselineMap = bi.Data!.ObjectMap;
             }
+            if (!preserveTriage)
+                SelectedPlaytestTriage = _workspace.LoadCachedPlaytestTriage(selCand.Manifest.CandidateId);
         }
         else if (InspectedHistoricalVersion.HasValue)
         {
             var hi = WebExporter.InspectWorkspaceSnapshot(_workspace, version: InspectedHistoricalVersion.Value, compareBaseVersion: Active.ActiveVersion);
             if (!hi.Ok) return RecordFailure(hi.Code, hi.Message, hi.FieldPath, hi.ConflictEntity);
             targetInspect = hi.Data!;
+            if (!preserveTriage) SelectedPlaytestTriage = null;
         }
         else
         {
             var ai = WebExporter.InspectWorkspaceSnapshot(_workspace);
             if (!ai.Ok) return RecordFailure(ai.Code, ai.Message);
             targetInspect = ai.Data!;
+            if (!preserveTriage) SelectedPlaytestTriage = null;
         }
 
         InspectedObjectMap = targetInspect.ObjectMap;
         SelectedDiffOverlay = targetInspect.DiffOverlay;
-        ProtectionOverlay = BuildProtectionOverlay(InspectedObjectMap, baselineMap, SelectedDiffOverlay, targetInspect.LockedCount, targetInspect.WritableCount);
+        ProtectionOverlay = BuildProtectionOverlay(InspectedObjectMap, baselineMap, SelectedDiffOverlay, SelectedPlaytestTriage, targetInspect.LockedCount, targetInspect.WritableCount);
         var diagRes = _workspace.DiagnoseWorkspace(
             sinceVersion: SelectedCandidate is { IsStale: true } stale ? stale.Manifest.BaseVersion : null,
             candidateId: SelectedCandidateId);
@@ -360,12 +399,16 @@ public sealed class ExperimentReviewWorkspaceModel
         WebObjectMapDocument targetMap,
         WebObjectMapDocument baselineMap,
         WebDiffOverlayDocument? diff,
+        PlaytestTriageReport? triage,
         int lockedCount,
         int writableCount)
     {
         var changedGuids = diff is null
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : diff.ChangedEntities.Select(static e => e.EntityGuid).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var anomalyGuids = triage is null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : triage.Anomalies.Where(static a => !string.IsNullOrWhiteSpace(a.EntityGuid)).Select(static a => a.EntityGuid!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var baseByGuid = baselineMap.Nodes.ToDictionary(static n => n.EntityGuid, StringComparer.OrdinalIgnoreCase);
         var targetByGuid = targetMap.Nodes.ToDictionary(static n => n.EntityGuid, StringComparer.OrdinalIgnoreCase);
 
@@ -398,7 +441,7 @@ public sealed class ExperimentReviewWorkspaceModel
 
             markers.Add(new ExperimentEntityOverlayMarker(
                 n.EntityGuid, n.NodeId, n.Label, n.ProtectionMode, changed,
-                wx, wy, wz, gx, gy, gz, n.Locks, n.AllowedFields));
+                wx, wy, wz, gx, gy, gz, n.Locks, n.AllowedFields, anomalyGuids.Contains(n.EntityGuid)));
         }
 
         if (!float.IsFinite(minX)) { minX = -10f; maxX = 10f; minZ = -10f; maxZ = 10f; }
@@ -418,7 +461,7 @@ public sealed class ExperimentReviewWorkspaceModel
         }
 
         return new ExperimentProtectionOverlayModel(
-            minX, maxX, minZ, maxZ, lockedCount, writableCount, changedGuids.Count, markers, edges);
+            minX, maxX, minZ, maxZ, lockedCount, writableCount, changedGuids.Count, markers, edges, triage?.Anomalies.Count ?? 0);
     }
 
     private ExperimentReviewActionResult RecordFailure(

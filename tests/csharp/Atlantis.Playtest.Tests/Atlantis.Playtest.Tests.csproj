@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Spec 0353 / ADR 0387 (P2-A): GPU-free, Node-free Tier 1 playtest triage, anomaly localization, and bounded auto-repair suite (PT-01..PT-07). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Atlantis.Playtest.Tests</RootNamespace>
+    <AssemblyName>Atlantis.Playtest.Tests</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../src/csharp/Atlantis.Rules.Core/Atlantis.Rules.Core.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Experiment.Authoring/Atlantis.Experiment.Authoring.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.WebExport.Authoring/Atlantis.WebExport.Authoring.csproj" />
+  </ItemGroup>
+
+</Project>

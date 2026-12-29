@@ -204,6 +204,25 @@ public static partial class Program
             Check(outpostModel.SelectCandidate(soProp.CandidateId).Ok
                 && outpostModel.Diagnostics?.RebaseDiff is { FromVersion: 1, ToVersion: 2, ChangedEntities.Count: 1 },
                 "RC-08 selecting stale SignalOutpost candidate populates Diagnostics.RebaseDiff automatically");
+
+            // PT-08 (Spec 0353 R4/R5): ExperimentReviewWorkspaceModel runs playtest triage, flags HasAnomaly on ProtectionOverlay, and executes propose-only RunAutoRepair.
+            var soBadProp = outpostModel.ProposeWritableEntityEdit("35100000-0000-4000-8000-000000000301", position: new[] { 0.4f, 1.5f, -4.0f });
+            Check(soBadProp.Ok && soBadProp.CandidateId is not null, "PT-08 SignalOutpost clearance-violating candidate proposed at v2");
+            string soBadCandId = soBadProp.CandidateId!;
+
+            ExperimentReviewActionResult ptFail = outpostModel.RunPlaytest(candidateId: soBadCandId);
+            Check(!ptFail.Ok && ptFail.Code == "PT_ANOMALIES_FOUND"
+                && outpostModel.SelectedPlaytestTriage is { Verdict: "FAIL", TriageStatus: "NEEDS_REPAIR" }
+                && outpostModel.ProtectionOverlay is { AnomalyCount: 1 }
+                && outpostModel.ProtectionOverlay.Markers.Single(static m => m.EntityGuid == "35100000-0000-4000-8000-000000000301").HasAnomaly,
+                "PT-08 RunPlaytest localizes clearance anomaly and marks HasAnomaly on ProtectionOverlay");
+
+            ExperimentReviewActionResult ptRepair = outpostModel.RunAutoRepair(soBadCandId);
+            Check(ptRepair.Ok && ptRepair.CandidateId is not null && ptRepair.CandidateId != soBadCandId
+                && outpostModel.Active!.ActiveVersion == 2
+                && outpostModel.SelectedPlaytestTriage is { Verdict: "PASS", TriageStatus: "READY_FOR_REVIEW", Score: 100 }
+                && outpostModel.ProtectionOverlay is { AnomalyCount: 0 },
+                $"PT-08 RunAutoRepair creates passing repaired PENDING candidate without advancing v2 ({ptRepair.Message})");
         }
         finally
         {

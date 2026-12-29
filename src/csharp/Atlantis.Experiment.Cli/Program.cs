@@ -60,6 +60,8 @@ public static class Program
                 "export-web" => RunExportWeb(opts, asJson),
                 "import-web-intent" => RunImportWebIntent(opts, flags, asJson),
                 "diagnose" => RunDiagnose(opts, asJson),
+                "playtest" => RunPlaytest(opts, asJson),
+                "auto-repair" => RunAutoRepair(opts, asJson),
                 _ => UsageError($"Unknown command '{cmd}'."),
             };
         }
@@ -161,6 +163,45 @@ public static class Program
         return Emit(Open(opts).DiagnoseWorkspace(sinceVer, candId), asJson);
     }
 
+    private static int RunPlaytest(Dictionary<string, string> opts, bool asJson)
+    {
+        var specRes = LoadOptionalPlaytestSpec(opts);
+        if (!specRes.Ok) return Emit(specRes, asJson);
+        opts.TryGetValue("--candidate", out string? candId);
+        opts.TryGetValue("--trace", out string? tracePath);
+        return Emit(Open(opts).EvaluatePlaytest(candId, specRes.Data, tracePath), asJson);
+    }
+
+    private static int RunAutoRepair(Dictionary<string, string> opts, bool asJson)
+    {
+        var specRes = LoadOptionalPlaytestSpec(opts);
+        if (!specRes.Ok) return Emit(specRes, asJson);
+        return Emit(Open(opts).ProposeAutoRepairCandidate(Req(opts, "--candidate"), specRes.Data), asJson);
+    }
+
+    private static WorkspaceResult<PlaytestSpec?> LoadOptionalPlaytestSpec(Dictionary<string, string> opts)
+    {
+        if (opts.TryGetValue("--spec-json", out string? inline))
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(inline, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+                var r = PlaytestSpecCodec.Parse(doc.RootElement);
+                return r.Ok ? WorkspaceResult<PlaytestSpec?>.Success(r.Data) : WorkspaceResult<PlaytestSpec?>.Fail(r.Code, r.Message, r.FieldPath);
+            }
+            catch (JsonException ex)
+            {
+                return WorkspaceResult<PlaytestSpec?>.Fail("EX_INVALID_PLAYTEST_SPEC", $"Invalid playtest spec JSON: {ex.Message}");
+            }
+        }
+        if (opts.TryGetValue("--spec", out string? filePath))
+        {
+            var r = PlaytestSpecCodec.LoadFile(filePath);
+            return r.Ok ? WorkspaceResult<PlaytestSpec?>.Success(r.Data) : WorkspaceResult<PlaytestSpec?>.Fail(r.Code, r.Message, r.FieldPath);
+        }
+        return WorkspaceResult<PlaytestSpec?>.Success(null);
+    }
+
     private static ExperimentWorkspace Open(Dictionary<string, string> opts) => new(Req(opts, "--workspace"));
 
     private static JsonDocument LoadPatchJson(Dictionary<string, string> opts)
@@ -224,7 +265,7 @@ public static class Program
     private static void PrintUsage()
     {
         Console.WriteLine("usage: Atlantis.Experiment.Cli <command> [options] [--json]");
-        Console.WriteLine("commands: init | status | describe | diagnose | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent");
+        Console.WriteLine("commands: init | status | describe | diagnose | playtest | auto-repair | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent");
     }
 
     private sealed class UsageException(string message) : Exception(message);

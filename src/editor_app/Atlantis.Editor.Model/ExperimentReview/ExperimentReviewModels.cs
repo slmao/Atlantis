@@ -22,7 +22,8 @@ public sealed record ExperimentEntityOverlayMarker(
     float? GhostWorldY,
     float? GhostWorldZ,
     IReadOnlyList<string> Locks,
-    IReadOnlyList<string> AllowedFields);
+    IReadOnlyList<string> AllowedFields,
+    bool HasAnomaly = false);
 
 public sealed record ExperimentOverlayEdge(
     string ParentEntityGuid,
@@ -43,7 +44,8 @@ public sealed record ExperimentProtectionOverlayModel(
     int WritableCount,
     int ChangedCount,
     IReadOnlyList<ExperimentEntityOverlayMarker> Markers,
-    IReadOnlyList<ExperimentOverlayEdge> Edges);
+    IReadOnlyList<ExperimentOverlayEdge> Edges,
+    int AnomalyCount = 0);
 
 public sealed record ExperimentReviewActionResult(
     bool Ok,

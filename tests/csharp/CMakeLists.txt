@@ -403,4 +403,23 @@ if(ATLANTIS_CSHARP_ENABLED)
             --outpost-dir "${CMAKE_SOURCE_DIR}/examples/csharp/SignalOutpost"
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}")
   set_tests_properties("csharp: rules-core" PROPERTIES LABELS csharp TIMEOUT 180)
+
+  # Spec 0353 (P2-A): GPU-free, Node-free automated playtest critique, anomaly localization & bounded auto-repair suite (PT-01..PT-07).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_playtest_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Playtest.Tests/Atlantis.Playtest.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Playtest.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Rules.Core"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Experiment.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.WebExport.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+    DEPENDS atlantis_csharp_rules_core atlantis_csharp_experiment_authoring atlantis_csharp_webexport_authoring atlantis_csharp_experiment_cli atlantis_csharp_tidefront_oracle)
+
+  add_test(NAME "csharp: playtest-triage"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_playtest_tests_DLL}"
+            --tidefront-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront"
+            --outpost-dir "${CMAKE_SOURCE_DIR}/examples/csharp/SignalOutpost"
+            --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}"
+            --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
+  set_tests_properties("csharp: playtest-triage" PROPERTIES LABELS csharp TIMEOUT 180)
 endif()

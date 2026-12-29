@@ -189,7 +189,13 @@ internal static class WorkspaceIO
         return ms.ToArray();
     }
 
-    public static string ReadTextShared(string path) => Encoding.UTF8.GetString(ReadBytesShared(path));
+    public static string ReadTextShared(string path)
+    {
+        byte[] bytes = ReadBytesShared(path);
+        return bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3)
+            : Encoding.UTF8.GetString(bytes);
+    }
 
     // Writes via temp file + disk flush + atomic overwrite rename to prevent half-written files on crash.
     public static void WriteTextAtomic(string path, string text)
@@ -234,6 +240,7 @@ internal static class WorkspaceIO
         "snapshot_digest.json",
         "candidate_manifest.json",
         "verification_receipt.json",
+        "playtest_triage.json",
     };
 
     // Captures relative path -> SHA-256 for every non-data file in a frozen project snapshot (code, replays, assets, csproj).

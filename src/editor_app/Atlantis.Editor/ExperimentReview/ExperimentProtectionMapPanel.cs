@@ -119,9 +119,10 @@ public sealed class ExperimentProtectionMapPanel : Control
             ctx.DrawEllipse(ExperimentReviewTheme.ChangedSoft, deltaPen, from, 6, 6);
         }
 
-        // Entity nodes colored by protection mode + selection ring.
+        // Entity nodes colored by protection mode + anomaly/selection rings.
         var selPen = new Pen(UiEditorTheme.Ink, 2.2);
         var changedRing = new Pen(ExperimentReviewTheme.ChangedFill, 2.2);
+        var anomalyPen = new Pen(ExperimentReviewTheme.LockedFill, 2.4, dashStyle: DashStyle.Dot);
         foreach (ExperimentEntityOverlayMarker m in _overlay.Markers)
         {
             Point p = Project(m.WorldX, m.WorldZ);
@@ -136,6 +137,7 @@ public sealed class ExperimentProtectionMapPanel : Control
 
             bool selected = string.Equals(m.EntityGuid, _selectedGuid, StringComparison.OrdinalIgnoreCase);
             if (m.IsChanged) ctx.DrawEllipse(ExperimentReviewTheme.ChangedSoft, changedRing, p, 12, 12);
+            if (m.HasAnomaly) ctx.DrawEllipse(ExperimentReviewTheme.LockedSoft, anomalyPen, p, 17, 17);
             if (selected) ctx.DrawEllipse(null, selPen, p, 15, 15);
 
             if (m.ProtectionMode == "locked")
@@ -143,12 +145,12 @@ public sealed class ExperimentProtectionMapPanel : Control
             else
                 ctx.DrawEllipse(fill, null, p, m.ProtectionMode == "writable" ? 7 : 5, m.ProtectionMode == "writable" ? 7 : 5);
 
-            string tag = m.ProtectionMode == "locked" ? $"[L] {m.Label}" : m.Label;
-            DrawText(ctx, tag, new Point(p.X + 9, p.Y - 7), selected ? UiEditorTheme.Ink : UiEditorTheme.Muted, 10.5);
+            string prefix = m.HasAnomaly ? "[!] " : (m.ProtectionMode == "locked" ? "[L] " : "");
+            DrawText(ctx, prefix + m.Label, new Point(p.X + 9, p.Y - 7), m.HasAnomaly ? ExperimentReviewTheme.LockedFill : (selected ? UiEditorTheme.Ink : UiEditorTheme.Muted), 10.5);
         }
 
         // Compact legend bar along bottom edge.
-        string legend = $"XZ Top-Down  |  Locked={_overlay.LockedCount} (Red)  |  Writable={_overlay.WritableCount} (Teal)  |  Changed={_overlay.ChangedCount} (Amber + Ghost)  |  Click node to inspect";
+        string legend = $"XZ Top-Down  |  Locked={_overlay.LockedCount}  |  Writable={_overlay.WritableCount}  |  Changed={_overlay.ChangedCount}  |  Anomalies={_overlay.AnomalyCount}  |  Click node to inspect";
         DrawText(ctx, legend, new Point(12, Math.Max(8, rect.Height - 20)), UiEditorTheme.Subtle, 10.5);
     }
 

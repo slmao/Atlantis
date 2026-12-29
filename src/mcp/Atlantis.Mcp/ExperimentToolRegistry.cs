@@ -14,7 +14,7 @@ using ModelContextProtocol.Server;
 
 namespace Atlantis.Mcp;
 
-// Closed 10-tool experiment.* MCP bridge (Spec 0331 R5 / Spec 0347 R5 / Spec 0351 R3): delegates directly to ExperimentWorkspace & WebExporter.
+// Closed 12-tool experiment.* MCP bridge (Spec 0331 / 0347 / 0351 / 0353): delegates directly to ExperimentWorkspace & WebExporter.
 internal sealed class ExperimentToolRegistry
 {
     private readonly ExperimentWorkspace _workspace;
@@ -52,6 +52,12 @@ internal sealed class ExperimentToolRegistry
         ("experiment.diagnose",
             "Read-only pre-flight schedule pulse/breather occupancy diagnostics and optional stale-base rebase diff since a prior version.",
             """{"type":"object","properties":{"sinceVersion":{"type":["integer","null"]},"candidateId":{"type":["string","null"]}},"additionalProperties":false}"""),
+        ("experiment.playtest",
+            "Run deterministic schedule/spatial/protection playtest triage (plus optional atlantis.playtest_trace/1 ingestion) and localize anomalies.",
+            """{"type":"object","properties":{"candidateId":{"type":["string","null"]},"spec":{"type":["object","null"]},"tracePath":{"type":["string","null"]}},"additionalProperties":false}"""),
+        ("experiment.auto_repair",
+            "Propose a new isolated PENDING candidate repairing localized playtest anomalies strictly within editable window and writable entities (propose-only).",
+            """{"type":"object","properties":{"candidateId":{"type":"string"},"spec":{"type":["object","null"]}},"required":["candidateId"],"additionalProperties":false}"""),
     ];
 
     internal static ImmutableArray<Tool> Tools { get; } = Specs.Select(static s => new Tool
@@ -119,6 +125,8 @@ internal sealed class ExperimentToolRegistry
                     "experiment.export_web" => HandleExportWeb(root),
                     "experiment.import_web_intent" => HandleImportWebIntent(root),
                     "experiment.diagnose" => HandleDiagnose(root),
+                    "experiment.playtest" => HandlePlaytest(root),
+                    "experiment.auto_repair" => HandleAutoRepair(root),
                     _ => FormatResult(WorkspaceResult<object>.Fail("EX_UNKNOWN_TOOL", $"Unknown experiment tool '{request.Name}'.")),
                 };
             }
@@ -284,6 +292,67 @@ internal sealed class ExperimentToolRegistry
             }
         }
         return FormatResult(_workspace.DiagnoseWorkspace(sinceVer, candId));
+    }
+
+    private CallToolResult HandlePlaytest(JsonElement root)
+    {
+        string? candId = null, tracePath = null;
+        PlaytestSpec? spec = null;
+        foreach (JsonProperty p in root.EnumerateObject())
+        {
+            switch (p.Name)
+            {
+                case "candidateId":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    if (p.Value.ValueKind != JsonValueKind.String)
+                        return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "candidateId must be string.", "candidateId"));
+                    candId = p.Value.GetString();
+                    break;
+                case "tracePath":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    if (p.Value.ValueKind != JsonValueKind.String)
+                        return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "tracePath must be string.", "tracePath"));
+                    tracePath = p.Value.GetString();
+                    break;
+                case "spec":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    var parsed = PlaytestSpecCodec.Parse(p.Value);
+                    if (!parsed.Ok) return FormatResult(parsed);
+                    spec = parsed.Data;
+                    break;
+                default:
+                    return FormatResult(WorkspaceResult<object>.Fail("EX_UNKNOWN_PATCH_FIELD", $"Unknown field '{p.Name}'.", p.Name));
+            }
+        }
+        return FormatResult(_workspace.EvaluatePlaytest(candId, spec, tracePath));
+    }
+
+    private CallToolResult HandleAutoRepair(JsonElement root)
+    {
+        string? candId = null;
+        PlaytestSpec? spec = null;
+        foreach (JsonProperty p in root.EnumerateObject())
+        {
+            switch (p.Name)
+            {
+                case "candidateId":
+                    if (p.Value.ValueKind != JsonValueKind.String)
+                        return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "candidateId must be string.", "candidateId"));
+                    candId = p.Value.GetString();
+                    break;
+                case "spec":
+                    if (p.Value.ValueKind == JsonValueKind.Null) break;
+                    var parsed = PlaytestSpecCodec.Parse(p.Value);
+                    if (!parsed.Ok) return FormatResult(parsed);
+                    spec = parsed.Data;
+                    break;
+                default:
+                    return FormatResult(WorkspaceResult<object>.Fail("EX_UNKNOWN_PATCH_FIELD", $"Unknown field '{p.Name}'.", p.Name));
+            }
+        }
+        if (string.IsNullOrWhiteSpace(candId))
+            return FormatResult(WorkspaceResult<object>.Fail("EX_INVALID_ARGS", "candidateId is required.", "candidateId"));
+        return FormatResult(_workspace.ProposeAutoRepairCandidate(candId, spec));
     }
 
     private static WorkspaceResult<object>? ExpectEmptyArgs(JsonElement root)
