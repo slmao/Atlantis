@@ -84,6 +84,55 @@ RuntimeControlHost::Target RuntimeControlHost::forApplication(RuntimeApplication
   target.sceneGeneration = [&application] { return application.sceneGeneration(); };
   target.blackSkyBackground = [&application] { return application.blackSkyBackground(); };
   target.sceneEnvironment = [&application] { return application.sceneEnvironment(); };
+  auto readGiState = [&application]() -> connection::GiState {
+    const LiveViewGiStats gs = application.giStats();
+    std::uint32_t tierCode = 0U;
+    if (const auto t = application.giQualityTier(); t.has_value()) {
+      switch (*t) {
+        case GiQualityTier::Off: tierCode = 1U; break;
+        case GiQualityTier::Low: tierCode = 2U; break;
+        case GiQualityTier::Medium: tierCode = 3U; break;
+        case GiQualityTier::High: tierCode = 4U; break;
+      }
+    }
+    return connection::GiState{
+        .deferredActive = gs.deferredActive,
+        .qualityTier = tierCode,
+        .diffuseMode = static_cast<std::uint32_t>(gs.diffuseMode),
+        .specularMode = static_cast<std::uint32_t>(gs.specularMode),
+        .debugView = static_cast<std::uint32_t>(gs.debugView),
+        .activeFlags = gs.activeFlags,
+        .diffuseGiVramBytes = gs.diffuseGiVramBytes,
+        .specularGiVramBytes = gs.specularGiVramBytes,
+        .nearRomaResolution = gs.nearRomaResolution,
+        .nearSurfaceRecords = gs.nearSurfaceRecords,
+        .farSurfaceRecords = gs.farSurfaceRecords,
+        .farFieldDimX = gs.farFieldDimX,
+        .farFieldDimZ = gs.farFieldDimZ,
+        .farFieldSlots = gs.farFieldSlots,
+        .surfelCapacity = gs.surfelCapacity,
+        .areaLightCount = gs.areaLightCount,
+    };
+  };
+  target.giState = [readGiState]() { return connection::GiStateResult::Ok(readGiState()); };
+  target.setGiView = [&application, readGiState](const connection::SetGiViewRequest& req) -> connection::GiStateResult {
+    if (req.debugView.has_value() && *req.debugView >= renderer::kGiDebugViewCount) {
+      return connection::GiStateResult::Err(connection::GiControlError::InvalidRequest);
+    }
+    if (req.qualityTier.has_value() && (*req.qualityTier < 1U || *req.qualityTier > 4U)) {
+      return connection::GiStateResult::Err(connection::GiControlError::InvalidRequest);
+    }
+    if (req.qualityTier.has_value()) {
+      const auto tier = static_cast<GiQualityTier>(*req.qualityTier - 1U);
+      if (!application.setGiQualityTier(tier)) {
+        return connection::GiStateResult::Err(connection::GiControlError::Refused);
+      }
+    }
+    if (req.debugView.has_value()) {
+      application.setGiDebugView(static_cast<GiDebugView>(*req.debugView));
+    }
+    return connection::GiStateResult::Ok(readGiState());
+  };
   return target;
 }
 
@@ -218,7 +267,8 @@ connection::RuntimeStatus RuntimeControlHost::status() {
                                    static_cast<bool>(target_.captureMetallicEnvironmentDiagnostic),
                                    static_cast<bool>(target_.pickViewportRectangle),
                                    target_.renderDocAttached ? target_.renderDocAttached() : false,
-                                   target_.blackSkyBackground ? std::optional{target_.blackSkyBackground()} : std::nullopt};
+                                   target_.blackSkyBackground ? std::optional{target_.blackSkyBackground()} : std::nullopt,
+                                   static_cast<bool>(target_.giState) && static_cast<bool>(target_.setGiView)};
 }
 
 connection::DirectionalShadowDiagnosticResult RuntimeControlHost::captureDirectionalShadowDiagnostic(
@@ -369,6 +419,14 @@ atlantis::Result<std::optional<connection::RayHit>, connection::ControlError> Ru
         connection::ControlError::NoGeometry);
   }
   return target_.raycast(ray);
+}
+
+connection::GiStateResult RuntimeControlHost::giState() {
+  return target_.giState ? target_.giState() : RuntimeControl::giState();
+}
+
+connection::GiStateResult RuntimeControlHost::setGiView(const connection::SetGiViewRequest& request) {
+  return target_.setGiView ? target_.setGiView(request) : RuntimeControl::setGiView(request);
 }
 
 }  // namespace atlantis::runtime

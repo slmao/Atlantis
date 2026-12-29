@@ -392,7 +392,8 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             ww = max(ww, tBack * (1.0 - ws));
         }
         // Spec 0352 / ADR 0386 D3: cold-branch Far-Field Sky Visibility & macro bounce strictly outside core GI (< 1.0).
-        if (totalGiWeight < 0.999 && (wp.surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
+        if ((totalGiWeight < 0.999 || resolve.padding == 6u) &&
+            (wp.surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
             FarFieldSkyGiSample ff = evaluateFarFieldSkyGi(probeParamsBuf, probeSlots, worldPosition, normal,
                                                            isDeferredFoliageClass(payload.a));
             farFieldSkyVis = ff.skyVis;
@@ -405,6 +406,34 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         if (!receivesGi) return float4(0.0, 0.0, 0.0, 1.0);
         if (resolve.padding == 2u) return float4(ww, ww, ww, 1.0);
         if (resolve.padding == 3u) return float4(ws, ws, ws, 1.0);
+        // Spec 0358 / ADR 0392 D1: cold GI debug views (5=CascadeCoverage, 6=FarFieldSkyVis, 7=SurfelBentAo).
+        if (resolve.padding == 5u) {
+            if (ws >= 0.5) return float4(0.10, 0.90, 0.95, 1.0);
+            if (ww > 0.05) {
+                float3 biasedNear = worldPosition + normal * probeParamsBuf[0].biasAndTemporal.x +
+                                    view * probeParamsBuf[0].biasAndTemporal.y;
+                float4 orgSp = probeParamsBuf[0].gridOriginAndSpacing;
+                float3 gcNear = (biasedNear - orgSp.xyz) / max(orgSp.w, 1e-4);
+                float3 overNear = max(max(-gcNear, gcNear - float3(int3(probeParamsBuf[0].gridDimsAndTotal.xyz) - 1)),
+                                      float3(0.0));
+                float nearGeo = saturate(1.0 - max(max(overNear.x, max(overNear.y, overNear.z)) - 0.5, 0.0) / 1.5);
+                return (nearGeo > 0.05) ? float4(0.15, 0.88, 0.25, 1.0) : float4(0.96, 0.80, 0.12, 1.0);
+            }
+            if (farFieldWeight > 0.05) return float4(0.88, 0.22, 0.92, 1.0);
+            return float4(0.45, 0.06, 0.06, 1.0);
+        }
+        if (resolve.padding == 6u) {
+            return ((probeParamsBuf[0].surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u)
+                       ? float4(saturate(farFieldSkyVis), saturate(farFieldSpecVis), saturate(farFieldWeight), 1.0)
+                       : float4(0.0, 0.0, 0.0, 1.0);
+        }
+        if (resolve.padding == 7u) {
+            if (surfelBentWeight > 0.01) {
+                float ao = saturate(surfelBentAo);
+                return float4(lerp(float3(0.05, 0.10, 0.28), float3(ao, ao, ao), saturate(surfelBentWeight)), 1.0);
+            }
+            return float4(0.04, 0.07, 0.18, 1.0);
+        }
         float3 respScale = diffuseColor / kRomaPi;
 #if PROBE_ENVIRONMENT
         if (hasIbl) {

@@ -517,4 +517,34 @@ TEST_CASE("Spec 0338 R1: GiQualityTier profiles and monotonic 1080p VRAM progres
   CHECK(classifyDiffuseGiLightingChange(a0, a1) == DiffuseGiLightingChange::Continuous);
   a1.areaLightCount = 2U;
   CHECK(classifyDiffuseGiLightingChange(a0, a1) == DiffuseGiLightingChange::Step);
+
+  // Spec 0358 R1/R2: unified GiDebugView (0..10) splitters & Forward bits 5..7 packing without scroll-shift collision.
+  CHECK(worldProbeDebugModeFor(GiDebugView::Off) == WorldProbeDebugMode::Final);
+  CHECK(worldProbeDebugModeFor(GiDebugView::DiffuseGiOnly) == WorldProbeDebugMode::GiOnly);
+  CHECK(worldProbeDebugModeFor(GiDebugView::CascadeCoverage) == WorldProbeDebugMode::CascadeCoverage);
+  CHECK(worldProbeDebugModeFor(GiDebugView::FarFieldSkyVis) == WorldProbeDebugMode::FarFieldSkyVis);
+  CHECK(worldProbeDebugModeFor(GiDebugView::SurfelBentAo) == WorldProbeDebugMode::SurfelBentAo);
+  CHECK(worldProbeDebugModeFor(GiDebugView::SpecularGiOnly) == WorldProbeDebugMode::Final);
+  CHECK(specularGiDebugModeFor(GiDebugView::CascadeCoverage) == SpecularGiDebugMode::Final);
+  CHECK(specularGiDebugModeFor(GiDebugView::SpecularGiOnly) == SpecularGiDebugMode::SpecularGiOnly);
+  CHECK(specularGiDebugModeFor(GiDebugView::SpecularWeight) == SpecularGiDebugMode::SpecularWeight);
+  CHECK(specularGiDebugModeFor(GiDebugView::SpecularHitSource) == SpecularGiDebugMode::HitSource);
+  CHECK_FALSE(suppressSpecularComposeFor(GiDebugView::Off));
+  CHECK(suppressSpecularComposeFor(GiDebugView::DiffuseGiOnly));
+  CHECK(suppressSpecularComposeFor(GiDebugView::SurfelBentAo));
+  CHECK_FALSE(suppressSpecularComposeFor(GiDebugView::SpecularGiOnly));
+  CHECK(forwardDebugBitsFor(GiDebugView::DiffuseGiOnly) == 1U);
+  CHECK(forwardDebugBitsFor(GiDebugView::WorldWeight) == 2U);
+  CHECK(forwardDebugBitsFor(GiDebugView::CascadeCoverage) == 5U);
+  CHECK(forwardDebugBitsFor(GiDebugView::FarFieldSkyVis) == 6U);
+  CHECK(forwardDebugBitsFor(GiDebugView::SpecularHitSource) == 0U);
+
+  ProbeWorldGiResources fwdDbg{};
+  fwdDbg.forwardOnly = true;
+  fwdDbg.pendingCarryOverRefresh = true;
+  fwdDbg.pendingScrollShift = {-3, 2, 5};
+  fwdDbg.forwardDebugBits = forwardDebugBitsFor(GiDebugView::FarFieldSkyVis);
+  const auto pFwd = fwdDbg.makeSceneParams(true);
+  CHECK(((pFwd.surfaceCacheInfo[3] & kWorldProbeDebugMask) >> kWorldProbeDebugShift) == 6U);
+  CHECK(unpackProbeScrollShift(pFwd.surfaceCacheInfo[3]) == std::array<std::int32_t, 3>{-3, 2, 5});
 }

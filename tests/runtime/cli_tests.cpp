@@ -1281,6 +1281,28 @@ TEST_CASE("parseCommandLine(): Spec 0338 --gi-quality tier selection and validat
   requireError(parse({"--help", "--gi-quality", "off"}), "--gi-quality requires scene or benchmark mode");
 }
 
+TEST_CASE("parseCommandLine(): Spec 0358 --gi-debug-view selection and validation", "[runtime][cli]") {
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv fa{args};
+    return parseCommandLine(fa.argc(), fa.argv(), whitelist);
+  };
+  CHECK_FALSE(parse({}).giDebugView.has_value());
+  const auto c = parse({"--render-path", "deferred", "--gi-debug-view", "cascade"});
+  REQUIRE(c.outcome == CommandLineOutcome::RunScene);
+  CHECK(c.giDebugView == std::optional<atlantis::runtime::GiDebugView>{atlantis::runtime::GiDebugView::CascadeCoverage});
+  const auto ff = parse({"--render-path", "forward", "--gi-debug-view", "far-field"});
+  REQUIRE(ff.outcome == CommandLineOutcome::RunScene);
+  CHECK(ff.giDebugView == std::optional<atlantis::runtime::GiDebugView>{atlantis::runtime::GiDebugView::FarFieldSkyVis});
+  const auto sp = parse({"--benchmark", "integrated_showcase_demo", "--gi-debug-view", "specular-hit"});
+  REQUIRE(sp.outcome == CommandLineOutcome::RunScene);
+  CHECK(sp.giDebugView == std::optional<atlantis::runtime::GiDebugView>{atlantis::runtime::GiDebugView::SpecularHitSource});
+  requireError(parse({"--gi-debug-view"}), "--gi-debug-view requires a view name");
+  requireError(parse({"--gi-debug-view", "bogus"}), "unrecognized --gi-debug-view value: bogus");
+  requireError(parse({"--gi-debug-view", "off", "--gi-debug-view", "cascade"}), "--gi-debug-view supplied more than once");
+  requireError(parse({"--help", "--gi-debug-view", "cascade"}), "--gi-debug-view requires scene or benchmark mode");
+}
+
 TEST_CASE("parseCommandLine(): Spec 0289 --vfx-preview live and capture CLI validation", "[runtime][cli]") {
   const auto whitelist = makeFixtureWhitelist();
   const auto parse = [&](std::initializer_list<std::string_view> args) {

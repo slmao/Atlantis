@@ -1,0 +1,48 @@
+{
+  "schema": "atlantis.gi_regression_baseline/1",
+  "spec": "0358",
+  "adr": "0392",
+  "recorded_date": "2026-12-30",
+  "recorded_from": "Wave 16C (PR #786, Spec 0352 / ADR 0386)",
+  "vram_budgets_1080p": {
+    "desktop_high_deferred_diffuse_max_bytes": 20971520,
+    "desktop_high_deferred_specular_max_bytes": 35651584,
+    "desktop_medium_deferred_diffuse_max_bytes": 18874368,
+    "desktop_medium_deferred_specular_max_bytes": 22020096,
+    "desktop_low_deferred_diffuse_max_bytes": 12582912,
+    "desktop_low_deferred_specular_max_bytes": 0,
+    "mobile_low_forward_diffuse_max_bytes": 3145728,
+    "mobile_low_forward_specular_max_bytes": 0
+  },
+  "shader_and_descriptor_ceilings": {
+    "max_vs_permutations": 67,
+    "max_vs_fs_permutations": 279,
+    "max_cs_permutations": 21,
+    "android_max_vs_fs": 89,
+    "android_max_cs": 3,
+    "deferred_resolve_fragment_ssbos": 4
+  },
+  "quality_invariants": {
+    "cornell_red_bleed_min_ratio": 1.30,
+    "far_field_cave_blue_max_ratio_vs_off": 0.35,
+    "far_field_cave_blue_max_ratio_vs_open": 0.35,
+    "far_field_open_blue_min_ratio_vs_off": 0.75,
+    "far_field_cave_warm_bounce_min_r_over_b": 1.50,
+    "max_non_finite_pixels": 0
+  },
+  "hardware_reference": {
+    "profile": "AMD Radeon RX 7900 XT / AMD Ryzen 7 9700X / Windows 11 / 1920x1080",
+    "bistro_deferred_high": {
+      "diffuse_gi_vram_bytes": 19519232,
+      "specular_gi_vram_bytes": 31327488,
+      "far_field_dim": 128,
+      "far_field_slots": 512,
+      "steady_state_upload_bytes": 0,
+      "gpu_span_ms_p50": 8.39412,
+      "world_probe_update_ms_p50": 0.1148,
+      "specular_gi_trace_ms_p50": 1.14428,
+      "gpu_regression_max_pct": 10.0,
+      "gpu_regression_abs_floor_ms": 0.25
+    }
+  }
+}

@@ -2398,6 +2398,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .gammaRgb = cgCap.gammaRgb,
         .gainRgb = cgCap.gainRgb,
     };
+    captureEffects.giDebugView = giDebugView_;
     captureEffects.volumetricFog = toRendererVolumetricFog(lightHost_.volumetricFog());
     // Force deterministic single-frame evaluation during capture without mutating live temporal history.
     captureEffects.volumetricFog.temporalBlend = 0.0f;

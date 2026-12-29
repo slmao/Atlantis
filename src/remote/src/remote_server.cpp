@@ -448,6 +448,22 @@ namespace ac = atlantis::connection::authoring;
 [[nodiscard]] Outcome callControl(atlantis::connection::RuntimeControl& control, std::string_view method,
                                   const Value& p) {
   if (method == "control.status") return Outcome::Ok(codec::encode(control.status()));
+  if (method == "control.giState") {
+    const auto result = control.giState();
+    return Outcome::Ok(result.isOk() ? codec::ok(codec::encode(result.value()))
+                                     : codec::err(codec::encodeGiControlError(result.error())));
+  }
+  if (method == "control.setGiView") {
+    const auto* reqVal = p.find("request");
+    const auto request = (p.isObject() && p.asObject().size() == 1u && reqVal)
+                             ? codec::decodeSetGiViewRequest(*reqVal)
+                             : std::nullopt;
+    const auto result = request ? control.setGiView(*request)
+                                : atlantis::connection::GiStateResult::Err(
+                                      atlantis::connection::GiControlError::InvalidRequest);
+    return Outcome::Ok(result.isOk() ? codec::ok(codec::encode(result.value()))
+                                     : codec::err(codec::encodeGiControlError(result.error())));
+  }
   if (method == "control.captureDirectionalShadowDiagnostic") {
     const auto request = codec::decodeDirectionalShadowDiagnosticRequest(p);
     using E = atlantis::connection::RenderLookCaptureError;

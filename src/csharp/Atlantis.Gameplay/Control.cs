@@ -21,6 +21,7 @@ public sealed record RuntimeStatus(bool Paused, ulong Frame, AssetGuid Scene, ul
     public bool SupportsMetallicEnvironmentDiagnosticCapture { get; init; }
     public bool SupportsViewportRectanglePick { get; init; }
     public bool RenderDocAttached { get; init; }
+    public bool SupportsGiDebugView { get; init; }
     /// <summary>Settled primary sky mode. Null on hosts without this capability.</summary>
     public bool? SceneBlackSkyBackground { get; init; }
     public EffectiveSceneEnvironment? SceneEnvironment { get; init; }
@@ -270,4 +271,56 @@ public sealed record AlignmentFacesResult(AlignmentFaces? Value, AlignmentFaceFa
 public sealed record RaycastResult(RayHit? Hit, ControlError? Error)
 {
     public bool IsOk => Error is null;
+}
+
+/// <summary>Spec 0358 R4 / ADR 0392 D3: GI visual debug view &amp; telemetry control errors.</summary>
+public enum GiControlError
+{
+    Unsupported,
+    InvalidRequest,
+    Refused,
+    Stopped,
+}
+
+/// <summary>Spec 0358 R1: unified GI debug view indices (0..10).</summary>
+public enum RemoteGiDebugView : uint
+{
+    Off = 0u,
+    DiffuseGiOnly = 1u,
+    WorldWeight = 2u,
+    SurfelWeight = 3u,
+    SurfelGiOnly = 4u,
+    CascadeCoverage = 5u,
+    FarFieldSkyVis = 6u,
+    SurfelBentAo = 7u,
+    SpecularGiOnly = 8u,
+    SpecularWeight = 9u,
+    SpecularHitSource = 10u,
+}
+
+/// <summary>Spec 0358 R4 / ADR 0392 D3: live GI state and VRAM telemetry snapshot.</summary>
+public sealed record GiState(
+    bool DeferredActive,
+    uint QualityTier,
+    uint DiffuseMode,
+    uint SpecularMode,
+    uint DebugView,
+    uint ActiveFlags,
+    ulong DiffuseGiVramBytes,
+    ulong SpecularGiVramBytes,
+    uint NearRomaResolution,
+    uint NearSurfaceRecords,
+    uint FarSurfaceRecords,
+    uint FarFieldDimX,
+    uint FarFieldDimZ,
+    uint FarFieldSlots,
+    uint SurfelCapacity,
+    uint AreaLightCount);
+
+/// <summary>Spec 0358 R4 / ADR 0392 D3: optional live GI debug view and/or quality tier update.</summary>
+public sealed record SetGiViewRequest(uint? DebugView = null, uint? QualityTier = null);
+
+public sealed record GiStateResult(GiState? Value, GiControlError? Error)
+{
+    public bool IsOk => Error is null && Value is not null;
 }

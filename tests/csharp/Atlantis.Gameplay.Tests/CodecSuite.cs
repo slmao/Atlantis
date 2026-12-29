@@ -51,6 +51,7 @@ public static class CodecSuite
         GlassEdges(t);
         ViewportRectangleEdges(t);
         RenderDocEdges(t);
+        GiControlEdges(t);
         PlaytestEdges(t);
         SourceWitnessEdges(t);
         AssetCodecSuite.Run(t);
@@ -86,6 +87,32 @@ public static class CodecSuite
             client => t.Check(client.Control.CaptureRenderDoc(req).Report is { Path: "C:/temp/shot_frame9.rdc", Frame: 9, SceneGeneration: 2 },
                 "attached Runtime capture reply decodes exact path, frame, and scene generation"),
             exact: ("control.captureRenderDoc", reqParams));
+    }
+
+    private static void GiControlEdges(TestContext t)
+    {
+        var asset = AssetGuid.Parse("52052052-0002-4052-8052-000000000002");
+        var legacy = new RuntimeStatus(false, 0, asset, 4);
+        t.Check(Codec.DecodeStatus(Codec.Encode(legacy))?.SupportsGiDebugView == false,
+            "old Runtime status decodes SupportsGiDebugView as false");
+        t.Check(Codec.DecodeStatus(Codec.Encode(legacy with { SupportsGiDebugView = true }))?.SupportsGiDebugView == true,
+            "Runtime status round-trips SupportsGiDebugView");
+        t.Check(Codec.DecodeSetGiViewRequest(Json.Parse("""{"debugView":5,"extra":1}""")) is null,
+            "SetGiViewRequest refuses unknown fields");
+        var req = new SetGiViewRequest(6u, 4u);
+        var reqParams = JsonValue.NewObject().Set("request", Codec.Encode(req));
+        var sample = new GiState(true, 4u, 3u, 1u, 6u, 0x1Fu, 19519232UL, 31327488UL, 128u, 101914u, 40492u, 128u, 128u, 512u, 32768u, 0u);
+        LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject().Set("error", JsonValue.NewObject()
+            .Set("code", JsonValue.String("BadRequest"))
+            .Set("message", JsonValue.String("unknown method control.giState"))),
+            client => t.Check(client.Control.GiState().Error == GiControlError.Unsupported,
+                "legacy Runtime without control.giState maps cleanly to Unsupported"),
+            exact: ("control.giState", JsonValue.NewObject()));
+        LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject().Set("result",
+            JsonValue.NewObject().Set("ok", Codec.Encode(sample))),
+            client => t.Check(client.Control.SetGiView(req).Value == sample,
+                "control.setGiView decodes exact GiState snapshot"),
+            exact: ("control.setGiView", reqParams));
     }
 
     private static void PlaytestEdges(TestContext t)
@@ -428,6 +455,12 @@ public static class CodecSuite
                 return Codec.DecodeRenderDocCaptureReport(wire) is RenderDocCaptureReport rdcRep ? W(Codec.Encode(rdcRep)) : null;
             case "RenderDocCaptureError":
                 return Codec.DecodeRenderDocCaptureError(wire) is RenderDocCaptureError rdcErr ? W(Codec.EncodeRenderDocCaptureError(rdcErr)) : null;
+            case "GiState":
+                return Codec.DecodeGiState(wire) is GiState gs ? W(Codec.Encode(gs)) : null;
+            case "SetGiViewRequest":
+                return Codec.DecodeSetGiViewRequest(wire) is SetGiViewRequest gvReq ? W(Codec.Encode(gvReq)) : null;
+            case "GiControlError":
+                return Codec.DecodeGiControlError(wire) is GiControlError gErr ? W(Codec.EncodeGiControlError(gErr)) : null;
             case "DiagnosticBatch":
                 return Codec.DecodeDiagnosticBatch(wire) is DiagnosticBatch d ? W(Codec.Encode(d)) : null;
             case "Schema": return Codec.DecodeSchema(wire) is List<SchemaType> schema ? W(Codec.EncodeSchema(schema)) : null;

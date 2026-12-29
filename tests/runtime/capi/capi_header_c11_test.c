@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 40u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 41u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -379,6 +379,19 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisSkyAtmosphereV1, cloud_wind_offset_xz) != 104u) return 351;
   CAPI_REQUIRE_FN(atlantis_rt_set_sky_atmosphere, 352);
   CAPI_REQUIRE_FN(atlantis_rt_clear_sky_atmosphere, 353);
+  /* Spec 0358 R3 / C ABI v1.41 GI visual debug views & fixed-size AtlantisGiStatsV1 layout check. */
+  if (ATLANTIS_GI_DEBUG_VIEW_OFF != 0) return 354;
+  if (ATLANTIS_GI_DEBUG_VIEW_CASCADE_COVERAGE != 5) return 355;
+  if (ATLANTIS_GI_DEBUG_VIEW_FAR_FIELD_SKY_VIS != 6) return 356;
+  if (ATLANTIS_GI_DEBUG_VIEW_SPECULAR_HIT_SOURCE != 10) return 357;
+  if (sizeof(AtlantisGiStatsV1) != 80u) return 358;
+  if (offsetof(AtlantisGiStatsV1, struct_size) != 0u) return 359;
+  if (offsetof(AtlantisGiStatsV1, diffuse_gi_vram_bytes) != 32u) return 360;
+  if (offsetof(AtlantisGiStatsV1, specular_gi_vram_bytes) != 40u) return 361;
+  if (offsetof(AtlantisGiStatsV1, area_light_count) != 72u) return 362;
+  CAPI_REQUIRE_FN(atlantis_rt_set_gi_debug_view, 363);
+  CAPI_REQUIRE_FN(atlantis_rt_get_gi_debug_view, 364);
+  CAPI_REQUIRE_FN(atlantis_rt_get_gi_stats, 365);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

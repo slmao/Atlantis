@@ -407,15 +407,56 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
     float3 diffuseGi = kD * surface.baseColor * worldDiff.rgb / kPi;
     float ffSpecVis = 1.0;
     float ffRemW = 1.0 - saturate(worldDiff.a);
-    if (ffRemW > 1e-4 && (probeParamsBuf[0].surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
+    float ffSkyVis = 1.0;
+    float ffRawSpecVis = 1.0;
+    float ffWeight = 0.0;
+    float3 ffBounceIrr = float3(0.0);
+#if !defined(ATLANTIS_SSGI)
+    uint fwdDebug = (probeParamsBuf[0].surfaceCacheInfo.w >> 5u) & 7u;
+    bool needFf = (ffRemW > 1e-4) || (fwdDebug == 6u);
+#else
+    bool needFf = (ffRemW > 1e-4);
+#endif
+    if (needFf && (probeParamsBuf[0].surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
         FarFieldSkyGiSample ff = evaluateFarFieldSkyGi(probeParamsBuf, probeSlots, input.worldPosition, N, false);
-        float3 ffBase = diffuseIbl * lerp(1.0, ff.skyVis, ff.weight) +
-                        kD * surface.baseColor * (ff.bounceIrr * ff.weight) / kPi;
-        diffuseIbl = diffuseGi * saturate(worldDiff.a) + ffBase * ffRemW;
-        ffSpecVis = lerp(1.0, ff.specSkyVis, ffRemW * ff.weight);
+        ffSkyVis = ff.skyVis;
+        ffRawSpecVis = ff.specSkyVis;
+        ffWeight = ff.weight;
+        ffBounceIrr = ff.bounceIrr;
+        if (ffRemW > 1e-4) {
+            float3 ffBase = diffuseIbl * lerp(1.0, ff.skyVis, ff.weight) +
+                            kD * surface.baseColor * (ff.bounceIrr * ff.weight) / kPi;
+            diffuseIbl = diffuseGi * saturate(worldDiff.a) + ffBase * ffRemW;
+            ffSpecVis = lerp(1.0, ff.specSkyVis, ffRemW * ff.weight);
+        } else {
+            diffuseIbl = lerp(diffuseIbl, diffuseGi, saturate(worldDiff.a));
+        }
     } else {
         diffuseIbl = lerp(diffuseIbl, diffuseGi, saturate(worldDiff.a));
     }
+#if !defined(ATLANTIS_SSGI)
+    if (fwdDebug != 0u) {
+        float3 dbg = float3(0.0);
+        if (fwdDebug == 1u) {
+            float3 ffBounce = kD * surface.baseColor * (ffBounceIrr * ffWeight) / kPi;
+            dbg = max(diffuseGi * saturate(worldDiff.a) + ffBounce * ffRemW, float3(0.0));
+        } else if (fwdDebug == 2u) {
+            float w = saturate(worldDiff.a);
+            dbg = float3(w, w, w);
+        } else if (fwdDebug == 5u) {
+            if (worldDiff.a > 0.05) {
+                dbg = float3(0.15, 0.88, 0.25);
+            } else if (ffWeight > 0.05) {
+                dbg = float3(0.88, 0.22, 0.92);
+            } else {
+                dbg = float3(0.45, 0.06, 0.06);
+            }
+        } else if (fwdDebug == 6u && (probeParamsBuf[0].surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
+            dbg = float3(saturate(ffSkyVis), saturate(ffRawSpecVis), saturate(ffWeight));
+        }
+        return float4(dbg, surface.coverageAlpha);
+    }
+#endif
 #endif
     float3 specularIbl = float3(0.0, 0.0, 0.0);
     if (!kOmitEnvironmentSpecular) {

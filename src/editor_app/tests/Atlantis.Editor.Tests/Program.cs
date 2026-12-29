@@ -241,6 +241,7 @@ public static partial class Program
             TransformEditingChecks();
             PostProcessingChecks();
             RenderDocLocatorChecks();
+            GiDebugViewChecks();
             DynamicCatalogCliChecks();
             ProjectWorkflowChecks(repo);
             GameplayComponentsAuthoringChecks(repo);

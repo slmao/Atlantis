@@ -172,12 +172,90 @@ struct DiffuseGiLightingSnapshot {
 [[nodiscard]] DiffuseGiLightingChange classifyDiffuseGiLightingChange(
     const DiffuseGiLightingSnapshot& prev, const DiffuseGiLightingSnapshot& curr) noexcept;
 
+// Spec 0358 / ADR 0392 D1: Closed unified GI visual debug view (0..10) driving Diffuse, Forward & Specular diagnostics.
+enum class GiDebugView : std::uint8_t {
+  Off = 0,
+  DiffuseGiOnly = 1,
+  WorldWeight = 2,
+  SurfelWeight = 3,
+  SurfelGiOnly = 4,
+  CascadeCoverage = 5,
+  FarFieldSkyVis = 6,
+  SurfelBentAo = 7,
+  SpecularGiOnly = 8,
+  SpecularWeight = 9,
+  SpecularHitSource = 10,
+};
+
+inline constexpr std::uint32_t kGiDebugViewCount = 11U;
+inline constexpr std::uint32_t kWorldProbeDebugShift = 5U;
+inline constexpr std::uint32_t kWorldProbeDebugMask = 7U << kWorldProbeDebugShift;
+
 enum class WorldProbeDebugMode : std::uint32_t {
   Final = 0,
   GiOnly = 1,
   WorldWeight = 2,
   ScreenWeight = 3,
   ScreenOnlyGi = 4,
+  CascadeCoverage = 5,
+  FarFieldSkyVis = 6,
+  SurfelBentAo = 7,
+};
+
+enum class SpecularGiDebugMode : std::uint32_t {
+  Final = 0,
+  SpecularGiOnly = 1,
+  SpecularWeight = 2,
+  HitSource = 3,
+};
+
+[[nodiscard]] constexpr WorldProbeDebugMode worldProbeDebugModeFor(GiDebugView view) noexcept {
+  const auto raw = static_cast<std::uint32_t>(view);
+  return (raw >= 1U && raw <= 7U) ? static_cast<WorldProbeDebugMode>(raw) : WorldProbeDebugMode::Final;
+}
+
+[[nodiscard]] constexpr SpecularGiDebugMode specularGiDebugModeFor(GiDebugView view) noexcept {
+  switch (view) {
+    case GiDebugView::SpecularGiOnly: return SpecularGiDebugMode::SpecularGiOnly;
+    case GiDebugView::SpecularWeight: return SpecularGiDebugMode::SpecularWeight;
+    case GiDebugView::SpecularHitSource: return SpecularGiDebugMode::HitSource;
+    default: return SpecularGiDebugMode::Final;
+  }
+}
+
+[[nodiscard]] constexpr bool suppressSpecularComposeFor(GiDebugView view) noexcept {
+  const auto raw = static_cast<std::uint32_t>(view);
+  return raw >= 1U && raw <= 7U;
+}
+
+[[nodiscard]] constexpr std::uint32_t forwardDebugBitsFor(GiDebugView view) noexcept {
+  switch (view) {
+    case GiDebugView::DiffuseGiOnly: return 1U;
+    case GiDebugView::WorldWeight: return 2U;
+    case GiDebugView::CascadeCoverage: return 5U;
+    case GiDebugView::FarFieldSkyVis: return 6U;
+    default: return 0U;
+  }
+}
+
+// Spec 0358 / ADR 0392 D2: Read-only per-frame GI telemetry snapshot (zero heap allocations).
+struct LiveViewGiStats {
+  bool deferredActive = false;
+  GiQualityTier qualityTier = GiQualityTier::High;
+  DiffuseGiMode diffuseMode = DiffuseGiMode::Legacy;
+  SpecularGiMode specularMode = SpecularGiMode::Off;
+  GiDebugView debugView = GiDebugView::Off;
+  std::uint32_t activeFlags = 0U;  // bit0=surfaceCache, bit1=farCascade, bit2=farField, bit3=surfel, bit4=specular, bit5=forwardProbe
+  std::uint64_t diffuseGiVramBytes = 0U;
+  std::uint64_t specularGiVramBytes = 0U;
+  std::uint32_t nearRomaResolution = 0U;
+  std::uint32_t nearSurfaceRecords = 0U;
+  std::uint32_t farSurfaceRecords = 0U;
+  std::uint32_t farFieldDimX = 0U;
+  std::uint32_t farFieldDimZ = 0U;
+  std::uint32_t farFieldSlots = 0U;
+  std::uint32_t surfelCapacity = 0U;
+  std::uint32_t areaLightCount = 0U;
 };
 
 // GPU layouts mirrored verbatim in shaders/diffuse_gi/roma_common.slang & deferred_opaque_probe/resolve.slang.
@@ -858,6 +936,7 @@ struct ProbeWorldGiResources {
   bool surfelHasNewlyPromotedBodies = false;
   bool surfelInitialized = false;
   std::uint32_t activeAreaLightCount = 0;
+  std::uint32_t forwardDebugBits = 0;
   std::uint64_t bytes = 0;
   std::string_view refusal;
 
@@ -966,14 +1045,7 @@ struct ProbeWorldGiResources {
   void advanceFrame() noexcept;
 };
 
-// Spec 0309 / ADR 0343: Hybrid Real-Time Specular GI debug views, GPU layouts & resources.
-enum class SpecularGiDebugMode : std::uint32_t {
-  Final = 0,
-  SpecularGiOnly = 1,
-  SpecularWeight = 2,
-  HitSource = 3,
-};
-
+// Spec 0309 / ADR 0343: Hybrid Real-Time Specular GI GPU layouts & resources.
 struct SpecularGiParamsGpu {
   std::array<float, 16> prevViewProj{};
   std::array<float, 16> prevClipFromCurrentView{};

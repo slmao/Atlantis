@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 40u
+#define ATLANTIS_CAPI_VERSION_MINOR 41u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1723,6 +1723,53 @@ typedef struct AtlantisSkyAtmosphereV1 {
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_sky_atmosphere(AtlantisRuntime* rt,
                                                          const AtlantisSkyAtmosphereV1* settings);
 ATLANTIS_CAPI_API int32_t atlantis_rt_clear_sky_atmosphere(AtlantisRuntime* rt);
+
+/* Unified GI visual debug views & read-only telemetry snapshot (C ABI v1.41, Spec 0358 R3 / ADR 0392 D2). */
+typedef enum AtlantisGiDebugView {
+  ATLANTIS_GI_DEBUG_VIEW_OFF = 0,
+  ATLANTIS_GI_DEBUG_VIEW_DIFFUSE_GI_ONLY = 1,
+  ATLANTIS_GI_DEBUG_VIEW_WORLD_WEIGHT = 2,
+  ATLANTIS_GI_DEBUG_VIEW_SURFEL_WEIGHT = 3,
+  ATLANTIS_GI_DEBUG_VIEW_SURFEL_GI_ONLY = 4,
+  ATLANTIS_GI_DEBUG_VIEW_CASCADE_COVERAGE = 5,
+  ATLANTIS_GI_DEBUG_VIEW_FAR_FIELD_SKY_VIS = 6,
+  ATLANTIS_GI_DEBUG_VIEW_SURFEL_BENT_AO = 7,
+  ATLANTIS_GI_DEBUG_VIEW_SPECULAR_GI_ONLY = 8,
+  ATLANTIS_GI_DEBUG_VIEW_SPECULAR_WEIGHT = 9,
+  ATLANTIS_GI_DEBUG_VIEW_SPECULAR_HIT_SOURCE = 10
+} AtlantisGiDebugView;
+
+#define ATLANTIS_GI_STAT_FLAG_SURFACE_CACHE (1u << 0)
+#define ATLANTIS_GI_STAT_FLAG_FAR_CASCADE (1u << 1)
+#define ATLANTIS_GI_STAT_FLAG_FAR_FIELD (1u << 2)
+#define ATLANTIS_GI_STAT_FLAG_SURFEL (1u << 3)
+#define ATLANTIS_GI_STAT_FLAG_SPECULAR_GI (1u << 4)
+#define ATLANTIS_GI_STAT_FLAG_FORWARD_PROBE (1u << 5)
+
+typedef struct AtlantisGiStatsV1 {
+  uint32_t struct_size;
+  uint32_t render_path;            /* 0 = Forward, 1 = Deferred */
+  uint32_t gi_quality_tier;        /* AtlantisGiQualityTier */
+  uint32_t diffuse_gi_mode;        /* AtlantisDiffuseGiMode */
+  uint32_t specular_gi_mode;       /* AtlantisSpecularGiMode */
+  uint32_t debug_view;             /* AtlantisGiDebugView */
+  uint32_t active_flags;           /* ATLANTIS_GI_STAT_FLAG_* bitmask */
+  uint32_t near_roma_resolution;
+  uint64_t diffuse_gi_vram_bytes;
+  uint64_t specular_gi_vram_bytes;
+  uint32_t near_surface_records;
+  uint32_t far_surface_records;
+  uint32_t far_field_dim_x;
+  uint32_t far_field_dim_z;
+  uint32_t far_field_slots;
+  uint32_t surfel_capacity;
+  uint32_t area_light_count;
+  uint32_t reserved;
+} AtlantisGiStatsV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_gi_debug_view(AtlantisRuntime* rt, uint32_t debug_view);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_debug_view(const AtlantisRuntime* rt, uint32_t* out_debug_view);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_stats(const AtlantisRuntime* rt, AtlantisGiStatsV1* out_stats);
 
 #ifdef __cplusplus
 }

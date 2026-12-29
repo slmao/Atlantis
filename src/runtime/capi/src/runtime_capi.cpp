@@ -4117,4 +4117,85 @@ int32_t atlantis_rt_clear_sky_atmosphere(AtlantisRuntime* rt) {
   }
 }
 
+int32_t atlantis_rt_set_gi_debug_view(AtlantisRuntime* rt, uint32_t debug_view) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (debug_view > ATLANTIS_GI_DEBUG_VIEW_SPECULAR_HIT_SOURCE) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "debug_view must be ATLANTIS_GI_DEBUG_VIEW_OFF..ATLANTIS_GI_DEBUG_VIEW_SPECULAR_HIT_SOURCE");
+    }
+    rt->app->setGiDebugView(static_cast<atlantis::runtime::GiDebugView>(debug_view));
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_gi_debug_view");
+  }
+}
+
+int32_t atlantis_rt_get_gi_debug_view(const AtlantisRuntime* rt, uint32_t* out_debug_view) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_debug_view == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_debug_view is null");
+    }
+    *out_debug_view = static_cast<uint32_t>(rt->app->giDebugView());
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_gi_debug_view");
+  }
+}
+
+int32_t atlantis_rt_get_gi_stats(const AtlantisRuntime* rt, AtlantisGiStatsV1* out_stats) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_stats == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_stats is null");
+    }
+    if (out_stats->struct_size != sizeof(AtlantisGiStatsV1)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_stats.struct_size mismatch");
+    }
+    const atlantis::runtime::LiveViewGiStats gs = rt->app->giStats();
+    uint32_t tierOut = ATLANTIS_GI_QUALITY_DEFAULT;
+    if (const auto activeTier = rt->app->giQualityTier(); activeTier.has_value()) {
+      switch (*activeTier) {
+        case atlantis::runtime::GiQualityTier::Off: tierOut = ATLANTIS_GI_QUALITY_OFF; break;
+        case atlantis::runtime::GiQualityTier::Low: tierOut = ATLANTIS_GI_QUALITY_LOW; break;
+        case atlantis::runtime::GiQualityTier::Medium: tierOut = ATLANTIS_GI_QUALITY_MEDIUM; break;
+        case atlantis::runtime::GiQualityTier::High: tierOut = ATLANTIS_GI_QUALITY_HIGH; break;
+      }
+    }
+    *out_stats = AtlantisGiStatsV1{
+        .struct_size = sizeof(AtlantisGiStatsV1),
+        .render_path = gs.deferredActive ? 1u : 0u,
+        .gi_quality_tier = tierOut,
+        .diffuse_gi_mode = static_cast<uint32_t>(gs.diffuseMode),
+        .specular_gi_mode = static_cast<uint32_t>(gs.specularMode),
+        .debug_view = static_cast<uint32_t>(gs.debugView),
+        .active_flags = gs.activeFlags,
+        .near_roma_resolution = gs.nearRomaResolution,
+        .diffuse_gi_vram_bytes = gs.diffuseGiVramBytes,
+        .specular_gi_vram_bytes = gs.specularGiVramBytes,
+        .near_surface_records = gs.nearSurfaceRecords,
+        .far_surface_records = gs.farSurfaceRecords,
+        .far_field_dim_x = gs.farFieldDimX,
+        .far_field_dim_z = gs.farFieldDimZ,
+        .far_field_slots = gs.farFieldSlots,
+        .surfel_capacity = gs.surfelCapacity,
+        .area_light_count = gs.areaLightCount,
+        .reserved = 0u,
+    };
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_gi_stats");
+  }
+}
+
 }  // extern "C"

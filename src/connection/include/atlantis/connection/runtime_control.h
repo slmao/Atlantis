@@ -48,6 +48,7 @@ struct RuntimeStatus {
   bool supportsViewportRectanglePick = false;
   bool renderDocAttached = false;
   std::optional<bool> sceneBlackSkyBackground{};  // presence advertises the settled scene choice
+  bool supportsGiDebugView = false;               // Spec 0358 / ADR 0392 D3
   friend bool operator==(const RuntimeStatus&, const RuntimeStatus&) = default;
 };
 
@@ -149,6 +150,52 @@ enum class RenderDocCaptureError {
 }
 
 using RenderDocCaptureResult = atlantis::Result<RenderDocCaptureReport, RenderDocCaptureError>;
+
+// Spec 0358 R4 / ADR 0392 D3: additive live GI debug view & telemetry control on RuntimeControl.
+enum class GiControlError {
+  Unsupported,
+  InvalidRequest,
+  Refused,
+  Stopped,
+};
+
+[[nodiscard]] constexpr std::string_view toString(GiControlError error) noexcept {
+  switch (error) {
+    case GiControlError::Unsupported: return "Unsupported";
+    case GiControlError::InvalidRequest: return "InvalidRequest";
+    case GiControlError::Refused: return "Refused";
+    case GiControlError::Stopped: return "Stopped";
+  }
+  return "(unrecognized GiControlError)";
+}
+
+struct GiState {
+  bool deferredActive = false;
+  std::uint32_t qualityTier = 0;   // 0=Default, 1=Off, 2=Low, 3=Medium, 4=High
+  std::uint32_t diffuseMode = 0;   // 0=Legacy, 1=ProbeWorld, 2=ProbeHybrid, 3=ProbeSurfel
+  std::uint32_t specularMode = 0;  // 0=Off, 1=Hybrid
+  std::uint32_t debugView = 0;     // 0..10 (GiDebugView)
+  std::uint32_t activeFlags = 0;
+  std::uint64_t diffuseGiVramBytes = 0;
+  std::uint64_t specularGiVramBytes = 0;
+  std::uint32_t nearRomaResolution = 0;
+  std::uint32_t nearSurfaceRecords = 0;
+  std::uint32_t farSurfaceRecords = 0;
+  std::uint32_t farFieldDimX = 0;
+  std::uint32_t farFieldDimZ = 0;
+  std::uint32_t farFieldSlots = 0;
+  std::uint32_t surfelCapacity = 0;
+  std::uint32_t areaLightCount = 0;
+  friend bool operator==(const GiState&, const GiState&) = default;
+};
+
+struct SetGiViewRequest {
+  std::optional<std::uint32_t> debugView;
+  std::optional<std::uint32_t> qualityTier;
+  friend bool operator==(const SetGiViewRequest&, const SetGiViewRequest&) = default;
+};
+
+using GiStateResult = atlantis::Result<GiState, GiControlError>;
 
 // Spec 0064 / ADR-0128 D1: a camera to draw the Viewport from instead of the
 // scene's active camera -- the eye is column 3 of `worldMatrix` (column-major)
@@ -797,6 +844,13 @@ class RuntimeControl {
   // World state: no event reports it.
   [[nodiscard]] virtual atlantis::Result<std::monostate, ControlError> setViewportOverlay(
       std::optional<ViewportOverlay> overlay) = 0;
+  // Spec 0358 R4 / ADR 0392 D3: read-only GI state & live debug-view / quality-tier switching.
+  [[nodiscard]] virtual GiStateResult giState() {
+    return GiStateResult::Err(GiControlError::Unsupported);
+  }
+  [[nodiscard]] virtual GiStateResult setGiView(const SetGiViewRequest&) {
+    return GiStateResult::Err(GiControlError::Unsupported);
+  }
 };
 
 }  // namespace atlantis::connection

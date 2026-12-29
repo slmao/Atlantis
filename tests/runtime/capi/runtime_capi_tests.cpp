@@ -3930,3 +3930,157 @@ TEST_CASE("Spec 0356 C ABI v1.40 procedural sky atmosphere & cloud shadows valid
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
 }
+
+TEST_CASE("Spec 0358 C ABI v1.41 GI visual debug views & live AtlantisGiStatsV1 telemetry (Deferred High & Forward Low)",
+          "[runtime_capi][gpu][headless][spec0358]") {
+  const auto runCheck = [](uint32_t renderPath, uint32_t giTier, const char* tag) {
+    AtlantisRuntimeConfig cfg{};
+    cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+    cfg.application_name = tag;
+    cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+    cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+    cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+    cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+    cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+    cfg.enable_validation_layers = 1u;
+
+    AtlantisRenderOptions opts{};
+    opts.struct_size = sizeof(AtlantisRenderOptions);
+    opts.render_path = renderPath;
+    opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+    opts.headless_width = 320u;
+    opts.headless_height = 180u;
+    opts.gi_quality_tier = giTier;
+
+    AtlantisRuntime* rt = nullptr;
+    REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+    REQUIRE(rt != nullptr);
+
+    // Argument validation checks.
+    CHECK(atlantis_rt_set_gi_debug_view(rt, 99u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+    CHECK(atlantis_rt_get_gi_debug_view(rt, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+    AtlantisGiStatsV1 badStats{};
+    badStats.struct_size = 8u;
+    CHECK(atlantis_rt_get_gi_stats(rt, &badStats) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+    const auto workDir = std::filesystem::path(ATLANTIS_ASSET_CATALOG_PATH).parent_path() / (std::string("_tmp_spec0358_") + tag);
+    std::error_code ec;
+    std::filesystem::remove_all(workDir, ec);
+    std::filesystem::create_directories(workDir, ec);
+    auto capture = [&](const char* name) {
+      for (int i = 0; i < 2; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+      const auto p = workDir / (std::string(name) + ".png");
+      uint32_t w = 0u, h = 0u;
+      REQUIRE(atlantis_rt_capture_frame_png(rt, p.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+      std::ifstream in(p, std::ios::binary);
+      REQUIRE(in.good());
+      return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+
+    const std::string pngOff = capture("off");
+    uint32_t dv = 99u;
+    REQUIRE(atlantis_rt_get_gi_debug_view(rt, &dv) == ATLANTIS_RESULT_OK);
+    CHECK(dv == ATLANTIS_GI_DEBUG_VIEW_OFF);
+
+    AtlantisGiStatsV1 stats{};
+    stats.struct_size = sizeof(AtlantisGiStatsV1);
+    REQUIRE(atlantis_rt_get_gi_stats(rt, &stats) == ATLANTIS_RESULT_OK);
+    CHECK(stats.render_path == (renderPath == ATLANTIS_RENDER_PATH_DEFERRED ? 1u : 0u));
+    CHECK(stats.gi_quality_tier == giTier);
+    CHECK(stats.debug_view == ATLANTIS_GI_DEBUG_VIEW_OFF);
+    CHECK(stats.diffuse_gi_vram_bytes > 0u);
+    if (renderPath == ATLANTIS_RENDER_PATH_DEFERRED) {
+      CHECK(stats.diffuse_gi_vram_bytes <= 20ULL * 1024ULL * 1024ULL);
+      CHECK(stats.specular_gi_vram_bytes > 0u);
+      CHECK((stats.active_flags & ATLANTIS_GI_STAT_FLAG_SURFEL) != 0u);
+      CHECK((stats.active_flags & ATLANTIS_GI_STAT_FLAG_SPECULAR_GI) != 0u);
+    } else {
+      CHECK(stats.diffuse_gi_vram_bytes < 3ULL * 1024ULL * 1024ULL);
+      CHECK(stats.specular_gi_vram_bytes == 0u);
+      CHECK((stats.active_flags & ATLANTIS_GI_STAT_FLAG_FORWARD_PROBE) != 0u);
+    }
+
+    REQUIRE(atlantis_rt_set_gi_debug_view(rt, ATLANTIS_GI_DEBUG_VIEW_CASCADE_COVERAGE) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_get_gi_debug_view(rt, &dv) == ATLANTIS_RESULT_OK);
+    CHECK(dv == ATLANTIS_GI_DEBUG_VIEW_CASCADE_COVERAGE);
+    const std::string pngCascade = capture("cascade");
+    CHECK(pngCascade != pngOff);
+
+    if (renderPath == ATLANTIS_RENDER_PATH_DEFERRED) {
+      REQUIRE(atlantis_rt_set_gi_debug_view(rt, ATLANTIS_GI_DEBUG_VIEW_SPECULAR_HIT_SOURCE) == ATLANTIS_RESULT_OK);
+      const std::string pngSpecHit = capture("spec_hit");
+      CHECK(pngSpecHit != pngOff);
+      CHECK(pngSpecHit != pngCascade);
+    }
+
+    REQUIRE(atlantis_rt_set_gi_debug_view(rt, ATLANTIS_GI_DEBUG_VIEW_OFF) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_get_gi_stats(rt, &stats) == ATLANTIS_RESULT_OK);
+    CHECK(stats.debug_view == ATLANTIS_GI_DEBUG_VIEW_OFF);
+
+    std::filesystem::remove_all(workDir, ec);
+    REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+    atlantis_rt_destroy(rt);
+  };
+
+  runCheck(ATLANTIS_RENDER_PATH_DEFERRED, ATLANTIS_GI_QUALITY_HIGH, "def_high");
+}
+
+TEST_CASE("Spec 0358 C ABI v1.41 GI visual debug views & telemetry (Forward Low mobileLocal64)",
+          "[runtime_capi][gpu][headless][spec0358][forward]") {
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "spec0358_fwd_low";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_LOW;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+  for (int i = 0; i < 2; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  AtlantisGiStatsV1 stats{};
+  stats.struct_size = sizeof(AtlantisGiStatsV1);
+  REQUIRE(atlantis_rt_get_gi_stats(rt, &stats) == ATLANTIS_RESULT_OK);
+  CHECK(stats.render_path == 0u);
+  CHECK(stats.gi_quality_tier == ATLANTIS_GI_QUALITY_LOW);
+  CHECK(stats.diffuse_gi_vram_bytes > 0u);
+  CHECK(stats.diffuse_gi_vram_bytes < 3ULL * 1024ULL * 1024ULL);
+  CHECK(stats.specular_gi_vram_bytes == 0u);
+  CHECK((stats.active_flags & ATLANTIS_GI_STAT_FLAG_FORWARD_PROBE) != 0u);
+
+  const auto workDir = std::filesystem::path(ATLANTIS_ASSET_CATALOG_PATH).parent_path() / "_tmp_spec0358_fwd_low";
+  std::error_code ec;
+  std::filesystem::remove_all(workDir, ec);
+  std::filesystem::create_directories(workDir, ec);
+  auto cap = [&](const char* name) {
+    for (int i = 0; i < 2; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    const auto p = workDir / (std::string(name) + ".png");
+    uint32_t w = 0u, h = 0u;
+    REQUIRE(atlantis_rt_capture_frame_png(rt, p.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+    std::ifstream in(p, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  const std::string pngOff = cap("off");
+  REQUIRE(atlantis_rt_set_gi_debug_view(rt, ATLANTIS_GI_DEBUG_VIEW_CASCADE_COVERAGE) == ATLANTIS_RESULT_OK);
+  const std::string pngCascade = cap("cascade");
+  CHECK(pngCascade != pngOff);
+
+  std::filesystem::remove_all(workDir, ec);
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}

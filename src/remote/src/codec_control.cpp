@@ -70,6 +70,7 @@ Value encode(const connection::RuntimeStatus& status) {
   if (status.supportsMetallicEnvironmentDiagnosticCapture)
     out.set("supportsMetallicEnvironmentDiagnosticCapture", Value::boolean(true));
   if (status.renderDocAttached) out.set("renderDocAttached", Value::boolean(true));
+  if (status.supportsGiDebugView) out.set("supportsGiDebugView", Value::boolean(true));
   return out;
 }
 
@@ -108,6 +109,7 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
   const auto* sky = value.find("sceneSkyBackground");
   if (sky && !decodeSky(sky)) return std::nullopt;
   const auto* renderDoc = value.find("renderDocAttached");
+  const auto* giDebug = value.find("supportsGiDebugView");
   return connection::RuntimeStatus{paused->asBool(), *f, *s, generation,
                                    renderLook && renderLook->isBool() && renderLook->asBool(),
                                    extent && extent->isBool() && extent->asBool(),
@@ -117,7 +119,8 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
                                    glass && glass->isBool() && glass->asBool(),
                                    metallicEnvironment && metallicEnvironment->isBool() && metallicEnvironment->asBool(),
                                    rectangle && rectangle->isBool() && rectangle->asBool(),
-                                   renderDoc && renderDoc->isBool() && renderDoc->asBool(), decodeSky(sky)};
+                                   renderDoc && renderDoc->isBool() && renderDoc->asBool(), decodeSky(sky),
+                                   giDebug && giDebug->isBool() && giDebug->asBool()};
 }
 
 namespace {
@@ -1055,6 +1058,111 @@ std::optional<connection::DiagnosticBatch> decodeDiagnosticBatch(const Value& va
   batch.latest = *l;
   batch.dropped = *d;
   return batch;
+}
+
+Value encodeGiControlError(connection::GiControlError error) {
+  return Value::string(std::string(connection::toString(error)));
+}
+
+std::optional<connection::GiControlError> decodeGiControlError(const Value& value) {
+  if (!value.isString()) return std::nullopt;
+  constexpr std::array<connection::GiControlError, 4> errors{
+      connection::GiControlError::Unsupported,
+      connection::GiControlError::InvalidRequest,
+      connection::GiControlError::Refused,
+      connection::GiControlError::Stopped,
+  };
+  for (const auto e : errors) {
+    if (value.asString() == connection::toString(e)) return e;
+  }
+  return std::nullopt;
+}
+
+Value encode(const connection::GiState& s) {
+  Value out = Value::object();
+  out.set("deferredActive", Value::boolean(s.deferredActive));
+  out.set("qualityTier", Value::number(std::uint64_t{s.qualityTier}));
+  out.set("diffuseMode", Value::number(std::uint64_t{s.diffuseMode}));
+  out.set("specularMode", Value::number(std::uint64_t{s.specularMode}));
+  out.set("debugView", Value::number(std::uint64_t{s.debugView}));
+  out.set("activeFlags", Value::number(std::uint64_t{s.activeFlags}));
+  out.set("diffuseGiVramBytes", Value::number(s.diffuseGiVramBytes));
+  out.set("specularGiVramBytes", Value::number(s.specularGiVramBytes));
+  out.set("nearRomaResolution", Value::number(std::uint64_t{s.nearRomaResolution}));
+  out.set("nearSurfaceRecords", Value::number(std::uint64_t{s.nearSurfaceRecords}));
+  out.set("farSurfaceRecords", Value::number(std::uint64_t{s.farSurfaceRecords}));
+  out.set("farFieldDimX", Value::number(std::uint64_t{s.farFieldDimX}));
+  out.set("farFieldDimZ", Value::number(std::uint64_t{s.farFieldDimZ}));
+  out.set("farFieldSlots", Value::number(std::uint64_t{s.farFieldSlots}));
+  out.set("surfelCapacity", Value::number(std::uint64_t{s.surfelCapacity}));
+  out.set("areaLightCount", Value::number(std::uint64_t{s.areaLightCount}));
+  return out;
+}
+
+std::optional<connection::GiState> decodeGiState(const Value& value) {
+  if (!value.isObject() || value.asObject().size() != 16u) return std::nullopt;
+  const auto readBool = [&](std::string_view key, bool& out) -> bool {
+    const Value* v = value.find(key);
+    if (!v || !v->isBool()) return false;
+    out = v->asBool();
+    return true;
+  };
+  const auto readU32 = [&](std::string_view key, std::uint32_t& out) -> bool {
+    const Value* v = value.find(key);
+    const auto n = v ? decodeUInt64(*v) : std::nullopt;
+    if (!n || *n > 0xFFFFFFFFULL) return false;
+    out = static_cast<std::uint32_t>(*n);
+    return true;
+  };
+  const auto readU64 = [&](std::string_view key, std::uint64_t& out) -> bool {
+    const Value* v = value.find(key);
+    const auto n = v ? decodeUInt64(*v) : std::nullopt;
+    if (!n) return false;
+    out = *n;
+    return true;
+  };
+  connection::GiState s{};
+  if (!readBool("deferredActive", s.deferredActive) || !readU32("qualityTier", s.qualityTier) ||
+      !readU32("diffuseMode", s.diffuseMode) || !readU32("specularMode", s.specularMode) ||
+      !readU32("debugView", s.debugView) || !readU32("activeFlags", s.activeFlags) ||
+      !readU64("diffuseGiVramBytes", s.diffuseGiVramBytes) ||
+      !readU64("specularGiVramBytes", s.specularGiVramBytes) ||
+      !readU32("nearRomaResolution", s.nearRomaResolution) ||
+      !readU32("nearSurfaceRecords", s.nearSurfaceRecords) ||
+      !readU32("farSurfaceRecords", s.farSurfaceRecords) ||
+      !readU32("farFieldDimX", s.farFieldDimX) || !readU32("farFieldDimZ", s.farFieldDimZ) ||
+      !readU32("farFieldSlots", s.farFieldSlots) || !readU32("surfelCapacity", s.surfelCapacity) ||
+      !readU32("areaLightCount", s.areaLightCount)) {
+    return std::nullopt;
+  }
+  return s;
+}
+
+Value encode(const connection::SetGiViewRequest& req) {
+  Value out = Value::object();
+  if (req.debugView.has_value()) out.set("debugView", Value::number(std::uint64_t{*req.debugView}));
+  if (req.qualityTier.has_value()) out.set("qualityTier", Value::number(std::uint64_t{*req.qualityTier}));
+  return out;
+}
+
+std::optional<connection::SetGiViewRequest> decodeSetGiViewRequest(const Value& value) {
+  if (!value.isObject()) return std::nullopt;
+  connection::SetGiViewRequest req{};
+  std::size_t expected = 0;
+  if (const Value* dv = value.find("debugView")) {
+    const auto n = decodeUInt64(*dv);
+    if (!n || *n > 0xFFFFFFFFULL) return std::nullopt;
+    req.debugView = static_cast<std::uint32_t>(*n);
+    ++expected;
+  }
+  if (const Value* qt = value.find("qualityTier")) {
+    const auto n = decodeUInt64(*qt);
+    if (!n || *n > 0xFFFFFFFFULL) return std::nullopt;
+    req.qualityTier = static_cast<std::uint32_t>(*n);
+    ++expected;
+  }
+  if (value.asObject().size() != expected) return std::nullopt;
+  return req;
 }
 
 }  // namespace atlantis::remote::codec

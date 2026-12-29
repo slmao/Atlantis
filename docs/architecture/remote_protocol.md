@@ -152,6 +152,8 @@ error     {"id":<id>,"error":{"code":"<name>","message":"<text>"}}
 | `control.raycast` | `ray: <Ray>` | `{"ok":<RayHit>\|null}` or `{"err":"<ControlError>"}` |
 | `control.setViewportOverlay` | `overlay: <ViewportOverlay>\|null` | `{"ok":null}` or `{"err":"InvalidRequest"}` |
 | `control.captureRenderDoc` (parked) | `request: {"outputPathPrefix"?:string\|null,"title"?:string\|null,"withOverlay"?:bool}` | `{"ok":{"path":"<abs .rdc>","frame":<n>,"sceneGeneration":<n>}}` or `{"err":"<RenderDocCaptureError>"}` |
+| `control.giState` | `{}` | `{"ok":<GiState>}` or `{"err":"<GiControlError>"}` |
+| `control.setGiView` | `request: {"debugView"?:uint,"qualityTier"?:uint}` | `{"ok":<GiState>}` or `{"err":"<GiControlError>"}` |
 
 **Semantics** are `RuntimeConnection`'s and `RuntimeControl`'s (Specs
 0052–0055):
@@ -1472,3 +1474,25 @@ Typed error strings (`{"err": "<RenderDocCaptureError>"}`): `Unsupported`,
 clients surface `Unsupported`. The CLI exposes the same operation as
 `atlantis runtime capture-renderdoc [--output <prefix>] [--title <text>] [--with-overlay]`.
 See [ADR-0233](../adr/0233-runtime-renderdoc-capture-control-and-boundary.md).
+
+
+### GI visual debug views & telemetry (Spec 0358)
+
+A host supporting live GI debug inspection advertises
+`supportsGiDebugView: true` in `control.status` (omitted when `false` for
+backward compatibility).
+
+- `control.giState` takes `{}` and returns `{"ok": <GiState>}` containing
+  `deferredActive`, `qualityTier` (`0..4`), `diffuseMode` (`0..3`),
+  `specularMode` (`0..1`), `debugView` (`0..10`), `activeFlags`,
+  `diffuseGiVramBytes`, `specularGiVramBytes`, `nearRomaResolution`,
+  `nearSurfaceRecords`, `farSurfaceRecords`, `farFieldDimX`, `farFieldDimZ`,
+  `farFieldSlots`, `surfelCapacity`, and `areaLightCount`.
+- `control.setGiView` takes `request: {"debugView"?: uint, "qualityTier"?: uint}`
+  (`debugView` in `0..10`, `qualityTier` in `1..4` = Off..High) and returns
+  the settled `{"ok": <GiState>}`.
+
+Typed error strings (`{"err": "<GiControlError>"}`): `Unsupported`,
+`InvalidRequest`, `Refused`, `Stopped`. Older hosts return their normal
+unknown-method refusal and newer clients surface `Unsupported`.
+See [ADR 0392](../adr/0392-gi-debug-view-contract-and-headless-gi-regression-baseline.md).

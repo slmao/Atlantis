@@ -242,6 +242,7 @@ struct ViewEffectsSettings {
   DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy;
   SpecularGiMode specularGiMode = SpecularGiMode::Off;
   GiQualityTier giQualityTier = GiQualityTier::High;
+  GiDebugView giDebugView = GiDebugView::Off;
   ViewDepthOfFieldSettings depthOfField{};
   float lookLutStrength = 0.0f;
   const rhi::SampledTexture* lookLutTexture = nullptr;
@@ -814,6 +815,7 @@ struct PreparedLiveView {
   SpecularComposePush deferredSpecularComposePush{};
   bool deferredHasSpecularGi = false;
   bool deferredHasMotionVectors = false;
+  LiveViewGiStats giStats{};
   std::optional<VolumetricFogRenderInput> volumetricFog;
   std::optional<std::array<float, 16>> primaryFrustumClip;
 };
