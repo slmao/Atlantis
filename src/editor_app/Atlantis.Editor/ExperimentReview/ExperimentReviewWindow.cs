@@ -52,6 +52,7 @@ public sealed class ExperimentReviewWindow : Window
         toolbar.Children.Add(ExperimentReviewTheme.MakeButton("Open", () => _model.OpenWorkspace(_workspacePathBox.Text ?? ""), primary: true));
         toolbar.Children.Add(ExperimentReviewTheme.MakeButton("Browse…", () => _ = BrowseWorkspaceAsync()));
         toolbar.Children.Add(ExperimentReviewTheme.MakeButton("Refresh", () => _model.Refresh()));
+        toolbar.Children.Add(ExperimentReviewTheme.MakeButton("Playtest", () => _model.RunPlaytest(), tooltip: "Run deterministic playtest triage on active or selected candidate"));
         toolbar.Children.Add(new TextBlock { Text = "Oracle:", FontSize = 11, Foreground = UiEditorTheme.Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
         toolbar.Children.Add(_oraclePathBox);
         toolbar.Children.Add(_activeVersionPillHost);
@@ -222,6 +223,8 @@ public sealed class ExperimentReviewWindow : Window
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
             actions.Children.Add(ExperimentReviewTheme.MakeButton(selected ? "Inspecting" : "Inspect", () => _model.SelectCandidate(cm.CandidateId)));
+            actions.Children.Add(ExperimentReviewTheme.MakeButton("Playtest", () => _model.RunPlaytest(candidateId: cm.CandidateId)));
+            actions.Children.Add(ExperimentReviewTheme.MakeButton("Auto-Repair", () => _model.RunAutoRepair(cm.CandidateId)));
             actions.Children.Add(ExperimentReviewTheme.MakeButton("Verify", () => _model.VerifyCandidate(cm.CandidateId, _oraclePathBox.Text ?? "")));
             Button acceptBtn = ExperimentReviewTheme.MakeButton("Accept", () => _model.AcceptCandidate(cm.CandidateId), primary: cand.CanAccept);
             acceptBtn.IsEnabled = cand.CanAccept;

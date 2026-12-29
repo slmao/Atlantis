@@ -12,7 +12,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Atlantis.Mcp.Tests;
 
-// Spec 0331 R5/R7 (EX-08) + Spec 0347 R5 + Spec 0351 R3: real stdio MCP client tests proving exact 10-tool surface and CLI parity.
+// Spec 0331 R5/R7 (EX-08) + Spec 0347 R5 + Spec 0351 R3 + Spec 0353 R4: real stdio MCP client tests proving exact 12-tool surface and CLI parity.
 internal static class ExperimentMcpTests
 {
     private const string Turret0Guid = "32800000-0000-4000-8000-000000000201";
@@ -23,10 +23,12 @@ internal static class ExperimentMcpTests
     private static readonly string[] ExpectedTools =
     [
         "experiment.accept",
+        "experiment.auto_repair",
         "experiment.describe_scope",
         "experiment.diagnose",
         "experiment.export_web",
         "experiment.import_web_intent",
+        "experiment.playtest",
         "experiment.propose_combined",
         "experiment.propose_scene",
         "experiment.propose_wave",
@@ -57,11 +59,11 @@ internal static class ExperimentMcpTests
                 Arguments = [hostDll, "--experiment-workspace", wsDir],
             }), cancellationToken: cts.Token);
 
-            // 1. Exact closed 10-tool experiment.* list; never exposes human-edit or protection writes.
+            // 1. Exact closed 12-tool experiment.* list; never exposes human-edit or protection writes.
             var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
             string[] names = tools.Select(static t => t.Name).Order().ToArray();
             Check(names.SequenceEqual(ExpectedTools.Order()),
-                $"tools/list exposes exact 10 experiment.* tools, got [{string.Join(", ", names)}]");
+                $"tools/list exposes exact 12 experiment.* tools, got [{string.Join(", ", names)}]");
             Check(!names.Any(static n => n.Contains("human", StringComparison.OrdinalIgnoreCase) || n.Contains("protection", StringComparison.OrdinalIgnoreCase)),
                 "human-edit and protection writes never exposed to MCP");
 
@@ -245,7 +247,59 @@ internal static class ExperimentMcpTests
                 && diagRes.GetProperty("data").GetProperty("rebaseDiff").GetProperty("changedEntities").GetArrayLength() == 1,
                 "experiment.diagnose reports schedule analysis and v3->v4 human edit rebaseDiff");
 
-            Console.WriteLine($"Experiment MCP (EX-08 + P1-A + P1-C): {passed} checks passed, 0 failed");
+            // 8. Spec 0353 R4: experiment.playtest localizes anomalies and propose-only experiment.auto_repair creates passing PENDING candidate without advancing v4.
+            string badWaveArgs = """
+            {
+              "baseVersion": 4,
+              "waveId": "wave_3",
+              "moves": [
+                { "spawnId": "w3_w01", "atTick": 2460, "groupId": "mcp_jam_1" },
+                { "spawnId": "w3_w02", "atTick": 2460, "groupId": "mcp_jam_1" },
+                { "spawnId": "w3_w03", "atTick": 2460, "groupId": "mcp_jam_1" },
+                { "spawnId": "w3_w04", "atTick": 2460, "groupId": "mcp_jam_1" },
+                { "spawnId": "w3_w05", "atTick": 2460, "groupId": "mcp_jam_1" },
+                { "spawnId": "w3_w06", "atTick": 2460, "groupId": "mcp_jam_1" },
+                { "spawnId": "w3_w07", "atTick": 2520, "groupId": "mcp_jam_2" },
+                { "spawnId": "w3_w08", "atTick": 2520, "groupId": "mcp_jam_2" },
+                { "spawnId": "w3_w09", "atTick": 2520, "groupId": "mcp_jam_2" },
+                { "spawnId": "w3_w10", "atTick": 2520, "groupId": "mcp_jam_2" },
+                { "spawnId": "w3_w11", "atTick": 2520, "groupId": "mcp_jam_2" },
+                { "spawnId": "w3_w12", "atTick": 2520, "groupId": "mcp_jam_2" }
+              ]
+            }
+            """;
+            JsonElement badProp = await CallJson(client, "experiment.propose_wave", badWaveArgs, cts.Token);
+            Check(badProp.GetProperty("ok").GetBoolean(), "Broken v4 wave candidate proposed over MCP");
+            string badCandId = badProp.GetProperty("data").GetProperty("candidateId").GetString()!;
+
+            JsonElement ptFail = await CallJson(client, "experiment.playtest",
+                $$$"""{"candidateId":"{{{badCandId}}}"}""", cts.Token);
+            Check(ptFail.GetProperty("ok").GetBoolean()
+                && ptFail.GetProperty("data").GetProperty("verdict").GetString() == "FAIL"
+                && ptFail.GetProperty("data").GetProperty("triageStatus").GetString() == "NEEDS_REPAIR"
+                && ptFail.GetProperty("data").GetProperty("anomalies").GetArrayLength() >= 2,
+                "experiment.playtest localizes jammed schedule anomalies as FAIL/NEEDS_REPAIR");
+
+            JsonElement repRes = await CallJson(client, "experiment.auto_repair",
+                $$$"""{"candidateId":"{{{badCandId}}}"}""", cts.Token);
+            Check(repRes.GetProperty("ok").GetBoolean()
+                && repRes.GetProperty("data").GetProperty("verificationStatus").GetString() == "PENDING",
+                "experiment.auto_repair synthesizes new isolated PENDING candidate");
+            string repCandId = repRes.GetProperty("data").GetProperty("candidateId").GetString()!;
+            Check(repCandId != badCandId, "experiment.auto_repair leaves source candidate distinct");
+
+            JsonElement ptPass = await CallJson(client, "experiment.playtest",
+                $$$"""{"candidateId":"{{{repCandId}}}"}""", cts.Token);
+            Check(ptPass.GetProperty("ok").GetBoolean()
+                && ptPass.GetProperty("data").GetProperty("verdict").GetString() == "PASS"
+                && ptPass.GetProperty("data").GetProperty("triageStatus").GetString() == "READY_FOR_REVIEW",
+                "Repaired candidate passes experiment.playtest with PASS/READY_FOR_REVIEW");
+
+            JsonElement stFinal = await CallJson(client, "experiment.status", "{}", cts.Token);
+            Check(stFinal.GetProperty("data").GetProperty("active").GetProperty("activeVersion").GetInt32() == 4,
+                "experiment.auto_repair is strictly propose-only (activeVersion remains 4)");
+
+            Console.WriteLine($"Experiment MCP (EX-08 + P1-A + P1-C + P2-A): {passed} checks passed, 0 failed");
             return 0;
         }
         catch (Exception ex)

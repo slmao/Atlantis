@@ -42,7 +42,8 @@ file(GLOB_RECURSE _sources
   "${ATLANTIS_SOURCE_DIR}/tests/csharp/TidefrontOracle/*.cs"
   "${ATLANTIS_SOURCE_DIR}/tests/csharp/Atlantis.Experiment.Tests/*.cs"
   "${ATLANTIS_SOURCE_DIR}/tests/csharp/Atlantis.WebExport.Tests/*.cs"
-  "${ATLANTIS_SOURCE_DIR}/tests/csharp/Atlantis.Rules.Tests/*.cs")
+  "${ATLANTIS_SOURCE_DIR}/tests/csharp/Atlantis.Rules.Tests/*.cs"
+  "${ATLANTIS_SOURCE_DIR}/tests/csharp/Atlantis.Playtest.Tests/*.cs")
 list(FILTER _sources EXCLUDE REGEX "/(bin|obj)/")
 list(FILTER _sources EXCLUDE REGEX "/src/csharp/Atlantis\\.Engine/Native/[^/]+\\.cs$")
 list(LENGTH _sources _source_count)

@@ -239,6 +239,137 @@ public sealed class ExperimentWorkspace
             active.ActiveVersion, ctx.SourceKind, ctx.CandidateId, analysis, rebaseDiff));
     }
 
+    // Runs deterministic playtest triage and persists candidates/cand_<id>/playtest_triage.json without mutating digests (Spec 0353 R1-R2).
+    public WorkspaceResult<PlaytestTriageReport> EvaluatePlaytest(
+        string? candidateId = null,
+        PlaytestSpec? spec = null,
+        string? traceReportPath = null)
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<PlaytestTriageReport>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+
+        TryRecoverWorkspaceOnOpen();
+        ActiveVersionPointer active = LoadActive();
+        var resolved = ResolveSnapshotForExport(candidateId: candidateId);
+        if (!resolved.Ok)
+            return WorkspaceResult<PlaytestTriageReport>.Fail(resolved.Code, resolved.Message, resolved.FieldPath);
+
+        WorkspaceSnapshotContext ctx = resolved.Data!;
+        IReadOnlyDictionary<string, System.Numerics.Vector3>? expectedLocked = BuildExpectedLockedWorldPositions(ctx, active);
+        var eval = PlaytestTriageEngine.Evaluate(ctx, active.ActiveVersion, active.ContentDigest, spec, traceReportPath, expectedLocked);
+        if (!eval.Ok) return eval;
+
+        PlaytestTriageReport report = eval.Data!;
+        if (!string.IsNullOrWhiteSpace(candidateId))
+        {
+            string triagePath = Path.Combine(_root, "candidates", candidateId, "playtest_triage.json");
+            WorkspaceIO.WriteJsonAtomic(triagePath, report);
+        }
+        return WorkspaceResult<PlaytestTriageReport>.Success(report);
+    }
+
+    // Reads a candidate's cached playtest_triage.json if present without re-running evaluation.
+    public PlaytestTriageReport? LoadCachedPlaytestTriage(string candidateId)
+    {
+        string triagePath = Path.Combine(_root, "candidates", candidateId, "playtest_triage.json");
+        return File.Exists(triagePath) ? WorkspaceIO.ReadJsonShared<PlaytestTriageReport>(triagePath) : null;
+    }
+
+    // Synthesizes a new isolated PENDING candidate repairing localized playtest anomalies strictly through ProposeCombinedPatch (Spec 0353 R3).
+    public WorkspaceResult<CandidateManifest> ProposeAutoRepairCandidate(string sourceCandidateId, PlaytestSpec? spec = null)
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<CandidateManifest>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+
+        TryRecoverWorkspaceOnOpen();
+        ActiveVersionPointer active = LoadActive();
+        var resolved = ResolveSnapshotForExport(candidateId: sourceCandidateId);
+        if (!resolved.Ok)
+            return WorkspaceResult<CandidateManifest>.Fail(resolved.Code, resolved.Message, resolved.FieldPath);
+
+        WorkspaceSnapshotContext ctx = resolved.Data!;
+        if (ctx.BaseVersion != active.ActiveVersion)
+        {
+            string hint = BuildCompactRebaseHint(LoadLedger(), ctx.BaseVersion, active.ActiveVersion);
+            return WorkspaceResult<CandidateManifest>.Fail("EX_STALE_BASE_VERSION",
+                $"Cannot auto-repair stale candidate '{sourceCandidateId}' (base v{ctx.BaseVersion} != active v{active.ActiveVersion}).{hint}", "baseVersion");
+        }
+
+        IReadOnlyDictionary<string, System.Numerics.Vector3>? expectedLocked = BuildExpectedLockedWorldPositions(ctx, active);
+        var eval = PlaytestTriageEngine.Evaluate(ctx, active.ActiveVersion, active.ContentDigest, spec, expectedLockedWorldPos: expectedLocked);
+        if (!eval.Ok)
+            return WorkspaceResult<CandidateManifest>.Fail(eval.Code, eval.Message, eval.FieldPath);
+
+        PlaytestTriageReport report = eval.Data!;
+        WorkspaceIO.WriteJsonAtomic(Path.Combine(_root, "candidates", sourceCandidateId, "playtest_triage.json"), report);
+        if (report.Verdict == "PASS")
+            return WorkspaceResult<CandidateManifest>.Fail("NO_EFFECTIVE_CHANGE", $"Candidate '{sourceCandidateId}' already passes playtest spec.");
+
+        ProtectionDocument prot = WavePatchValidator.LoadProtection(Path.Combine(ctx.SnapshotDir, ctx.Manifest.ProtectionRelativePath));
+        WaveDocument waves = WavePatchValidator.LoadWaves(Path.Combine(ctx.SnapshotDir, ctx.Manifest.WaveRelativePath));
+        SceneSourceDocument scene = SceneSourceDocument.Load(Path.Combine(ctx.SnapshotDir, ctx.Manifest.SceneRelativePath));
+        PlaytestSpec effectiveSpec = spec ?? PlaytestSpec.CreateDefault(prot, waves);
+
+        var synth = PlaytestTriageEngine.SynthesizeBoundedRepair(waves, scene, prot, effectiveSpec, report.Anomalies);
+        if (!synth.Ok)
+            return WorkspaceResult<CandidateManifest>.Fail(synth.Code, synth.Message, synth.FieldPath, synth.ConflictTick, synth.ConflictEntity);
+
+        // Merge any non-anomalous edits already present on sourceCandidateId so repair fixes anomalies without losing other valid edits.
+        string activeDir = ResolveActiveDir(active);
+        WaveDocument activeWaves = WavePatchValidator.LoadWaves(Path.Combine(activeDir, ctx.Manifest.WaveRelativePath));
+        SceneSourceDocument activeScene = SceneSourceDocument.Load(Path.Combine(activeDir, ctx.Manifest.SceneRelativePath));
+
+        var finalMovesById = new Dictionary<string, WavePatchMove>(StringComparer.Ordinal);
+        var activeWaveMap = activeWaves.Spawns.ToDictionary(static s => s.SpawnId, StringComparer.Ordinal);
+        foreach (WaveSpawnItem cs in waves.Spawns)
+        {
+            if (activeWaveMap.TryGetValue(cs.SpawnId, out WaveSpawnItem? asw) && (asw.AtTick != cs.AtTick || asw.GroupId != cs.GroupId))
+                finalMovesById[cs.SpawnId] = new WavePatchMove(cs.SpawnId, cs.AtTick, cs.GroupId);
+        }
+        foreach (WavePatchMove mv in synth.Data!.WaveMoves)
+        {
+            if (activeWaveMap.TryGetValue(mv.SpawnId, out WaveSpawnItem? asw)
+                && asw.AtTick == mv.AtTick
+                && string.Equals(asw.GroupId, string.IsNullOrWhiteSpace(mv.GroupId) ? asw.GroupId : mv.GroupId, StringComparison.Ordinal))
+                finalMovesById.Remove(mv.SpawnId);
+            else
+                finalMovesById[mv.SpawnId] = mv;
+        }
+
+        var finalEditsByGuid = new Dictionary<string, SceneEntityEdit>(StringComparer.OrdinalIgnoreCase);
+        foreach (SceneNodeView cn in scene.Nodes)
+        {
+            if (!activeScene.TryGetByGuid(cn.Guid, out SceneNodeView? an) || an is null) continue;
+            if (!SceneSourceDocument.VecEqual(an.Position, cn.Position)
+                || !SceneSourceDocument.VecEqual(an.Rotation, cn.Rotation)
+                || !SceneSourceDocument.VecEqual(an.Scale, cn.Scale))
+            {
+                string g = cn.Guid.ToString().ToLowerInvariant();
+                finalEditsByGuid[g] = new SceneEntityEdit(g, cn.Position, cn.Rotation, cn.Scale);
+            }
+        }
+        foreach (SceneEntityEdit ed in synth.Data.SceneEdits)
+        {
+            string g = ed.EntityGuid.ToLowerInvariant();
+            if (activeScene.TryGetByGuid(Atlantis.Gameplay.EntityGuid.Parse(g), out SceneNodeView? an) && an is not null
+                && (ed.Position is null || SceneSourceDocument.VecEqual(an.Position, ed.Position))
+                && (ed.Rotation is null || SceneSourceDocument.VecEqual(an.Rotation, ed.Rotation))
+                && (ed.Scale is null || SceneSourceDocument.VecEqual(an.Scale, ed.Scale)))
+                finalEditsByGuid.Remove(g);
+            else
+                finalEditsByGuid[g] = ed;
+        }
+
+        WavePatchRequest? waveReq = finalMovesById.Count > 0
+            ? new WavePatchRequest(active.ActiveVersion, prot.EditableWindow.WaveId, finalMovesById.Values.OrderBy(static m => m.SpawnId, StringComparer.Ordinal).ToList())
+            : null;
+        ScenePatchRequest? sceneReq = finalEditsByGuid.Count > 0
+            ? new ScenePatchRequest(active.ActiveVersion, finalEditsByGuid.Values.OrderBy(static e => e.EntityGuid, StringComparer.OrdinalIgnoreCase).ToList())
+            : null;
+
+        return ProposeCombinedPatch(active.ActiveVersion, waveReq, sceneReq);
+    }
+
     public WorkspaceResult<ScopeDescription> DescribeScope()
     {
         WorkspaceManifest m = LoadManifest();
@@ -866,6 +997,29 @@ public sealed class ExperimentWorkspace
             : $"v{fromVersion}->v{toVersion}: {notes.Count} commit(s) ({string.Join(", ", notes.Select(static n => $"v{n.Version} {n.Kind}/{n.Actor}"))}); {entityDeltas.Count} entity delta(s), {scheduleDeltas.Count} schedule move(s).";
 
         return new RuleRebaseSummary(fromVersion, toVersion, notes, entityDeltas, scheduleDeltas, compact);
+    }
+
+    // Resolves authoritative locked-entity world positions from the candidate's base version (preserving owner human_edit overrides).
+    private IReadOnlyDictionary<string, System.Numerics.Vector3>? BuildExpectedLockedWorldPositions(
+        WorkspaceSnapshotContext ctx,
+        ActiveVersionPointer active)
+    {
+        if (ctx.CandidateId is not null)
+        {
+            string baseDir = Path.Combine(_root, "versions", $"v{ctx.BaseVersion:D4}");
+            string baseScenePath = Path.Combine(baseDir, ctx.Manifest.SceneRelativePath);
+            if (File.Exists(baseScenePath))
+                return PlaytestTriageEngine.ComputeWorldPositions(SceneSourceDocument.Load(baseScenePath));
+            return null;
+        }
+
+        List<LedgerEntry> ledger = LoadLedger();
+        bool hasHumanSceneEdit = ledger.Any(e =>
+            e.Kind == "human_edit" && e.Version <= active.ActiveVersion
+            && e.TouchedTargets.Any(static t => t.StartsWith("entity:", StringComparison.Ordinal)));
+        return hasHumanSceneEdit
+            ? PlaytestTriageEngine.ComputeWorldPositions(SceneSourceDocument.Load(Path.Combine(ctx.SnapshotDir, ctx.Manifest.SceneRelativePath)))
+            : null;
     }
 
     private static string BuildCompactRebaseHint(IReadOnlyList<LedgerEntry> ledger, int fromVersion, int activeVersion)

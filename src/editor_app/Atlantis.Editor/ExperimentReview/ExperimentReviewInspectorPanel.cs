@@ -133,7 +133,7 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
             SetVec3(_sclBoxes, _currentNode.LocalTrs.Scale);
         }
 
-        _diffSummary.Text = FormatDiff(model.SelectedDiffOverlay, model.Diagnostics);
+        _diffSummary.Text = FormatDiff(model.SelectedDiffOverlay, model.Diagnostics, model.SelectedPlaytestTriage);
         UpdateEditButtons();
     }
 
@@ -165,9 +165,23 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
         HumanCommitRequested?.Invoke(_currentNode.EntityGuid, p, r, s);
     }
 
-    private static string FormatDiff(WebDiffOverlayDocument? diff, Atlantis.Experiment.Authoring.WorkspaceDiagnosticsReport? diag)
+    private static string FormatDiff(
+        WebDiffOverlayDocument? diff,
+        Atlantis.Experiment.Authoring.WorkspaceDiagnosticsReport? diag,
+        Atlantis.Experiment.Authoring.PlaytestTriageReport? triage)
     {
         var lines = new System.Collections.Generic.List<string>();
+        if (triage is not null)
+        {
+            lines.Add($"Playtest Triage: {triage.Verdict} | score={triage.Score}/100 | {triage.TriageStatus}");
+            foreach (var a in triage.Anomalies)
+            {
+                string loc = a.AtTick.HasValue ? $"@{a.AtTick.Value}t" : (a.EntityGuid ?? "");
+                lines.Add($"  [!] {a.Code} {loc}: {a.Message}");
+            }
+            if (triage.SuggestedRepair is { } sr)
+                lines.Add($"  Suggested Repair: {sr.Summary}");
+        }
         if (diag is not null)
         {
             var sa = diag.ScheduleAnalysis;
