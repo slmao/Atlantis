@@ -2,13 +2,14 @@ using System.Runtime.InteropServices;
 
 namespace Atlantis.Engine.Native;
 
-// Blittable C ABI v1.34/v1.35/v1.37 3D physics structs matching atlantis_runtime_capi.h byte-for-byte (Specs 0344, 0348 & 0350).
+// Blittable C ABI v1.34/v1.35/v1.37/v1.39 3D physics structs matching atlantis_runtime_capi.h byte-for-byte (Specs 0344, 0348, 0350 & 0354).
 
 internal static class NativePhysicsConstants
 {
     internal const uint RequiredAbiMinor = 34u;
     internal const uint RequiredP1AbiMinor = 35u;
     internal const uint RequiredP2AbiMinor = 37u;
+    internal const uint RequiredP3AbiMinor = 39u;
 
     internal const uint CmdCreateBoxBody = 1u;
     internal const uint CmdDestroyBody = 2u;
@@ -48,6 +49,25 @@ internal static class NativePhysicsConstants
     internal const uint DebugFlagTriggers = 1u << 1;
     internal const uint DebugFlagSleeping = 1u << 2;
     internal const uint DebugFlagCenterOfMass = 1u << 3;
+
+    internal const uint CharCreateFlagEnableInnerBody = 1u << 0;
+    internal const uint CharCreateFlagEnhancedInternalEdge = 1u << 1;
+    internal const uint CharCreateFlagInheritGroundVelocity = 1u << 2;
+    internal const uint CharCreateFlagPushDynamicBodies = 1u << 3;
+    internal const uint CharCreateFlagSyncTransformToWorld = 1u << 4;
+
+    internal const uint CharCtrlFlagJumpPressed = 1u << 0;
+    internal const uint CharCtrlFlagJumpHeld = 1u << 1;
+    internal const uint CharCtrlFlagUseRootMotion = 1u << 2;
+    internal const uint CharCtrlFlagRootMotionIncludeY = 1u << 3;
+    internal const uint CharCtrlFlagApplyRotation = 1u << 4;
+    internal const uint CharCtrlFlagDisableStepUp = 1u << 5;
+    internal const uint CharCtrlFlagDisableStickToFloor = 1u << 6;
+    internal const uint CharCtrlFlagOverrideVerticalVelocity = 1u << 7;
+
+    internal const uint CharTpFlagClearVelocity = 1u << 0;
+    internal const uint CharTpFlagApplyRotation = 1u << 1;
+    internal const uint CharTpFlagResetTimers = 1u << 2;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -423,4 +443,133 @@ internal struct NativeDebugLine
     public float G;
     public float B;
     public float A;
+}
+
+// 16-byte sequential layout matching AtlantisPhysicsCharacterHandle in atlantis_runtime_capi.h (Spec 0354 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsCharacterHandle
+{
+    public uint WorldId;
+    public uint Slot;
+    public uint Generation;
+    public uint Reserved;
+}
+
+// 120-byte sequential layout matching AtlantisPhysicsCharacterCreateDescV1 in atlantis_runtime_capi.h (Spec 0354 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsCharacterCreateDesc
+{
+    public uint StructSize;
+    public uint Flags;
+    public ulong EntityGeneration;
+    public NativeGuid Entity;
+    public float PosX;
+    public float PosY;
+    public float PosZ;
+    public float Radius;
+    public float RotX;
+    public float RotY;
+    public float RotZ;
+    public float RotW;
+    public float Height;
+    public float Mass;
+    public float MaxStrength;
+    public float MaxSlopeRadians;
+    public float MaxStepHeight;
+    public float StickToFloorStepDown;
+    public float CharacterPadding;
+    public float PredictiveContactDistance;
+    public float PenetrationRecoverySpeed;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+    public uint Reserved;
+}
+
+// 88-byte sequential layout matching AtlantisPhysicsCharacterControlV1 in atlantis_runtime_capi.h (Spec 0354 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsCharacterControl
+{
+    public uint StructSize;
+    public uint Flags;
+    public NativePhysicsCharacterHandle Character;
+    public float DesiredVelX;
+    public float DesiredVelY;
+    public float DesiredVelZ;
+    public float GravityFactor;
+    public float RootMotionX;
+    public float RootMotionY;
+    public float RootMotionZ;
+    public float AirControl;
+    public float FacingRotX;
+    public float FacingRotY;
+    public float FacingRotZ;
+    public float FacingRotW;
+    public float JumpSpeed;
+    public float CoyoteTime;
+    public float JumpBufferTime;
+    public uint Reserved;
+}
+
+// 64-byte sequential layout matching AtlantisPhysicsCharacterTeleportV1 in atlantis_runtime_capi.h (Spec 0354 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsCharacterTeleport
+{
+    public uint StructSize;
+    public uint Flags;
+    public NativePhysicsCharacterHandle Character;
+    public float PosX;
+    public float PosY;
+    public float PosZ;
+    public float LinVelX;
+    public float LinVelY;
+    public float LinVelZ;
+    public float RotX;
+    public float RotY;
+    public float RotZ;
+    public float RotW;
+}
+
+// 216-byte sequential layout matching AtlantisPhysicsCharacterStateV1 in atlantis_runtime_capi.h (Spec 0354 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsCharacterState
+{
+    public uint StructSize;
+    public uint GroundState;
+    public ulong EntityGeneration;
+    public ulong GroundEntityGeneration;
+    public NativeGuid Entity;
+    public NativeGuid GroundEntity;
+    public NativePhysicsCharacterHandle Character;
+    public NativePhysicsBodyHandle InnerBody;
+    public NativePhysicsBodyHandle GroundBody;
+    public float PosX;
+    public float PosY;
+    public float PosZ;
+    public uint Flags;
+    public float RotX;
+    public float RotY;
+    public float RotZ;
+    public float RotW;
+    public float LinVelX;
+    public float LinVelY;
+    public float LinVelZ;
+    public uint Reserved0;
+    public float ActualDispX;
+    public float ActualDispY;
+    public float ActualDispZ;
+    public uint Reserved1;
+    public float GroundPosX;
+    public float GroundPosY;
+    public float GroundPosZ;
+    public uint Reserved2;
+    public float GroundNormX;
+    public float GroundNormY;
+    public float GroundNormZ;
+    public uint Reserved3;
+    public float GroundVelX;
+    public float GroundVelY;
+    public float GroundVelZ;
+    public uint Reserved4;
 }

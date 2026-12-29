@@ -51,6 +51,150 @@ struct ShapeHandle {
   bool operator==(const ShapeHandle&) const = default;
 };
 
+// World- and generation-validated opaque handle to a CharacterVirtual instance owned by a PhysicsWorld (Spec 0354 R1).
+struct CharacterHandle {
+  std::uint32_t worldId = 0u;
+  std::uint32_t slot = 0u;
+  std::uint32_t generation = 0u;
+
+  [[nodiscard]] bool isValid() const noexcept { return worldId != 0u && generation != 0u; }
+
+  bool operator==(const CharacterHandle&) const = default;
+};
+
+enum class CharacterGroundState : std::uint32_t {
+  OnGround = 0u,
+  OnSteepGround = 1u,
+  NotSupported = 2u,
+  InAir = 3u,
+};
+
+enum class CharacterCreateFlags : std::uint32_t {
+  None = 0u,
+  EnableInnerBody = 1u << 0,
+  EnhancedInternalEdgeRemoval = 1u << 1,
+  InheritGroundVelocity = 1u << 2,
+  PushDynamicBodies = 1u << 3,
+  SyncTransformToWorld = 1u << 4,
+  Default = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4),
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(CharacterCreateFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class CharacterControlFlags : std::uint32_t {
+  None = 0u,
+  JumpPressed = 1u << 0,
+  JumpHeld = 1u << 1,
+  UseRootMotion = 1u << 2,
+  RootMotionIncludeY = 1u << 3,
+  ApplyRotation = 1u << 4,
+  DisableStepUp = 1u << 5,
+  DisableStickToFloor = 1u << 6,
+  OverrideVerticalVelocity = 1u << 7,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(CharacterControlFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class CharacterTeleportFlags : std::uint32_t {
+  None = 0u,
+  ClearVelocity = 1u << 0,
+  ApplyRotation = 1u << 1,
+  ResetTimers = 1u << 2,
+  Default = (1u << 0) | (1u << 2),
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(CharacterTeleportFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class CharacterStateFlags : std::uint32_t {
+  None = 0u,
+  SteppedUp = 1u << 0,
+  StuckToFloor = 1u << 1,
+  HitWall = 1u << 2,
+  HitCeiling = 1u << 3,
+  Jumped = 1u << 4,
+  Teleported = 1u << 5,
+  MaxHitsExceeded = 1u << 6,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(CharacterStateFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+// Descriptor for creating a feet-anchored CharacterVirtual capsule (Spec 0354 R1 / ADR 0388 D1).
+struct CharacterCreateDesc {
+  EntityRef entity{};
+  // World-space feet position (capsule bottom sits at y=0 in local space).
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  // Unit quaternion in (x, y, z, w) order.
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  float radius = 0.35f;
+  float height = 1.80f;
+  float mass = 70.0f;
+  float maxStrength = 150.0f;
+  float maxSlopeRadians = 0.78539816f;  // 45 degrees
+  float maxStepHeight = 0.40f;
+  float stickToFloorStepDown = 0.50f;
+  float characterPadding = 0.02f;
+  float predictiveContactDistance = 0.10f;
+  float penetrationRecoverySpeed = 1.0f;
+  std::uint32_t layerBits = 2u;  // PhysicsLayers.Player
+  std::uint32_t collisionMask = 0xFFFFFFFFu;
+  std::uint32_t tagId = 0u;
+  std::uint32_t colliderId = 0u;
+  std::uint32_t flags = toMask(CharacterCreateFlags::Default);
+};
+
+// Per-tick gameplay movement and Root Motion control input for a CharacterVirtual (Spec 0354 R1/R3).
+struct CharacterControlInput {
+  CharacterHandle character{};
+  // Desired world-space linear velocity (XZ horizontal; Y used only when OverrideVerticalVelocity is set).
+  std::array<float, 3> desiredVelocity{0.0f, 0.0f, 0.0f};
+  // Optional world-space desired displacement for this fixed tick when UseRootMotion is set.
+  std::array<float, 3> rootMotionDelta{0.0f, 0.0f, 0.0f};
+  // Target world rotation in (x, y, z, w) order when ApplyRotation is set.
+  std::array<float, 4> facingRotation{0.0f, 0.0f, 0.0f, 1.0f};
+  float gravityFactor = 1.0f;
+  float airControl = 0.35f;
+  float jumpSpeed = 8.0f;
+  float coyoteTime = 0.12f;
+  float jumpBufferTime = 0.12f;
+  std::uint32_t flags = 0u;
+};
+
+// Immediate teleport / respawn request for a CharacterVirtual (runs RefreshContacts; Spec 0354 R1).
+struct CharacterTeleportDesc {
+  CharacterHandle character{};
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> linearVelocity{0.0f, 0.0f, 0.0f};
+  std::uint32_t flags = toMask(CharacterTeleportFlags::Default);
+};
+
+// Authoritative post-step state snapshot for a CharacterVirtual (Spec 0354 R1/R3).
+struct CharacterState {
+  CharacterHandle character{};
+  EntityRef entity{};
+  BodyHandle innerBody{};
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> linearVelocity{0.0f, 0.0f, 0.0f};
+  // Actual collision-resolved world displacement during the latest step (fed back to locomotion animations).
+  std::array<float, 3> actualDisplacement{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> groundPosition{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> groundNormal{0.0f, 1.0f, 0.0f};
+  std::array<float, 3> groundVelocity{0.0f, 0.0f, 0.0f};
+  BodyHandle groundBody{};
+  EntityRef groundEntity{};
+  CharacterGroundState groundState = CharacterGroundState::InAir;
+  std::uint32_t flags = 0u;
+};
+
 enum class MotionType : std::uint8_t {
   Static = 0u,
   Dynamic = 1u,

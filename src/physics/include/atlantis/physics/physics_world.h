@@ -91,6 +91,17 @@ class PhysicsWorld {
       std::span<PhysicsQueryRange> outRanges = {},
       std::uint32_t* outRequiredHits = nullptr) const;
 
+  // P3 CharacterVirtual lifecycle, batched controls, immediate teleport & handle-sorted state readback (Spec 0354 R1 / ADR 0388).
+  [[nodiscard]] Result<CharacterHandle, PhysicsError> createCharacter(const CharacterCreateDesc& desc);
+  [[nodiscard]] Result<bool, PhysicsError> destroyCharacter(CharacterHandle handle);
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> setCharacterControls(
+      std::span<const CharacterControlInput> controls,
+      std::uint32_t* outFailedIndex = nullptr);
+  [[nodiscard]] Result<bool, PhysicsError> teleportCharacter(const CharacterTeleportDesc& teleport);
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> readCharacterStates(
+      std::span<CharacterState> outStates,
+      std::uint32_t* outRequired = nullptr) const;
+
   [[nodiscard]] PhysicsWorldStats stats() const noexcept;
 
  private:

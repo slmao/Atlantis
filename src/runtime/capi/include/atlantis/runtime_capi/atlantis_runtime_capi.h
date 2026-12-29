@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 38u
+#define ATLANTIS_CAPI_VERSION_MINOR 39u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1561,6 +1561,136 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_decal_upload_texture_rgba8_ex(AtlantisRunt
                                                                     uint32_t color_space, uint32_t* out_handle);
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_pbr_decals(AtlantisRuntime* rt, const AtlantisPbrDecalV1* decals,
                                                      uint32_t count);
+
+/* Additive 3D Physics P3 Character Controller C ABI (v1.39, Spec 0354 R2 / ADR 0388 D3). */
+#define ATLANTIS_PHYSICS_CHAR_GROUND_ON_GROUND 0u
+#define ATLANTIS_PHYSICS_CHAR_GROUND_ON_STEEP_GROUND 1u
+#define ATLANTIS_PHYSICS_CHAR_GROUND_NOT_SUPPORTED 2u
+#define ATLANTIS_PHYSICS_CHAR_GROUND_IN_AIR 3u
+
+#define ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_ENABLE_INNER_BODY (1u << 0)
+#define ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_ENHANCED_INTERNAL_EDGE (1u << 1)
+#define ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_INHERIT_GROUND_VELOCITY (1u << 2)
+#define ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_PUSH_DYNAMIC_BODIES (1u << 3)
+#define ATLANTIS_PHYSICS_CHAR_CREATE_FLAG_SYNC_TRANSFORM_TO_WORLD (1u << 4)
+
+#define ATLANTIS_PHYSICS_CHAR_CTRL_FLAG_JUMP_PRESSED (1u << 0)
+#define ATLANTIS_PHYSICS_CHAR_CTRL_FLAG_JUMP_HELD (1u << 1)
+#define ATLANTIS_PHYSICS_CHAR_CTRL_FLAG_USE_ROOT_MOTION (1u << 2)
+#define ATLANTIS_PHYSICS_CHAR_CTRL_FLAG_ROOT_MOTION_INCLUDE_Y (1u << 3)
+#define ATLANTIS_PHYSICS_CHAR_CTRL_FLAG_APPLY_ROTATION (1u << 4)
+#define ATLANTIS_PHYSICS_CHAR_CTRL_FLAG_DISABLE_STEP_UP (1u << 5)
+#define ATLANTIS_PHYSICS_CHAR_CTRL_FLAG_DISABLE_STICK_TO_FLOOR (1u << 6)
+#define ATLANTIS_PHYSICS_CHAR_CTRL_FLAG_OVERRIDE_VERTICAL_VELOCITY (1u << 7)
+
+#define ATLANTIS_PHYSICS_CHAR_TP_FLAG_CLEAR_VELOCITY (1u << 0)
+#define ATLANTIS_PHYSICS_CHAR_TP_FLAG_APPLY_ROTATION (1u << 1)
+#define ATLANTIS_PHYSICS_CHAR_TP_FLAG_RESET_TIMERS (1u << 2)
+
+#define ATLANTIS_PHYSICS_CHAR_STATE_FLAG_STEPPED_UP (1u << 0)
+#define ATLANTIS_PHYSICS_CHAR_STATE_FLAG_STUCK_TO_FLOOR (1u << 1)
+#define ATLANTIS_PHYSICS_CHAR_STATE_FLAG_HIT_WALL (1u << 2)
+#define ATLANTIS_PHYSICS_CHAR_STATE_FLAG_HIT_CEILING (1u << 3)
+#define ATLANTIS_PHYSICS_CHAR_STATE_FLAG_JUMPED (1u << 4)
+#define ATLANTIS_PHYSICS_CHAR_STATE_FLAG_TELEPORTED (1u << 5)
+#define ATLANTIS_PHYSICS_CHAR_STATE_FLAG_MAX_HITS_EXCEEDED (1u << 6)
+
+typedef struct AtlantisPhysicsCharacterHandle {
+  uint32_t world_id;
+  uint32_t slot;
+  uint32_t generation;
+  uint32_t reserved;
+} AtlantisPhysicsCharacterHandle;
+
+typedef struct AtlantisPhysicsCharacterCreateDescV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  uint64_t entity_generation;
+  AtlantisGuid entity;
+  float position[3];
+  float radius;
+  float rotation[4];
+  float height;
+  float mass;
+  float max_strength;
+  float max_slope_radians;
+  float max_step_height;
+  float stick_to_floor_step_down;
+  float character_padding;
+  float predictive_contact_distance;
+  float penetration_recovery_speed;
+  uint32_t layer_bits;
+  uint32_t collision_mask;
+  uint32_t tag_id;
+  uint32_t collider_id;
+  uint32_t reserved;
+} AtlantisPhysicsCharacterCreateDescV1;
+
+typedef struct AtlantisPhysicsCharacterControlV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  AtlantisPhysicsCharacterHandle character;
+  float desired_velocity[3];
+  float gravity_factor;
+  float root_motion_delta[3];
+  float air_control;
+  float facing_rotation[4];
+  float jump_speed;
+  float coyote_time;
+  float jump_buffer_time;
+  uint32_t reserved;
+} AtlantisPhysicsCharacterControlV1;
+
+typedef struct AtlantisPhysicsCharacterTeleportV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  AtlantisPhysicsCharacterHandle character;
+  float position[3];
+  float linear_velocity[3];
+  float rotation[4];
+} AtlantisPhysicsCharacterTeleportV1;
+
+typedef struct AtlantisPhysicsCharacterStateV1 {
+  uint32_t struct_size;
+  uint32_t ground_state;
+  uint64_t entity_generation;
+  uint64_t ground_entity_generation;
+  AtlantisGuid entity;
+  AtlantisGuid ground_entity;
+  AtlantisPhysicsCharacterHandle character;
+  AtlantisPhysicsBodyHandle inner_body;
+  AtlantisPhysicsBodyHandle ground_body;
+  float position[3];
+  uint32_t flags;
+  float rotation[4];
+  float linear_velocity[3];
+  uint32_t reserved0;
+  float actual_displacement[3];
+  uint32_t reserved1;
+  float ground_position[3];
+  uint32_t reserved2;
+  float ground_normal[3];
+  uint32_t reserved3;
+  float ground_velocity[3];
+  uint32_t reserved4;
+} AtlantisPhysicsCharacterStateV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_character_create(AtlantisPhysicsWorld* world,
+                                                            const AtlantisPhysicsCharacterCreateDescV1* desc,
+                                                            AtlantisPhysicsCharacterHandle* out_character);
+ATLANTIS_CAPI_API int32_t atlantis_physics_character_destroy(AtlantisPhysicsWorld* world,
+                                                             AtlantisPhysicsCharacterHandle character);
+ATLANTIS_CAPI_API int32_t atlantis_physics_character_set_controls(AtlantisPhysicsWorld* world,
+                                                                  const AtlantisPhysicsCharacterControlV1* controls,
+                                                                  uint32_t count,
+                                                                  uint32_t* out_failed_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_character_teleport(AtlantisPhysicsWorld* world,
+                                                              const AtlantisPhysicsCharacterTeleportV1* teleport);
+ATLANTIS_CAPI_API int32_t atlantis_physics_character_read_states(const AtlantisPhysicsWorld* world,
+                                                                 AtlantisPhysicsCharacterStateV1* out_states,
+                                                                 uint32_t capacity,
+                                                                 uint32_t* out_count,
+                                                                 uint32_t* out_required);
 
 #ifdef __cplusplus
 }

@@ -76,14 +76,18 @@ public static partial class Program
                     object? engBox = builtInType.GetProperty("BoxColliderLayout")?.GetValue(null);
                     object? engTrig = builtInType.GetProperty("TriggerBoxLayout")?.GetValue(null);
                     object? engVfx = builtInType.GetProperty("VfxEmitterLayout")?.GetValue(null);
-                    Check(engBox is not null && engTrig is not null && engVfx is not null &&
+                    object? engChar = builtInType.GetProperty("CharacterController3DLayout")?.GetValue(null);
+                    GameplayComponentSchema charSchema = GameplaySchemaInspectorModel.BuiltInCharacterController3DSchema;
+                    Check(engBox is not null && engTrig is not null && engVfx is not null && engChar is not null &&
                           (ulong)engBox.GetType().GetProperty("TypeId")!.GetValue(engBox)! == boxSchema.TypeId &&
                           (int)engBox.GetType().GetProperty("SizeBytes")!.GetValue(engBox)! == boxSchema.SizeBytes &&
                           (ulong)engTrig.GetType().GetProperty("TypeId")!.GetValue(engTrig)! == trigSchema.TypeId &&
                           (int)engTrig.GetType().GetProperty("SizeBytes")!.GetValue(engTrig)! == trigSchema.SizeBytes &&
                           (ulong)engVfx.GetType().GetProperty("TypeId")!.GetValue(engVfx)! == vfxSchema.TypeId &&
-                          (int)engVfx.GetType().GetProperty("SizeBytes")!.GetValue(engVfx)! == vfxSchema.SizeBytes,
-                        "0222/0314 R1: cross-assembly TypeId & SizeBytes match Atlantis.Engine.BuiltInComponents exactly (incl. VfxEmitter)");
+                          (int)engVfx.GetType().GetProperty("SizeBytes")!.GetValue(engVfx)! == vfxSchema.SizeBytes &&
+                          (ulong)engChar.GetType().GetProperty("TypeId")!.GetValue(engChar)! == charSchema.TypeId &&
+                          (int)engChar.GetType().GetProperty("SizeBytes")!.GetValue(engChar)! == charSchema.SizeBytes,
+                        "0222/0314/0354 R1: cross-assembly TypeId & SizeBytes match Atlantis.Engine.BuiltInComponents exactly (incl. VfxEmitter & CharacterController3D)");
                 }
             }
 

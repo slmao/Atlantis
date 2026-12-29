@@ -108,4 +108,35 @@ internal static unsafe partial class NativePhysicsMethods
         uint capacity,
         out uint outCount,
         out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_character_create(
+        nint world,
+        in NativePhysicsCharacterCreateDesc desc,
+        out NativePhysicsCharacterHandle outCharacter);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_character_destroy(
+        nint world,
+        NativePhysicsCharacterHandle character);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_character_set_controls(
+        nint world,
+        NativePhysicsCharacterControl* controls,
+        uint count,
+        out uint outFailedIndex);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_character_teleport(
+        nint world,
+        in NativePhysicsCharacterTeleport teleport);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_character_read_states(
+        nint world,
+        NativePhysicsCharacterState* outStates,
+        uint capacity,
+        out uint outCount,
+        out uint outRequired);
 }

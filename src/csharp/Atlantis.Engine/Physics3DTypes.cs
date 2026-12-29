@@ -76,6 +76,316 @@ public readonly record struct Physics3DShapeHandle(uint WorldId, uint Slot, uint
     public bool IsValid => WorldId != 0u && Generation != 0u;
 }
 
+public readonly record struct Physics3DCharacterHandle(uint WorldId, uint Slot, uint Generation)
+{
+    public bool IsValid => WorldId != 0u && Generation != 0u;
+}
+
+public enum Physics3DCharacterGroundState : uint
+{
+    OnGround = 0u,
+    OnSteepGround = 1u,
+    NotSupported = 2u,
+    InAir = 3u,
+}
+
+[Flags]
+public enum Physics3DCharacterCreateFlags : uint
+{
+    None = 0u,
+    EnableInnerBody = 1u << 0,
+    EnhancedInternalEdgeRemoval = 1u << 1,
+    InheritGroundVelocity = 1u << 2,
+    PushDynamicBodies = 1u << 3,
+    SyncTransformToWorld = 1u << 4,
+    Default = EnableInnerBody | InheritGroundVelocity | PushDynamicBodies | SyncTransformToWorld,
+}
+
+[Flags]
+public enum Physics3DCharacterControlFlags : uint
+{
+    None = 0u,
+    JumpPressed = 1u << 0,
+    JumpHeld = 1u << 1,
+    UseRootMotion = 1u << 2,
+    RootMotionIncludeY = 1u << 3,
+    ApplyRotation = 1u << 4,
+    DisableStepUp = 1u << 5,
+    DisableStickToFloor = 1u << 6,
+    OverrideVerticalVelocity = 1u << 7,
+}
+
+[Flags]
+public enum Physics3DCharacterTeleportFlags : uint
+{
+    None = 0u,
+    ClearVelocity = 1u << 0,
+    ApplyRotation = 1u << 1,
+    ResetTimers = 1u << 2,
+    Default = ClearVelocity | ResetTimers,
+}
+
+[Flags]
+public enum Physics3DCharacterStateFlags : uint
+{
+    None = 0u,
+    SteppedUp = 1u << 0,
+    StuckToFloor = 1u << 1,
+    HitWall = 1u << 2,
+    HitCeiling = 1u << 3,
+    Jumped = 1u << 4,
+    Teleported = 1u << 5,
+    MaxHitsExceeded = 1u << 6,
+}
+
+// Descriptor for creating a feet-anchored CharacterVirtual capsule (Spec 0354 R1/R3).
+public struct Character3DCreateDesc
+{
+    public EntityRef Entity;
+    public Vector3 Position;
+    public Quaternion Rotation;
+    public float Radius;
+    public float Height;
+    public float Mass;
+    public float MaxStrength;
+    public float MaxSlopeDegrees;
+    public float MaxStepHeight;
+    public float StickToFloorStepDown;
+    public float CharacterPadding;
+    public float PredictiveContactDistance;
+    public float PenetrationRecoverySpeed;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+    public Physics3DCharacterCreateFlags Flags;
+
+    public static Character3DCreateDesc Create(
+        Vector3 position,
+        float radius = 0.35f,
+        float height = 1.80f,
+        EntityRef entity = default,
+        Quaternion? rotation = null,
+        float mass = 70.0f,
+        float maxStrength = 150.0f,
+        float maxSlopeDegrees = 45.0f,
+        float maxStepHeight = 0.40f,
+        float stickToFloorStepDown = 0.50f,
+        uint layerBits = PhysicsLayers.Player,
+        uint collisionMask = PhysicsLayers.All,
+        uint tagId = 0u,
+        uint colliderId = 0u,
+        Physics3DCharacterCreateFlags flags = Physics3DCharacterCreateFlags.Default) => new()
+    {
+        Entity = entity,
+        Position = position,
+        Rotation = rotation ?? Quaternion.Identity,
+        Radius = radius,
+        Height = height,
+        Mass = mass,
+        MaxStrength = maxStrength,
+        MaxSlopeDegrees = maxSlopeDegrees,
+        MaxStepHeight = maxStepHeight,
+        StickToFloorStepDown = stickToFloorStepDown,
+        CharacterPadding = 0.02f,
+        PredictiveContactDistance = 0.10f,
+        PenetrationRecoverySpeed = 1.0f,
+        LayerBits = layerBits,
+        CollisionMask = collisionMask,
+        TagId = tagId,
+        ColliderId = colliderId,
+        Flags = flags,
+    };
+
+    public static Character3DCreateDesc FromComponent(
+        in CharacterController3D comp,
+        Vector3 position,
+        Quaternion? rotation = null,
+        EntityRef entity = default) => new()
+    {
+        Entity = entity,
+        Position = position,
+        Rotation = rotation ?? Quaternion.Identity,
+        Radius = comp.Radius,
+        Height = comp.Height,
+        Mass = comp.Mass,
+        MaxStrength = comp.MaxStrength,
+        MaxSlopeDegrees = comp.MaxSlopeDegrees,
+        MaxStepHeight = comp.MaxStepHeight,
+        StickToFloorStepDown = comp.StickToFloorStepDown,
+        CharacterPadding = 0.02f,
+        PredictiveContactDistance = 0.10f,
+        PenetrationRecoverySpeed = 1.0f,
+        LayerBits = comp.LayerBits == 0u ? PhysicsLayers.Player : comp.LayerBits,
+        CollisionMask = comp.CollisionMask,
+        TagId = comp.TagId,
+        ColliderId = comp.ColliderId,
+        Flags = (Physics3DCharacterCreateFlags)(comp.Flags & 0x1Fu),
+    };
+}
+
+// Per-tick Root Motion desired world displacement input (Spec 0354 R3 / ADR 0388 D4).
+public readonly record struct CharacterRootMotionDelta(
+    Vector3 WorldDelta,
+    bool IncludeVertical = false,
+    Quaternion? FacingRotation = null);
+
+// Per-tick gameplay movement input for a CharacterVirtual (Spec 0354 R1/R3).
+public struct Character3DMoveInput
+{
+    public Vector3 DesiredVelocity;
+    public bool JumpPressed;
+    public bool JumpHeld;
+    public CharacterRootMotionDelta? RootMotion;
+    public Quaternion? FacingRotation;
+    public float GravityFactor;
+    public float AirControl;
+    public float JumpSpeed;
+    public float CoyoteTime;
+    public float JumpBufferTime;
+    public bool DisableStepUp;
+    public bool DisableStickToFloor;
+    public bool OverrideVerticalVelocity;
+
+    public static Character3DMoveInput Create(
+        Vector3 desiredVelocity,
+        bool jumpPressed = false,
+        bool jumpHeld = false,
+        Quaternion? facingRotation = null,
+        float gravityFactor = 1.0f,
+        float airControl = 0.35f,
+        float jumpSpeed = 8.0f,
+        float coyoteTime = 0.12f,
+        float jumpBufferTime = 0.12f,
+        CharacterRootMotionDelta? rootMotion = null,
+        bool disableStepUp = false,
+        bool disableStickToFloor = false,
+        bool overrideVerticalVelocity = false) => new()
+    {
+        DesiredVelocity = desiredVelocity,
+        JumpPressed = jumpPressed,
+        JumpHeld = jumpHeld,
+        RootMotion = rootMotion,
+        FacingRotation = facingRotation,
+        GravityFactor = gravityFactor,
+        AirControl = airControl,
+        JumpSpeed = jumpSpeed,
+        CoyoteTime = coyoteTime,
+        JumpBufferTime = jumpBufferTime,
+        DisableStepUp = disableStepUp,
+        DisableStickToFloor = disableStickToFloor,
+        OverrideVerticalVelocity = overrideVerticalVelocity,
+    };
+
+    public static Character3DMoveInput FromComponent(
+        in CharacterController3D comp,
+        Vector3 desiredVelocity,
+        bool jumpPressed = false,
+        bool jumpHeld = false,
+        Quaternion? facingRotation = null,
+        CharacterRootMotionDelta? rootMotion = null) =>
+        Create(
+            desiredVelocity,
+            jumpPressed,
+            jumpHeld,
+            facingRotation,
+            comp.GravityFactor,
+            comp.AirControl,
+            comp.JumpSpeed,
+            comp.CoyoteTime,
+            comp.JumpBufferTime,
+            rootMotion);
+}
+
+// Authoritative post-step state snapshot for a CharacterVirtual (Spec 0354 R1/R3).
+public readonly record struct Physics3DCharacterState(
+    Physics3DCharacterHandle Handle,
+    EntityRef Entity,
+    Physics3DBodyHandle InnerBody,
+    Vector3 Position,
+    Quaternion Rotation,
+    Vector3 LinearVelocity,
+    Vector3 ActualDisplacement,
+    Vector3 GroundPosition,
+    Vector3 GroundNormal,
+    Vector3 GroundVelocity,
+    Physics3DBodyHandle GroundBody,
+    EntityRef GroundEntity,
+    Physics3DCharacterGroundState GroundState,
+    Physics3DCharacterStateFlags Flags)
+{
+    public bool IsGrounded => GroundState == Physics3DCharacterGroundState.OnGround;
+    public bool HitWall => (Flags & Physics3DCharacterStateFlags.HitWall) != 0;
+    public bool SteppedUp => (Flags & Physics3DCharacterStateFlags.SteppedUp) != 0;
+}
+
+// Collision-resolved locomotion feedback derived from ActualDisplacement so animations never moonwalk against walls (Spec 0354 R3 / ADR 0388 D4).
+public readonly record struct CharacterLocomotionFeedback(
+    Vector3 ActualDisplacement,
+    Vector3 ActualVelocity,
+    float PlanarSpeed,
+    float VerticalSpeed,
+    Physics3DCharacterGroundState GroundState,
+    bool IsGrounded,
+    bool SteppedUp,
+    bool HitWall,
+    Vector3 GroundNormal,
+    Vector3 GroundVelocity);
+
+// Optional parameter IDs for zero-alloc binding of CharacterLocomotionFeedback onto AnimatorHost (Spec 0354 R3).
+public readonly record struct CharacterLocomotionParamIds(
+    AnimationParamId? PlanarSpeed = null,
+    AnimationParamId? VerticalSpeed = null,
+    AnimationParamId? IsGrounded = null,
+    AnimationParamId? HitWall = null,
+    AnimationParamId? SteppedUp = null);
+
+// Pure-managed bridge converting collision-resolved character motion into AnimatorHost parameters (zero native AnimationHost edits; Spec 0354 R3).
+public static class CharacterAnimationBridge
+{
+    public static CharacterLocomotionFeedback ComputeLocomotionFeedback(
+        in Physics3DCharacterState state,
+        float fixedDeltaTime)
+    {
+        float invDt = (float.IsFinite(fixedDeltaTime) && fixedDeltaTime > 1e-6f) ? (1.0f / fixedDeltaTime) : 0.0f;
+        Vector3 actualVel = state.ActualDisplacement * invDt;
+        // Subtract ground platform velocity when grounded so standing still on a moving platform reports ~0 planar speed.
+        Vector3 relVel = state.IsGrounded ? (actualVel - state.GroundVelocity) : actualVel;
+        float planarSpeed = MathF.Sqrt(relVel.X * relVel.X + relVel.Z * relVel.Z);
+        if (planarSpeed < 1e-3f) planarSpeed = 0.0f;
+        return new CharacterLocomotionFeedback(
+            state.ActualDisplacement,
+            actualVel,
+            planarSpeed,
+            actualVel.Y,
+            state.GroundState,
+            state.IsGrounded,
+            state.SteppedUp,
+            state.HitWall,
+            state.GroundNormal,
+            state.GroundVelocity);
+    }
+
+    public static void ApplyLocomotionFeedback(
+        AnimatorHost animator,
+        EntityGuid entity,
+        in CharacterLocomotionFeedback feedback,
+        in CharacterLocomotionParamIds paramIds)
+    {
+        ArgumentNullException.ThrowIfNull(animator);
+        if (paramIds.PlanarSpeed is AnimationParamId speedId)
+            animator.SetFloat(entity, speedId, feedback.PlanarSpeed);
+        if (paramIds.VerticalSpeed is AnimationParamId vSpeedId)
+            animator.SetFloat(entity, vSpeedId, feedback.VerticalSpeed);
+        if (paramIds.IsGrounded is AnimationParamId groundedId)
+            animator.SetBool(entity, groundedId, feedback.IsGrounded);
+        if (paramIds.HitWall is AnimationParamId hitWallId)
+            animator.SetBool(entity, hitWallId, feedback.HitWall);
+        if (paramIds.SteppedUp is AnimationParamId steppedUpId)
+            animator.SetBool(entity, steppedUpId, feedback.SteppedUp);
+    }
+}
+
 [Flags]
 public enum Physics3DDebugDrawFlags : uint
 {
@@ -113,22 +423,29 @@ public sealed class Physics3DSceneSyncResult
         System.Collections.Generic.IReadOnlyList<Physics3DSceneDiagnostic> diagnostics,
         int createdBodies,
         int loadedShapes,
-        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DBodyHandle>? entityBodies = null)
+        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DBodyHandle>? entityBodies = null,
+        int createdCharacters = 0,
+        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DCharacterHandle>? entityCharacters = null)
     {
         IsOk = isOk;
         Diagnostics = diagnostics;
         CreatedBodies = createdBodies;
         LoadedShapes = loadedShapes;
         EntityBodies = entityBodies ?? s_emptyBodies;
+        CreatedCharacters = createdCharacters;
+        EntityCharacters = entityCharacters ?? s_emptyCharacters;
     }
 
     private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DBodyHandle> s_emptyBodies = new();
+    private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DCharacterHandle> s_emptyCharacters = new();
 
     public bool IsOk { get; }
     public System.Collections.Generic.IReadOnlyList<Physics3DSceneDiagnostic> Diagnostics { get; }
     public int CreatedBodies { get; }
     public int LoadedShapes { get; }
     public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DBodyHandle> EntityBodies { get; }
+    public int CreatedCharacters { get; }
+    public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DCharacterHandle> EntityCharacters { get; }
 }
 
 public sealed class Physics3DWorldConfig
@@ -694,6 +1011,24 @@ public interface IPhysics3DView
         IWorldView world,
         ComponentStore components,
         string? physicsShapesManifestPath = null);
+
+    // P3 CharacterVirtual controller, teleport, state readback & collision-resolved locomotion feedback (Spec 0354 R1-R3)
+    Physics3DCharacterHandle CreateCharacter(in Character3DCreateDesc desc);
+    void DestroyCharacter(Physics3DCharacterHandle handle);
+    void SetCharacterInput(Physics3DCharacterHandle handle, in Character3DMoveInput input);
+    void TeleportCharacter(
+        Physics3DCharacterHandle handle,
+        Vector3 position,
+        Quaternion? rotation = null,
+        bool clearVelocity = true,
+        bool resetTimers = true,
+        Vector3 linearVelocity = default);
+    ReadOnlySpan<Physics3DCharacterState> LastCharacterStates { get; }
+    bool TryGetCharacterState(Physics3DCharacterHandle handle, out Physics3DCharacterState state);
+    bool TryGetCharacterLocomotionFeedback(
+        Physics3DCharacterHandle handle,
+        float fixedDeltaTime,
+        out CharacterLocomotionFeedback feedback);
 }
 
 // Opt-in module contract activating Jolt 3D physics identically in Live and ReplayRunner (Spec 0344 R4 / ADR 0378 D4).
@@ -773,6 +1108,7 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
     public ReadOnlySpan<Physics3DBodyState> LastChangedBodies => ReadOnlySpan<Physics3DBodyState>.Empty;
     public ReadOnlySpan<PhysicsContactEvent> LastContactEvents => ReadOnlySpan<PhysicsContactEvent>.Empty;
     public ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents => ReadOnlySpan<PhysicsTriggerEvent>.Empty;
+    public ReadOnlySpan<Physics3DCharacterState> LastCharacterStates => ReadOnlySpan<Physics3DCharacterState>.Empty;
 
     public Physics3DBodyHandle CreateBox(in BoxBodyCreateDesc desc) => throw NotEnabled();
     public Physics3DBodyHandle CreateBody(in Body3DCreateDesc desc) => throw NotEnabled();
@@ -807,6 +1143,30 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
         IWorldView world,
         ComponentStore components,
         string? physicsShapesManifestPath = null) => throw NotEnabled();
+
+    public Physics3DCharacterHandle CreateCharacter(in Character3DCreateDesc desc) => throw NotEnabled();
+    public void DestroyCharacter(Physics3DCharacterHandle handle) => throw NotEnabled();
+    public void SetCharacterInput(Physics3DCharacterHandle handle, in Character3DMoveInput input) => throw NotEnabled();
+    public void TeleportCharacter(
+        Physics3DCharacterHandle handle,
+        Vector3 position,
+        Quaternion? rotation = null,
+        bool clearVelocity = true,
+        bool resetTimers = true,
+        Vector3 linearVelocity = default) => throw NotEnabled();
+    public bool TryGetCharacterState(Physics3DCharacterHandle handle, out Physics3DCharacterState state)
+    {
+        state = default;
+        return false;
+    }
+    public bool TryGetCharacterLocomotionFeedback(
+        Physics3DCharacterHandle handle,
+        float fixedDeltaTime,
+        out CharacterLocomotionFeedback feedback)
+    {
+        feedback = default;
+        return false;
+    }
 
     public int ExecuteQueries(
         ReadOnlySpan<Physics3DQueryDesc> queries,

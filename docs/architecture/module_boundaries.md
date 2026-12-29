@@ -66,13 +66,13 @@ introduced) are both explicitly *not decided here* — flagged as open in
 
 ## Atlantis Physics
 
-**Status: Approved and implemented (P0 + P1 + P2)** ([Spec 0344](../specs/0344-physics3d-jolt-p0-foundation.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [Spec 0348](../specs/0348-physics3d-p1-gameplay-core.md), [ADR 0382](../adr/0382-physics3d-p1-filtering-queries-and-deterministic-events.md), [Spec 0350](../specs/0350-physics3d-p2-scene-assets-and-editor.md), [ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md)).
+**Status: Approved and implemented (P0 + P1 + P2 + P3)** ([Spec 0344](../specs/0344-physics3d-jolt-p0-foundation.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [Spec 0348](../specs/0348-physics3d-p1-gameplay-core.md), [ADR 0382](../adr/0382-physics3d-p1-filtering-queries-and-deterministic-events.md), [Spec 0350](../specs/0350-physics3d-p2-scene-assets-and-editor.md), [ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md), [Spec 0354](../specs/0354-physics3d-p3-character-controller.md), [ADR 0388](../adr/0388-physics3d-p3-character-virtual-proxy-step-order-and-root-motion.md)).
 
-**Responsibilities:** deterministic CPU-only 3D rigid-body simulation backed privately by pinned Jolt Physics `v5.7.0` (`cmake/AtlantisJolt.cmake`, MIT, `CROSS_PLATFORM_DETERMINISTIC=ON`, `JobSystemSingleThreaded` default). Owns ref-counted process-global Jolt allocator/Factory registration, independent per-world `PhysicsSystem` instances, generation-validated `(worldId, slot, generation)` handle tables for bodies and cooked `ShapeHandle`s, `EntityRef` associations, 3-ObjectLayer BroadPhase mapping + non-truncated 32-bit bidirectional `(layerBits, collisionMask)` filtering (`JPH::CollisionGroup`), atomic pre-validated batch commands (Static/Dynamic/Kinematic Box/Sphere/Capsule/`ConvexHull`/`StaticTriangleMesh`/`HeightField`/`StaticCompound` bodies, `LocalCenter` entity-origin vs COM separation, positive scale & no-shear validation, `LinearCast` CCD, `AddImpulse`, 1-step `AddForce`, `SetVelocity`, deferred `MoveKinematic`, `Teleport`), deterministic offline shape cooking/restoration into versioned `.aphysshape` envelopes (`JPH::Shape::SaveWithChildren`/`sRestoreWithChildren`) with fingerprint/hash invalidation, pure-CPU `extractDebugSegments`, tick-guarded stepping, handle-sorted change readback (including sleep-transition writeback), batched deterministic spatial queries (`Raycast`, `Overlap`, `ShapeCast`), and non-reentrant Contact & authoritative end-of-step Trigger event reconciliation.
+**Responsibilities:** deterministic CPU-only 3D rigid-body & virtual character simulation backed privately by pinned Jolt Physics `v5.7.0` (`cmake/AtlantisJolt.cmake`, MIT, `CROSS_PLATFORM_DETERMINISTIC=ON`, `JobSystemSingleThreaded` default). Owns ref-counted process-global Jolt allocator/Factory registration, independent per-world `PhysicsSystem` instances, generation-validated `(worldId, slot, generation)` handle tables for bodies, cooked `ShapeHandle`s, and `CharacterHandle`s, `EntityRef` associations, 3-ObjectLayer BroadPhase mapping + non-truncated 32-bit bidirectional `(layerBits, collisionMask)` filtering (`JPH::CollisionGroup`), atomic pre-validated batch commands (Static/Dynamic/Kinematic Box/Sphere/Capsule/`ConvexHull`/`StaticTriangleMesh`/`HeightField`/`StaticCompound` bodies, `LocalCenter` entity-origin vs COM separation, positive scale & no-shear validation, `LinearCast` CCD, `AddImpulse`, 1-step `AddForce`, `SetVelocity`, deferred `MoveKinematic`, `Teleport`), feet-anchored `JPH::CharacterVirtual` capsules with deterministic inner rigid-body query/CCD proxies, `CharacterVsCharacterCollisionSimple`, slope clamping, stair step-up, stick-to-floor, moving-platform velocity inheritance, dynamic-body pushing, jump buffer/coyote time, Root Motion displacement consumption & immediate `RefreshContacts` teleport, deterministic offline shape cooking/restoration into versioned `.aphysshape` envelopes (`JPH::Shape::SaveWithChildren`/`sRestoreWithChildren`) with fingerprint/hash invalidation, pure-CPU `extractDebugSegments` (bodies + character capsules without double-drawing inner proxies), tick-guarded 4-stage stepping (kinematic/force -> characters -> `PhysicsSystem::Update` -> unified deduplicated Contact/Trigger reconciliation), handle-sorted body/character state readback (including sleep-transition writeback), and batched deterministic spatial queries (`Raycast`, `Overlap`, `ShapeCast`).
 
 **Depends on:** Atlantis Core only (plus privately linked `Jolt::Jolt` when `ATLANTIS_ENABLE_PHYSICS_JOLT=ON`).
 
-**Depended on by:** `atlantis_runtime_capi` (`src/runtime/capi/`, privately — exposing standalone opaque `AtlantisPhysicsWorld*` over C ABI `v1.34`–`v1.37` without `AtlantisRuntime*` or Vulkan, plus RenderGraph debug line submission via `atlantis_rt_set_debug_lines` / `RuntimeApplication::setViewportOverlay`), `atlantis_asset_cooker_lib` (`src/tools/asset_cooker/`, privately under `ATLANTIS_ENABLE_PHYSICS3D` for offline `cook-physics` shape caching — zero mutual dependency with `Atlantis::AssetSystem`), and `tests/physics/`.
+**Depended on by:** `atlantis_runtime_capi` (`src/runtime/capi/`, privately — exposing standalone opaque `AtlantisPhysicsWorld*` over C ABI `v1.34`–`v1.39` without `AtlantisRuntime*` or Vulkan, plus RenderGraph debug line submission via `atlantis_rt_set_debug_lines` / `RuntimeApplication::setViewportOverlay`), `atlantis_asset_cooker_lib` (`src/tools/asset_cooker/`, privately under `ATLANTIS_ENABLE_PHYSICS3D` for offline `cook-physics` shape caching — zero mutual dependency with `Atlantis::AssetSystem`), and `tests/physics/`.
 
 **Forbidden:** zero `<Jolt/...>`, Vulkan, RHI, Renderer, RenderGraph, Platform, AssetSystem, World, Runtime, Editor, or OS headers in `src/physics/include/`; zero graphics/platform/world/runtime dependencies in `src/physics/src/` (verified by `tests/physics/module_boundary_tests.cpp`).
 
@@ -1743,13 +1743,16 @@ hosting, and Playtest draft snapshot/restore), while `Atlantis.Editor` hosts the
 `UiCanvasControl` + `UiEditorWindow` (`Window -> UI Editor` and standalone `--ui`/`--ui-smoke`)
 with `allowed_packages.txt` unchanged.
 Since [Spec 0350](../specs/0350-physics3d-p2-scene-assets-and-editor.md)
-([ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md) D1, D5),
-`Atlantis.Editor.Model` also registers all 7 built-in 3D physics schemas/defaults/validators in
-`GameplaySchemaInspectorModel` and owns pure-managed zero-Jolt `PhysicsColliderOverlay` (Box/Sphere/Capsule/Mesh
-`.amesh`/HeightField/legacy wireframes, role-colored with red invalid-transform highlight), while
-`Atlantis.Editor` exposes typed checkbox/enum-dropdown Inspector controls and a Viewport `Physics Colliders`
-toggle composed into `EditorWorker.Viewport.cs` `SendOverlay` (zero Jolt linkage, zero `atlantis.remote/1`
-or NuGet changes).
+([ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md) D1, D5) and
+[Spec 0354](../specs/0354-physics3d-p3-character-controller.md)
+([ADR 0388](../adr/0388-physics3d-p3-character-virtual-proxy-step-order-and-root-motion.md) D4),
+`Atlantis.Editor.Model` also registers all 8 built-in 3D physics schemas/defaults/validators in
+`GameplaySchemaInspectorModel` (including P3 `CharacterController3D`, `72 B`) and owns pure-managed
+zero-Jolt `PhysicsColliderOverlay` (Box/Sphere/Capsule/Mesh `.amesh`/HeightField/feet-anchored
+`CharacterController3D` capsule/legacy wireframes, role-colored with red invalid-transform or
+`CharacterController3D`+`Rigidbody3D` conflict highlight), while `Atlantis.Editor` exposes typed
+checkbox/enum-dropdown Inspector controls and a Viewport `Physics Colliders` toggle composed into
+`EditorWorker.Viewport.cs` `SendOverlay` (zero Jolt linkage, zero `atlantis.remote/1` or NuGet changes).
 
 
 ## Atlantis MCP

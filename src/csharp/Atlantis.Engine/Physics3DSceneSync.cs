@@ -18,6 +18,8 @@ public static class Physics3DTransformMath
     public const string CodeInvalidScale = "PHYS204";
     public const string CodeNonUniformScale = "PHYS205";
     public const string CodeCookedShapeError = "PHYS206";
+    public const string CodeCharacterWithRigidbody = "PHYS301";
+    public const string CodeInvalidCharacterController = "PHYS302";
 
     private const float MinScale = 1e-4f;
     private const float ShearTolerance = 1e-3f;
@@ -254,13 +256,19 @@ internal static class Physics3DSceneSync
         Body3DCreateDesc Desc,
         Vector3 AuthoredLocalScale);
 
+    internal readonly record struct PreparedCharacterPlan(
+        EntityGuid Entity,
+        Character3DCreateDesc Desc,
+        Vector3 AuthoredLocalScale);
+
     internal static bool HasAnyPhysics3DComponents(ComponentStore components) =>
         components.Count<Rigidbody3D>() > 0 ||
         components.Count<BoxCollider3D>() > 0 ||
         components.Count<SphereCollider3D>() > 0 ||
         components.Count<CapsuleCollider3D>() > 0 ||
         components.Count<MeshCollider3D>() > 0 ||
-        components.Count<HeightFieldCollider3D>() > 0;
+        components.Count<HeightFieldCollider3D>() > 0 ||
+        components.Count<CharacterController3D>() > 0;
 
     internal static Physics3DSceneSyncResult SyncIntoHost(
         Physics3DHost host,
@@ -271,6 +279,7 @@ internal static class Physics3DSceneSync
         var diagnostics = new List<Physics3DSceneDiagnostic>();
         var createdShapes = new List<Physics3DShapeHandle>();
         var plans = new List<PreparedBodyPlan>();
+        var characterPlans = new List<PreparedCharacterPlan>();
 
         bool ok = PrepareSceneBodies(
             world,
@@ -287,6 +296,7 @@ internal static class Physics3DSceneSync
             },
             tryCookCompound: host.TryCookCompoundShape,
             plans,
+            characterPlans,
             diagnostics);
 
         if (!ok || diagnostics.Count > 0)
@@ -299,10 +309,10 @@ internal static class Physics3DSceneSync
             return new Physics3DSceneSyncResult(false, diagnostics, 0, 0);
         }
 
-        return host.CommitSyncedScene(plans, createdShapes);
+        return host.CommitSyncedScene(plans, createdShapes, characterPlans);
     }
 
-    // Validates a target transition scene BEFORE committing native LoadScene / swapping worlds (Spec 0350 R2).
+    // Validates a target transition scene BEFORE committing native LoadScene / swapping worlds (Spec 0350 R2 / Spec 0354 R3).
     internal static IReadOnlyList<Physics3DSceneDiagnostic> ValidateTransitionScene(
         Native.NativePhysicsBridge preparedBridge,
         SceneComponentsManifestScene manifestScene,
@@ -315,6 +325,7 @@ internal static class Physics3DSceneSync
         var previewWorld = new ManifestPreviewWorldView(manifestScene);
         var tempNativeShapes = new List<Native.NativePhysicsShapeHandle>();
         var plans = new List<PreparedBodyPlan>();
+        var characterPlans = new List<PreparedCharacterPlan>();
         try
         {
             _ = PrepareSceneBodies(
@@ -334,6 +345,7 @@ internal static class Physics3DSceneSync
                 },
                 tryCookCompound: Native.NativePhysicsBridge.TryCookCompoundShape,
                 plans,
+                characterPlans,
                 diagnostics);
         }
         finally
@@ -356,10 +368,12 @@ internal static class Physics3DSceneSync
         LoadShapeFn tryLoadShape,
         CookCompoundFn tryCookCompound,
         List<PreparedBodyPlan> outPlans,
+        List<PreparedCharacterPlan> outCharacterPlans,
         List<Physics3DSceneDiagnostic> diagnostics)
     {
         var rigidbodies = new Dictionary<EntityGuid, Rigidbody3D>();
         var materials = new Dictionary<EntityGuid, PhysicsMaterial3D>();
+        var characters = new Dictionary<EntityGuid, CharacterController3D>();
         var collidersByEntity = new Dictionary<EntityGuid, List<ColliderRecord>>();
         var allEntities = new HashSet<EntityGuid>();
 
@@ -368,6 +382,12 @@ internal static class Physics3DSceneSync
         {
             if (!world.Exists(e) || !world.IsActive(e)) return;
             rigidbodies[e] = rb;
+            allEntities.Add(e);
+        });
+        components.ForEach((EntityGuid e, ref CharacterController3D cc) =>
+        {
+            if ((cc.Flags & (uint)CharacterController3DFlags.Enabled) == 0u || !world.Exists(e) || !world.IsActive(e)) return;
+            characters[e] = cc;
             allEntities.Add(e);
         });
 
@@ -739,6 +759,60 @@ internal static class Physics3DSceneSync
                 SyncTransformToWorld = hasRb && rb.SyncTransformToWorld != 0,
             };
             outPlans.Add(new PreparedBodyPlan(owner, compDesc, ownerLocalScale));
+        }
+
+        // 5. Validate and prepare CharacterController3D entities (Spec 0354 R3 / PHYS301 / PHYS302).
+        for (int i = 0; i < sortedEntities.Count; ++i)
+        {
+            EntityGuid e = sortedEntities[i];
+            if (!characters.TryGetValue(e, out CharacterController3D cc)) continue;
+
+            if (rigidbodies.ContainsKey(e))
+            {
+                diagnostics.Add(new Physics3DSceneDiagnostic(
+                    Physics3DTransformMath.CodeCharacterWithRigidbody, e, BuiltInComponents.CharacterController3DTypeName,
+                    $"Entity '{e}' cannot combine CharacterController3D with Rigidbody3D."));
+                continue;
+            }
+
+            if (!float.IsFinite(cc.Radius) || cc.Radius <= 0.0f ||
+                !float.IsFinite(cc.Height) || cc.Height < 2.0f * (cc.Radius + 0.01f) - 1e-5f ||
+                !float.IsFinite(cc.Mass) || cc.Mass <= 0.0f ||
+                !float.IsFinite(cc.MaxStrength) || cc.MaxStrength < 0.0f ||
+                !float.IsFinite(cc.MaxSlopeDegrees) || cc.MaxSlopeDegrees <= 0.0f || cc.MaxSlopeDegrees > 89.0f ||
+                !float.IsFinite(cc.MaxStepHeight) || cc.MaxStepHeight < 0.0f ||
+                !float.IsFinite(cc.StickToFloorStepDown) || cc.StickToFloorStepDown < 0.0f ||
+                !float.IsFinite(cc.AirControl) || cc.AirControl < 0.0f || cc.AirControl > 1.0f ||
+                !float.IsFinite(cc.GravityFactor))
+            {
+                diagnostics.Add(new Physics3DSceneDiagnostic(
+                    Physics3DTransformMath.CodeInvalidCharacterController, e, BuiltInComponents.CharacterController3DTypeName,
+                    $"CharacterController3D on entity '{e}' has invalid dimensions or limits (Radius={cc.Radius:G4}, Height={cc.Height:G4}, Mass={cc.Mass:G4}, MaxSlopeDegrees={cc.MaxSlopeDegrees:G4})."));
+                continue;
+            }
+
+            string? xformErr = null;
+            if (!world.TryGetWorldMatrix(e, out Matrix4x4 charWorld) ||
+                !Physics3DTransformMath.TryDecomposeWorldMatrix(
+                    in charWorld, out Vector3 charPos, out Quaternion charRot, out Vector3 charScale,
+                    out _, out xformErr))
+            {
+                diagnostics.Add(new Physics3DSceneDiagnostic(
+                    Physics3DTransformMath.CodeInvalidCharacterController, e, BuiltInComponents.CharacterController3DTypeName,
+                    xformErr ?? $"CharacterController3D entity '{e}' has invalid or sheared world transform."));
+                continue;
+            }
+
+            if (MathF.Abs(charScale.X - 1.0f) > 1e-3f || MathF.Abs(charScale.Y - 1.0f) > 1e-3f || MathF.Abs(charScale.Z - 1.0f) > 1e-3f)
+            {
+                diagnostics.Add(new Physics3DSceneDiagnostic(
+                    Physics3DTransformMath.CodeInvalidCharacterController, e, BuiltInComponents.CharacterController3DTypeName,
+                    $"CharacterController3D entity '{e}' requires unit world scale (1,1,1); got ({charScale.X:F4}, {charScale.Y:F4}, {charScale.Z:F4})."));
+                continue;
+            }
+
+            Character3DCreateDesc charDesc = Character3DCreateDesc.FromComponent(in cc, charPos, charRot, world.GetRef(e));
+            outCharacterPlans.Add(new PreparedCharacterPlan(e, charDesc, world.GetTransform(e).Scale));
         }
 
         return diagnostics.Count == 0;
