@@ -188,7 +188,7 @@ public readonly record struct VolumetricFogSettings(
         80.0f, 1.0f, 2.5f, 1.25f, 0.85f, 1.0f, Vector3.Zero);
 }
 
-// Analytical physical sky atmosphere & lockstep drifting cloud shadows (Spec 0355 / C ABI v1.39).
+// Analytical physical sky atmosphere & lockstep drifting cloud shadows (Spec 0356 / C ABI v1.40).
 public readonly record struct SkyAtmosphereSettings(
     bool Enabled = false,
     bool DriveAmbientSh = false,
@@ -253,7 +253,7 @@ public interface ILightView
     // Froxel volumetric fog & light beams (Spec 0349 / C ABI v1.36).
     void SetVolumetricFog(in VolumetricFogSettings settings) { }
     void ClearVolumetricFog() { }
-    // Procedural physical sky atmosphere & lockstep drifting cloud shadows (Spec 0355 / C ABI v1.39).
+    // Procedural physical sky atmosphere & lockstep drifting cloud shadows (Spec 0356 / C ABI v1.40).
     void SetSkyAtmosphere(in SkyAtmosphereSettings settings) { }
     void ClearSkyAtmosphere() { }
 }

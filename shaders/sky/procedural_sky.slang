@@ -1,4 +1,4 @@
-// Spec 0355 / ADR 0389: Forward / Android procedural physical sky + drifting cloud dome.
+// Spec 0356 / ADR 0390: Forward / Android procedural physical sky + drifting cloud dome.
 // Fragment-only variant sharing sky's vertex shader (kSkyClipDepth = 0.999999, SAMPLER_COUNT 0).
 
 #include "../deferred_opaque_probe/camera.slang"

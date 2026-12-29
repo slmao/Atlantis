@@ -600,7 +600,7 @@ class RuntimeApplication {
   [[nodiscard]] bool setVolumetricFog(const VolumetricFogSettings& settings) noexcept;
   void clearVolumetricFog() noexcept;
   [[nodiscard]] const VolumetricFogSettings& volumetricFog() const noexcept;
-  // Procedural physical sky atmosphere & lockstep drifting cloud shadows (Spec 0355 / ADR 0389).
+  // Procedural physical sky atmosphere & lockstep drifting cloud shadows (Spec 0356 / ADR 0390).
   [[nodiscard]] bool setSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept;
   void clearSkyAtmosphere() noexcept;
   [[nodiscard]] const SkyAtmosphereSettings& skyAtmosphere() const noexcept;
@@ -926,6 +926,9 @@ class RuntimeApplication {
   std::array<float, 3> diffuseGiFarRequestedCenter_{0.0f, 0.0f, 0.0f};
   bool hasDiffuseGiFarRequestedCenter_ = false;
   std::uint64_t diffuseGiFarUploadRevision_ = 1;
+  std::array<float, 2> diffuseGiFarFieldRequestedCenterXZ_{0.0f, 0.0f};
+  bool hasDiffuseGiFarFieldRequestedCenter_ = false;
+  std::uint64_t diffuseGiFarFieldUploadRevision_ = 1;
   // Spec 0287 / ADR 0324 D2: dynamic GI mesh cache (isolated from pickGeometry_), texture albedo cache, and 0-alloc scratch.
   StaticVoxelMeshMap diffuseGiExtraMeshes_;
   std::unordered_map<asset_system::AssetId, std::array<float, 3>> diffuseGiTexColorCache_;
@@ -934,6 +937,8 @@ class RuntimeApplication {
   std::vector<AreaLightCommand> mergedAreaLightsScratch_;
   std::vector<atlantis::renderer::AreaLightGpu> areaLightGpuScratch_;
   void populateAreaLightGpuScratch() noexcept;
+  [[nodiscard]] static renderer::FarFieldLightingInput makeFarFieldLighting(
+      const FrameLightingData& lighting, const std::array<float, 36>* irradianceSh) noexcept;
   void pollCompletedDiffuseGiUpload();
   void syncDynamicDiffuseGi(std::span<const RenderableExtractionInput> renderables, bool waitForCompletion = false);
   void maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix, bool waitForCompletion = false);

@@ -547,8 +547,8 @@ TEST_CASE("Spec 0349: DynamicLightHost validates VolumetricFogSettings atomicall
   CHECK_FALSE(host.hasVolumetricFog());
 }
 
-TEST_CASE("Spec 0355: DynamicLightHost validates, packs, and caches L2 SH for SkyAtmosphereSettings",
-          "[runtime][light_host][spec0355]") {
+TEST_CASE("Spec 0356: DynamicLightHost validates, packs, and caches L2 SH for SkyAtmosphereSettings",
+          "[runtime][light_host][spec0356]") {
   const float kNaN = std::numeric_limits<float>::quiet_NaN();
   DynamicLightHost host;
   CHECK_FALSE(host.hasSkyAtmosphere());

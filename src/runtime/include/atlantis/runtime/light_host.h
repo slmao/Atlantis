@@ -129,7 +129,7 @@ struct VolumetricFogSettings {
 [[nodiscard]] renderer::ViewVolumetricFogSettings toRendererVolumetricFog(
     const VolumetricFogSettings& settings) noexcept;
 
-// Spec 0355 / ADR 0389: Analytical physical sky atmosphere & lockstep drifting cloud shadow controls.
+// Spec 0356 / ADR 0390: Analytical physical sky atmosphere & lockstep drifting cloud shadow controls.
 struct SkyAtmosphereSettings {
   bool enabled = false;
   bool driveAmbientSh = false;
@@ -208,7 +208,7 @@ class DynamicLightHost {
   [[nodiscard]] const VolumetricFogSettings& volumetricFog() const noexcept { return volumetricFog_; }
   [[nodiscard]] bool hasVolumetricFog() const noexcept { return volumetricFog_.active(); }
 
-  // Atomically validates and updates procedural physical sky & cloud shadow settings (Spec 0355 / ADR 0389).
+  // Atomically validates and updates procedural physical sky & cloud shadow settings (Spec 0356 / ADR 0390).
   [[nodiscard]] bool setSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept;
   void clearSkyAtmosphere() noexcept;
   [[nodiscard]] const SkyAtmosphereSettings& skyAtmosphere() const noexcept { return skyAtmosphere_; }

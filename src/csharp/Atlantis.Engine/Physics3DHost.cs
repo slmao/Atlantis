@@ -38,6 +38,18 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public NativePhysicsShapeHandle NativeHandle;
     }
 
+    private struct CharacterEntry
+    {
+        public uint Generation;
+        public bool Occupied;
+        public bool SyncTransformToWorld;
+        public bool HasPendingControl;
+        public Vector3 LocalScale;
+        public NativePhysicsCharacterHandle NativeHandle;
+        public NativePhysicsCharacterControl PendingControl;
+        public Physics3DCharacterState CachedState;
+    }
+
     private struct PendingCommand
     {
         public uint Kind;
@@ -66,8 +78,19 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     private int[] _freeShapeSlots = new int[32];
     private int _freeShapeSlotCount;
 
+    private CharacterEntry[] _charEntries = new CharacterEntry[16];
+    private int _charEntryCount;
+    private int[] _freeCharSlots = new int[16];
+    private int _freeCharSlotCount;
+    private int[] _nativeCharSlotToManaged = new int[16];
+    private NativePhysicsCharacterControl[] _flushCharControlScratch = new NativePhysicsCharacterControl[16];
+    private NativePhysicsCharacterState[] _nativeCharStateScratch = new NativePhysicsCharacterState[16];
+    private Physics3DCharacterState[] _lastCharacterStates = new Physics3DCharacterState[16];
+    private int _lastCharacterStateCount;
+
     private readonly System.Collections.Generic.List<Physics3DBodyHandle> _syncedSceneBodies = new();
     private readonly System.Collections.Generic.List<Physics3DShapeHandle> _syncedSceneShapes = new();
+    private readonly System.Collections.Generic.List<Physics3DCharacterHandle> _syncedSceneCharacters = new();
 
     private PendingCommand[] _pending = new PendingCommand[64];
     private int _pendingCount;
@@ -132,6 +155,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _contactEvents = new PhysicsContactEvent[eventCap];
         _triggerEvents = new PhysicsTriggerEvent[Math.Min(eventCap, 512)];
         Array.Fill(_nativeSlotToManaged, -1);
+        Array.Fill(_nativeCharSlotToManaged, -1);
     }
 
     internal static (Physics3DHost? Host, string? Error) Create(Physics3DWorldConfig config, string? sdkRoot)
@@ -160,6 +184,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     public ReadOnlySpan<Physics3DBodyState> LastChangedBodies => _changedStates.AsSpan(0, _changedCount);
     public ReadOnlySpan<PhysicsContactEvent> LastContactEvents => _contactEvents.AsSpan(0, _contactEventCount);
     public ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents => _triggerEvents.AsSpan(0, _triggerEventCount);
+    public ReadOnlySpan<Physics3DCharacterState> LastCharacterStates => _lastCharacterStates.AsSpan(0, _lastCharacterStateCount);
     internal long BoundaryTicks => _bridge?.BoundaryTicks ?? 0L;
     internal long BoundaryCrossings => _bridge?.BoundaryCrossings ?? 0L;
     internal bool SteppedThisTick => _steppedThisTick;
@@ -193,8 +218,12 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _freeSlotCount = 0;
         _shapeEntryCount = 0;
         _freeShapeSlotCount = 0;
+        _charEntryCount = 0;
+        _freeCharSlotCount = 0;
+        _lastCharacterStateCount = 0;
         _syncedSceneBodies.Clear();
         _syncedSceneShapes.Clear();
+        _syncedSceneCharacters.Clear();
         _pendingCount = 0;
         _changedCount = 0;
         _contactEventCount = 0;
@@ -204,6 +233,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _tickActive = false;
         _steppedThisTick = false;
         Array.Fill(_nativeSlotToManaged, -1);
+        Array.Fill(_nativeCharSlotToManaged, -1);
     }
 
     internal void BeginTick(IWorldView world, IEventBus? events, float fixedDt)
@@ -470,9 +500,17 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 
     internal Physics3DSceneSyncResult CommitSyncedScene(
         System.Collections.Generic.List<Physics3DSceneSync.PreparedBodyPlan> plans,
-        System.Collections.Generic.List<Physics3DShapeHandle> newShapes)
+        System.Collections.Generic.List<Physics3DShapeHandle> newShapes,
+        System.Collections.Generic.List<Physics3DSceneSync.PreparedCharacterPlan> characterPlans)
     {
-        // Destroy previously synced scene bodies & shapes only after the new scene passed all validation & loading.
+        // Destroy previously synced scene characters, bodies & shapes only after the new scene passed all validation & loading.
+        for (int i = 0; i < _syncedSceneCharacters.Count; ++i)
+        {
+            Physics3DCharacterHandle oldChar = _syncedSceneCharacters[i];
+            if (TryGetCharacterState(oldChar, out _)) DestroyCharacter(oldChar);
+        }
+        _syncedSceneCharacters.Clear();
+
         for (int i = 0; i < _syncedSceneBodies.Count; ++i)
         {
             Physics3DBodyHandle oldBody = _syncedSceneBodies[i];
@@ -499,7 +537,219 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         }
         _syncedSceneShapes.AddRange(newShapes);
         FlushInitialCommands();
-        return new Physics3DSceneSyncResult(true, Array.Empty<Physics3DSceneDiagnostic>(), plans.Count, newShapes.Count, entityMap);
+
+        var charMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DCharacterHandle>(characterPlans.Count);
+        for (int i = 0; i < characterPlans.Count; ++i)
+        {
+            Physics3DSceneSync.PreparedCharacterPlan cp = characterPlans[i];
+            Character3DCreateDesc charDesc = cp.Desc;
+            Physics3DCharacterHandle ch = CreateCharacterWithLocalScale(in charDesc, cp.AuthoredLocalScale);
+            _syncedSceneCharacters.Add(ch);
+            charMap[cp.Entity] = ch;
+        }
+        return new Physics3DSceneSyncResult(
+            true, Array.Empty<Physics3DSceneDiagnostic>(), plans.Count, newShapes.Count, entityMap, characterPlans.Count, charMap);
+    }
+
+    public Physics3DCharacterHandle CreateCharacter(in Character3DCreateDesc desc) =>
+        CreateCharacterWithLocalScale(in desc, Vector3.One);
+
+    internal Physics3DCharacterHandle CreateCharacterWithLocalScale(in Character3DCreateDesc desc, Vector3 authoredLocalScale)
+    {
+        EnsureLive();
+        FlushInitialCommands();
+
+        Quaternion rot = desc.Rotation == default ? Quaternion.Identity : desc.Rotation;
+        float padding = desc.CharacterPadding > 0.0f ? desc.CharacterPadding : 0.02f;
+        float predDist = desc.PredictiveContactDistance > 0.0f ? desc.PredictiveContactDistance : 0.10f;
+        float penRec = desc.PenetrationRecoverySpeed > 0.0f ? desc.PenetrationRecoverySpeed : 1.0f;
+        var nativeDesc = new NativePhysicsCharacterCreateDesc
+        {
+            StructSize = 120u,
+            Flags = (uint)desc.Flags,
+            EntityGeneration = desc.Entity.Generation,
+            Entity = NativeGuid.FromEntity(desc.Entity.Guid),
+            PosX = desc.Position.X,
+            PosY = desc.Position.Y,
+            PosZ = desc.Position.Z,
+            Radius = desc.Radius,
+            RotX = rot.X,
+            RotY = rot.Y,
+            RotZ = rot.Z,
+            RotW = rot.W,
+            Height = desc.Height,
+            Mass = desc.Mass,
+            MaxStrength = desc.MaxStrength,
+            MaxSlopeRadians = desc.MaxSlopeDegrees * (MathF.PI / 180.0f),
+            MaxStepHeight = desc.MaxStepHeight,
+            StickToFloorStepDown = desc.StickToFloorStepDown,
+            CharacterPadding = padding,
+            PredictiveContactDistance = predDist,
+            PenetrationRecoverySpeed = penRec,
+            LayerBits = desc.LayerBits == 0u ? PhysicsLayers.Player : desc.LayerBits,
+            CollisionMask = desc.CollisionMask,
+            TagId = desc.TagId,
+            ColliderId = desc.ColliderId,
+            Reserved = 0u,
+        };
+
+        NativePhysicsCharacterHandle nativeHandle = _bridge!.CreateCharacter(in nativeDesc);
+        int slot = AllocateCharacterSlot();
+        ref CharacterEntry ce = ref _charEntries[slot];
+        ce.Generation = (ce.Generation == 0u || ce.Generation == uint.MaxValue) ? 1u : (ce.Generation + 1u);
+        ce.Occupied = true;
+        ce.SyncTransformToWorld = (desc.Flags & Physics3DCharacterCreateFlags.SyncTransformToWorld) != 0;
+        ce.HasPendingControl = false;
+        ce.LocalScale = authoredLocalScale == default ? Vector3.One : authoredLocalScale;
+        ce.NativeHandle = nativeHandle;
+        EnsureNativeCharSlotMap((int)nativeHandle.Slot + 1);
+        _nativeCharSlotToManaged[nativeHandle.Slot] = slot;
+
+        var managedHandle = new Physics3DCharacterHandle(_managedWorldId, (uint)slot, ce.Generation);
+        ce.CachedState = new Physics3DCharacterState(
+            managedHandle, desc.Entity, default, desc.Position, rot, Vector3.Zero, Vector3.Zero,
+            Vector3.Zero, Vector3.UnitY, Vector3.Zero, default, default,
+            Physics3DCharacterGroundState.InAir, Physics3DCharacterStateFlags.None);
+        RefreshCharacterStatesFromNative();
+        return managedHandle;
+    }
+
+    public void DestroyCharacter(Physics3DCharacterHandle handle)
+    {
+        EnsureLive();
+        ref CharacterEntry ce = ref ResolveValidCharacter(handle);
+        NativePhysicsCharacterHandle native = ce.NativeHandle;
+        if (native.Slot < (uint)_nativeCharSlotToManaged.Length && _nativeCharSlotToManaged[native.Slot] == (int)handle.Slot)
+            _nativeCharSlotToManaged[native.Slot] = -1;
+        ce.Occupied = false;
+        ce.HasPendingControl = false;
+        ce.NativeHandle = default;
+        if (_freeCharSlotCount == _freeCharSlots.Length)
+            Array.Resize(ref _freeCharSlots, _freeCharSlots.Length * 2);
+        _freeCharSlots[_freeCharSlotCount++] = (int)handle.Slot;
+        _bridge!.DestroyCharacter(native);
+        RefreshCharacterStatesFromNative();
+    }
+
+    public void SetCharacterInput(Physics3DCharacterHandle handle, in Character3DMoveInput input)
+    {
+        EnsureLive();
+        ref CharacterEntry ce = ref ResolveValidCharacter(handle);
+        uint flags = 0u;
+        if (input.JumpPressed) flags |= NativePhysicsConstants.CharCtrlFlagJumpPressed;
+        if (input.JumpHeld) flags |= NativePhysicsConstants.CharCtrlFlagJumpHeld;
+        if (input.DisableStepUp) flags |= NativePhysicsConstants.CharCtrlFlagDisableStepUp;
+        if (input.DisableStickToFloor) flags |= NativePhysicsConstants.CharCtrlFlagDisableStickToFloor;
+        if (input.OverrideVerticalVelocity) flags |= NativePhysicsConstants.CharCtrlFlagOverrideVerticalVelocity;
+
+        Vector3 rmDelta = Vector3.Zero;
+        Quaternion? rotOpt = input.FacingRotation;
+        if (input.RootMotion is CharacterRootMotionDelta rm)
+        {
+            flags |= NativePhysicsConstants.CharCtrlFlagUseRootMotion;
+            if (rm.IncludeVertical) flags |= NativePhysicsConstants.CharCtrlFlagRootMotionIncludeY;
+            rmDelta = rm.WorldDelta;
+            if (rm.FacingRotation.HasValue) rotOpt = rm.FacingRotation;
+        }
+        Quaternion rot = Quaternion.Identity;
+        if (rotOpt is Quaternion q)
+        {
+            flags |= NativePhysicsConstants.CharCtrlFlagApplyRotation;
+            rot = q == default ? Quaternion.Identity : q;
+        }
+
+        ce.PendingControl = new NativePhysicsCharacterControl
+        {
+            StructSize = 88u,
+            Flags = flags,
+            Character = ce.NativeHandle,
+            DesiredVelX = input.DesiredVelocity.X,
+            DesiredVelY = input.DesiredVelocity.Y,
+            DesiredVelZ = input.DesiredVelocity.Z,
+            GravityFactor = input.GravityFactor,
+            RootMotionX = rmDelta.X,
+            RootMotionY = rmDelta.Y,
+            RootMotionZ = rmDelta.Z,
+            AirControl = input.AirControl,
+            FacingRotX = rot.X,
+            FacingRotY = rot.Y,
+            FacingRotZ = rot.Z,
+            FacingRotW = rot.W,
+            JumpSpeed = input.JumpSpeed,
+            CoyoteTime = input.CoyoteTime,
+            JumpBufferTime = input.JumpBufferTime,
+            Reserved = 0u,
+        };
+        ce.HasPendingControl = true;
+    }
+
+    public void TeleportCharacter(
+        Physics3DCharacterHandle handle,
+        Vector3 position,
+        Quaternion? rotation = null,
+        bool clearVelocity = true,
+        bool resetTimers = true,
+        Vector3 linearVelocity = default)
+    {
+        EnsureLive();
+        FlushInitialCommands();
+        ref CharacterEntry ce = ref ResolveValidCharacter(handle);
+        uint flags = 0u;
+        if (clearVelocity) flags |= NativePhysicsConstants.CharTpFlagClearVelocity;
+        if (resetTimers) flags |= NativePhysicsConstants.CharTpFlagResetTimers;
+        Quaternion rot = Quaternion.Identity;
+        if (rotation is Quaternion q)
+        {
+            flags |= NativePhysicsConstants.CharTpFlagApplyRotation;
+            rot = q == default ? Quaternion.Identity : q;
+        }
+        var tp = new NativePhysicsCharacterTeleport
+        {
+            StructSize = 64u,
+            Flags = flags,
+            Character = ce.NativeHandle,
+            PosX = position.X,
+            PosY = position.Y,
+            PosZ = position.Z,
+            LinVelX = linearVelocity.X,
+            LinVelY = linearVelocity.Y,
+            LinVelZ = linearVelocity.Z,
+            RotX = rot.X,
+            RotY = rot.Y,
+            RotZ = rot.Z,
+            RotW = rot.W,
+        };
+        _bridge!.TeleportCharacter(in tp);
+        RefreshCharacterStatesFromNative();
+    }
+
+    public bool TryGetCharacterState(Physics3DCharacterHandle handle, out Physics3DCharacterState state)
+    {
+        if (IsEnabled && handle.WorldId == _managedWorldId && handle.Generation != 0u && handle.Slot < (uint)_charEntryCount)
+        {
+            ref readonly CharacterEntry ce = ref _charEntries[handle.Slot];
+            if (ce.Occupied && ce.Generation == handle.Generation)
+            {
+                state = ce.CachedState;
+                return true;
+            }
+        }
+        state = default;
+        return false;
+    }
+
+    public bool TryGetCharacterLocomotionFeedback(
+        Physics3DCharacterHandle handle,
+        float fixedDeltaTime,
+        out CharacterLocomotionFeedback feedback)
+    {
+        if (TryGetCharacterState(handle, out Physics3DCharacterState st))
+        {
+            feedback = CharacterAnimationBridge.ComputeLocomotionFeedback(in st, fixedDeltaTime);
+            return true;
+        }
+        feedback = default;
+        return false;
     }
 
     public void DestroyBody(Physics3DBodyHandle handle)
@@ -845,13 +1095,18 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     {
         EnsureLive();
         FlushPendingCommands();
+        FlushPendingCharacterControls();
         _bridge!.Step(fixedDt, tickIndex);
 
         int count = _bridge.ReadChanges(ref _nativeStateScratch);
+        int charCount = _charEntryCount > 0 ? _bridge.ReadCharacterStates(ref _nativeCharStateScratch) : 0;
         if (_changedStates.Length < count) _changedStates = new Physics3DBodyState[Math.Max(count, _changedStates.Length * 2)];
-        if (_syncGuids.Length < count)
+        if (_lastCharacterStates.Length < charCount)
+            _lastCharacterStates = new Physics3DCharacterState[Math.Max(charCount, _lastCharacterStates.Length * 2)];
+        int neededSync = count + charCount;
+        if (_syncGuids.Length < neededSync)
         {
-            int next = Math.Max(count, _syncGuids.Length * 2);
+            int next = Math.Max(neededSync, _syncGuids.Length * 2);
             _syncGuids = new EntityGuid[next];
             _syncTransforms = new TransformData[next];
         }
@@ -895,6 +1150,39 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             }
         }
         _changedCount = count;
+
+        int outCharIdx = 0;
+        for (int i = 0; i < charCount; ++i)
+        {
+            ref readonly NativePhysicsCharacterState ns = ref _nativeCharStateScratch[i];
+            int managedSlot = (ns.Character.Slot < (uint)_nativeCharSlotToManaged.Length)
+                ? _nativeCharSlotToManaged[ns.Character.Slot]
+                : -1;
+            if (managedSlot < 0 || managedSlot >= _charEntryCount || !_charEntries[managedSlot].Occupied) continue;
+
+            ref CharacterEntry ce = ref _charEntries[managedSlot];
+            Physics3DCharacterState st = BuildManagedCharacterState(managedSlot, ce.Generation, in ns);
+            ce.CachedState = st;
+            _lastCharacterStates[outCharIdx++] = st;
+
+            if (ce.SyncTransformToWorld && !st.Entity.Guid.IsNil)
+            {
+                _syncGuids[syncCount] = st.Entity.Guid;
+                if (world.TryGetParent(st.Entity.Guid, out EntityGuid parentGuid) && !parentGuid.IsNil &&
+                    world.TryGetWorldMatrix(parentGuid, out Matrix4x4 parentWorld))
+                {
+                    Physics3DTransformMath.TryWorldPoseToParentLocal(
+                        st.Position, st.Rotation, in parentWorld, ce.LocalScale, out _syncTransforms[syncCount]);
+                }
+                else
+                {
+                    _syncTransforms[syncCount] = new TransformData(
+                        st.Position, Physics3DMath.QuaternionToAdr0050Euler(st.Rotation), ce.LocalScale);
+                }
+                syncCount++;
+            }
+        }
+        _lastCharacterStateCount = outCharIdx;
 
         if (syncCount > 0)
         {
@@ -1083,7 +1371,106 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             if (r.NativeHandle.Slot == nh.Slot && r.NativeHandle.Generation == nh.Generation)
                 return r.ManagedHandle;
         }
+        if (nh.WorldId != 0u && nh.Generation != 0u)
+        {
+            for (int i = 0; i < _charEntryCount; ++i)
+            {
+                ref readonly CharacterEntry ce = ref _charEntries[i];
+                if (ce.Occupied && ce.CachedState.InnerBody.Slot == nh.Slot && ce.CachedState.InnerBody.Generation == nh.Generation)
+                    return ce.CachedState.InnerBody;
+            }
+        }
         return default;
+    }
+
+    private void FlushPendingCharacterControls()
+    {
+        if (_charEntryCount == 0) return;
+        int count = 0;
+        for (int i = 0; i < _charEntryCount; ++i)
+        {
+            ref CharacterEntry ce = ref _charEntries[i];
+            if (!ce.Occupied || !ce.HasPendingControl) continue;
+            if (count == _flushCharControlScratch.Length)
+                Array.Resize(ref _flushCharControlScratch, _flushCharControlScratch.Length * 2);
+            _flushCharControlScratch[count++] = ce.PendingControl;
+            ce.HasPendingControl = false;
+        }
+        if (count > 0)
+        {
+            _bridge!.SetCharacterControls(_flushCharControlScratch.AsSpan(0, count));
+        }
+    }
+
+    private void RefreshCharacterStatesFromNative()
+    {
+        if (_bridge is null || !_bridge.SupportsP3 || _charEntryCount == 0)
+        {
+            _lastCharacterStateCount = 0;
+            return;
+        }
+        int charCount = _bridge.ReadCharacterStates(ref _nativeCharStateScratch);
+        if (_lastCharacterStates.Length < charCount)
+            _lastCharacterStates = new Physics3DCharacterState[Math.Max(charCount, _lastCharacterStates.Length * 2)];
+        int outIdx = 0;
+        for (int i = 0; i < charCount; ++i)
+        {
+            ref readonly NativePhysicsCharacterState ns = ref _nativeCharStateScratch[i];
+            int managedSlot = (ns.Character.Slot < (uint)_nativeCharSlotToManaged.Length)
+                ? _nativeCharSlotToManaged[ns.Character.Slot]
+                : -1;
+            if (managedSlot < 0 || managedSlot >= _charEntryCount || !_charEntries[managedSlot].Occupied) continue;
+            ref CharacterEntry ce = ref _charEntries[managedSlot];
+            Physics3DCharacterState st = BuildManagedCharacterState(managedSlot, ce.Generation, in ns);
+            ce.CachedState = st;
+            _lastCharacterStates[outIdx++] = st;
+        }
+        _lastCharacterStateCount = outIdx;
+    }
+
+    private Physics3DCharacterState BuildManagedCharacterState(
+        int managedSlot,
+        uint generation,
+        in NativePhysicsCharacterState ns) => new(
+        new Physics3DCharacterHandle(_managedWorldId, (uint)managedSlot, generation),
+        new EntityRef(ns.Entity.ToEntity(), ns.EntityGeneration),
+        ns.InnerBody.Generation != 0u ? new Physics3DBodyHandle(ns.InnerBody.WorldId, ns.InnerBody.Slot, ns.InnerBody.Generation) : default,
+        new Vector3(ns.PosX, ns.PosY, ns.PosZ),
+        new Quaternion(ns.RotX, ns.RotY, ns.RotZ, ns.RotW),
+        new Vector3(ns.LinVelX, ns.LinVelY, ns.LinVelZ),
+        new Vector3(ns.ActualDispX, ns.ActualDispY, ns.ActualDispZ),
+        new Vector3(ns.GroundPosX, ns.GroundPosY, ns.GroundPosZ),
+        new Vector3(ns.GroundNormX, ns.GroundNormY, ns.GroundNormZ),
+        new Vector3(ns.GroundVelX, ns.GroundVelY, ns.GroundVelZ),
+        TranslateNativeHandle(ns.GroundBody),
+        new EntityRef(ns.GroundEntity.ToEntity(), ns.GroundEntityGeneration),
+        (Physics3DCharacterGroundState)ns.GroundState,
+        (Physics3DCharacterStateFlags)ns.Flags);
+
+    private int AllocateCharacterSlot()
+    {
+        if (_freeCharSlotCount > 0) return _freeCharSlots[--_freeCharSlotCount];
+        if (_charEntryCount == _charEntries.Length) Array.Resize(ref _charEntries, _charEntries.Length * 2);
+        return _charEntryCount++;
+    }
+
+    private void EnsureNativeCharSlotMap(int needed)
+    {
+        if (_nativeCharSlotToManaged.Length >= needed) return;
+        int oldLen = _nativeCharSlotToManaged.Length;
+        int next = Math.Max(needed, oldLen * 2);
+        Array.Resize(ref _nativeCharSlotToManaged, next);
+        Array.Fill(_nativeCharSlotToManaged, -1, oldLen, next - oldLen);
+    }
+
+    private ref CharacterEntry ResolveValidCharacter(Physics3DCharacterHandle handle)
+    {
+        if (handle.WorldId != _managedWorldId || handle.Generation == 0u || handle.Slot >= (uint)_charEntryCount)
+            throw new ArgumentException($"Invalid or stale Physics3DCharacterHandle ({handle}).", nameof(handle));
+        ref CharacterEntry ce = ref _charEntries[handle.Slot];
+        if (!ce.Occupied || ce.Generation != handle.Generation)
+            throw new ArgumentException($"Invalid or stale Physics3DCharacterHandle ({handle}).", nameof(handle));
+        return ref ce;
     }
 
     private void Enqueue(uint kind, uint slot, uint gen, in NativePhysicsCommandV3 nativeCmd)

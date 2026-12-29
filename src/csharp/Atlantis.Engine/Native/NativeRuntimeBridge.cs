@@ -56,7 +56,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsVolumetricFog => _abiMinor >= 36u;
     internal bool SupportsPhysicsP2 => _abiMinor >= NativePhysicsConstants.RequiredP2AbiMinor;
     internal bool SupportsPbrDecals => _abiMinor >= 38u;
-    internal bool SupportsSkyAtmosphere => _abiMinor >= 39u;
+    internal bool SupportsSkyAtmosphere => _abiMinor >= 40u;
 
     internal static nint ActiveHandle
     {

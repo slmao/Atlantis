@@ -1,4 +1,4 @@
-// Spec 0355 / ADR 0389: headless real-GPU verification of Procedural Physical Sky Atmosphere
+// Spec 0356 / ADR 0390: headless real-GPU verification of Procedural Physical Sky Atmosphere
 // and Lockstep Drifting Cloud Shadows under Fatal VVL across both Deferred and Forward paths.
 
 #include <atlantis/render_graph/execution.h>
@@ -293,8 +293,8 @@ void writeCameraUniform(atlantis::rhi::Buffer& buf, atlantis::rhi::Buffer& shado
 
 }  // namespace
 
-TEST_CASE("Spec 0355: Procedural physical sky (Deferred + Forward) & lockstep drifting cloud shadows under Fatal VVL",
-          "[vulkan_backend][gpu][procedural_sky][spec0355]") {
+TEST_CASE("Spec 0356: Procedural physical sky (Deferred + Forward) & lockstep drifting cloud shadows under Fatal VVL",
+          "[vulkan_backend][gpu][procedural_sky][spec0356]") {
   constexpr Extent2D kExtent{128, 128};
 
   auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);

@@ -1816,7 +1816,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     // no new caller-owned resource.
     if (!blackSkyBackground) {
       if (!withGi && proceduralSkyPipeline != nullptr) {
-        // Spec 0355 / ADR 0389: procedural sky reads CameraUniform only (no cubemap required).
+        // Spec 0356 / ADR 0390: procedural sky reads CameraUniform only (no cubemap required).
         ATL_PROFILE_GPU_SCOPE(cmd, "Sky");
         cmd.bindPipeline(*proceduralSkyPipeline);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);

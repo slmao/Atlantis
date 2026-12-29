@@ -48,6 +48,9 @@ public static partial class Program
             "physics3d editor: zero-DLL schema exposes MeshCollider3D (56 B)");
         Check(byName.TryGetValue(GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName, out var sHf) && sHf.SizeBytes == 68,
             "physics3d editor: zero-DLL schema exposes HeightFieldCollider3D (68 B)");
+        Check(byName.TryGetValue(GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, out var sChar) &&
+              sChar.SizeBytes == 72 && sChar.Fields.Any(f => f.Name == "Flags" && f.OffsetBytes == 68),
+            "physics3d editor: zero-DLL schema exposes CharacterController3D (72 B, Flags@+68)");
 
         Check(GameplayComponentsCodec.IsBuiltInPhysics3DFlag(GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, "AllowSleep") &&
               GameplayComponentsCodec.IsBuiltInPhysics3DFlag(GameplaySchemaInspectorModel.BuiltInBoxCollider3DTypeName, "IsTrigger") &&
@@ -181,6 +184,69 @@ public static partial class Program
                   invalidBuild.Group is not null &&
                   invalidBuild.Group.Segments.All(s => s.Color == PhysicsColliderOverlay.InvalidColor),
                 "physics3d editor: sheared matrix, non-uniform Sphere, and concave-under-Dynamic highlight in InvalidColor red");
+
+            // 3b. Spec 0354 T8d: Zero-DLL CharacterController3D add/edit/Undo/Redo/Save/Reload & feet-anchored capsule wireframe alignment.
+            var eChar = EntityGuid.Parse("35000000-0000-4000-8000-000000000016");
+            string charSidecar = Path.Combine(tmpDir, "char_p3.components.json");
+            var charSession = GameplayComponentsSession.Load(sceneGuid, charSidecar, noDllSnapshot);
+            var charRouter = new CombinedUndoRouter();
+            Check(charSession.TryAddComponent(eChar, GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, out _),
+                "physics3d p3 editor: add CharacterController3D zero-DLL");
+            charRouter.RecordGameplayEdit();
+            Check(charSession.TrySetField(eChar, GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, "Height",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 2.0), out _),
+                "physics3d p3 editor: edit CharacterController3D.Height");
+            charRouter.RecordGameplayEdit();
+            Check(charRouter.ExecuteUndo(charSession, () => { }, out _) == UndoLane.GameplayComponents &&
+                  MathF.Abs((float)charSession.GetComponents(eChar)[0].Fields["Height"].FloatValue - 1.80f) < 1e-4f,
+                "physics3d p3 editor: Undo restores CharacterController3D.Height=1.80");
+            Check(charRouter.ExecuteRedo(charSession, () => { }, out _) == UndoLane.GameplayComponents &&
+                  MathF.Abs((float)charSession.GetComponents(eChar)[0].Fields["Height"].FloatValue - 2.0f) < 1e-4f,
+                "physics3d p3 editor: Redo restores CharacterController3D.Height=2.0");
+
+            // Invalid Height < 2*(Radius+0.01) refuses Save cleanly.
+            Check(charSession.TrySetField(eChar, GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, "Height",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.5), out _),
+                "physics3d p3 editor: set invalid CharacterController3D.Height=0.5");
+            Check(!charSession.TrySave(new HashSet<EntityGuid> { eChar }, out var badCharDiags, out _) &&
+                  badCharDiags.Any(d => d.Field == "Height"),
+                "physics3d p3 editor: invalid CharacterController3D Height refuses Save");
+            Check(charSession.TrySetField(eChar, GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, "Height",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.80), out _),
+                "physics3d p3 editor: restore CharacterController3D.Height=1.80");
+            Check(charSession.TrySave(new HashSet<EntityGuid> { eChar }, out var okCharDiags, out string? charIoErr) &&
+                  okCharDiags.Count == 0 && charIoErr is null,
+                "physics3d p3 editor: atomic Save succeeds for CharacterController3D");
+            var charReloaded = GameplayComponentsSession.Load(sceneGuid, charSidecar, noDllSnapshot);
+            Check(!charReloaded.ReadOnlyError && charReloaded.GetComponents(eChar).Count == 1,
+                "physics3d p3 editor: Reload preserves CharacterController3D cleanly");
+
+            // Feet-anchored capsule at world (3, 1, -2): Y bounds must match [1.0, 2.80] and X bounds [3 - 0.35, 3 + 0.35].
+            PhysicsColliderOverlayBuildResult charOverlay = PhysicsColliderOverlay.Build(
+                new (PhysicsColliderOverlayEntity, float[])[]
+                {
+                    (new(eChar, charReloaded.GetComponents(eChar), Selected: true), IdentityAt(3f, 1f, -2f)),
+                });
+            Check(charOverlay.Group is not null && charOverlay.ColliderCount == 1 && charOverlay.InvalidTransformCount == 0 &&
+                  charOverlay.Group.Segments.All(s => s.Color == PhysicsColliderOverlay.CharacterColor) &&
+                  MathF.Abs(charOverlay.Group.Segments.Min(s => MathF.Min(s.A.Y, s.B.Y)) - 1.0f) < 1e-3f &&
+                  MathF.Abs(charOverlay.Group.Segments.Max(s => MathF.Max(s.A.Y, s.B.Y)) - 2.80f) < 1e-3f &&
+                  MathF.Abs(charOverlay.Group.Segments.Min(s => MathF.Min(s.A.X, s.B.X)) - 2.65f) < 1e-3f &&
+                  MathF.Abs(charOverlay.Group.Segments.Max(s => MathF.Max(s.A.X, s.B.X)) - 3.35f) < 1e-3f,
+                "physics3d p3 editor: CharacterController3D wireframe aligns feet-anchored capsule bounds [1.0, 2.80]");
+
+            // Non-unit scale or CharacterController3D + Rigidbody3D highlights InvalidColor red.
+            var combinedComps = charReloaded.GetComponents(eChar).Concat(reloaded.GetComponents(eBox).Where(c => c.TypeName == GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName)).ToArray();
+            PhysicsColliderOverlayBuildResult badCharOverlay = PhysicsColliderOverlay.Build(
+                new (PhysicsColliderOverlayEntity, float[])[]
+                {
+                    (new(eChar, charReloaded.GetComponents(eChar), Selected: false), IdentityAt(0f, 0f, 0f, 2f, 2f, 2f)),
+                    (new(eChar, combinedComps, Selected: false), IdentityAt(0f, 0f, 0f)),
+                });
+            Check(badCharOverlay.InvalidTransformCount == 2 &&
+                  badCharOverlay.Group is not null &&
+                  badCharOverlay.Group.Segments.All(s => s.Color == PhysicsColliderOverlay.InvalidColor),
+                "physics3d p3 editor: non-unit scale and CharacterController3D+Rigidbody3D highlight in InvalidColor red");
 
             // 4. Zero-Jolt isolation scan on Editor assemblies & source directories.
             Assembly modelAsm = typeof(PhysicsColliderOverlay).Assembly;

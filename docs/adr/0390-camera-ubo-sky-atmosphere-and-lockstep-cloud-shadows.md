@@ -1,6 +1,6 @@
-# ADR 0389: CameraUniform Procedural Sky & Lockstep Analytical Cloud Shadows (C ABI v1.39)
+# ADR 0390: CameraUniform Procedural Sky & Lockstep Analytical Cloud Shadows (C ABI v1.40)
 
-- **Status:** Accepted (slmao, 2026-12-30) | **Date:** 2026-12-30 | **Author:** slmao | **Spec:** [Spec 0355](../specs/0355-procedural-sky-and-cloud-shadows.md)
+- **Status:** Accepted (slmao, 2026-12-30) | **Date:** 2026-12-30 | **Author:** slmao | **Spec:** [Spec 0356](../specs/0356-procedural-sky-and-cloud-shadows.md)
 
 ## Context
 
@@ -11,7 +11,7 @@ Atlantis currently renders sky backgrounds and water/IBL sky fallbacks solely fr
 1. **Pack `SkyAtmosphereData` (`112 B`) in `CameraUniform` Tail (`14,704 -> 14,816 B`):** Store both physical sky parameters (`80 B`) and drifting cloud shadow parameters (`32 B`) in the existing camera UBO immediately after `VegetationWindData` and before `planarScreenToUv` (`14,832 <= 16,384 B` Vulkan 1.0 guaranteed minimum UBO floor). This requires **zero** new descriptor bindings (`ADR-0159` untouched), **zero** extra RenderGraph passes, **zero** extra VRAM, and reaches every shading pass (Deferred, Forward, Android, Terrain, Water, ProbeGI, Froxel Volumetric Fog) automatically.
 2. **Lockstep Analytical Cloud Layer Across Sky & Directional Shadows:** Evaluate one shared 4-octave FBM cumulus coverage function (`shaders/common/procedural_sky.slang`) on a virtual cloud plane `y = cloudAltitudeMeters` both when tracing sky/water rays upward and when projecting world points along `toSun` inside `directional_shadow.slang`. Cloud shapes seen in the sky and water reflections match the drifting shadows moving across terrain, foliage, GI probes, and volumetric sun shafts 1-to-1 with zero shadow-map texture allocation.
 3. **Preserve Legacy `sky.slang` & Add Fragment-Only `sky/procedural_sky` (`+0` VS, `+1` FS):** Keep legacy `sky.slang` (`128 B` UBO) untouched so existing Forward sky tests and goldens remain bit-identical. Register one fragment-only variant `sky/procedural_sky` (reusing `sky` VS, `SAMPLER_COUNT 0`, `GROUPS windows_deferred runtime android`) for Forward procedural sky, while Deferred (`resolve.slang`) and Water (`water_surface.slang`) evaluate `procedural_sky.slang` inline when `skyParams0.x > 0.5`.
-4. **Cached CPU L2 Sky SH Irradiance & Additive C ABI `v1.39`:** When `driveAmbientSh` is enabled, integrate the matching analytical sky over 256 Fibonacci directions on CPU (cached on parameter/sun hash -> `0` steady-state work) into `camera.irradianceSh[0..8]` so diffuse ambient and fog sky-tint track dynamic weather cleanly. Expose `AtlantisSkyAtmosphereV1` (`112 B`) via `atlantis_rt_{set,clear}_sky_atmosphere` (`v1.39`) on `DynamicLightHost` and `ILightView` (`_abiMinor >= 39u`).
+4. **Cached CPU L2 Sky SH Irradiance & Additive C ABI `v1.40`:** When `driveAmbientSh` is enabled, integrate the matching analytical sky over 256 Fibonacci directions on CPU (cached on parameter/sun hash -> `0` steady-state work) into `camera.irradianceSh[0..8]` so diffuse ambient and fog sky-tint track dynamic weather cleanly. Expose `AtlantisSkyAtmosphereV1` (`112 B`) via `atlantis_rt_{set,clear}_sky_atmosphere` (`v1.40`) on `DynamicLightHost` and `ILightView` (`_abiMinor >= 40u`).
 
 ## Consequences
 

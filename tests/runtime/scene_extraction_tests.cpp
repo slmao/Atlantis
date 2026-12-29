@@ -1394,8 +1394,8 @@ TEST_CASE("ClusterLightData and DirectionalShadowCascadeData: camera uniform fit
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 128 == 14944);
 }
 
-TEST_CASE("computeProceduralSkyIrradianceSh produces physically ordered zenith/ground/dusk L2 SH (Spec 0355)",
-          "[runtime][scene_extraction][spec0355]") {
+TEST_CASE("computeProceduralSkyIrradianceSh produces physically ordered zenith/ground/dusk L2 SH (Spec 0356)",
+          "[runtime][scene_extraction][spec0356]") {
   using namespace atlantis::runtime;
   const auto evalSh = [](const std::array<float, 36>& sh, float x, float y, float z) {
     const float b[9] = {0.282095f,

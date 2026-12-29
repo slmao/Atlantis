@@ -2423,6 +2423,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                      : nullptr,
         .diffuseGiLightingChange = captureLightingChange,
         .diffuseGiAreaLights = areaLightGpuScratch_,
+        .diffuseGiFarFieldLighting = makeFarFieldLighting(
+            lighting.value(), environmentLightingResources_ ? &environmentLightingResources_->irradianceSh : nullptr),
         .hasVfxParticles = vfxHost_.hasVisibleParticles(),
     };
     const renderer::PreparedLiveView prepared = renderPipeline_->prepareLiveView(liveView_, prepInput);

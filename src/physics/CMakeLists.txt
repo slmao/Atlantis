@@ -1,5 +1,6 @@
 # Core-only native 3D physics module encapsulating Jolt Physics privately (Spec 0344 R2 / ADR 0378 D2).
 add_library(atlantis_physics STATIC
+  src/character_controller.cpp
   src/jolt_runtime.cpp
   src/physics_world.cpp
   src/shape_cooking.cpp

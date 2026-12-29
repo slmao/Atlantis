@@ -374,7 +374,7 @@ struct FrameRenderParams {
   std::span<rhi::Pipeline* const> forwardProbeGiPipelines{};
   // Spec 0349 / ADR 0383: optional Froxel volumetric fog & light beams (Deferred + Forward, 0 B when null).
   const VolumetricFogRenderInput* volumetricFog = nullptr;
-  // Spec 0355 / ADR 0389: optional Forward/Android procedural physical sky pipeline (0 texture bindings).
+  // Spec 0356 / ADR 0390: optional Forward/Android procedural physical sky pipeline (0 texture bindings).
   atlantis::rhi::Pipeline* proceduralSkyPipeline = nullptr;
 };
 

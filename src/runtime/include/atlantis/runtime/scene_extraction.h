@@ -269,7 +269,7 @@ static_assert(offsetof(VegetationWindData, directionStrengthTime) == 0);
 static_assert(offsetof(VegetationWindData, params) == 16);
 static_assert(sizeof(VegetationWindData) == 32);
 
-// Spec 0355 / ADR 0389: analytical physical sky atmosphere & lockstep drifting cloud shadow tail (112 B).
+// Spec 0356 / ADR 0390: analytical physical sky atmosphere & lockstep drifting cloud shadow tail (112 B).
 // skyParams0[0] <= 0.5 disables procedural sky; cloudParams0[1] <= 0 disables cloud shadows (exact early-out).
 struct alignas(16) SkyAtmosphereData {
   float skyParams0[4] = {0.0f, 2.5f, 1.0f, 1.0f};          // {enabled, turbidity, rayleighScale, mieScale}
@@ -394,7 +394,7 @@ static_assert(kCameraUniformShadowCascadeOffsetBytes == 2544 + 32 + 8 * kCluster
 static_assert(kCameraUniformSpotOffsetBytes == 13648);
 static_assert(kCameraUniformWindOffsetBytes == 14672);
 static_assert(kCameraUniformSkyAtmosphereOffsetBytes == 14704);
-// Spec 0355: +112 B SkyAtmosphereData tail -> 14,816 B (+16 B planar = 14,832 <= 16,384 Vulkan 1.0 UBO floor).
+// Spec 0356: +112 B SkyAtmosphereData tail -> 14,816 B (+16 B planar = 14,832 <= 16,384 Vulkan 1.0 UBO floor).
 static_assert(kCameraUniformBufferSizeBytes == 14816);
 // ADR-0122 D2: the whole block (and planar receiver +16 B) within Vulkan-guaranteed 16 KB UBO range (Android).
 static_assert(kCameraUniformBufferSizeBytes + 16 <= 16384,

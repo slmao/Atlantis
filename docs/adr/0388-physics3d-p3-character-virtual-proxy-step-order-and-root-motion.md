@@ -1,9 +1,9 @@
 # ADR 0388: Physics3D P3 `CharacterVirtual` Inner Proxy, Step Ordering & Root-Motion Feedback
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-29
 - **Deciders:** slmao
-- **Acceptance:** Pending human review
+- **Acceptance:** Accepted by human review in [PR #783](https://github.com/slmao/Atlantis/pull/783) (2026-12-29); D3 additive C ABI minor assigned to `v1.39` after [PR #785](https://github.com/slmao/Atlantis/pull/785) claimed `v1.38` on `main`.
 - **Related Spec:** [Spec 0354](../specs/0354-physics3d-p3-character-controller.md)
 - **Related Plan:** [Plan 0354](../plans/0354-physics3d-p3-character-controller.md)
 - **Builds On:** [ADR 0378](0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0382](0382-physics3d-p1-filtering-queries-and-deterministic-events.md), [ADR 0384](0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md), [ADR 0262](0262-builtin-scene-physics-components-and-transform-sync.md)

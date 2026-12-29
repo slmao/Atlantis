@@ -34,6 +34,7 @@ public static class PhysicsColliderOverlay
     public static readonly OverlayColor DynamicColor = new(0.24f, 0.72f, 1.00f, 0.95f);
     public static readonly OverlayColor KinematicColor = new(1.00f, 0.74f, 0.22f, 0.95f);
     public static readonly OverlayColor TriggerColor = new(0.96f, 0.36f, 0.92f, 0.94f);
+    public static readonly OverlayColor CharacterColor = new(0.18f, 0.96f, 0.88f, 0.96f);
     public static readonly OverlayColor InvalidColor = new(0.98f, 0.22f, 0.22f, 0.98f);
 
     public static PhysicsColliderOverlayBuildResult Build(
@@ -160,6 +161,41 @@ public static class PhysicsColliderOverlay
                         EmitHeightFieldGrid(segments, worldPos + Vector3.Transform(center * worldScale, worldRot), worldRot, hfScale * worldScale, sampleCount, color, lineWidth);
                     else
                         EmitAxisAlignedFallback(segments, fallbackOrigin + center, Vector3.Max(Vector3.Abs(hfScale) * 0.5f, new Vector3(0.5f)), InvalidColor, lineWidth);
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInCharacterController3DTypeName, StringComparison.Ordinal))
+                {
+                    uint charFlags = ReadUInt(comp, "Flags", 0x3Du);
+                    if ((charFlags & (1u << 5)) == 0u) continue; // Enabled flag clear
+                    colliderCount++;
+                    float radius = ReadFloat(comp, "Radius", 0.35f);
+                    float height = ReadFloat(comp, "Height", 1.80f);
+                    bool unitScale = worldValid &&
+                                     MathF.Abs(worldScale.X - 1.0f) <= 1e-3f &&
+                                     MathF.Abs(worldScale.Y - 1.0f) <= 1e-3f &&
+                                     MathF.Abs(worldScale.Z - 1.0f) <= 1e-3f;
+                    bool dimsValid = radius > 0.0f && height >= 2.0f * (radius + 0.01f) - 1e-5f;
+                    bool valid = unitScale && dimsValid && ownMotionType is null; // PHYS301/PHYS302 parity
+                    if (!valid) invalidCount++;
+                    OverlayColor color = valid ? CharacterColor : InvalidColor;
+                    if (worldValid && dimsValid)
+                    {
+                        float halfCyl = MathF.Max(0.01f, (height - 2.0f * radius) * 0.5f);
+                        // Feet-origin capsule: bottom pole sits at local y=0, center at local y = halfCyl + radius.
+                        Vector3 center = worldPos + Vector3.Transform(new Vector3(0.0f, halfCyl + radius, 0.0f), worldRot);
+                        EmitCapsule(segments, center, worldRot, radius, halfCyl, color, lineWidth);
+                        // Small feet-anchor crosshair at local y=0.
+                        float cross = MathF.Min(0.20f, radius * 0.5f);
+                        Vector3 rx = Vector3.Transform(Vector3.UnitX * cross, worldRot);
+                        Vector3 rz = Vector3.Transform(Vector3.UnitZ * cross, worldRot);
+                        AddSeg(segments, worldPos - rx, worldPos + rx, color, lineWidth);
+                        AddSeg(segments, worldPos - rz, worldPos + rz, color, lineWidth);
+                    }
+                    else
+                    {
+                        float r = MathF.Max(0.25f, MathF.Abs(radius));
+                        float h = MathF.Max(r * 2.0f, MathF.Abs(height));
+                        EmitAxisAlignedFallback(segments, fallbackOrigin + new Vector3(0.0f, h * 0.5f, 0.0f), new Vector3(r, h * 0.5f, r), InvalidColor, lineWidth);
+                    }
                 }
                 else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName, StringComparison.Ordinal) ||
                          string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName, StringComparison.Ordinal))

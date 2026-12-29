@@ -1525,7 +1525,7 @@ internal unsafe struct NativeVolumetricFogV1
     }
 }
 
-// 112-byte sequential layout matching AtlantisSkyAtmosphereV1 in atlantis_runtime_capi.h (Spec 0355 / C ABI v1.39).
+// 112-byte sequential layout matching AtlantisSkyAtmosphereV1 in atlantis_runtime_capi.h (Spec 0356 / C ABI v1.40).
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeSkyAtmosphereV1
 {

@@ -1103,8 +1103,10 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
   hasDiffuseGiRequestedCenter_ = false;
   hasDiffuseGiFarRequestedCenter_ = false;
+  hasDiffuseGiFarFieldRequestedCenter_ = false;
   diffuseGiUploadRevision_ = 1U;
   diffuseGiFarUploadRevision_ = 1U;
+  diffuseGiFarFieldUploadRevision_ = 1U;
   diffuseGiExtraMeshes_.clear();
   diffuseGiTexColorCache_.clear();
   pickGeometryRetained_ = config.retainPickGeometry;
@@ -1707,6 +1709,16 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   if (newSceneGuid) sceneGuid_ = *newSceneGuid;
   ++sceneGeneration_;
   if (diffuseGiMode_ != DiffuseGiMode::Legacy && scene_) {
+    // Re-seed reused meshes previously moved into diffuseGiVoxelCache_->meshes when pickGeometryRetained_ is false.
+    if (!pickGeometryRetained_ && diffuseGiVoxelCache_ && diffuseGiVoxelCache_->meshes) {
+      for (const auto meshId : meshes) {
+        if (!pickGeometry_.contains(meshId)) {
+          if (const auto it = diffuseGiVoxelCache_->meshes->find(meshId); it != diffuseGiVoxelCache_->meshes->end()) {
+            pickGeometry_.emplace(meshId, it->second);
+          }
+        }
+      }
+    }
 #if defined(__ANDROID__)
     constexpr bool kAndroidMobileGi = true;
 #else
@@ -1737,7 +1749,9 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     }
     hasDiffuseGiRequestedCenter_ = false;
     hasDiffuseGiFarRequestedCenter_ = false;
+    hasDiffuseGiFarFieldRequestedCenter_ = false;
     diffuseGiFarUploadRevision_ = 1U;
+    diffuseGiFarFieldUploadRevision_ = 1U;
     diffuseGiExtraMeshes_.clear();
     diffuseGiTexColorCache_.clear();
   } else {
@@ -1746,6 +1760,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
     hasDiffuseGiRequestedCenter_ = false;
     hasDiffuseGiFarRequestedCenter_ = false;
+    hasDiffuseGiFarFieldRequestedCenter_ = false;
     diffuseGiExtraMeshes_.clear();
     diffuseGiTexColorCache_.clear();
   }
@@ -1767,6 +1782,31 @@ bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input
       input.renderable.materialAsset == planarReceiver_->material;
 }
 
+renderer::FarFieldLightingInput RuntimeApplication::makeFarFieldLighting(
+    const FrameLightingData& lighting, const std::array<float, 36>* irradianceSh) noexcept {
+  renderer::FarFieldLightingInput out{};
+  if (lighting.directionalLightCount > 0U) {
+    const auto& sun = lighting.directionalLights[0];
+    const float sx = -sun.direction[0];
+    const float sy = -sun.direction[1];
+    const float sz = -sun.direction[2];
+    const float len = std::sqrt(sx * sx + sy * sy + sz * sz);
+    if (len > 1e-6f && sun.intensity > 0.0f) {
+      out.hasSun = true;
+      out.toSunDirection = {sx / len, sy / len, sz / len};
+      out.sunColor = {std::max(sun.color[0], 0.0f), std::max(sun.color[1], 0.0f), std::max(sun.color[2], 0.0f)};
+      out.sunIntensity = sun.intensity;
+    }
+  }
+  if (irradianceSh != nullptr) {
+    // L0 band spherical harmonic coefficient * Y00 gives hemispherical sky ambient irradiance.
+    out.skyAmbientIrradiance = {std::max((*irradianceSh)[0] * 0.282095f, 0.0f),
+                                std::max((*irradianceSh)[1] * 0.282095f, 0.0f),
+                                std::max((*irradianceSh)[2] * 0.282095f, 0.0f)};
+  }
+  return out;
+}
+
 void RuntimeApplication::pollCompletedDiffuseGiUpload() {
   if (!diffuseGiScroller_) return;
   auto batch = diffuseGiScroller_->pollCompletedBatch(sceneGeneration_ + 1U);
@@ -1774,11 +1814,19 @@ void RuntimeApplication::pollCompletedDiffuseGiUpload() {
     auto prevFar = (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
                        ? diffuseGiSurfaceCache_->farCascade
                        : nullptr;
+    auto prevFarField =
+        (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
+            ? diffuseGiSurfaceCache_->farField
+            : nullptr;
     diffuseGiSurfaceCache_.emplace(std::move(*batch.near));
     hasDiffuseGiRequestedCenter_ = false;
     if (!diffuseGiSurfaceCache_->farCascade ||
         (prevFar && prevFar->uploadRevision > diffuseGiSurfaceCache_->farCascade->uploadRevision)) {
       diffuseGiSurfaceCache_->farCascade = std::move(prevFar);
+    }
+    if (!diffuseGiSurfaceCache_->farField ||
+        (prevFarField && prevFarField->uploadRevision > diffuseGiSurfaceCache_->farField->uploadRevision)) {
+      diffuseGiSurfaceCache_->farField = std::move(prevFarField);
     }
   }
   if (batch.far && diffuseGiSurfaceCache_ &&
@@ -1788,6 +1836,14 @@ void RuntimeApplication::pollCompletedDiffuseGiUpload() {
       diffuseGiSurfaceCache_->farCascade = std::move(batch.far);
     }
     hasDiffuseGiFarRequestedCenter_ = false;
+  }
+  if (batch.farField && diffuseGiSurfaceCache_ &&
+      batch.farField->sceneGeneration == diffuseGiSurfaceCache_->sceneGeneration) {
+    if (!diffuseGiSurfaceCache_->farField ||
+        batch.farField->uploadRevision >= diffuseGiSurfaceCache_->farField->uploadRevision) {
+      diffuseGiSurfaceCache_->farField = std::move(batch.farField);
+    }
+    hasDiffuseGiFarFieldRequestedCenter_ = false;
   }
 }
 
@@ -1826,6 +1882,7 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
         const auto emissiveTexC = resolveTexColor(m.emissiveTexture);
         const float metal = std::clamp(m.metallicFactor, 0.0f, 1.0f);
         inst.pureMetal = (metal > 0.95f);
+        inst.doubleSided = (m.mirrorBackfaceNormal == asset_system::MirrorBackfaceSwitch::On);
         const float diffScale = 1.0f - metal;
         inst.linearAlbedo = {m.baseColorFactor[0] * texC[0] * diffScale, m.baseColorFactor[1] * texC[1] * diffScale,
                              m.baseColorFactor[2] * texC[2] * diffScale};
@@ -1953,11 +2010,19 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
       auto prevFar = (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
                          ? diffuseGiSurfaceCache_->farCascade
                          : nullptr;
+      auto prevFarField =
+          (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
+              ? diffuseGiSurfaceCache_->farField
+              : nullptr;
       diffuseGiSurfaceCache_.emplace(std::move(*batch.near));
       hasDiffuseGiRequestedCenter_ = false;
       if (!diffuseGiSurfaceCache_->farCascade ||
           (prevFar && prevFar->uploadRevision > diffuseGiSurfaceCache_->farCascade->uploadRevision)) {
         diffuseGiSurfaceCache_->farCascade = std::move(prevFar);
+      }
+      if (!diffuseGiSurfaceCache_->farField ||
+          (prevFarField && prevFarField->uploadRevision > diffuseGiSurfaceCache_->farField->uploadRevision)) {
+        diffuseGiSurfaceCache_->farField = std::move(prevFarField);
       }
     }
     if (batch.far && diffuseGiSurfaceCache_ &&
@@ -1967,6 +2032,14 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
         diffuseGiSurfaceCache_->farCascade = std::move(batch.far);
       }
       hasDiffuseGiFarRequestedCenter_ = false;
+    }
+    if (batch.farField && diffuseGiSurfaceCache_ &&
+        batch.farField->sceneGeneration == diffuseGiSurfaceCache_->sceneGeneration) {
+      if (!diffuseGiSurfaceCache_->farField ||
+          batch.farField->uploadRevision >= diffuseGiSurfaceCache_->farField->uploadRevision) {
+        diffuseGiSurfaceCache_->farField = std::move(batch.farField);
+      }
+      hasDiffuseGiFarFieldRequestedCenter_ = false;
     }
   }
 }
@@ -2008,7 +2081,23 @@ void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>&
     }
   }
 
-  if (needNear || needFar) {
+  bool needFarField = false;
+  std::array<float, 2> farFieldFocusXZ{focus[0], focus[2]};
+  if (diffuseGiVoxelCache_->farFieldScrollable && diffuseGiSurfaceCache_->farField) {
+    const auto& ff = *diffuseGiSurfaceCache_->farField;
+    const std::array<float, 2> ffRef =
+        hasDiffuseGiFarFieldRequestedCenter_
+            ? diffuseGiFarFieldRequestedCenterXZ_
+            : std::array<float, 2>{0.5f * (ff.boundsMinXZ[0] + ff.boundsMaxXZ[0]),
+                                   0.5f * (ff.boundsMinXZ[1] + ff.boundsMaxXZ[1])};
+    const float ffx = focus[0] - ffRef[0];
+    const float ffz = focus[2] - ffRef[1];
+    if (ffx * ffx + ffz * ffz >= 64.0f * 64.0f) {
+      needFarField = true;
+    }
+  }
+
+  if (needNear || needFar || needFarField) {
     if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
     detail::AsyncDiffuseGiScroller::CascadeRequest req{};
     req.cache = diffuseGiVoxelCache_;
@@ -2031,6 +2120,13 @@ void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>&
       req.farSnapCenter = true;
       req.farUploadRevision = ++diffuseGiFarUploadRevision_;
     }
+    req.updateFarField = needFarField;
+    if (needFarField) {
+      diffuseGiFarFieldRequestedCenterXZ_ = farFieldFocusXZ;
+      hasDiffuseGiFarFieldRequestedCenter_ = true;
+      req.farFieldFocusXZ = farFieldFocusXZ;
+      req.farFieldUploadRevision = ++diffuseGiFarFieldUploadRevision_;
+    }
     diffuseGiScroller_->requestCascades(std::move(req));
   }
   if (waitForCompletion && diffuseGiScroller_) {
@@ -2039,11 +2135,19 @@ void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>&
       auto prevFar = (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
                          ? diffuseGiSurfaceCache_->farCascade
                          : nullptr;
+      auto prevFarField =
+          (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
+              ? diffuseGiSurfaceCache_->farField
+              : nullptr;
       diffuseGiSurfaceCache_.emplace(std::move(*batch.near));
       hasDiffuseGiRequestedCenter_ = false;
       if (!diffuseGiSurfaceCache_->farCascade ||
           (prevFar && prevFar->uploadRevision > diffuseGiSurfaceCache_->farCascade->uploadRevision)) {
         diffuseGiSurfaceCache_->farCascade = std::move(prevFar);
+      }
+      if (!diffuseGiSurfaceCache_->farField ||
+          (prevFarField && prevFarField->uploadRevision > diffuseGiSurfaceCache_->farField->uploadRevision)) {
+        diffuseGiSurfaceCache_->farField = std::move(prevFarField);
       }
     }
     if (batch.far && diffuseGiSurfaceCache_ &&
@@ -2053,6 +2157,14 @@ void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>&
         diffuseGiSurfaceCache_->farCascade = std::move(batch.far);
       }
       hasDiffuseGiFarRequestedCenter_ = false;
+    }
+    if (batch.farField && diffuseGiSurfaceCache_ &&
+        batch.farField->sceneGeneration == diffuseGiSurfaceCache_->sceneGeneration) {
+      if (!diffuseGiSurfaceCache_->farField ||
+          batch.farField->uploadRevision >= diffuseGiSurfaceCache_->farField->uploadRevision) {
+        diffuseGiSurfaceCache_->farField = std::move(batch.farField);
+      }
+      hasDiffuseGiFarFieldRequestedCenter_ = false;
     }
   }
 }
@@ -3126,6 +3238,7 @@ void RuntimeApplication::runFrame() {
                                    : nullptr,
       .diffuseGiLightingChange = diffuseGiLightingChange,
       .diffuseGiAreaLights = areaLightGpuScratch_,
+      .diffuseGiFarFieldLighting = makeFarFieldLighting(frameLighting, irradianceShSource),
       .hasVfxParticles = vfxHost_.hasVisibleParticles(),
   };
   const SkyAtmosphereData skyAtmosphereData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
@@ -5156,7 +5269,9 @@ bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
   }
   hasDiffuseGiRequestedCenter_ = false;
   hasDiffuseGiFarRequestedCenter_ = false;
+  hasDiffuseGiFarFieldRequestedCenter_ = false;
   diffuseGiFarUploadRevision_ = 1U;
+  diffuseGiFarFieldUploadRevision_ = 1U;
   return true;
 }
 

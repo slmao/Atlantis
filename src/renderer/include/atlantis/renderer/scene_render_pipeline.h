@@ -500,6 +500,7 @@ struct DeferredKey {
   GiQualityTier giQualityTier = GiQualityTier::High;
   bool giSurfaceCache = false;
   std::uint32_t giRomaResolution = 0;
+  std::uint32_t giFarFieldSlots = 0;
   std::string_view refusal;
   bool operator==(const DeferredKey&) const = default;
 };
@@ -770,6 +771,8 @@ struct LiveViewPrepareInput {
   DiffuseGiLightingChange diffuseGiLightingChange = DiffuseGiLightingChange::None;
   // Spec 0342 / ADR 0376 D2: optional analytic rectangular Area Lights for Deferred GI + light_surfaces.
   std::span<const AreaLightGpu> diffuseGiAreaLights{};
+  // Spec 0352 / ADR 0386: frame directional sun & sky SH irradiance for Far-Field macro bounce.
+  FarFieldLightingInput diffuseGiFarFieldLighting{};
   // Spec 0278 / ADR 0315: true when the frame has visible VFX particles requiring a transparent continuation target.
   bool hasVfxParticles = false;
 };
@@ -847,7 +850,7 @@ struct LiveViewRecordBindings {
   const DeferredFoliageScatterInput* foliageScatter = nullptr;
   // Spec 0352 / ADR 0386: optional pre-resolve Deferred PBR G-Buffer decals input.
   const DeferredPbrDecalsInput* deferredPbrDecals = nullptr;
-  // Spec 0355 / ADR 0389: true when Forward/Android should bind sky/procedural_sky instead of cubemap sky.
+  // Spec 0356 / ADR 0390: true when Forward/Android should bind sky/procedural_sky instead of cubemap sky.
   bool useProceduralSky = false;
 };
 

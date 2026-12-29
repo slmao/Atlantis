@@ -137,7 +137,13 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             if ((flags & kVolFogFlagHasWorldProbe) != 0u) {
                 float4 volGi = evaluateWorldProbeVolumetricDualCascade(probeParamsBuf, probeSlots, worldPos, -viewDir,
                                                                        0.5);
-                giIrr = lerp(skyAmbIrr, max(volGi.rgb, float3(0.0)), saturate(volGi.a));
+                float3 fallbackAmb = skyAmbIrr;
+                if (volGi.a < 0.999 && (probeParamsBuf[0].surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
+                    FarFieldSkyGiSample ff = evaluateFarFieldSkyGi(probeParamsBuf, probeSlots, worldPos,
+                                                                   float3(0.0, 1.0, 0.0), false);
+                    fallbackAmb = skyAmbIrr * lerp(1.0, ff.skyVis, ff.weight) + ff.bounceIrr * ff.weight;
+                }
+                giIrr = lerp(fallbackAmb, max(volGi.rgb, float3(0.0)), saturate(volGi.a));
             }
             // Isotropic phase 1/(4*pi) converts hemispherical irradiance to scattered volumetric radiance.
             lighting += giIrr * (giScale / (4.0 * kRomaPi));

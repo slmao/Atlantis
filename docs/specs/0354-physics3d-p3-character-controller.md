@@ -1,10 +1,10 @@
 # Spec 0354: 3D Physics Character Controller, Moving Platforms, Root Motion & `RuinsAdventure` Migration Sample (P3)
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
 - **Created:** 2026-12-29
 - **Related Plan(s):** [Plan 0354](../plans/0354-physics3d-p3-character-controller.md)
-- **Approval:** Pending joint Spec+Plan human review
+- **Approval:** Joint Spec+ADR+Plan human sign-off & merged in [PR #783](https://github.com/slmao/Atlantis/pull/783) (2026-12-29); additive C ABI minor bumped from `v1.38` to `v1.39` per R2 after [PR #785](https://github.com/slmao/Atlantis/pull/785) claimed `v1.38` on `main`.
 - **Related ADR(s):** [ADR 0388](../adr/0388-physics3d-p3-character-virtual-proxy-step-order-and-root-motion.md); builds on [Spec 0344](0344-physics3d-jolt-p0-foundation.md), [Spec 0348](0348-physics3d-p1-gameplay-core.md), [Spec 0350](0350-physics3d-p2-scene-assets-and-editor.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0382](../adr/0382-physics3d-p1-filtering-queries-and-deterministic-events.md), [ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md), and [ADR 0262](../adr/0262-builtin-scene-physics-components-and-transform-sync.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).

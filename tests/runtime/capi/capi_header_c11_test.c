@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 39u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 40u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -351,15 +351,34 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisPbrDecalV1, sort_order) != 132u) return 325;
   CAPI_REQUIRE_FN(atlantis_rt_decal_upload_texture_rgba8_ex, 326);
   CAPI_REQUIRE_FN(atlantis_rt_set_pbr_decals, 327);
-  /* Spec 0355 R3 / C ABI v1.39 Procedural physical sky atmosphere & cloud shadows check. */
-  if (sizeof(AtlantisSkyAtmosphereV1) != 112u) return 328;
-  if (offsetof(AtlantisSkyAtmosphereV1, struct_size) != 0u) return 329;
-  if (offsetof(AtlantisSkyAtmosphereV1, flags) != 4u) return 330;
-  if (offsetof(AtlantisSkyAtmosphereV1, zenith_tint) != 36u) return 331;
-  if (offsetof(AtlantisSkyAtmosphereV1, cloud_coverage) != 84u) return 332;
-  if (offsetof(AtlantisSkyAtmosphereV1, cloud_wind_offset_xz) != 104u) return 333;
-  CAPI_REQUIRE_FN(atlantis_rt_set_sky_atmosphere, 334);
-  CAPI_REQUIRE_FN(atlantis_rt_clear_sky_atmosphere, 335);
+  /* Spec 0354 R2 / C ABI v1.39 3D physics P3 character controller layout & linkage check. */
+  if (sizeof(AtlantisPhysicsCharacterHandle) != 16u) return 328;
+  if (sizeof(AtlantisPhysicsCharacterCreateDescV1) != 120u) return 329;
+  if (offsetof(AtlantisPhysicsCharacterCreateDescV1, entity) != 16u) return 330;
+  if (offsetof(AtlantisPhysicsCharacterCreateDescV1, rotation) != 48u) return 331;
+  if (offsetof(AtlantisPhysicsCharacterCreateDescV1, layer_bits) != 100u) return 332;
+  if (sizeof(AtlantisPhysicsCharacterControlV1) != 88u) return 333;
+  if (offsetof(AtlantisPhysicsCharacterControlV1, root_motion_delta) != 40u) return 334;
+  if (offsetof(AtlantisPhysicsCharacterControlV1, facing_rotation) != 56u) return 335;
+  if (sizeof(AtlantisPhysicsCharacterTeleportV1) != 64u) return 336;
+  if (sizeof(AtlantisPhysicsCharacterStateV1) != 216u) return 337;
+  if (offsetof(AtlantisPhysicsCharacterStateV1, character) != 56u) return 338;
+  if (offsetof(AtlantisPhysicsCharacterStateV1, actual_displacement) != 152u) return 339;
+  if (offsetof(AtlantisPhysicsCharacterStateV1, ground_velocity) != 200u) return 340;
+  CAPI_REQUIRE_FN(atlantis_physics_character_create, 341);
+  CAPI_REQUIRE_FN(atlantis_physics_character_destroy, 342);
+  CAPI_REQUIRE_FN(atlantis_physics_character_set_controls, 343);
+  CAPI_REQUIRE_FN(atlantis_physics_character_teleport, 344);
+  CAPI_REQUIRE_FN(atlantis_physics_character_read_states, 345);
+  /* Spec 0356 R3 / C ABI v1.40 Procedural physical sky atmosphere & cloud shadows check. */
+  if (sizeof(AtlantisSkyAtmosphereV1) != 112u) return 346;
+  if (offsetof(AtlantisSkyAtmosphereV1, struct_size) != 0u) return 347;
+  if (offsetof(AtlantisSkyAtmosphereV1, flags) != 4u) return 348;
+  if (offsetof(AtlantisSkyAtmosphereV1, zenith_tint) != 36u) return 349;
+  if (offsetof(AtlantisSkyAtmosphereV1, cloud_coverage) != 84u) return 350;
+  if (offsetof(AtlantisSkyAtmosphereV1, cloud_wind_offset_xz) != 104u) return 351;
+  CAPI_REQUIRE_FN(atlantis_rt_set_sky_atmosphere, 352);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_sky_atmosphere, 353);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

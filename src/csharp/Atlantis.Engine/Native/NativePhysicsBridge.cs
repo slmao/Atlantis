@@ -25,6 +25,7 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
     internal uint AbiMinor => _abiMinor;
     internal bool SupportsP1 => _abiMinor >= NativePhysicsConstants.RequiredP1AbiMinor;
     internal bool SupportsP2 => _abiMinor >= NativePhysicsConstants.RequiredP2AbiMinor;
+    internal bool SupportsP3 => _abiMinor >= NativePhysicsConstants.RequiredP3AbiMinor;
     internal long BoundaryTicks => _boundaryTicks;
     internal long BoundaryCrossings => _boundaryCrossings;
 
@@ -142,6 +143,23 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         Check(Unsafe.SizeOf<HeightFieldCollider3D>(), 68, "HeightFieldCollider3D.Size");
         Check((int)Marshal.OffsetOf<HeightFieldCollider3D>(nameof(HeightFieldCollider3D.Scale)), 28, "HeightFieldCollider3D.Scale");
         Check((int)Marshal.OffsetOf<HeightFieldCollider3D>(nameof(HeightFieldCollider3D.Enabled)), 64, "HeightFieldCollider3D.Enabled");
+
+        // C ABI v1.39 additive character structs & CharacterController3D (Spec 0354 R2-R3)
+        Check(Unsafe.SizeOf<NativePhysicsCharacterHandle>(), 16, "NativePhysicsCharacterHandle.Size");
+        Check(Unsafe.SizeOf<NativePhysicsCharacterCreateDesc>(), 120, "NativePhysicsCharacterCreateDesc.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsCharacterCreateDesc>(nameof(NativePhysicsCharacterCreateDesc.Entity)), 16, "CharCreate.Entity");
+        Check((int)Marshal.OffsetOf<NativePhysicsCharacterCreateDesc>(nameof(NativePhysicsCharacterCreateDesc.RotX)), 48, "CharCreate.RotX");
+        Check((int)Marshal.OffsetOf<NativePhysicsCharacterCreateDesc>(nameof(NativePhysicsCharacterCreateDesc.LayerBits)), 100, "CharCreate.LayerBits");
+        Check(Unsafe.SizeOf<NativePhysicsCharacterControl>(), 88, "NativePhysicsCharacterControl.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsCharacterControl>(nameof(NativePhysicsCharacterControl.RootMotionX)), 40, "CharCtrl.RootMotionX");
+        Check((int)Marshal.OffsetOf<NativePhysicsCharacterControl>(nameof(NativePhysicsCharacterControl.FacingRotX)), 56, "CharCtrl.FacingRotX");
+        Check(Unsafe.SizeOf<NativePhysicsCharacterTeleport>(), 64, "NativePhysicsCharacterTeleport.Size");
+        Check(Unsafe.SizeOf<NativePhysicsCharacterState>(), 216, "NativePhysicsCharacterState.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsCharacterState>(nameof(NativePhysicsCharacterState.Character)), 56, "CharState.Character");
+        Check((int)Marshal.OffsetOf<NativePhysicsCharacterState>(nameof(NativePhysicsCharacterState.ActualDispX)), 152, "CharState.ActualDispX");
+        Check((int)Marshal.OffsetOf<NativePhysicsCharacterState>(nameof(NativePhysicsCharacterState.GroundVelX)), 200, "CharState.GroundVelX");
+        Check(Unsafe.SizeOf<CharacterController3D>(), 72, "CharacterController3D.Size");
+        Check((int)Marshal.OffsetOf<CharacterController3D>(nameof(CharacterController3D.Flags)), 68, "CharacterController3D.Flags");
         BuiltInComponents.VerifyAllLayouts();
     }
 
@@ -606,6 +624,103 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         throw new InvalidOperationException($"Physics3D extract_debug_lines failed (code {rc}): {detail}");
     }
 
+    internal NativePhysicsCharacterHandle CreateCharacter(in NativePhysicsCharacterCreateDesc desc)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP3Abi("character_create");
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_character_create(_handle, in desc, out NativePhysicsCharacterHandle outChar);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D character_create failed (code {rc}): {detail}");
+        }
+        return outChar;
+    }
+
+    internal void DestroyCharacter(NativePhysicsCharacterHandle character)
+    {
+        if (_handle == nint.Zero || !SupportsP3) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_character_destroy(_handle, character);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D character_destroy failed (code {rc}): {detail}");
+        }
+    }
+
+    internal void SetCharacterControls(ReadOnlySpan<NativePhysicsCharacterControl> controls)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        if (controls.IsEmpty) return;
+        EnsureP3Abi("character_set_controls");
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        uint failedIndex;
+        fixed (NativePhysicsCharacterControl* ptr = controls)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_character_set_controls(_handle, ptr, (uint)controls.Length, out failedIndex);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D character_set_controls failed at index {failedIndex} (code {rc}): {detail}");
+        }
+    }
+
+    internal void TeleportCharacter(in NativePhysicsCharacterTeleport teleport)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP3Abi("character_teleport");
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_character_teleport(_handle, in teleport);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D character_teleport failed (code {rc}): {detail}");
+        }
+    }
+
+    internal int ReadCharacterStates(ref NativePhysicsCharacterState[] buffer)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        if (!SupportsP3) return 0;
+        while (true)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            int rc;
+            uint count;
+            uint required;
+            fixed (NativePhysicsCharacterState* ptr = buffer)
+            {
+                rc = NativePhysicsMethods.atlantis_physics_character_read_states(
+                    _handle, buffer.Length == 0 ? null : ptr, (uint)buffer.Length, out count, out required);
+            }
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+
+            if (rc == ResultOk) return (int)count;
+            if (rc == ResultRefused && required > (uint)buffer.Length)
+            {
+                int nextCap = Math.Max((int)required, buffer.Length == 0 ? 16 : buffer.Length * 2);
+                buffer = new NativePhysicsCharacterState[nextCap];
+                continue;
+            }
+
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D character_read_states failed (code {rc}): {detail}");
+        }
+    }
+
     private void EnsureP1Abi(string feature)
     {
         if (!SupportsP1)
@@ -622,6 +737,16 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         {
             throw new NotSupportedException(
                 $"Physics3D P2 feature '{feature}' requires atlantis_runtime_capi >= {NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP2AbiMinor}.0 " +
+                $"(loaded 1.{_abiMinor}.x).");
+        }
+    }
+
+    private void EnsureP3Abi(string feature)
+    {
+        if (!SupportsP3)
+        {
+            throw new NotSupportedException(
+                $"Physics3D P3 feature '{feature}' requires atlantis_runtime_capi >= {NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP3AbiMinor}.0 " +
                 $"(loaded 1.{_abiMinor}.x).");
         }
     }

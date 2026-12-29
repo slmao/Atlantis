@@ -11,7 +11,7 @@ using Atlantis.Gameplay;
 
 namespace Atlantis.WebExport.Authoring;
 
-// Deterministic pure-managed exporter producing glTF 2.0, object_map.json, diff_overlay.json, and static Three.js viewer.
+// Deterministic pure-managed exporter producing glTF 2.0 (PBR materials, textures, skins, animations), object_map.json, diff_overlay.json, and Three.js viewer.
 public static class WebExporter
 {
     private static readonly JsonSerializerOptions CanonicalJsonOpts = new()
@@ -98,7 +98,7 @@ public static class WebExporter
                 : new Dictionary<string, List<WebComponentSnapshot>>(StringComparer.OrdinalIgnoreCase);
 
             List<SceneNodeView> orderedNodes = scene.Nodes.OrderBy(static n => n.NodeId).ToList();
-            var (nodeMapRecords, nodeMetaByGuid, lockedCount, writableCount) = BuildNodeMetadata(scene, orderedNodes, prot, compsByGuid);
+            var (nodeMapRecords, nodeMetaByGuid, lockedCount, writableCount) = BuildNodeMetadata(scene, orderedNodes, prot, compsByGuid, null);
 
             var objectMap = new WebObjectMapDocument(
                 WebObjectMapDocument.SchemaId,
@@ -127,13 +127,17 @@ public static class WebExporter
         if (!Directory.Exists(root))
             return WorkspaceResult<WebExportReport>.Fail("EX_INVALID_SOURCE", $"Project directory '{root}' does not exist.");
 
-        string sceneRel = FindFirstRelative(root, "assets/scenes", "*.scene.txt") ?? "assets/scenes/tidefront_level.scene.txt";
+        string sceneRel = !string.IsNullOrWhiteSpace(options.SceneRelativePath)
+            ? options.SceneRelativePath.Replace('\\', '/')
+            : (FindFirstRelative(root, "assets/scenes", "*.scene.txt") ?? "assets/scenes/tidefront_level.scene.txt");
         if (!File.Exists(Path.Combine(root, sceneRel)))
             return WorkspaceResult<WebExportReport>.Fail("EX_INVALID_SOURCE", $"Scene file '{sceneRel}' not found under '{root}'.");
 
         string? protRel = FindFirstRelative(root, "gameplay/protection", "*.protection.json");
         string? compRel = FindFirstRelative(root, "gameplay/scenes", "*.components.json");
-        string? waveRel = FindFirstRelative(root, "gameplay/waves", "baseline.waves.json") ?? FindFirstRelative(root, "gameplay/waves", "*.waves.json");
+        string? waveRel = FindFirstRelative(root, "gameplay/waves", "baseline.waves.json")
+            ?? FindFirstRelative(root, "gameplay/waves", "*.waves.json")
+            ?? FindFirstRelative(root, "gameplay/schedules", "*.schedule.json");
 
         string sceneSha = Sha256File(Path.Combine(root, sceneRel));
         string? protSha = protRel is not null ? Sha256File(Path.Combine(root, protRel)) : null;
@@ -198,23 +202,103 @@ public static class WebExporter
             List<SceneNodeView> orderedNodes = scene.Nodes.OrderBy(static n => n.NodeId).ToList();
             var catalog = AssetCatalogMeshCodec.LoadCatalog(Path.Combine(snapshotDir, "assets", "asset_catalog.txt"));
             var meshes = new Dictionary<string, StaticMeshData>(StringComparer.OrdinalIgnoreCase);
+            var materials = new Dictionary<string, WebMaterialDefinition>(StringComparer.OrdinalIgnoreCase);
+            var warnings = new List<string>();
+            var unresolvedGuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // 1. Resolve static catalog meshes and .material.txt assets; collect any remaining derived gltf_import GUIDs.
             foreach (SceneNodeView n in orderedNodes)
             {
-                if (string.IsNullOrWhiteSpace(n.MeshGuid)) continue;
-                string mg = n.MeshGuid.ToLowerInvariant();
-                if (meshes.ContainsKey(mg)) continue;
-                if (!catalog.TryGetValue(mg, out AssetCatalogEntry? entry))
-                    return WorkspaceResult<WebExportReport>.Fail("EX_MISSING_MESH_ASSET", $"Mesh GUID '{mg}' missing from asset_catalog.txt.");
-                string meshPath = Path.Combine(snapshotDir, entry.Root, entry.RelativePath);
-                meshes[mg] = AssetCatalogMeshCodec.LoadMeshV3(mg, meshPath);
+                if (!string.IsNullOrWhiteSpace(n.MeshGuid))
+                {
+                    string mg = n.MeshGuid.ToLowerInvariant();
+                    if (!meshes.ContainsKey(mg))
+                    {
+                        if (catalog.TryGetValue(mg, out AssetCatalogEntry? entry) && string.Equals(entry.Type, "mesh", StringComparison.OrdinalIgnoreCase))
+                            meshes[mg] = AssetCatalogMeshCodec.LoadMeshV3(mg, Path.Combine(snapshotDir, entry.Root, entry.RelativePath));
+                        else
+                            unresolvedGuids.Add(mg);
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(n.MaterialGuid))
+                {
+                    string matG = n.MaterialGuid.ToLowerInvariant();
+                    if (!materials.ContainsKey(matG))
+                    {
+                        if (catalog.TryGetValue(matG, out AssetCatalogEntry? mEntry) && string.Equals(mEntry.Type, "material", StringComparison.OrdinalIgnoreCase))
+                            materials[matG] = MaterialAssetCodec.LoadFile(matG, Path.Combine(snapshotDir, mEntry.Root, mEntry.RelativePath));
+                        else
+                            unresolvedGuids.Add(matG);
+                    }
+                }
             }
 
-            var (nodeMapRecords, nodeMetaByGuid, lockedCount, writableCount) = BuildNodeMetadata(scene, orderedNodes, prot, compsByGuid);
-            GltfWriteOutput gltfOut = GltfBundleWriter.Build(scene, orderedNodes, meshes, nodeMetaByGuid);
+            // 2. Lazily resolve type=gltf_import skinned meshes, embedded PBR materials, skeletons, and animations.
+            var (importedMeshes, importedMaterials) = GltfImportAssetCodec.IndexImports(snapshotDir, catalog, unresolvedGuids);
+            foreach (var kv in importedMeshes) meshes[kv.Key] = kv.Value.Mesh;
+            foreach (var kv in importedMaterials) materials.TryAdd(kv.Key, kv.Value);
+
+            foreach (SceneNodeView n in orderedNodes)
+            {
+                if (!string.IsNullOrWhiteSpace(n.MeshGuid) && !meshes.ContainsKey(n.MeshGuid))
+                    return WorkspaceResult<WebExportReport>.Fail("EX_MISSING_MESH_ASSET", $"Mesh GUID '{n.MeshGuid.ToLowerInvariant()}' missing from asset_catalog.txt.");
+            }
 
             string absOut = Path.GetFullPath(options.OutputDir);
             string viewerDir = Path.Combine(absOut, "viewer");
             Directory.CreateDirectory(viewerDir);
+
+            // 3. Deterministically stage referenced web-native textures (.png/.jpg/.webp) under <outDir>/textures/.
+            var stagedTextures = new Dictionary<string, StagedWebTexture>(StringComparer.OrdinalIgnoreCase);
+            var textureSummaries = new List<WebTextureSummary>();
+            var referencedTexGuids = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (WebMaterialDefinition mat in materials.Values)
+            {
+                if (!string.IsNullOrWhiteSpace(mat.BaseColorTextureGuid)) referencedTexGuids.Add(mat.BaseColorTextureGuid);
+                if (!string.IsNullOrWhiteSpace(mat.NormalMapTextureGuid)) referencedTexGuids.Add(mat.NormalMapTextureGuid);
+                if (!string.IsNullOrWhiteSpace(mat.EmissiveTextureGuid)) referencedTexGuids.Add(mat.EmissiveTextureGuid);
+                if (!string.IsNullOrWhiteSpace(mat.MetallicRoughnessTextureGuid)) referencedTexGuids.Add(mat.MetallicRoughnessTextureGuid);
+                if (!string.IsNullOrWhiteSpace(mat.OcclusionTextureGuid)) referencedTexGuids.Add(mat.OcclusionTextureGuid);
+            }
+
+            foreach (string texGuid in referencedTexGuids)
+            {
+                if (!catalog.TryGetValue(texGuid, out AssetCatalogEntry? tEntry) || !string.Equals(tEntry.Type, "texture", StringComparison.OrdinalIgnoreCase))
+                {
+                    warnings.Add($"Texture GUID '{texGuid}' not found in asset_catalog.txt; skipped.");
+                    continue;
+                }
+                string srcPath = Path.Combine(snapshotDir, tEntry.Root, tEntry.RelativePath);
+                if (!File.Exists(srcPath))
+                {
+                    warnings.Add($"Texture file '{tEntry.RelativePath}' missing; skipped.");
+                    continue;
+                }
+                string ext = Path.GetExtension(srcPath).ToLowerInvariant();
+                string? mime = ext switch
+                {
+                    ".png" => "image/png",
+                    ".jpg" or ".jpeg" => "image/jpeg",
+                    ".webp" => "image/webp",
+                    _ => null,
+                };
+                if (mime is null)
+                {
+                    warnings.Add($"Texture '{tEntry.RelativePath}' ({ext}) is not web-native; skipped (baseColorFactor preserved).");
+                    continue;
+                }
+
+                byte[] texBytes = File.ReadAllBytes(srcPath);
+                string relUri = $"textures/{texGuid}{ext}";
+                WriteBytesAtomic(Path.Combine(absOut, "textures", $"{texGuid}{ext}"), texBytes);
+                string sha = Sha256Hex(texBytes);
+                stagedTextures[texGuid] = new StagedWebTexture(texGuid, relUri, mime, sha);
+                textureSummaries.Add(new WebTextureSummary(texGuid, relUri, mime, sha));
+            }
+
+            var (nodeMapRecords, nodeMetaByGuid, lockedCount, writableCount) = BuildNodeMetadata(scene, orderedNodes, prot, compsByGuid, importedMeshes);
+            GltfWriteOutput gltfOut = GltfBundleWriter.Build(
+                scene, orderedNodes, meshes, nodeMetaByGuid, materials, stagedTextures, importedMeshes);
 
             string gltfPath = Path.Combine(absOut, "scene.gltf");
             string binPath = Path.Combine(absOut, "scene.bin");
@@ -232,7 +316,11 @@ public static class WebExporter
                 prot?.SceneGuid,
                 scene.ActiveCameraNodeId,
                 new WebObjectMapProvenance(sourceKind, baseVersion, candidateId, contentDigest, sceneSha, protSha, compSha, waveSha, gltfSha, binSha),
-                nodeMapRecords);
+                nodeMapRecords,
+                gltfOut.MaterialSummaries.Count > 0 ? gltfOut.MaterialSummaries : null,
+                textureSummaries.Count > 0 ? textureSummaries : null,
+                gltfOut.AnimationNames.Count > 0 ? gltfOut.AnimationNames : null,
+                gltfOut.ExtensionsUsed.Count > 0 ? gltfOut.ExtensionsUsed : null);
             string mapJson = SerializeCanonical(objectMap);
             WriteTextUtf8Lf(mapPath, mapJson);
             string mapSha = Sha256Text(mapJson);
@@ -252,7 +340,9 @@ public static class WebExporter
                 WebExportReport.SchemaId, sourceKind, absOut, baseVersion, candidateId, contentDigest,
                 gltfPath, binPath, mapPath, diffPath, viewerIndexPath,
                 orderedNodes.Count, gltfOut.MeshCount, lockedCount, writableCount,
-                gltfSha, binSha, mapSha), "Web review bundle exported.");
+                gltfSha, binSha, mapSha,
+                gltfOut.MaterialCount, stagedTextures.Count, gltfOut.SkinCount, gltfOut.AnimationCount,
+                gltfOut.ExtensionsUsed, warnings), "Web review bundle exported.");
         }
         catch (Exception ex)
         {
@@ -264,7 +354,8 @@ public static class WebExporter
         SceneSourceDocument scene,
         IReadOnlyList<SceneNodeView> orderedNodes,
         ProtectionDocument? prot,
-        Dictionary<string, List<WebComponentSnapshot>> compsByGuid)
+        Dictionary<string, List<WebComponentSnapshot>> compsByGuid,
+        IReadOnlyDictionary<string, GltfImportedMeshAsset>? importedMeshes)
     {
         var protByGuid = (prot?.ProtectedEntities ?? Array.Empty<ProtectionEntityPolicy>())
             .ToDictionary(static p => p.EntityGuid.ToLowerInvariant(), StringComparer.OrdinalIgnoreCase);
@@ -341,9 +432,19 @@ public static class WebExporter
                 ? cl
                 : Array.Empty<WebComponentSnapshot>();
 
+            string? skinName = null;
+            IReadOnlyList<string>? animClips = null;
+            if (!string.IsNullOrWhiteSpace(n.MeshGuid) && importedMeshes is not null &&
+                importedMeshes.TryGetValue(n.MeshGuid, out GltfImportedMeshAsset? imp))
+            {
+                skinName = imp.Skin?.Name;
+                if (imp.Animations.Count > 0) animClips = imp.Animations.Select(static a => a.Name).ToList();
+            }
+
             records.Add(new WebObjectMapNode(
                 i, n.NodeId, guid, parentGuid, label, mode, locks, allowedFields, expectedPos,
-                trs, GltfTransformMath.ToColumnMajor16(worlds[n.NodeId]), comps, n.MeshGuid?.ToLowerInvariant()));
+                trs, GltfTransformMath.ToColumnMajor16(worlds[n.NodeId]), comps,
+                n.MeshGuid?.ToLowerInvariant(), n.MaterialGuid?.ToLowerInvariant(), skinName, animClips));
         }
         return (records, meta, lockedCount, writableCount);
     }

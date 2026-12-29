@@ -555,7 +555,7 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0355 / ADR 0389: Fragment-only Forward/Android procedural physical sky + drifting cloud dome.
+# Spec 0356 / ADR 0390: Fragment-only Forward/Android procedural physical sky + drifting cloud dome.
 atlantis_declare_fragment_variant(
   ID sky/procedural_sky NAME procedural_sky SUBDIR sky
   SOURCE "${_atlantis_shader_src_root}/sky/procedural_sky.slang"

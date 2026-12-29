@@ -83,6 +83,7 @@ public static class GameplaySchemaInspectorModel
     public const string BuiltInBoxCollider3DTypeName = "Atlantis.Engine.BoxCollider3D";
     public const string BuiltInSphereCollider3DTypeName = "Atlantis.Engine.SphereCollider3D";
     public const string BuiltInCapsuleCollider3DTypeName = "Atlantis.Engine.CapsuleCollider3D";
+    public const string BuiltInCharacterController3DTypeName = "Atlantis.Engine.CharacterController3D";
     public const string BuiltInMeshCollider3DTypeName = "Atlantis.Engine.MeshCollider3D";
     public const string BuiltInHeightFieldCollider3DTypeName = "Atlantis.Engine.HeightFieldCollider3D";
 
@@ -264,12 +265,40 @@ public static class GameplaySchemaInspectorModel
             new("Enabled", "UInt8", 64, 1, 1),
         });
 
+    // Contract-matched built-in P3 3D character controller layout (72 B, align 4, Spec 0354 R3 / ADR 0388 D4).
+    public static GameplayComponentSchema BuiltInCharacterController3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInCharacterController3DTypeName,
+        sizeBytes: 72,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("Radius", "Float32", 0, 4, 4),
+            new("Height", "Float32", 4, 4, 4),
+            new("Mass", "Float32", 8, 4, 4),
+            new("MaxStrength", "Float32", 12, 4, 4),
+            new("MaxSlopeDegrees", "Float32", 16, 4, 4),
+            new("MaxStepHeight", "Float32", 20, 4, 4),
+            new("StickToFloorStepDown", "Float32", 24, 4, 4),
+            new("MoveSpeed", "Float32", 28, 4, 4),
+            new("JumpSpeed", "Float32", 32, 4, 4),
+            new("AirControl", "Float32", 36, 4, 4),
+            new("CoyoteTime", "Float32", 40, 4, 4),
+            new("JumpBufferTime", "Float32", 44, 4, 4),
+            new("GravityFactor", "Float32", 48, 4, 4),
+            new("LayerBits", "UInt32", 52, 4, 4),
+            new("CollisionMask", "UInt32", 56, 4, 4),
+            new("TagId", "UInt32", 60, 4, 4),
+            new("ColliderId", "UInt32", 64, 4, 4),
+            new("Flags", "UInt32", 68, 4, 4),
+        });
+
     public static IReadOnlyList<GameplayComponentSchema> BuiltInComponents { get; } =
         new[]
         {
             BuiltInBoxColliderSchema,
             BuiltInBoxCollider3DSchema,
             BuiltInCapsuleCollider3DSchema,
+            BuiltInCharacterController3DSchema,
             BuiltInHeightFieldCollider3DSchema,
             BuiltInMeshCollider3DSchema,
             BuiltInPhysicsMaterial3DSchema,

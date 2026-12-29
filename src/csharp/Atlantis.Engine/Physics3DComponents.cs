@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Atlantis.Gameplay;
@@ -324,5 +325,83 @@ public struct HeightFieldCollider3D
         TagId = tagId,
         ColliderId = colliderId,
         Enabled = enabled ? (byte)1 : (byte)0,
+    };
+}
+
+// Feature bitflags for CharacterController3D (Spec 0354 R3 / ADR 0388 D4).
+[Flags]
+public enum CharacterController3DFlags : uint
+{
+    None = 0u,
+    EnableInnerBody = 1u << 0,
+    EnhancedInternalEdgeRemoval = 1u << 1,
+    InheritGroundVelocity = 1u << 2,
+    PushDynamicBodies = 1u << 3,
+    SyncTransformToWorld = 1u << 4,
+    Enabled = 1u << 5,
+    Default = EnableInnerBody | InheritGroundVelocity | PushDynamicBodies | SyncTransformToWorld | Enabled,
+}
+
+// 72-byte sequential C11-blittable feet-anchored 3D character controller component (Spec 0354 R3 / ADR 0388 D4).
+[StructLayout(LayoutKind.Sequential)]
+public struct CharacterController3D
+{
+    public float Radius;
+    public float Height;
+    public float Mass;
+    public float MaxStrength;
+    public float MaxSlopeDegrees;
+    public float MaxStepHeight;
+    public float StickToFloorStepDown;
+    public float MoveSpeed;
+    public float JumpSpeed;
+    public float AirControl;
+    public float CoyoteTime;
+    public float JumpBufferTime;
+    public float GravityFactor;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+    public uint Flags;
+
+    public static CharacterController3D Create(
+        float radius = 0.35f,
+        float height = 1.80f,
+        float mass = 70.0f,
+        float maxStrength = 150.0f,
+        float maxSlopeDegrees = 45.0f,
+        float maxStepHeight = 0.40f,
+        float stickToFloorStepDown = 0.50f,
+        float moveSpeed = 5.5f,
+        float jumpSpeed = 8.0f,
+        float airControl = 0.35f,
+        float coyoteTime = 0.12f,
+        float jumpBufferTime = 0.12f,
+        float gravityFactor = 1.0f,
+        uint layerBits = PhysicsLayers.Player,
+        uint collisionMask = PhysicsLayers.All,
+        uint tagId = 0u,
+        uint colliderId = 0u,
+        CharacterController3DFlags flags = CharacterController3DFlags.Default) => new()
+    {
+        Radius = radius,
+        Height = height,
+        Mass = mass,
+        MaxStrength = maxStrength,
+        MaxSlopeDegrees = maxSlopeDegrees,
+        MaxStepHeight = maxStepHeight,
+        StickToFloorStepDown = stickToFloorStepDown,
+        MoveSpeed = moveSpeed,
+        JumpSpeed = jumpSpeed,
+        AirControl = airControl,
+        CoyoteTime = coyoteTime,
+        JumpBufferTime = jumpBufferTime,
+        GravityFactor = gravityFactor,
+        LayerBits = layerBits,
+        CollisionMask = collisionMask,
+        TagId = tagId,
+        ColliderId = colliderId,
+        Flags = (uint)flags,
     };
 }

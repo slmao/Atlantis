@@ -1,7 +1,7 @@
 #ifndef ATLANTIS_PROCEDURAL_SKY_SLANG
 #define ATLANTIS_PROCEDURAL_SKY_SLANG
 
-// Spec 0355 / ADR 0389: Shared analytical physical sky & lockstep drifting cloud shadow math.
+// Spec 0356 / ADR 0390: Shared analytical physical sky & lockstep drifting cloud shadow math.
 // 112 B std140 tail inside CameraUniform (offset 14704 -> total 14816 B, +16 B planar <= 16384 B).
 struct SkyAtmosphereData {
     // x: enabled (>0.5), y: turbidity [1,10], z: rayleighScale [0,4], w: mieScale [0,4]
