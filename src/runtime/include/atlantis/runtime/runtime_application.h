@@ -922,6 +922,9 @@ class RuntimeApplication {
   std::array<float, 3> diffuseGiFarRequestedCenter_{0.0f, 0.0f, 0.0f};
   bool hasDiffuseGiFarRequestedCenter_ = false;
   std::uint64_t diffuseGiFarUploadRevision_ = 1;
+  std::array<float, 2> diffuseGiFarFieldRequestedCenterXZ_{0.0f, 0.0f};
+  bool hasDiffuseGiFarFieldRequestedCenter_ = false;
+  std::uint64_t diffuseGiFarFieldUploadRevision_ = 1;
   // Spec 0287 / ADR 0324 D2: dynamic GI mesh cache (isolated from pickGeometry_), texture albedo cache, and 0-alloc scratch.
   StaticVoxelMeshMap diffuseGiExtraMeshes_;
   std::unordered_map<asset_system::AssetId, std::array<float, 3>> diffuseGiTexColorCache_;
@@ -930,6 +933,8 @@ class RuntimeApplication {
   std::vector<AreaLightCommand> mergedAreaLightsScratch_;
   std::vector<atlantis::renderer::AreaLightGpu> areaLightGpuScratch_;
   void populateAreaLightGpuScratch() noexcept;
+  [[nodiscard]] static renderer::FarFieldLightingInput makeFarFieldLighting(
+      const FrameLightingData& lighting, const std::array<float, 36>* irradianceSh) noexcept;
   void pollCompletedDiffuseGiUpload();
   void syncDynamicDiffuseGi(std::span<const RenderableExtractionInput> renderables, bool waitForCompletion = false);
   void maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix, bool waitForCompletion = false);

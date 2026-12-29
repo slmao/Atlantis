@@ -86,10 +86,39 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(bistroFar.surfaceLitBytes() == 262144U);      // 0.25 MiB
   const std::uint64_t estTwoCascade1080p = estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true, &bistroFar);
   const std::uint64_t farDeltaBytes = estTwoCascade1080p - estBistroHybrid128;
-  CHECK(farDeltaBytes == 4246016ULL);  // exact 4.049 MiB (+1,152 B Spec 0342 AreaLight tail in farParamsBuffer)
+  CHECK(farDeltaBytes == 4246208ULL);  // exact 4.050 MiB (+1,152 B Spec 0342 AreaLight + 192 B Spec 0352 FarField)
   CHECK(estTwoCascade1080p < 16ULL * 1024ULL * 1024ULL);
   CHECK(estTwoCascade1080p < kDeferredGiBudget);
   CHECK(estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true, nullptr) == estBistroHybrid128);
+
+  // Spec 0352 / ADR 0386: FarFieldSkyGiHeaderGpu (192 B in slot [8]) & packed tail budgets (< 20 MiB Desktop, < 3 MiB Mobile).
+  static_assert(sizeof(FarFieldSkyGiHeaderGpu) == 192);
+  static_assert(kProbeParamsBufferSlots == 9U);
+  FarFieldSkyGiData ff128{};
+  ff128.dimX = 128U;
+  ff128.dimZ = 128U;
+  ff128.boundsMinXZ = {-128.0f, -128.0f};
+  ff128.boundsMaxXZ = {128.0f, 128.0f};
+  ff128.cells.resize(128U * 128U);
+  CHECK(ff128.valid());
+  CHECK(ff128.packedSlotCount() == 512U);
+  FarFieldSkyGiData ff64{};
+  ff64.dimX = 64U;
+  ff64.dimZ = 64U;
+  ff64.boundsMinXZ = {-64.0f, -64.0f};
+  ff64.boundsMaxXZ = {64.0f, 64.0f};
+  ff64.cells.resize(64U * 64U);
+  CHECK(ff64.valid());
+  CHECK(ff64.packedSlotCount() == 128U);
+  const std::uint64_t estMobile64WithFarField =
+      estimateProbeWorldBudgetBytes({1920, 1080}, mobile64, false, nullptr, false, 0U, 0U, ff64.packedSlotCount());
+  CHECK(estMobile64WithFarField - estMobile64 == 2ULL * 128ULL * sizeof(WorldProbeSlotGpu));
+  CHECK(estMobile64WithFarField < 3ULL * 1024ULL * 1024ULL);
+  const std::uint64_t estSurfelHighWithFarField = estimateProbeWorldBudgetBytes(
+      {1920, 1080}, bistro128, false, &bistroFar, true, kSurfelMaxCount, kSurfelMaxTileEntries,
+      ff128.packedSlotCount());
+  CHECK(estSurfelHighWithFarField < 20ULL * 1024ULL * 1024ULL);
+  CHECK(estSurfelHighWithFarField < kDeferredGiBudget);
 
   // Spec 0290 / ADR 0326 + Spec 0301 / ADR 0336: Wave 10A/10B persistent Surfel GI structs & 1080p budget (< 18.5 MiB).
   static_assert(sizeof(SurfelGpu) == 64);

@@ -683,6 +683,18 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
                     }
                 }
             }
+            if (worldSrc == kSpecHitSky && (wp.surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
+                float ffEsc = 1.0;
+                float3 ffRad = evaluateFarFieldRayEscape(worldParamsBuf, prevWorldSlots, safeOrigin, worldR,
+                                                         float3(0.0), ffEsc);
+                float ffOcc = saturate(1.0 - ffEsc);
+                if (ffOcc > 0.05) {
+                    worldRad = specClampRadianceHsv(ffRad, maxVal);
+                    worldConf = saturate(ffOcc * 0.85);
+                    worldDist = max(wp.volumeCenterAndHalf.w * 2.0, 24.0);
+                    worldSrc = kSpecHitFar;
+                }
+            }
             // Indoor / black-sky scenes: escaped rays see true black rather than leaking studio sky IBL cubemaps.
             if (worldSrc == kSpecHitSky && (flags & kSpecFlagHasSkyEnv) == 0u && nearResolved) {
                 worldRad = float3(0.0);

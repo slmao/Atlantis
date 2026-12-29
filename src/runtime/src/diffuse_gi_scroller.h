@@ -36,13 +36,17 @@ class AsyncDiffuseGiScroller {
     std::array<float, 3> farTargetCenter{0.0f, 0.0f, 0.0f};
     bool farSnapCenter = true;
     std::uint64_t farUploadRevision = 0;
+    bool updateFarField = false;
+    std::array<float, 2> farFieldFocusXZ{0.0f, 0.0f};
+    std::uint64_t farFieldUploadRevision = 0;
     std::uint64_t sceneGeneration = 0;
   };
 
   struct CompletedBatch {
     std::optional<atlantis::renderer::SceneSurfaceCacheUpload> near;
     std::shared_ptr<atlantis::renderer::SceneSurfaceCacheUpload> far;
-    [[nodiscard]] bool empty() const noexcept { return !near.has_value() && !far; }
+    std::shared_ptr<atlantis::renderer::FarFieldSkyGiData> farField;
+    [[nodiscard]] bool empty() const noexcept { return !near.has_value() && !far && !farField; }
   };
 
   AsyncDiffuseGiScroller() = default;
@@ -88,6 +92,7 @@ class AsyncDiffuseGiScroller {
   std::optional<CascadeRequest> pending_;
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> completed_;
   std::shared_ptr<atlantis::renderer::SceneSurfaceCacheUpload> completedFar_;
+  std::shared_ptr<atlantis::renderer::FarFieldSkyGiData> completedFarField_;
   std::optional<IncrementalNearVoxelState> seededNearState_;
   IncrementalNearVoxelState workerNearState_;
 };

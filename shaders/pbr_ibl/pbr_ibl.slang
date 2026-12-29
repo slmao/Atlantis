@@ -403,7 +403,17 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
 #ifdef ATLANTIS_TRANSPARENT_GI
     float4 worldDiff = evaluateWorldProbeDualCascade(probeParamsBuf, probeSlots, input.worldPosition, N, V);
     float3 diffuseGi = kD * surface.baseColor * worldDiff.rgb / kPi;
-    diffuseIbl = lerp(diffuseIbl, diffuseGi, saturate(worldDiff.a));
+    float ffSpecVis = 1.0;
+    float ffRemW = 1.0 - saturate(worldDiff.a);
+    if (ffRemW > 1e-4 && (probeParamsBuf[0].surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
+        FarFieldSkyGiSample ff = evaluateFarFieldSkyGi(probeParamsBuf, probeSlots, input.worldPosition, N, false);
+        float3 ffBase = diffuseIbl * lerp(1.0, ff.skyVis, ff.weight) +
+                        kD * surface.baseColor * (ff.bounceIrr * ff.weight) / kPi;
+        diffuseIbl = diffuseGi * saturate(worldDiff.a) + ffBase * ffRemW;
+        ffSpecVis = lerp(1.0, ff.specSkyVis, ffRemW * ff.weight);
+    } else {
+        diffuseIbl = lerp(diffuseIbl, diffuseGi, saturate(worldDiff.a));
+    }
 #endif
     float3 specularIbl = float3(0.0, 0.0, 0.0);
     if (!kOmitEnvironmentSpecular) {
@@ -416,7 +426,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
         float localOcc = 0.0;
         float4 worldRefl = evaluateWorldProbeDualCascadeReflection(
             probeParamsBuf, probeSlots, input.worldPosition, N, dominantDir, V, localOcc);
-        prefiltered = lerp(prefiltered, worldRefl.rgb, saturate(localOcc));
+        prefiltered = lerp(prefiltered * ffSpecVis, worldRefl.rgb, saturate(localOcc));
 #endif
         specularIbl = prefiltered * specAlbedo;
     }

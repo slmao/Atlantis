@@ -286,6 +286,10 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float surfelBentAo = 1.0;
     float surfelBentDirMod = 1.0;
     float surfelBentWeight = 0.0;
+    float farFieldSkyVis = 1.0;
+    float farFieldSpecVis = 1.0;
+    float3 farFieldBounceIrr = float3(0.0);
+    float farFieldWeight = 0.0;
     if (receivesGi) {
         WorldProbeParams wp = probeParamsBuf[0];
         bool hasFar = (wp.surfaceCacheInfo.w & 4u) != 0u;
@@ -376,6 +380,15 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             totalGiWeight = saturate(max(totalGiWeight, tBack));
             ww = max(ww, tBack * (1.0 - ws));
         }
+        // Spec 0352 / ADR 0386 D3: cold-branch Far-Field Sky Visibility & macro bounce strictly outside core GI (< 1.0).
+        if (totalGiWeight < 0.999 && (wp.surfaceCacheInfo.w & kWorldProbeFlagHasFarField) != 0u) {
+            FarFieldSkyGiSample ff = evaluateFarFieldSkyGi(probeParamsBuf, probeSlots, worldPosition, normal,
+                                                           isDeferredFoliageClass(payload.a));
+            farFieldSkyVis = ff.skyVis;
+            farFieldSpecVis = ff.specSkyVis;
+            farFieldBounceIrr = ff.bounceIrr;
+            farFieldWeight = ff.weight;
+        }
     }
     if (resolve.padding != 0u) {
         if (!receivesGi) return float4(0.0, 0.0, 0.0, 1.0);
@@ -436,7 +449,15 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         float3 diffuseTerm = diffuseVis * diffuse;
         if (receivesGi) {
             float3 responseGi = (kd * surface.baseColor / kRomaPi) * diffuseVis * blendedIrr;
-            diffuseTerm = responseGi + (1.0 - totalGiWeight) * diffuseTerm;
+            float remW = 1.0 - totalGiWeight;
+            if (remW > 1e-4 && farFieldWeight > 1e-4) {
+                float3 ffDiffuse = diffuseTerm * lerp(1.0, farFieldSkyVis, farFieldWeight) +
+                                   (kd * surface.baseColor / kRomaPi) * diffuseVis * (farFieldBounceIrr * farFieldWeight);
+                diffuseTerm = responseGi + remW * ffDiffuse;
+                specularVis *= lerp(1.0, farFieldSpecVis, remW * farFieldWeight);
+            } else {
+                diffuseTerm = responseGi + remW * diffuseTerm;
+            }
         }
         accumulated += diffuseTerm + specularVis * specIbl;
 #else

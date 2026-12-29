@@ -95,6 +95,7 @@ RenderPipelineShaderSet buildShaderSet(const ShaderManifest& manifest) {
   const VertexInputLayout posOnly{sizeof(MeshVertex60), {{0, 0, VertexAttributeFormat::Float3}}};
   const VertexInputLayout fsLayout{sizeof(float) * 2, {{0, 0, VertexAttributeFormat::Float2}}};
   s.pbrDirectLit = loadPair("pbr_direct_lit", pbrLayout60());
+  s.pbrIbl = loadPair("pbr_ibl", pbrLayout60());
   s.shadowCast = loadPair("shadow_cast", posOnly);
   s.outputTransformUnorm = loadPair("output_transform_unorm", fsLayout);
   s.outputTransformSrgb = loadPair("output_transform_srgb", fsLayout);
@@ -279,7 +280,17 @@ Mesh buildQuadMesh(Device& device, Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, Vec3 norm
   REQUIRE((vb.isOk() && ib.isOk()));
   std::memcpy(vb.value()->mappedData(), v.data(), sizeof(v));
   std::memcpy(ib.value()->mappedData(), idx.data(), sizeof(idx));
-  return Mesh(std::move(vb.value()), std::move(ib.value()), 6U, {0, 0, 0}, MeshLocalBounds{{-6, -4, -6}, {6, 4, 6}});
+  std::array<float, 3> bmin{v[0].pos[0], v[0].pos[1], v[0].pos[2]};
+  std::array<float, 3> bmax = bmin;
+  for (std::size_t i = 1; i < 4; ++i) {
+    for (int a = 0; a < 3; ++a) {
+      bmin[a] = std::min(bmin[a], v[i].pos[a]);
+      bmax[a] = std::max(bmax[a], v[i].pos[a]);
+    }
+  }
+  const MeshLocalBounds bounds{{bmin[0] - 0.25f, bmin[1] - 0.25f, bmin[2] - 0.25f},
+                               {bmax[0] + 0.25f, bmax[1] + 0.25f, bmax[2] + 0.25f}};
+  return Mesh(std::move(vb.value()), std::move(ib.value()), 6U, {0, 0, 0}, bounds);
 }
 
 std::unique_ptr<SampledTexture> uploadSolid2d(Device& device, std::array<std::uint8_t, 4> px,
@@ -367,7 +378,7 @@ struct LightSetup {
 };
 
 void writeCameraAndLights(Buffer& cameraBuf, Buffer& shadowLightBuf, const CornellCamera& cam, double aspect,
-                          const LightSetup& lights) {
+                          const LightSetup& lights, std::array<float, 3> skyShL0 = {0.0f, 0.0f, 0.0f}) {
   std::memset(cameraBuf.mappedData(), 0, cameraBuf.sizeBytes());
   auto* dst = static_cast<std::uint8_t*>(cameraBuf.mappedData());
   const auto view = cam.viewMatrix();
@@ -376,6 +387,8 @@ void writeCameraAndLights(Buffer& cameraBuf, Buffer& shadowLightBuf, const Corne
   std::memcpy(dst + 0, view.data(), 64);
   std::memcpy(dst + 64, proj.data(), 64);
   std::memcpy(dst + 2224, eye.data(), 12);
+  const float sh0[4] = {skyShL0[0], skyShL0[1], skyShL0[2], 0.0f};
+  std::memcpy(dst + 2240, sh0, sizeof(sh0));
 
   const Vec3 lDir = Vec3{lights.dirDirection[0], lights.dirDirection[1], lights.dirDirection[2]}.normalized();
   const auto lsView = lookAtRh(Vec3{0, 0, 0} - lDir * 10.0, Vec3{0, 0, 0}, Vec3{0, 1, 0});
@@ -1228,6 +1241,216 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK(missingProbe.refusal == "probe-world-shader");
 
     pipeline.retireView(fwdView);
+  }
+
+  // Sub-check O (Spec 0352 / ADR 0386): Large-world Far-Field Sky Visibility & Macro-Bounce (>32 m Deferred & >6 m
+  // Forward mobileLocal64) eliminates cave/overhang sky leaks while preserving open-plateau sky IBL & warm bounce.
+  {
+    auto packHalf16 = [](float v) -> std::uint16_t {
+      const std::uint32_t bits = std::bit_cast<std::uint32_t>(v);
+      const std::uint32_t sign = (bits >> 16U) & 0x8000U;
+      const std::int32_t exp = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127 + 15;
+      const std::uint32_t mant = bits & 0x007FFFFFU;
+      if (exp <= 0) return static_cast<std::uint16_t>(sign);
+      if (exp >= 31) return static_cast<std::uint16_t>(sign | 0x7BFFU);
+      return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(exp) << 10U) | (mant >> 13U));
+    };
+    const auto packH2 = [&](float a, float b) -> std::uint32_t {
+      return static_cast<std::uint32_t>(packHalf16(a)) | (static_cast<std::uint32_t>(packHalf16(b)) << 16U);
+    };
+
+    auto ffData = std::make_shared<FarFieldSkyGiData>();
+    ffData->dimX = 64U;
+    ffData->dimZ = 64U;
+    ffData->boundsMinXZ = {-96.0f, -96.0f};
+    ffData->boundsMaxXZ = {96.0f, 96.0f};
+    ffData->minY = -2.0f;
+    ffData->maxY = 16.0f;
+    ffData->sceneGeneration = 12U;
+    ffData->uploadRevision = 1U;
+    ffData->cells.resize(64U * 64U);
+    // Left half (ix < 32, x < 0): closed cave under y=8 m roof with warm orange macro walls (skyVisUnder = 0.02).
+    // Right half (ix >= 32, x >= 0): open hilltop plateau (skyVisOpen = 0.98, roofCov = 0.0).
+    const std::uint32_t caveCell0 = packH2(0.0f, 8.0f);
+    const std::uint32_t caveCell1 = 64U | (5U << 8U) | (255U << 16U) | (1U << 24U);
+    const std::uint32_t caveCell2 = 220U | (50U << 8U) | (10U << 16U);
+    const std::uint32_t caveCell3 = 0xCCCCCCCCU;
+    const std::uint32_t openCell0 = packH2(0.0f, 0.0f);
+    const std::uint32_t openCell1 = 250U | (250U << 8U) | (0U << 16U) | (1U << 24U);
+    const std::uint32_t openCell2 = 128U | (128U << 8U) | (128U << 16U);
+    for (std::uint32_t iz = 0U; iz < 64U; ++iz) {
+      for (std::uint32_t ix = 0U; ix < 64U; ++ix) {
+        ffData->cells[std::size_t{iz} * 64U + ix] =
+            (ix < 32U) ? std::array<std::uint32_t, 4>{caveCell0, caveCell1, caveCell2, caveCell3}
+                       : std::array<std::uint32_t, 4>{openCell0, openCell1, openCell2, 0U};
+      }
+    }
+
+    // Distant horizontal floor quad at z = -48 m (well outside +/-8 m Near and +/-32 m Far cascades).
+    auto iblPipe = gpu.createPipeline({
+        .vertexShader = {shaders.pbrIbl.vertexSpirv.data(), shaders.pbrIbl.vertexSpirv.size()},
+        .fragmentShader = {shaders.pbrIbl.fragmentSpirv.data(), shaders.pbrIbl.fragmentSpirv.size()},
+        .vertexInputLayout = pbrLayout60(),
+        .colorFormat = HdrFormat::Rgba16Float,
+        .depthFormat = DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = 128,
+        .sampledTextureBindingCount = 5,
+    });
+    REQUIRE(iblPipe.isOk());
+    Material whiteIblMat(std::move(iblPipe.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
+                         matSampler.value().get(), {0.75f, 0.75f, 0.75f, 1.0f}, 0.0f, 1.0f,
+                         MaterialEnvironmentBinding::Ibl, nullptr, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f,
+                         {0.0f, 0.0f, 0.0f}, MaterialAlphaMode::Opaque, 0.0f, blackTex.get());
+    Mesh farFloor = buildQuadMesh(gpu, {-28.0, 0.0, -58.0}, {-28.0, 0.0, -38.0}, {28.0, 0.0, -38.0},
+                                  {28.0, 0.0, -58.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0});
+    std::vector<DrawItem> farDraws = {{.mesh = &farFloor, .material = &whiteIblMat, .objectToWorld = idMat}};
+
+    // Bright blue sky IBL environment with zero direct sun on the distant surface (isolates sky IBL + macro bounce).
+    const CornellCamera farCam{{0.0, 12.0, -30.0}, {0.0, 0.0, -48.0}, {0.0, 1.0, 0.0}, 1.04719755, 0.05, 200.0};
+    const auto farViewM = farCam.viewMatrix();
+    const auto farProjM = farCam.projectionMatrix(aspect);
+    const ViewCameraState farCamState{farViewM, farProjM, cameraWorldFromView(farViewM, farCam.eye),
+                                      {float(farCam.eye.x), float(farCam.eye.y), float(farCam.eye.z)}};
+    const LightSetup noDirectSun{};
+    writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), farCam, aspect, noDirectSun,
+                         {0.10f, 0.20f, 8.0f});
+
+    const FarFieldLightingInput ffLight{
+        .hasSun = true,
+        .toSunDirection = {0.0f, 1.0f, 0.0f},
+        .sunColor = {1.0f, 0.85f, 0.70f},
+        .sunIntensity = 4.0f,
+        .skyAmbientIrradiance = {0.05f, 0.08f, 0.50f},
+        .bounceScale = 0.65f,
+        .skyOcclusionStrength = 1.0f,
+    };
+
+    // 1. Deferred ProbeWorld + FarFieldSkyGi vs GI Off baseline at 48 m.
+    const WorldProbeGridConfig mobileCfg = WorldProbeGridConfig::mobileLocal64();
+    auto upWithFf = buildRoomSurfaceCache(mobileCfg, roomSlabs, 12U, 120U);
+    upWithFf.farField = ffData;
+
+    SceneRenderView ffDefView;
+    pipeline.ensureLiveAttachments(ffDefView, kExt, false, RenderPath::Deferred, false);
+    auto runDefFar = [&](DiffuseGiMode mode, const SceneSurfaceCacheUpload* up) {
+      ViewEffectsSettings fx{};
+      fx.diffuseGiMode = mode;
+      fx.giQualityTier = mode == DiffuseGiMode::Legacy ? GiQualityTier::Off : GiQualityTier::Low;
+      fx.blackSkyBackground = false;
+      const int frames = (mode == DiffuseGiMode::Legacy) ? 1 : 4;
+      for (int f = 0; f < frames; ++f) {
+        auto prep = pipeline.prepareLiveView(ffDefView, LiveViewPrepareInput{
+                                                            .extent = kExt,
+                                                            .targetFormat = Format::Rgba8Unorm,
+                                                            .renderPathRequest = RenderPath::Deferred,
+                                                            .camera = farCamState,
+                                                            .effects = fx,
+                                                            .hasEnvironment = true,
+                                                            .hasDirectionalLight = false,
+                                                            .drawItems = farDraws,
+                                                            .materialsAddedThisFrame = (f == 0),
+                                                            .sceneGeneration = 12U,
+                                                            .cameraIdentity = 1,
+                                                            .enableDeferredPath = true,
+                                                            .diffuseGiSurfaceCache = up,
+                                                            .diffuseGiFarFieldLighting = ffLight,
+                                                        });
+        REQUIRE(prep.deferredActive);
+        if (mode != DiffuseGiMode::Legacy) {
+          REQUIRE(prep.deferredHasProbeWorldGi);
+          REQUIRE(ffDefView.deferredLive.probeWorld.farFieldUploaded);
+          CHECK(ffDefView.deferredLive.probeWorld.bytes < 3ULL * 1024ULL * 1024ULL);
+        }
+        auto target = offscreen.value()->acquireTarget();
+        auto cmd = gpu.createCommandList();
+        REQUIRE((target.isOk() && cmd.isOk()));
+        static_cast<void>(pipeline.recordLiveView(
+            ffDefView, prep, *cmd.value(), *target.value(),
+            LiveViewRecordBindings{
+                .cameraUniformBuffer = *camBuf.value(),
+                .outputTransformPipeline = *outPipePtr,
+                .drawItems = farDraws,
+                .shadowCasterDrawItems = {},
+                .environmentLighting = &envLight,
+                .finalColorState = ResourceState::TransferSource,
+                .blackSkyBackground = false,
+            }));
+        REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+        pipeline.commitLiveView(ffDefView, prep, true);
+      }
+      return readbackLinearHdr(gpu, *rbPipe.value(), *ffDefView.hdrColorTarget, *matSampler.value(), kExt);
+    };
+
+    const auto imgOff = runDefFar(DiffuseGiMode::Legacy, nullptr);
+    const auto imgDefFf = runDefFar(DiffuseGiMode::ProbeWorld, &upWithFf);
+    const auto offLeft = summarizeRegion(imgOff, kExt, 26, 62, 58, 70);
+    const auto ffCave = summarizeRegion(imgDefFf, kExt, 26, 62, 58, 70);
+    const auto ffOpen = summarizeRegion(imgDefFf, kExt, 98, 134, 58, 70);
+    INFO("Sub-check O Deferred offLeft.b=" << offLeft.b << " ffCave(r,b)=(" << ffCave.r << "," << ffCave.b
+         << ") ffOpen(r,b)=(" << ffOpen.r << "," << ffOpen.b << ")");
+    CHECK((ffCave.nonFinite == 0U && ffOpen.nonFinite == 0U));
+    CHECK(offLeft.b > 0.10);
+    CHECK(ffCave.b < offLeft.b * 0.35);
+    CHECK(ffCave.b < ffOpen.b * 0.35);
+    CHECK(ffOpen.b > offLeft.b * 0.75);
+    CHECK(ffCave.r > ffCave.b * 1.5);  // Warm sunlit macro bounce inside shadowed cave
+
+    // 2. Forward ProbeWorld (mobileLocal64 + 64x64 FarField < 3.0 MiB) eliminates 48 m sky leak beyond +/-6 m Near.
+    SceneRenderView ffFwdView;
+    pipeline.ensureLiveAttachments(ffFwdView, kExt, false, RenderPath::Forward, false);
+    for (int f = 0; f < 4; ++f) {
+      ViewEffectsSettings fx{};
+      fx.diffuseGiMode = DiffuseGiMode::ProbeWorld;
+      fx.giQualityTier = GiQualityTier::Low;
+      fx.blackSkyBackground = false;
+      auto prep = pipeline.prepareLiveView(ffFwdView, LiveViewPrepareInput{
+                                                          .extent = kExt,
+                                                          .targetFormat = Format::Rgba8Unorm,
+                                                          .renderPathRequest = RenderPath::Forward,
+                                                          .camera = farCamState,
+                                                          .effects = fx,
+                                                          .hasEnvironment = true,
+                                                          .hasDirectionalLight = false,
+                                                          .drawItems = farDraws,
+                                                          .materialsAddedThisFrame = (f == 0),
+                                                          .sceneGeneration = 12U,
+                                                          .cameraIdentity = 1,
+                                                          .enableDeferredPath = false,
+                                                          .diffuseGiSurfaceCache = &upWithFf,
+                                                          .diffuseGiFarFieldLighting = ffLight,
+                                                      });
+      REQUIRE_FALSE(prep.deferredActive);
+      REQUIRE(prep.forwardHasProbeWorldGi);
+      REQUIRE(ffFwdView.forwardProbeWorld.farFieldUploaded);
+      CHECK(ffFwdView.forwardProbeWorld.bytes < 3ULL * 1024ULL * 1024ULL);
+      auto target = offscreen.value()->acquireTarget();
+      auto cmd = gpu.createCommandList();
+      REQUIRE((target.isOk() && cmd.isOk()));
+      static_cast<void>(pipeline.recordLiveView(
+          ffFwdView, prep, *cmd.value(), *target.value(),
+          LiveViewRecordBindings{
+              .cameraUniformBuffer = *camBuf.value(),
+              .outputTransformPipeline = *outPipePtr,
+              .drawItems = farDraws,
+              .shadowCasterDrawItems = {},
+              .environmentLighting = &envLight,
+              .finalColorState = ResourceState::TransferSource,
+              .blackSkyBackground = false,
+          }));
+      REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+      pipeline.commitLiveView(ffFwdView, prep, true);
+    }
+    const auto imgFwdFf = readbackLinearHdr(gpu, *rbPipe.value(), *ffFwdView.hdrColorTarget, *matSampler.value(), kExt);
+    const auto fwdCave = summarizeRegion(imgFwdFf, kExt, 26, 62, 58, 70);
+    const auto fwdOpen = summarizeRegion(imgFwdFf, kExt, 98, 134, 58, 70);
+    INFO("Sub-check O Forward fwdCave(r,b)=(" << fwdCave.r << "," << fwdCave.b
+         << ") fwdOpen(r,b)=(" << fwdOpen.r << "," << fwdOpen.b << ")");
+    CHECK((fwdCave.nonFinite == 0U && fwdOpen.nonFinite == 0U));
+    CHECK(fwdCave.b < fwdOpen.b * 0.35);
+    CHECK(fwdCave.r > fwdCave.b * 1.5);
+
+    pipeline.retireView(ffFwdView);
+    pipeline.retireView(ffDefView);
   }
 
   pipeline.retireView(view);

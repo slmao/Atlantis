@@ -106,6 +106,36 @@ std::uint32_t packRgb9e5Cpu(Vec3f rgb) noexcept {
   return rm | (gm << 9U) | (bm << 18U) | (static_cast<std::uint32_t>(expShared) << 27U);
 }
 
+std::uint16_t floatToHalfCpu(float value) noexcept {
+  if (!std::isfinite(value)) return 0U;
+  value = std::clamp(value, -65504.0f, 65504.0f);
+  const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+  const std::uint32_t sign = (bits >> 16U) & 0x8000U;
+  const std::int32_t exp = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127 + 15;
+  const std::uint32_t mant = bits & 0x007FFFFFU;
+  if (exp <= 0) {
+    if (exp < -10) return static_cast<std::uint16_t>(sign);
+    const std::uint32_t shifted = (mant | 0x00800000U) >> static_cast<std::uint32_t>(14 - exp);
+    return static_cast<std::uint16_t>(sign | ((shifted + 1U) >> 1U));
+  }
+  if (exp >= 31) return static_cast<std::uint16_t>(sign | 0x7BFFU);
+  const std::uint32_t rounded = mant + 0x00001000U;
+  if ((rounded & 0x00800000U) != 0U) {
+    const std::int32_t nextExp = exp + 1;
+    if (nextExp >= 31) return static_cast<std::uint16_t>(sign | 0x7BFFU);
+    return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(nextExp) << 10U));
+  }
+  return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(exp) << 10U) | (rounded >> 13U));
+}
+
+std::uint32_t packHalf2Cpu(float a, float b) noexcept {
+  return static_cast<std::uint32_t>(floatToHalfCpu(a)) | (static_cast<std::uint32_t>(floatToHalfCpu(b)) << 16U);
+}
+
+std::uint32_t quantizeUnorm8(float v) noexcept {
+  return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)) & 0xFFU;
+}
+
 bool satAxisTest(Vec3f axis, Vec3f v0, Vec3f v1, Vec3f v2, Vec3f half) noexcept {
   const float p0 = dot(v0, axis);
   const float p1 = dot(v1, axis);
@@ -1297,6 +1327,7 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
         const auto texC = resolveTexColor(m.textureAsset);
         const float metal = std::clamp(m.metallicFactor, 0.0f, 1.0f);
         inst.pureMetal = (metal > 0.95f);
+        inst.doubleSided = (m.mirrorBackfaceNormal == atlantis::asset_system::MirrorBackfaceSwitch::On);
         const float diffScale = 1.0f - metal;
         inst.linearAlbedo = {m.baseColorFactor[0] * texC[0] * diffScale, m.baseColorFactor[1] * texC[1] * diffScale,
                              m.baseColorFactor[2] * texC[2] * diffScale};
@@ -1344,6 +1375,7 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
           .linearAlbedo = inst.linearAlbedo,
           .linearEmissive = inst.linearEmissive,
           .pureMetal = inst.pureMetal,
+          .doubleSided = inst.doubleSided,
       });
     }
     instances.push_back(inst);
@@ -1355,6 +1387,8 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
   WorldProbeGridConfig farCfg{};
   bool scrollable = false;
   bool hasFarCascade = false;
+  bool buildFarField = false;
+  std::array<float, 2> farFieldFocusXZ{0.0f, 0.0f};
   if (!explicitConfig.has_value()) {
     const Vec3f span = hasBounds ? (sceneMax - sceneMin) : Vec3f{16.0f, 8.0f, 16.0f};
     if (mobilePreset) {
@@ -1376,10 +1410,12 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
         cfg.dMax = 2.0f * cfg.spacing;
       } else {
         scrollable = true;
+        buildFarField = true;
         std::array<float, 3> focus{0.0f, 2.0f, 0.0f};
         if (const auto cam = collectActiveCamera(baked); cam.has_value()) {
           focus = computeDiffuseGiFocus(cam->worldMatrix);
         }
+        farFieldFocusXZ = {focus[0], focus[2]};
         const float spacing = std::max(cfg.spacing, 1e-3f);
         const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
         cfg.volumeCenter = {snap(focus[0]), snap(focus[1]), snap(focus[2])};
@@ -1404,10 +1440,12 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
       // Large scene (e.g. Bistro): 16x8x16m 128^3 Near + 64x32x64m 64^3 Far scrollable volumes snapped to spacing.
       scrollable = true;
       hasFarCascade = true;
+      buildFarField = true;
       std::array<float, 3> focus{0.0f, 2.0f, 0.0f};
       if (const auto cam = collectActiveCamera(baked); cam.has_value()) {
         focus = computeDiffuseGiFocus(cam->worldMatrix);
       }
+      farFieldFocusXZ = {focus[0], focus[2]};
       const float spacing = std::max(cfg.spacing, 1e-3f);
       const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
       cfg.volumeCenter = {snap(focus[0]), snap(focus[1]), snap(focus[2])};
@@ -1437,9 +1475,18 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     }
   }
 
+  bool farFieldScrollable = false;
+  const std::uint32_t farFieldDim = mobilePreset ? 64U : 128U;
+  if (buildFarField && result.refusal.empty()) {
+    result.farField = buildFarFieldSkyGi(instances, farFieldDim, farFieldFocusXZ, sceneGeneration, 1U,
+                                         &farFieldScrollable);
+  }
+
   if (outScrollCache != nullptr) {
     outScrollCache->scrollable = scrollable;
     outScrollCache->hasFarCascade = hasFarCascade;
+    outScrollCache->farFieldScrollable = farFieldScrollable;
+    outScrollCache->farFieldDim = result.farField ? farFieldDim : 0U;
     outScrollCache->baseConfig = cfg;
     outScrollCache->baseFarConfig = hasFarCascade ? farCfg : WorldProbeGridConfig{};
     outScrollCache->instances = std::move(cachedInstances);
@@ -1451,14 +1498,384 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
   }
 
   ATLANTIS_LOG_INFO(
-      "Diffuse GI static voxelization resolution={}^3 records={} far_records={} active_volume=({:.2f},{:.2f},{:.2f}) "
-      "half=({:.2f},{:.2f},{:.2f}) scrollable={} far={} refusal={}",
+      "Diffuse GI static voxelization resolution={}^3 records={} far_records={} far_field={}x{} "
+      "active_volume=({:.2f},{:.2f},{:.2f}) half=({:.2f},{:.2f},{:.2f}) scrollable={} far={} refusal={}",
       result.config.romaResolution, result.surfaceStatic.size(),
-      result.farCascade ? result.farCascade->surfaceStatic.size() : std::size_t{0}, result.config.volumeCenter[0],
-      result.config.volumeCenter[1], result.config.volumeCenter[2], result.config.effectiveHalfExtents()[0],
-      result.config.effectiveHalfExtents()[1], result.config.effectiveHalfExtents()[2], scrollable ? "on" : "off",
-      hasFarCascade ? "on" : "off", result.refusal.empty() ? "none" : result.refusal);
+      result.farCascade ? result.farCascade->surfaceStatic.size() : std::size_t{0},
+      result.farField ? result.farField->dimX : 0U, result.farField ? result.farField->dimZ : 0U,
+      result.config.volumeCenter[0], result.config.volumeCenter[1], result.config.volumeCenter[2],
+      result.config.effectiveHalfExtents()[0], result.config.effectiveHalfExtents()[1],
+      result.config.effectiveHalfExtents()[2], scrollable ? "on" : "off", hasFarCascade ? "on" : "off",
+      result.refusal.empty() ? "none" : result.refusal);
   return result;
+}
+
+std::shared_ptr<atlantis::renderer::FarFieldSkyGiData> buildFarFieldSkyGi(
+    std::span<const VoxelMeshInstance> instances, std::uint32_t dim, const std::array<float, 2>& focusXZ,
+    std::uint64_t sceneGeneration, std::uint64_t uploadRevision, bool* outNeedsScrolling) {
+  ATL_PROFILE_SCOPE("DiffuseGiBuildFarFieldSkyGi");
+  if (outNeedsScrolling != nullptr) *outNeedsScrolling = false;
+  if (dim < 8U || instances.empty()) return nullptr;
+
+  Vec3f sMin{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+  Vec3f sMax{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
+             std::numeric_limits<float>::lowest()};
+  bool hasAny = false;
+  for (const auto& inst : instances) {
+    if (inst.blendTransparent || inst.geometry == nullptr || inst.geometry->positions.empty()) continue;
+    std::array<float, 3> iMin{}, iMax{};
+    if (inst.hasWorldBounds) {
+      iMin = inst.worldMin;
+      iMax = inst.worldMax;
+    } else {
+      computeTransformedBounds(*inst.geometry, inst.worldMatrix, iMin, iMax);
+    }
+    sMin.x = std::min(sMin.x, iMin[0]);
+    sMin.y = std::min(sMin.y, iMin[1]);
+    sMin.z = std::min(sMin.z, iMin[2]);
+    sMax.x = std::max(sMax.x, iMax[0]);
+    sMax.y = std::max(sMax.y, iMax[1]);
+    sMax.z = std::max(sMax.z, iMax[2]);
+    hasAny = true;
+  }
+  if (!hasAny) return nullptr;
+
+  const float rawSpan = std::max(sMax.x - sMin.x, sMax.z - sMin.z);
+  const float coveredSpan = std::clamp(rawSpan * (static_cast<float>(dim) / static_cast<float>(dim - 2U)), 64.0f, 512.0f);
+  const float cellSize = coveredSpan / static_cast<float>(dim);
+  const float invCell = 1.0f / cellSize;
+  const float cellArea = cellSize * cellSize;
+
+  const bool needsScroll = rawSpan > 512.0f;
+  if (outNeedsScrolling != nullptr) *outNeedsScrolling = needsScroll;
+  float centerX = 0.5f * (sMin.x + sMax.x);
+  float centerZ = 0.5f * (sMin.z + sMax.z);
+  if (needsScroll) {
+    centerX = std::round(focusXZ[0] * invCell) * cellSize;
+    centerZ = std::round(focusXZ[1] * invCell) * cellSize;
+  }
+  const float minX = centerX - 0.5f * coveredSpan;
+  const float minZ = centerZ - 0.5f * coveredSpan;
+  const float maxX = minX + coveredSpan;
+  const float maxZ = minZ + coveredSpan;
+
+  struct CellAccum {
+    float groundY = std::numeric_limits<float>::max();
+    float minAnyY = std::numeric_limits<float>::max();
+    float maxTopY = std::numeric_limits<float>::lowest();
+    float maxHorizY = std::numeric_limits<float>::lowest();
+    float negNormalArea = 0.0f;
+    float posHorizArea = 0.0f;
+    float canopyArea = 0.0f;
+    float totalArea = 0.0f;
+    Vec3f albedoSum{};
+    float albedoArea = 0.0f;
+    bool hasGeom = false;
+  };
+  const std::size_t cellCount = std::size_t{dim} * dim;
+  std::vector<CellAccum> accum(cellCount);
+  std::vector<Vec3f> worldVerts;
+
+  const auto edgeFn2D = [](float ax, float az, float bx, float bz, float px, float pz) noexcept -> float {
+    return (px - ax) * (bz - az) - (pz - az) * (bx - ax);
+  };
+
+  for (const auto& inst : instances) {
+    if (inst.blendTransparent || inst.geometry == nullptr || inst.geometry->positions.empty()) continue;
+    std::array<float, 3> iMin{}, iMax{};
+    if (inst.hasWorldBounds) {
+      iMin = inst.worldMin;
+      iMax = inst.worldMax;
+    } else {
+      computeTransformedBounds(*inst.geometry, inst.worldMatrix, iMin, iMax);
+    }
+    if (iMax[0] < minX || iMin[0] > maxX || iMax[2] < minZ || iMin[2] > maxZ) continue;
+
+    const auto& pos = inst.geometry->positions;
+    const auto& idx = inst.geometry->indices;
+    if (idx.size() < 3U) continue;
+    worldVerts.resize(pos.size());
+    for (std::size_t vi = 0; vi < pos.size(); ++vi) {
+      worldVerts[vi] = transformPoint(inst.worldMatrix, pos[vi]);
+    }
+    const Vec3f alb{std::clamp(inst.linearAlbedo[0], 0.0f, 1.0f), std::clamp(inst.linearAlbedo[1], 0.0f, 1.0f),
+                    std::clamp(inst.linearAlbedo[2], 0.0f, 1.0f)};
+
+    for (std::size_t ti = 0; ti + 2U < idx.size(); ti += 3U) {
+      const std::uint32_t i0 = idx[ti], i1 = idx[ti + 1U], i2 = idx[ti + 2U];
+      if (i0 >= worldVerts.size() || i1 >= worldVerts.size() || i2 >= worldVerts.size()) continue;
+      const Vec3f& v0 = worldVerts[i0];
+      const Vec3f& v1 = worldVerts[i1];
+      const Vec3f& v2 = worldVerts[i2];
+      const float tMinX = std::min({v0.x, v1.x, v2.x});
+      const float tMaxX = std::max({v0.x, v1.x, v2.x});
+      const float tMinZ = std::min({v0.z, v1.z, v2.z});
+      const float tMaxZ = std::max({v0.z, v1.z, v2.z});
+      if (tMaxX < minX || tMinX > maxX || tMaxZ < minZ || tMinZ > maxZ) continue;
+
+      const Vec3f fn = cross(v1 - v0, v2 - v0);
+      const float fnLen = length(fn);
+      if (fnLen < 1e-6f) continue;
+      const float triArea = 0.5f * fnLen;
+      const Vec3f n = fn * (1.0f / fnLen);
+      const float tMinY = std::min({v0.y, v1.y, v2.y});
+      const float tMaxY = std::max({v0.y, v1.y, v2.y});
+
+      const int ix0 = std::clamp(static_cast<int>(std::floor((tMinX - minX) * invCell)), 0, static_cast<int>(dim) - 1);
+      const int ix1 = std::clamp(static_cast<int>(std::floor((tMaxX - minX) * invCell)), 0, static_cast<int>(dim) - 1);
+      const int iz0 = std::clamp(static_cast<int>(std::floor((tMinZ - minZ) * invCell)), 0, static_cast<int>(dim) - 1);
+      const int iz1 = std::clamp(static_cast<int>(std::floor((tMaxZ - minZ) * invCell)), 0, static_cast<int>(dim) - 1);
+
+      const float area2D = edgeFn2D(v0.x, v0.z, v1.x, v1.z, v2.x, v2.z);
+      const bool hasProj2D = std::fabs(n.y) >= 0.15f && std::fabs(area2D) > 1e-5f;
+
+      if (ix0 == ix1 && iz0 == iz1) {
+        auto& c = accum[static_cast<std::size_t>(iz0) * dim + static_cast<std::size_t>(ix0)];
+        c.hasGeom = true;
+        c.minAnyY = std::min(c.minAnyY, tMinY);
+        c.maxTopY = std::max(c.maxTopY, tMaxY);
+        if (n.y > 0.25f || inst.doubleSided) {
+          c.groundY = std::min(c.groundY, tMinY);
+          c.posHorizArea += triArea * std::max(std::fabs(n.y), 0.25f);
+        }
+        if (n.y < -0.25f) c.negNormalArea += triArea * (-n.y);
+        if (std::fabs(n.y) >= 0.25f || inst.doubleSided) c.maxHorizY = std::max(c.maxHorizY, tMaxY);
+        if (inst.doubleSided) c.canopyArea += triArea;
+        c.totalArea += triArea;
+        c.albedoSum = c.albedoSum + alb * triArea;
+        c.albedoArea += triArea;
+        continue;
+      }
+
+      if (!hasProj2D) {
+        // Near-vertical wall/cliff: stamp covered cells along the projected segment without counting as roof slab.
+        const int coveredCells = std::max((ix1 - ix0 + 1) * (iz1 - iz0 + 1), 1);
+        const float perCellArea = triArea / static_cast<float>(coveredCells);
+        const float halfDiag = 0.72f * cellSize;
+        const auto distPointSegSq = [](float px, float pz, float ax, float az, float bx, float bz) noexcept {
+          const float abx = bx - ax, abz = bz - az;
+          const float len2 = abx * abx + abz * abz;
+          const float t = len2 > 1e-8f ? std::clamp(((px - ax) * abx + (pz - az) * abz) / len2, 0.0f, 1.0f) : 0.0f;
+          const float dx = px - (ax + abx * t), dz = pz - (az + abz * t);
+          return dx * dx + dz * dz;
+        };
+        for (int iz = iz0; iz <= iz1; ++iz) {
+          const float cz = minZ + (static_cast<float>(iz) + 0.5f) * cellSize;
+          for (int ix = ix0; ix <= ix1; ++ix) {
+            const float cx = minX + (static_cast<float>(ix) + 0.5f) * cellSize;
+            const float d2 = std::min({distPointSegSq(cx, cz, v0.x, v0.z, v1.x, v1.z),
+                                       distPointSegSq(cx, cz, v1.x, v1.z, v2.x, v2.z),
+                                       distPointSegSq(cx, cz, v2.x, v2.z, v0.x, v0.z)});
+            if (d2 > halfDiag * halfDiag) continue;
+            auto& c = accum[static_cast<std::size_t>(iz) * dim + static_cast<std::size_t>(ix)];
+            c.hasGeom = true;
+            c.minAnyY = std::min(c.minAnyY, tMinY);
+            c.maxTopY = std::max(c.maxTopY, tMaxY);
+            if (inst.doubleSided) c.canopyArea += perCellArea;
+            c.totalArea += perCellArea;
+            c.albedoSum = c.albedoSum + alb * perCellArea;
+            c.albedoArea += perCellArea;
+          }
+        }
+        continue;
+      }
+
+      const float invArea2D = 1.0f / area2D;
+      const float sign2D = area2D > 0.0f ? 1.0f : -1.0f;
+      const float e0Len = std::hypot(v2.x - v1.x, v2.z - v1.z);
+      const float e1Len = std::hypot(v0.x - v2.x, v0.z - v2.z);
+      const float e2Len = std::hypot(v1.x - v0.x, v1.z - v0.z);
+      const float tol0 = -0.55f * cellSize * e0Len;
+      const float tol1 = -0.55f * cellSize * e1Len;
+      const float tol2 = -0.55f * cellSize * e2Len;
+      const float sampleArea = std::min(triArea, cellArea);
+      const float horizContrib = sampleArea * std::max(std::fabs(n.y), 0.25f);
+
+      for (int iz = iz0; iz <= iz1; ++iz) {
+        const float cz = minZ + (static_cast<float>(iz) + 0.5f) * cellSize;
+        for (int ix = ix0; ix <= ix1; ++ix) {
+          const float cx = minX + (static_cast<float>(ix) + 0.5f) * cellSize;
+          const float w0 = edgeFn2D(v1.x, v1.z, v2.x, v2.z, cx, cz) * sign2D;
+          const float w1 = edgeFn2D(v2.x, v2.z, v0.x, v0.z, cx, cz) * sign2D;
+          const float w2 = edgeFn2D(v0.x, v0.z, v1.x, v1.z, cx, cz) * sign2D;
+          if (w0 < tol0 || w1 < tol1 || w2 < tol2) continue;
+          const float b0 = std::clamp(w0 * sign2D * invArea2D, 0.0f, 1.0f);
+          const float b1 = std::clamp(w1 * sign2D * invArea2D, 0.0f, 1.0f);
+          const float b2 = std::clamp(1.0f - b0 - b1, 0.0f, 1.0f);
+          const float y = std::clamp(b0 * v0.y + b1 * v1.y + b2 * v2.y, tMinY, tMaxY);
+
+          auto& c = accum[static_cast<std::size_t>(iz) * dim + static_cast<std::size_t>(ix)];
+          c.hasGeom = true;
+          c.minAnyY = std::min(c.minAnyY, y);
+          c.maxTopY = std::max(c.maxTopY, y);
+          if (n.y > 0.25f || inst.doubleSided) {
+            c.groundY = std::min(c.groundY, y);
+            c.posHorizArea += horizContrib;
+          }
+          if (n.y < -0.25f) c.negNormalArea += sampleArea * (-n.y);
+          if (std::fabs(n.y) >= 0.25f || inst.doubleSided) c.maxHorizY = std::max(c.maxHorizY, y);
+          if (inst.doubleSided) c.canopyArea += sampleArea;
+          c.totalArea += sampleArea;
+          c.albedoSum = c.albedoSum + alb * sampleArea;
+          c.albedoArea += sampleArea;
+        }
+      }
+    }
+  }
+
+  // Finalize per-cell dual-layer heights, overhang roof coverage, canopy density, and albedo.
+  std::vector<float> groundYArr(cellCount, 0.0f);
+  std::vector<float> roofTopYArr(cellCount, 0.0f);
+  std::vector<float> roofCovArr(cellCount, 0.0f);
+  std::vector<float> canopyArr(cellCount, 0.0f);
+  std::vector<std::uint8_t> geomArr(cellCount, 0U);
+  for (std::size_t i = 0; i < cellCount; ++i) {
+    const auto& c = accum[i];
+    if (!c.hasGeom) continue;
+    geomArr[i] = 1U;
+    const float gY = std::isfinite(c.groundY) && c.groundY < 1e30f ? c.groundY : c.minAnyY;
+    const float topY = std::max(c.maxTopY, gY);
+    const float horizTop = (c.maxHorizY > -1e30f) ? c.maxHorizY : topY;
+    groundYArr[i] = gY;
+    roofTopYArr[i] = topY;
+
+    const float canopyFrac = (c.totalArea > 1e-5f) ? std::clamp(c.canopyArea / c.totalArea, 0.0f, 1.0f) : 0.0f;
+    canopyArr[i] = canopyFrac;
+    const float clearance = horizTop - gY;
+    float roofCov = 0.0f;
+    if (clearance > 1.2f) {
+      if (c.negNormalArea > 0.15f * cellArea) {
+        // Explicit downward-facing ceiling / box roof above ground.
+        const float solidCov = std::clamp(c.negNormalArea / (0.60f * cellArea), 0.35f, 1.0f);
+        roofCov = canopyFrac > 0.45f ? std::clamp(solidCov * 0.62f, 0.30f, 0.72f) : solidCov;
+      } else if (c.posHorizArea > 1.25f * cellArea) {
+        // Two overlapping upward layers (e.g. ground + single-sided roof slab or tree canopy).
+        const float extraLayer = std::clamp((c.posHorizArea - cellArea) / (0.60f * cellArea), 0.35f, 1.0f);
+        roofCov = canopyFrac > 0.40f ? std::clamp(extraLayer * 0.62f, 0.30f, 0.72f) : extraLayer;
+      }
+    }
+    roofCovArr[i] = roofCov;
+  }
+
+  // 8-azimuth macro horizon ray-march (E, NE, N, NW, W, SW, S, SE) computing analytical V_sky_open & V_sky_under.
+  static constexpr int kDx[8] = {1, 1, 0, -1, -1, -1, 0, 1};
+  static constexpr int kDz[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+  static constexpr float kStepScale[8] = {1.0f, 1.41421356f, 1.0f, 1.41421356f, 1.0f, 1.41421356f, 1.0f, 1.41421356f};
+  static constexpr int kHorizonRadius = 24;
+  static constexpr int kSideOpenRadius = 8;
+
+  auto out = std::make_shared<atlantis::renderer::FarFieldSkyGiData>();
+  out->dimX = dim;
+  out->dimZ = dim;
+  out->boundsMinXZ = {minX, minZ};
+  out->boundsMaxXZ = {maxX, maxZ};
+  out->minY = sMin.y;
+  out->maxY = sMax.y;
+  out->sceneGeneration = sceneGeneration;
+  out->uploadRevision = uploadRevision;
+  out->cells.assign(cellCount, std::array<std::uint32_t, 4>{0U, 0U, 0U, 0U});
+
+  for (int iz = 0; iz < static_cast<int>(dim); ++iz) {
+    for (int ix = 0; ix < static_cast<int>(dim); ++ix) {
+      const std::size_t idx = static_cast<std::size_t>(iz) * dim + static_cast<std::size_t>(ix);
+      if (geomArr[idx] == 0U) continue;
+      const float yRef = groundYArr[idx] + 0.35f;
+      const float roofCov = roofCovArr[idx];
+      float skyVisOpenSum = 0.0f;
+      float sideOpenSum = 0.0f;
+      std::uint32_t horizonNibbles = 0U;
+
+      for (int k = 0; k < 8; ++k) {
+        const float stepWorld = cellSize * kStepScale[k];
+        float maxSin = 0.0f;
+        int roofExitStep = 0;
+        for (int r = 1; r <= kHorizonRadius; ++r) {
+          const int nx = ix + r * kDx[k];
+          const int nz = iz + r * kDz[k];
+          if (nx < 0 || nz < 0 || nx >= static_cast<int>(dim) || nz >= static_cast<int>(dim)) {
+            if (roofExitStep == 0 && r <= kSideOpenRadius) roofExitStep = r;
+            break;
+          }
+          const std::size_t nIdx = static_cast<std::size_t>(nz) * dim + static_cast<std::size_t>(nx);
+          if (geomArr[nIdx] != 0U) {
+            // An adjacent overhang/canopy cell has open air underneath; only solid terrain/walls block low horizon rays.
+            const bool neighborIsOverhang = (roofCovArr[nIdx] >= 0.25f);
+            float occTopY = roofTopYArr[nIdx];
+            if (neighborIsOverhang) {
+              occTopY = (roofCov >= 0.25f)
+                            ? groundYArr[nIdx]
+                            : (groundYArr[nIdx] + (roofTopYArr[nIdx] - groundYArr[nIdx]) *
+                                                      std::clamp(roofCovArr[nIdx], 0.0f, 1.0f));
+            }
+            const float dy = occTopY - yRef;
+            if (dy > 0.0f) {
+              const float distXZ = static_cast<float>(r) * stepWorld;
+              const float s = dy / std::sqrt(distXZ * distXZ + dy * dy);
+              if (s > maxSin) maxSin = s;
+            }
+            if (roofExitStep == 0 && r <= kSideOpenRadius && !neighborIsOverhang) {
+              // Neighbor cell is open overhead and not blocked by a solid wall at roof height.
+              if (roofTopYArr[nIdx] <= yRef + 1.5f) roofExitStep = r;
+            }
+          } else if (roofExitStep == 0 && r <= kSideOpenRadius) {
+            roofExitStep = r;
+          }
+        }
+        maxSin = std::clamp(maxSin, 0.0f, 1.0f);
+        const std::uint32_t q = static_cast<std::uint32_t>(std::lround(maxSin * 15.0f)) & 0xFU;
+        horizonNibbles |= (q << static_cast<std::uint32_t>(k * 4));
+        const float cosSq = 1.0f - maxSin * maxSin;
+        skyVisOpenSum += cosSq;
+        if (roofCov > 0.01f && roofExitStep > 0) {
+          sideOpenSum += (1.0f / static_cast<float>(roofExitStep)) * cosSq;
+        }
+      }
+
+      const float skyVisOpen = std::clamp(skyVisOpenSum * 0.125f, 0.0f, 1.0f);
+      float skyVisUnder = skyVisOpen;
+      if (roofCov > 0.01f) {
+        const float sideOpen = std::clamp(sideOpenSum * 0.125f, 0.0f, 1.0f);
+        skyVisUnder = std::clamp(skyVisOpen * (1.0f - roofCov * (1.0f - 0.30f * sideOpen)), 0.0f, 1.0f);
+      }
+
+      const auto& c = accum[idx];
+      const Vec3f alb =
+          c.albedoArea > 1e-6f ? (c.albedoSum * (1.0f / c.albedoArea)) : Vec3f{0.5f, 0.5f, 0.5f};
+      const std::uint32_t canopy7 =
+          static_cast<std::uint32_t>(std::lround(std::clamp(canopyArr[idx], 0.0f, 1.0f) * 127.0f)) & 0x7FU;
+      const std::uint32_t word0 = packHalf2Cpu(groundYArr[idx], roofTopYArr[idx]);
+      const std::uint32_t word1 = quantizeUnorm8(skyVisOpen) | (quantizeUnorm8(skyVisUnder) << 8U) |
+                                  (quantizeUnorm8(roofCov) << 16U) | (((1U) | (canopy7 << 1U)) << 24U);
+      const std::uint32_t word2 =
+          quantizeUnorm8(alb.x) | (quantizeUnorm8(alb.y) << 8U) | (quantizeUnorm8(alb.z) << 16U);
+      out->cells[idx] = {word0, word1, word2, horizonNibbles};
+    }
+  }
+  return out;
+}
+
+std::shared_ptr<atlantis::renderer::FarFieldSkyGiData> recenterFarFieldSkyGi(
+    const StaticVoxelSceneCache& cache, const std::array<float, 2>& focusXZ, std::uint64_t sceneGeneration,
+    std::uint64_t uploadRevision) {
+  if (!cache.meshes || cache.instances.empty() || cache.farFieldDim < 8U) return nullptr;
+  std::vector<VoxelMeshInstance> active;
+  active.reserve(cache.instances.size());
+  for (const auto& inst : cache.instances) {
+    const auto git = cache.meshes->find(inst.meshAsset);
+    if (git == cache.meshes->end() || git->second.positions.empty()) continue;
+    active.push_back(VoxelMeshInstance{
+        .geometry = &git->second,
+        .worldMatrix = inst.worldMatrix,
+        .linearAlbedo = inst.linearAlbedo,
+        .linearEmissive = inst.linearEmissive,
+        .worldMin = inst.worldMin,
+        .worldMax = inst.worldMax,
+        .hasWorldBounds = true,
+        .pureMetal = inst.pureMetal,
+        .doubleSided = inst.doubleSided,
+    });
+  }
+  return buildFarFieldSkyGi(active, cache.farFieldDim, focusXZ, sceneGeneration, uploadRevision);
 }
 
 }  // namespace atlantis::runtime::detail
