@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace atlantis::runtime {
 namespace {
@@ -401,7 +402,11 @@ const std::array<float, 36>& DynamicLightHost::resolveProceduralSkyIrradianceSh(
     key.sunColor = {d.color[0], d.color[1], d.color[2]};
     key.sunIntensity = d.intensity;
   }
-  if (!skyShCacheValid_ || std::memcmp(&key, &skyShCacheKey_, sizeof(SkyShCacheKey)) != 0) {
+  const bool cacheHit =
+      skyShCacheValid_ && std::memcmp(&key.gpu, &skyShCacheKey_.gpu, sizeof(SkyAtmosphereData)) == 0 &&
+      key.hasSun == skyShCacheKey_.hasSun && key.sunDir == skyShCacheKey_.sunDir &&
+      key.sunColor == skyShCacheKey_.sunColor && key.sunIntensity == skyShCacheKey_.sunIntensity;
+  if (!cacheHit) {
     skyShCache_ = computeProceduralSkyIrradianceSh(
         key.gpu, Vec3{key.sunDir[0], key.sunDir[1], key.sunDir[2]}, key.sunColor, key.sunIntensity, key.hasSun);
     skyShCacheKey_ = key;
