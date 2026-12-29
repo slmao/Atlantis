@@ -392,6 +392,72 @@ internal struct NativeProjectedDecal
     };
 }
 
+// 136-byte sequential layout matching AtlantisPbrDecalV1 in atlantis_runtime_capi.h (Spec 0346 R4 / C ABI v1.35).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePbrDecalV1
+{
+    public uint StructSize;
+    public float PosX, PosY, PosZ;
+    public float EulerX, EulerY, EulerZ;
+    public float HalfExtentX, HalfExtentY, HalfExtentZ;
+    public float BaseColorR, BaseColorG, BaseColorB, BaseColorA;
+    public float ShapeParam0, ShapeParam1, ShapeParam2;
+    public float NormalFadeMin;
+    public float VerticalFade;
+    public float UvScaleX, UvScaleY;
+    public float Roughness;
+    public float Metallic;
+    public float AoStrength;
+    public float NormalStrength;
+    public float AlbedoWeight;
+    public float NormalWeight;
+    public float PbrWeight;
+    public uint Shape;
+    public uint ReceiverMask;
+    public uint AlbedoTexture;
+    public uint NormalTexture;
+    public uint ArmTexture;
+    public int SortOrder;
+
+    internal static unsafe NativePbrDecalV1 From(in PbrDecal d) => new()
+    {
+        StructSize = (uint)sizeof(NativePbrDecalV1),
+        PosX = d.Position.X,
+        PosY = d.Position.Y,
+        PosZ = d.Position.Z,
+        EulerX = d.EulerRadians.X,
+        EulerY = d.EulerRadians.Y,
+        EulerZ = d.EulerRadians.Z,
+        HalfExtentX = d.HalfExtents.X,
+        HalfExtentY = d.HalfExtents.Y,
+        HalfExtentZ = d.HalfExtents.Z,
+        BaseColorR = d.BaseColor.R,
+        BaseColorG = d.BaseColor.G,
+        BaseColorB = d.BaseColor.B,
+        BaseColorA = d.BaseColor.A,
+        ShapeParam0 = d.ShapeParams.X,
+        ShapeParam1 = d.ShapeParams.Y,
+        ShapeParam2 = d.ShapeParams.Z,
+        NormalFadeMin = d.NormalFadeMin,
+        VerticalFade = d.VerticalFade,
+        UvScaleX = d.UvScaleX,
+        UvScaleY = d.UvScaleY,
+        Roughness = d.Roughness,
+        Metallic = d.Metallic,
+        AoStrength = d.AoStrength,
+        NormalStrength = d.NormalStrength,
+        AlbedoWeight = d.AlbedoWeight,
+        NormalWeight = d.NormalWeight,
+        PbrWeight = d.PbrWeight,
+        Shape = (uint)d.Shape,
+        ReceiverMask = (uint)d.ReceiverMask,
+        AlbedoTexture = d.AlbedoTexture.Value,
+        NormalTexture = d.NormalTexture.Value,
+        ArmTexture = d.ArmTexture.Value,
+        SortOrder = d.SortOrder,
+    };
+}
+
 // 16-byte sequential layout matching AtlantisAnimationPoseSample in atlantis_runtime_capi.h (Spec 0279 R1 / C ABI v1.14).
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeAnimationPoseSample

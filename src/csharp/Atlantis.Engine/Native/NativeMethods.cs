@@ -287,10 +287,18 @@ internal static unsafe partial class NativeMethods
                                                                        out uint outHandle);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_decal_upload_texture_rgba8_ex(nint runtime, uint width, uint height,
+                                                                          byte* rgbaPixels, uint byteCount, uint filter,
+                                                                          uint colorSpace, out uint outHandle);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_decal_release_texture(nint runtime, uint handle);
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_projected_decals(nint runtime, NativeProjectedDecal* decals, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_pbr_decals(nint runtime, NativePbrDecalV1* decals, uint count);
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_submit_animation_poses(nint runtime, NativeAnimationPoseCommand* commands, uint count);

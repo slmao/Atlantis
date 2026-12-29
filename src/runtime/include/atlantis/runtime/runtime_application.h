@@ -519,14 +519,18 @@ class RuntimeApplication {
                                      std::span<const UiSubmittedBatch> batches);
   [[nodiscard]] SafeAreaInsets safeAreaInsets() const noexcept;
   void setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept;
-  // Projected ground decals (Spec 0274 R4 / ADR 0311 D3).
+  // Projected ground & Deferred PBR decals (Spec 0274 / Spec 0346).
   [[nodiscard]] std::optional<std::uint32_t> registerDecalTextureRgba8(std::uint32_t width, std::uint32_t height,
                                                                        std::span<const std::uint8_t> rgbaPixels,
-                                                                       bool nearestFilter = false);
+                                                                       bool nearestFilter = false,
+                                                                       bool linearColorSpace = false);
   [[nodiscard]] bool releaseDecalTexture(std::uint32_t handle);
   [[nodiscard]] bool setProjectedDecals(std::span<const ProjectedDecalCommand> decals);
   void clearProjectedDecals() noexcept;
   [[nodiscard]] std::size_t projectedDecalCount() const noexcept;
+  [[nodiscard]] bool setPbrDecals(std::span<const DeferredPbrDecalCommand> decals);
+  void clearPbrDecals() noexcept;
+  [[nodiscard]] std::size_t pbrDecalCount() const noexcept;
   // Water surfaces (Spec 0281 / 0321 / 0332).
   [[nodiscard]] std::optional<std::uint32_t> registerWaterTextureRgba8(std::uint32_t width, std::uint32_t height,
                                                                        std::span<const std::uint8_t> rgbaPixels,

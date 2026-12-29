@@ -2218,6 +2218,13 @@ int32_t atlantis_rt_capture_frame_png(AtlantisRuntime* rt, const char* path_utf8
 int32_t atlantis_rt_decal_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
                                                const uint8_t* rgba_pixels, uint32_t byte_count, uint32_t filter,
                                                uint32_t* out_handle) {
+  return atlantis_rt_decal_upload_texture_rgba8_ex(rt, width, height, rgba_pixels, byte_count, filter,
+                                                   ATLANTIS_DECAL_COLOR_SPACE_SRGB, out_handle);
+}
+
+int32_t atlantis_rt_decal_upload_texture_rgba8_ex(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                                  const uint8_t* rgba_pixels, uint32_t byte_count, uint32_t filter,
+                                                  uint32_t color_space, uint32_t* out_handle) {
   clearLastError();
   try {
     if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
@@ -2227,8 +2234,12 @@ int32_t atlantis_rt_decal_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t wid
     if (filter != ATLANTIS_UI_FILTER_LINEAR && filter != ATLANTIS_UI_FILTER_NEAREST) {
       return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid decal texture filter");
     }
+    if (color_space != ATLANTIS_DECAL_COLOR_SPACE_SRGB && color_space != ATLANTIS_DECAL_COLOR_SPACE_LINEAR) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid decal texture color_space");
+    }
     const auto handle = rt->app->registerDecalTextureRgba8(
-        width, height, std::span<const std::uint8_t>(rgba_pixels, byte_count), filter == ATLANTIS_UI_FILTER_NEAREST);
+        width, height, std::span<const std::uint8_t>(rgba_pixels, byte_count), filter == ATLANTIS_UI_FILTER_NEAREST,
+        color_space == ATLANTIS_DECAL_COLOR_SPACE_LINEAR);
     if (!handle.has_value()) {
       return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "decal texture registration failed (bounds or capacity)");
     }
@@ -2237,7 +2248,68 @@ int32_t atlantis_rt_decal_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t wid
   } catch (const std::exception& e) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
-    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_decal_upload_texture_rgba8");
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_decal_upload_texture_rgba8_ex");
+  }
+}
+
+int32_t atlantis_rt_set_pbr_decals(AtlantisRuntime* rt, const AtlantisPbrDecalV1* decals, uint32_t count) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisPbrDecalV1) == 136u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) {
+      rt->app->clearPbrDecals();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (decals == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "pbr decals pointer is null");
+    }
+    if (count > atlantis::runtime::DecalHost::kMaxDecals) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "pbr decal count exceeds limit");
+    }
+    std::vector<atlantis::runtime::DeferredPbrDecalCommand> converted;
+    converted.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisPbrDecalV1& src = decals[i];
+      if (src.struct_size != sizeof(AtlantisPbrDecalV1)) {
+        return failWith(ATLANTIS_RESULT_ABI_MISMATCH, "AtlantisPbrDecalV1 struct_size mismatch");
+      }
+      if (src.shape > static_cast<uint32_t>(ATLANTIS_DECAL_SHAPE_DASHED_STRIP)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid pbr decal shape");
+      }
+      converted.push_back(atlantis::runtime::DeferredPbrDecalCommand{
+          .position = {src.position[0], src.position[1], src.position[2]},
+          .eulerRadians = {src.euler_radians[0], src.euler_radians[1], src.euler_radians[2]},
+          .halfExtents = {src.half_extents[0], src.half_extents[1], src.half_extents[2]},
+          .baseColor = {src.base_color[0], src.base_color[1], src.base_color[2], src.base_color[3]},
+          .shapeParams = {src.shape_params[0], src.shape_params[1], src.shape_params[2]},
+          .normalFadeMin = src.normal_fade_min,
+          .verticalFade = src.vertical_fade,
+          .uvScale = {src.uv_scale[0], src.uv_scale[1]},
+          .roughness = src.roughness,
+          .metallic = src.metallic,
+          .aoStrength = src.ao_strength,
+          .normalStrength = src.normal_strength,
+          .albedoWeight = src.albedo_weight,
+          .normalWeight = src.normal_weight,
+          .pbrWeight = src.pbr_weight,
+          .shape = static_cast<atlantis::renderer::DecalShape>(src.shape),
+          .receiverMask = src.receiver_mask,
+          .albedoTextureHandle = src.albedo_texture,
+          .normalTextureHandle = src.normal_texture,
+          .armTextureHandle = src.arm_texture,
+          .sortOrder = src.sort_order,
+      });
+    }
+    if (!rt->app->setPbrDecals(converted)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "pbr decal contains invalid range, non-finite field, receiver mask, or texture handle");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_pbr_decals");
   }
 }
 

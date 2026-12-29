@@ -125,18 +125,22 @@ struct ThreeColorPass {
       return std::nullopt;
     }
   }
-  if (!attachments.depth) return std::nullopt;
-  const auto extent = attachments.depth->depthTexture->extent();
+  if (colorIndex != 3) return std::nullopt;
+  const auto extent = attachments.colors[0]->hdrColorTarget->extent();
   for (const auto* binding : attachments.colors) {
     if (binding->hdrColorTarget->extent() != extent) return std::nullopt;
   }
+  if (attachments.depth && attachments.depth->depthTexture->extent() != extent) return std::nullopt;
   // Logical handles do not establish physical image identity. Check any
   // additional binding used in this pass against its writable attachments.
   for (std::size_t i = 0; i < graph.usageCount(pass); ++i) {
     const auto usage = graph.usage(pass, i);
     const auto* binding = findBinding(bindings, usage.resource);
     if (!binding) continue;
-    if (binding != attachments.depth && binding->depthTexture == attachments.depth->depthTexture) return std::nullopt;
+    if (attachments.depth && binding != attachments.depth &&
+        binding->depthTexture == attachments.depth->depthTexture) {
+      return std::nullopt;
+    }
     for (const auto* color : attachments.colors) {
       if (binding != color && binding->hdrColorTarget == color->hdrColorTarget) return std::nullopt;
     }
@@ -448,9 +452,14 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
     if (drawPass) {
       if (threeColors) {
         const auto& colors = threeColors->colors;
-        const auto& depth = *threeColors->depth;
-        commandList.beginThreeColorRendering(*colors[0]->hdrColorTarget, *colors[1]->hdrColorTarget,
-            *colors[2]->hdrColorTarget, *depth.depthTexture, colors[0]->colorClear, depth.depthClear);
+        if (threeColors->depth != nullptr) {
+          const auto& depth = *threeColors->depth;
+          commandList.beginThreeColorRendering(*colors[0]->hdrColorTarget, *colors[1]->hdrColorTarget,
+              *colors[2]->hdrColorTarget, *depth.depthTexture, colors[0]->colorClear, depth.depthClear);
+        } else {
+          commandList.beginThreeColorRendering(*colors[0]->hdrColorTarget, *colors[1]->hdrColorTarget,
+              *colors[2]->hdrColorTarget, colors[0]->colorClear);
+        }
         if (executeFn) executeFn(commandList);
         commandList.endRendering();
         continue;

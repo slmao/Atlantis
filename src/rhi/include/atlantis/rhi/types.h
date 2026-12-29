@@ -124,11 +124,13 @@ enum class DepthFormat {
 // colour src * 1 + dst * (1 - srcAlpha), alpha src * 1 + dst * (1 - srcAlpha).
 // Additive accumulates commutative HDR radiance while preserving destination alpha:
 // colour src * srcAlpha + dst * 1, alpha src * 0 + dst * 1.
+// PremultipliedAlphaRgbOnly (Spec 0346 / ADR 0380): premultiplied RGB over while preserving destination alpha (e.g. G-Buffer AO).
 enum class ColorBlendMode {
   Disabled,
   AlphaBlend,
   PremultipliedAlpha,
   Additive,
+  PremultipliedAlphaRgbOnly,
 };
 
 // Closed triangle face-culling mode (ADR 0258 D1; ADR 0311 D1). None preserves

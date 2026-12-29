@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 34u
+#define ATLANTIS_CAPI_VERSION_MINOR 35u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1215,6 +1215,49 @@ ATLANTIS_CAPI_API int32_t atlantis_physics_read_changes(const AtlantisPhysicsWor
                                                         uint32_t* out_required);
 ATLANTIS_CAPI_API int32_t atlantis_physics_world_get_stats(const AtlantisPhysicsWorld* world,
                                                            AtlantisPhysicsWorldStatsV1* out_stats);
+
+/* Deferred PBR G-Buffer Decals C ABI (v1.35, Spec 0346 R4 / ADR 0380). */
+typedef enum AtlantisDecalColorSpace {
+  ATLANTIS_DECAL_COLOR_SPACE_SRGB = 0,
+  ATLANTIS_DECAL_COLOR_SPACE_LINEAR = 1
+} AtlantisDecalColorSpace;
+
+#define ATLANTIS_DECAL_RECEIVER_TERRAIN (1u << 0)
+#define ATLANTIS_DECAL_RECEIVER_GEOMETRY (1u << 1)
+#define ATLANTIS_DECAL_RECEIVER_FOLIAGE (1u << 2)
+#define ATLANTIS_DECAL_RECEIVER_DEFAULT (ATLANTIS_DECAL_RECEIVER_TERRAIN | ATLANTIS_DECAL_RECEIVER_GEOMETRY)
+
+typedef struct AtlantisPbrDecalV1 {
+  uint32_t struct_size;
+  float position[3];
+  float euler_radians[3];
+  float half_extents[3];
+  float base_color[4];
+  float shape_params[3];
+  float normal_fade_min;
+  float vertical_fade;
+  float uv_scale[2];
+  float roughness;
+  float metallic;
+  float ao_strength;
+  float normal_strength;
+  float albedo_weight;
+  float normal_weight;
+  float pbr_weight;
+  uint32_t shape;
+  uint32_t receiver_mask;
+  uint32_t albedo_texture;
+  uint32_t normal_texture;
+  uint32_t arm_texture;
+  int32_t sort_order;
+} AtlantisPbrDecalV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_decal_upload_texture_rgba8_ex(AtlantisRuntime* rt, uint32_t width,
+                                                                    uint32_t height, const uint8_t* rgba_pixels,
+                                                                    uint32_t byte_count, uint32_t filter,
+                                                                    uint32_t color_space, uint32_t* out_handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_pbr_decals(AtlantisRuntime* rt, const AtlantisPbrDecalV1* decals,
+                                                     uint32_t count);
 
 #ifdef __cplusplus
 }

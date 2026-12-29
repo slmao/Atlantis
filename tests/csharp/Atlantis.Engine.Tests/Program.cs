@@ -199,6 +199,9 @@ internal static class Program
                 case "color-grading":
                     TestColorGradingHeadless();
                     break;
+                case "pbr-decals":
+                    TestPbrDecalsHeadless();
+                    break;
                 case "live-lights-and-wind":
                     TestLiveLightsAndWind(opts);
                     break;
@@ -10113,6 +10116,47 @@ internal static class Program
         view.ClearAll();
         Assert(view.CurrentColorGrading == ColorGradingSettings.Default, "Expected ClearAll to reset ColorGrading");
         Console.WriteLine("PASS engine color-grading (0 B steady-state alloc across 1,000 updates)");
+    }
+
+    private static void TestPbrDecalsHeadless()
+    {
+        var view = new HeadlessDecalView();
+        byte[] px = { 128, 128, 255, 255 };
+        var alb = view.UploadTextureRgba8(1u, 1u, px, false, DecalColorSpace.Srgb);
+        var nrm = view.UploadTextureRgba8(1u, 1u, px, false, DecalColorSpace.Linear);
+        var arm = view.UploadTextureRgba8(1u, 1u, px, false, DecalColorSpace.Linear);
+        Assert(alb.IsValid && nrm.IsValid && arm.IsValid, "Expected valid PBR decal handles");
+
+        view.DrawPbrQuad(Vector3.Zero, new Vector3(2f, 0.5f, 2f), 0.25f, DecalColor.White,
+            roughness: 0.15f, metallic: 0.0f, albedoTexture: alb, normalTexture: nrm, armTexture: arm,
+            receiverMask: DecalReceiverMask.Terrain, sortOrder: 3);
+        Assert(view.PbrCount == 1 && view.PbrDecals[0].ReceiverMask == DecalReceiverMask.Terrain, "Expected PBR decal recorded");
+        view.ClearPbr();
+        Assert(view.PbrCount == 0, "Expected cleared PBR decals");
+
+        bool threw = false;
+        try
+        {
+            view.DrawPbrQuad(Vector3.Zero, Vector3.One, 0f, DecalColor.White, normalTexture: new DecalTextureHandle(9999u));
+        }
+        catch (ArgumentException) { threw = true; }
+        Assert(threw, "Expected invalid normal texture handle to throw");
+
+        // Warm backing list capacity then assert 0 B steady-state managed allocation across 1,000 submit+clear cycles.
+        var decal = new PbrDecal(Vector3.Zero, Vector3.Zero, new Vector3(1f, 0.5f, 1f), DecalColor.White,
+            Roughness: 0.25f, AlbedoTexture: alb, NormalTexture: nrm, ArmTexture: arm);
+        view.DrawPbr(in decal);
+        view.ClearPbr();
+        long allocStart = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; ++i)
+        {
+            view.DrawPbr(in decal);
+            view.ClearPbr();
+        }
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
+        Assert(allocBytes == 0L, $"Expected 0 B steady-state alloc in HeadlessDecalView.DrawPbr/ClearPbr, got {allocBytes} B");
+        Assert(view.ReleaseTexture(alb) && view.ReleaseTexture(nrm) && view.ReleaseTexture(arm), "Expected clean release");
+        Console.WriteLine("PASS engine pbr-decals (136 B layout, 0 B steady-state alloc across 1,000 cycles)");
     }
 
     private sealed class MockEmissiveWorld : IWorldView

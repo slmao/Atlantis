@@ -174,6 +174,10 @@ class CommandList {
                                         Texture&, ClearColorValue, float) {
     ATLANTIS_CHECK_MSG(false, "three HDR attachments are unsupported by this command list");
   }
+  // Spec 0346 / ADR 0380: depthless 3-MRT RGBA16F scope (clears all three attachments to colorClear).
+  virtual void beginThreeColorRendering(HdrColorTarget&, HdrColorTarget&, HdrColorTarget&, ClearColorValue) {
+    ATLANTIS_CHECK_MSG(false, "depthless three HDR attachments are unsupported by this command list");
+  }
 
   // Compatibility entry for SSGI callers (ADR-0214).
   virtual void beginDiffuseGiRendering(HdrColorTarget& color, HdrColorTarget& response, HdrColorTarget& fallback,

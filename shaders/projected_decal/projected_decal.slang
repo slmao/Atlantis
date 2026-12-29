@@ -5,6 +5,7 @@
 // shared storage buffer bound at set 0 binding 9 (vertex) and binding 10 (fragment).
 
 #include "../deferred_opaque_probe/camera.slang"
+#include "../common/decal_shapes.slang"
 
 struct DecalGpuRecord {
     // Column-major 4x4 OBB transform (unit cube [-0.5, 0.5]^3 -> world).
@@ -78,72 +79,6 @@ Varying vertexMain(VertexInput input) {
     return output;
 }
 
-static const float kTwoPi = 6.28318530718;
-
-float evaluateAnalyticalShape(float2 localXZ, float4 sp) {
-    uint kind = (uint)(sp.x + 0.5);
-    if (kind == 0u) {
-        // Quad / TexturedQuad: soft 1-pixel edge anti-aliasing at box XZ boundary.
-        float2 edgeDist = 0.5 - abs(localXZ);
-        float d = min(edgeDist.x, edgeDist.y);
-        float aa = max(fwidth(d), 1e-4);
-        return saturate(d / aa);
-    }
-
-    if (kind == 1u || kind == 2u) {
-        // Ring (1) or DashedRing (2): outer radius 0.5, inner radius sp.y in [0, 0.495].
-        float r = length(localXZ);
-        float aa = max(fwidth(r), 1e-4);
-        float innerR = clamp(sp.y, 0.0, 0.495);
-        float outerMask = 1.0 - smoothstep(0.5 - aa, 0.5, r);
-        float innerMask = (innerR > 1e-4) ? smoothstep(innerR - aa, innerR, r) : 1.0;
-        float coverage = outerMask * innerMask;
-        if (kind == 2u) {
-            float dashCount = max(sp.z, 1.0);
-            float phase = sp.w;
-            float angle = atan2(localXZ.y, localXZ.x); // [-pi, pi]
-            float u = frac(angle / kTwoPi * dashCount + phase);
-            float du = max(fwidth(angle / kTwoPi * dashCount), 1e-4);
-            // 58% solid dash, 42% gap with anti-aliased transitions at 0 and 0.58.
-            float duty = 0.58;
-            float rise = smoothstep(0.0, min(du, 0.12), u);
-            float fall = 1.0 - smoothstep(duty - min(du, 0.12), duty, u);
-            coverage *= rise * fall;
-        }
-        return saturate(coverage);
-    }
-
-    if (kind == 3u) {
-        // SoftDisc: smooth radial falloff from center (0) to radius 0.5.
-        float r = saturate(length(localXZ) * 2.0);
-        float falloff = max(sp.y, 0.25);
-        return pow(saturate(1.0 - r * r), falloff);
-    }
-
-    if (kind == 4u) {
-        // DashedStrip: stripe along local +X (length [-0.5, 0.5]) with anti-aliased side edges (Z) and dashes (X).
-        float edgeZ = 0.5 - abs(localXZ.y);
-        float aaZ = max(fwidth(edgeZ), 1e-4);
-        float sideMask = saturate(edgeZ / aaZ);
-
-        float repeat = max(sp.y, 1.0);
-        float duty = clamp(sp.z, 0.05, 1.0);
-        float phase = sp.w;
-        float coordX = (localXZ.x + 0.5) * repeat + phase;
-        float u = frac(coordX);
-        float du = max(fwidth(coordX), 1e-4);
-        float endFade = saturate((0.5 - abs(localXZ.x)) / max(fwidth(localXZ.x), 1e-4));
-        if (duty >= 0.995) {
-            return saturate(sideMask * endFade);
-        }
-        float rise = smoothstep(0.0, min(du, 0.12), u);
-        float fall = 1.0 - smoothstep(duty - min(du, 0.12), duty, u);
-        return saturate(sideMask * endFade * rise * fall);
-    }
-
-    return 0.0;
-}
-
 [shader("fragment")]
 float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     int3 pixelAddr = int3(int2(fragCoord.xy), 0);
@@ -163,7 +98,7 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     // Evaluate derivatives BEFORE any non-uniform discard so ddx/ddy/fwidth remain well-defined inside 2x2 quads.
     float3 dPdx = ddx(worldPosition);
     float3 dPdy = ddy(worldPosition);
-    float shapeMask = evaluateAnalyticalShape(localPos.xz, rec.shapeParams);
+    float shapeMask = evaluateAnalyticalDecalShape(localPos.xz, rec.shapeParams);
     float2 uv = (localPos.xz + 0.5) * rec.fadeAndUv.zw;
     float4 texSample = decalTexture.SampleLevel(uv, 0.0);
 

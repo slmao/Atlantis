@@ -578,7 +578,7 @@ atlantis_declare_base_shader(
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
   VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
   VERTEX_STORAGE_BUFFER FRAGMENT_STORAGE_BUFFER_COUNT 1
-  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang" "${_atlantis_shader_src_root}/common/decal_shapes.slang" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
   GROUPS core runtime android
 )
 
@@ -713,7 +713,7 @@ atlantis_declare_vertex_variant(
   FRAGMENT_ID pbr_ibl
   DEFINES ATLANTIS_INSTANCED_WIND_PUSH=1
   UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang" "${_atlantis_shader_src_root}/common/decal_shapes.slang" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
   GROUPS core runtime android
 )
 
@@ -723,7 +723,7 @@ atlantis_declare_vertex_variant(
   FRAGMENT_ID pbr_ibl_normal_map
   DEFINES ATLANTIS_INSTANCED_WIND_PUSH=1
   UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 128
-  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
+  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang" "${_atlantis_shader_src_root}/common/decal_shapes.slang" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
   GROUPS core runtime android
 )
 
@@ -1371,6 +1371,37 @@ if(ATLANTIS_HOST_DESKTOP)
     VERTEX_ID ambient_occlusion/ao
     UNIFORM_STAGES fragment SAMPLER_COUNT 5 FRAGMENT_PUSH_BYTES 112
     SOURCE_DEPENDENCY "${_deferred_src}/records.slang" "${_deferred_src}/camera.slang"
+    GROUPS windows_deferred runtime
+  )
+
+  # Spec 0346 / ADR 0380: Deferred PBR G-Buffer Decals (3-MRT DBuffer accum + split surface/shading apply).
+  atlantis_declare_base_shader(
+    ID "deferred/pbr_decal_accum" NAME "deferred_pbr_decal_accum" SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_src}/pbr_decal_accum.slang"
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 6
+    VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
+    VERTEX_STORAGE_BUFFER FRAGMENT_STORAGE_BUFFER_COUNT 1
+    SOURCE_DEPENDENCY
+      "${_deferred_src}/camera.slang"
+      "${_deferred_src}/records.slang"
+      "${_atlantis_shader_src_root}/common/decal_shapes.slang"
+      "${_atlantis_common_spot}"
+      "${_atlantis_common_wind}"
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID "deferred/pbr_decal_apply_surface" NAME "deferred_pbr_decal_apply_surface" SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_src}/pbr_decal_apply_surface.slang"
+    VERTEX_ID ambient_occlusion/ao
+    UNIFORM_STAGES none SAMPLER_COUNT 1
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID "deferred/pbr_decal_apply_shading" NAME "deferred_pbr_decal_apply_shading" SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_src}/pbr_decal_apply_shading.slang"
+    VERTEX_ID ambient_occlusion/ao
+    UNIFORM_STAGES none SAMPLER_COUNT 3
+    SOURCE_DEPENDENCY "${_deferred_src}/records.slang"
     GROUPS windows_deferred runtime
   )
 

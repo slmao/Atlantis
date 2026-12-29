@@ -1528,7 +1528,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
         blendGi,
         deferredMotion ? &*deferredMotion : nullptr,
         deferredTerrainBlend ? &*deferredTerrainBlend : nullptr,
-        bindings.foliageScatter});
+        bindings.foliageScatter,
+        bindings.deferredPbrDecals});
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
@@ -1536,18 +1537,25 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   if (!deferredInput && prepared.forwardHasProbeWorldGi && view.forwardProbeWorld.ready()) {
     forwardProbeWorldGi.emplace(view.forwardProbeWorld.makeFrameInput(prepared.probeWorldDebugMode));
   }
-  std::array<rhi::HdrColorTarget*, 6> transientPoolSlots{};
+  std::array<rhi::HdrColorTarget*, 8> transientPoolSlots{};
   std::size_t transientPoolCount = 0;
+  auto pushPoolSlot = [&](rhi::HdrColorTarget* ptr) {
+    if (ptr == nullptr || transientPoolCount >= transientPoolSlots.size()) return;
+    for (std::size_t i = 0; i < transientPoolCount; ++i) {
+      if (transientPoolSlots[i] == ptr) return;
+    }
+    transientPoolSlots[transientPoolCount++] = ptr;
+  };
   if (deferredInput != nullptr) {
-    for (rhi::HdrColorTarget* rec : deferredInput->records) {
-      if (rec != nullptr) transientPoolSlots[transientPoolCount++] = rec;
-    }
-    if (view.hdrColorTarget) transientPoolSlots[transientPoolCount++] = view.hdrColorTarget.get();
-    if (deferredInput->diffuseGi != nullptr) {
-      transientPoolSlots[transientPoolCount++] = &deferredInput->diffuseGi->composition;
-    }
-    if (deferredInput->specularGi != nullptr) {
-      transientPoolSlots[transientPoolCount++] = &deferredInput->specularGi->composition;
+    for (rhi::HdrColorTarget* rec : deferredInput->records) pushPoolSlot(rec);
+    pushPoolSlot(view.hdrColorTarget.get());
+    if (deferredInput->diffuseGi != nullptr) pushPoolSlot(&deferredInput->diffuseGi->composition);
+    if (deferredInput->specularGi != nullptr) pushPoolSlot(&deferredInput->specularGi->composition);
+    if (deferredInput->pbrDecals != nullptr && !deferredInput->pbrDecals->batches.empty()) {
+      for (rhi::HdrColorTarget* db : deferredInput->pbrDecals->dbufferTargets) {
+        if (transientPoolCount >= 6U) break;
+        pushPoolSlot(db);
+      }
     }
   } else if (view.hdrColorTarget) {
     transientPoolSlots[transientPoolCount++] = view.hdrColorTarget.get();

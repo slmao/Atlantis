@@ -52,6 +52,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsFoliageScatter => _abiMinor >= 31u;
     internal bool SupportsAreaLights => _abiMinor >= 32u;
     internal bool SupportsColorGrading => _abiMinor >= 33u;
+    internal bool SupportsPbrDecals => _abiMinor >= 35u;
 
     internal static nint ActiveHandle
     {
@@ -1359,7 +1360,8 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         return false;
     }
 
-    internal DecalTextureHandle UploadDecalTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter)
+    internal DecalTextureHandle UploadDecalTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter,
+                                                        DecalColorSpace colorSpace = DecalColorSpace.Srgb)
     {
         if (width == 0u || height == 0u || rgbaPixels.IsEmpty)
             throw new ArgumentException("Decal texture dimensions and pixel buffer must be non-empty.");
@@ -1368,8 +1370,11 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         fixed (byte* ptr = rgbaPixels)
         {
             long t0 = Stopwatch.GetTimestamp();
-            rc = NativeMethods.atlantis_rt_decal_upload_texture_rgba8(
-                _handle, width, height, ptr, (uint)rgbaPixels.Length, nearestFilter ? 1u : 0u, out handle);
+            rc = SupportsPbrDecals
+                ? NativeMethods.atlantis_rt_decal_upload_texture_rgba8_ex(
+                    _handle, width, height, ptr, (uint)rgbaPixels.Length, nearestFilter ? 1u : 0u, (uint)colorSpace, out handle)
+                : NativeMethods.atlantis_rt_decal_upload_texture_rgba8(
+                    _handle, width, height, ptr, (uint)rgbaPixels.Length, nearestFilter ? 1u : 0u, out handle);
             _boundaryTicks += Stopwatch.GetTimestamp() - t0;
             _boundaryCrossings++;
         }
@@ -1407,6 +1412,28 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"SetProjectedDecals(count={decals.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetPbrDecals(ReadOnlySpan<NativePbrDecalV1> decals)
+    {
+        if (!SupportsPbrDecals) return;
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        if (decals.IsEmpty)
+        {
+            rc = NativeMethods.atlantis_rt_set_pbr_decals(_handle, null, 0u);
+        }
+        else
+        {
+            fixed (NativePbrDecalV1* ptr = decals)
+            {
+                rc = NativeMethods.atlantis_rt_set_pbr_decals(_handle, ptr, (uint)decals.Length);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetPbrDecals(count={decals.Length}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal void SetWaterSurfaces(ReadOnlySpan<NativeWaterSurface> surfaces)

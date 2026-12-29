@@ -1299,10 +1299,14 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   const auto* hdrFormat = std::get_if<atlantis::rhi::HdrFormat>(&params.colorFormat);
   const bool threeColors = params.hasDiffuseGiAttachments ||
       params.colorAttachmentLayout == atlantis::rhi::ColorAttachmentLayout::ThreeHdr;
-  if (threeColors && (!params.hasColorAttachment || !params.hasDepthAttachment ||
+  // Spec 0346 / ADR 0380: depthless ThreeHdr DBuffer permits uniform PremultipliedAlpha across all 3 MRTs.
+  const bool allowThreeColorBlend =
+      !params.hasDepthAttachment && params.colorBlendMode == atlantis::rhi::ColorBlendMode::PremultipliedAlpha;
+  if (threeColors && (!params.hasColorAttachment ||
       !hdrFormat || *hdrFormat != atlantis::rhi::HdrFormat::Rgba16Float ||
-      params.depthFormat != atlantis::rhi::DepthFormat::D32Sfloat ||
-      params.colorBlendMode != atlantis::rhi::ColorBlendMode::Disabled)) {
+      (params.hasDepthAttachment && params.depthFormat != atlantis::rhi::DepthFormat::D32Sfloat) ||
+      (params.colorBlendMode != atlantis::rhi::ColorBlendMode::Disabled && !allowThreeColorBlend) ||
+      (!params.hasDepthAttachment && params.hasDiffuseGiAttachments))) {
     return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
   }
   if (threeColors) {
@@ -1681,6 +1685,16 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
       colorBlendAttachment.blendEnable = VK_TRUE;
       colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
       colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+      colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+      colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+      colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+      colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+      break;
+    case atlantis::rhi::ColorBlendMode::PremultipliedAlphaRgbOnly:
+      // Spec 0346 / ADR 0380: premultiplied RGB over while keeping destination alpha intact (e.g. G-Buffer AO).
+      colorBlendAttachment.blendEnable = VK_TRUE;
+      colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+      colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
       colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
       colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
       colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;

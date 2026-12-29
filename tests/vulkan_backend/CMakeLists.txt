@@ -98,6 +98,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   specular_gi_gpu_tests.cpp
   motion_vectors_gpu_tests.cpp
   projected_decal_gpu_tests.cpp
+  deferred_pbr_decals_gpu_tests.cpp
   water_surface_gpu_tests.cpp
   terrain_splat_gpu_tests.cpp
   foliage_scatter_gpu_tests.cpp
