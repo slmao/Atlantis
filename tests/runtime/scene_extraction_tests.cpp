@@ -4,6 +4,7 @@
 
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/scene_types.h>
+#include <atlantis/runtime/light_host.h>
 #include <atlantis/runtime/scene_extraction.h>
 #include <atlantis/runtime/planar_reflection.h>
 #include <atlantis/runtime/scene_load.h>
@@ -1607,4 +1608,65 @@ TEST_CASE("Camera reprojection keeps identity and rejects an implicit cut", "[ru
   CHECK(atlantis::renderer::temporalHalton(1, 2) == Catch::Approx(0.5f));
   CHECK(atlantis::renderer::temporalHalton(2, 2) == Catch::Approx(0.25f));
   CHECK(atlantis::renderer::temporalHalton(2, 3) == Catch::Approx(2.0f / 3.0f));
+}
+
+TEST_CASE("extractSceneAreaLights derives forward -col2 normal and extractFrameLightingData skips Area lights",
+          "[runtime][scene_extraction][spec0346]") {
+  using namespace atlantis::runtime;
+  using atlantis::world::AreaEmissionMode;
+
+  Light area;
+  area.kind = LightKind::Area;
+  area.color = {1.0f, 0.5f, 0.25f};
+  area.intensity = 8.0f;
+  area.range = 12.0f;
+  area.areaWidth = 2.0f;
+  area.areaHeight = 1.0f;
+  area.areaTwoSided = false;
+  area.areaMode = AreaEmissionMode::DirectAndGi;
+
+  Light card = area;
+  card.areaTwoSided = true;
+  card.areaMode = AreaEmissionMode::GiOnly;
+
+  // Identity matrix: right = -col0 = (-1,0,0), up = col1 = (0,1,0), cross(right,up) = (0,0,-1) = -col2.
+  Mat4 id = identityMatrix();
+  id[12] = 1.0f;
+  id[13] = 2.5f;
+  id[14] = -3.0f;
+
+  // Pitch -pi/2 about X: col0=(1,0,0), col1=(0,0,-1), col2=(0,1,0) -> normal -col2=(0,-1,0) downward.
+  Mat4 down{1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 4.0f, 0, 1};
+
+  const std::vector<LightExtractionInput> inputs{
+      LightExtractionInput{area, id},
+      LightExtractionInput{card, down},
+  };
+
+  // Directional/Point extraction ignores Area lights completely.
+  const auto frameLights = extractFrameLightingData(inputs);
+  REQUIRE(frameLights.isOk());
+  CHECK(frameLights.value().directionalLightCount == 0U);
+  CHECK(frameLights.value().pointLightCount == 0U);
+
+  const auto extracted = extractSceneAreaLights(inputs);
+  REQUIRE(extracted.size() == 2U);
+
+  CHECK(extracted[0].position == std::array<float, 3>{1.0f, 2.5f, -3.0f});
+  CHECK(extracted[0].halfWidth == Catch::Approx(1.0f));
+  CHECK(extracted[0].halfHeight == Catch::Approx(0.5f));
+  CHECK(extracted[0].range == Catch::Approx(12.0f));
+  CHECK(extracted[0].flags == (kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi));
+  const V3 n0 = cross({extracted[0].right[0], extracted[0].right[1], extracted[0].right[2]},
+                      {extracted[0].up[0], extracted[0].up[1], extracted[0].up[2]});
+  CHECK(n0.x == Catch::Approx(0.0f).margin(1e-4f));
+  CHECK(n0.y == Catch::Approx(0.0f).margin(1e-4f));
+  CHECK(n0.z == Catch::Approx(-1.0f).margin(1e-4f));
+
+  CHECK(extracted[1].flags == (kAreaLightFlagTwoSided | kAreaLightFlagAffectGi));
+  const V3 n1 = cross({extracted[1].right[0], extracted[1].right[1], extracted[1].right[2]},
+                      {extracted[1].up[0], extracted[1].up[1], extracted[1].up[2]});
+  CHECK(n1.x == Catch::Approx(0.0f).margin(1e-4f));
+  CHECK(n1.y == Catch::Approx(-1.0f).margin(1e-4f));
+  CHECK(n1.z == Catch::Approx(0.0f).margin(1e-4f));
 }

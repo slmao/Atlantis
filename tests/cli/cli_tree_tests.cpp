@@ -104,7 +104,7 @@ TEST_CASE("atlantis: schema list and schema inspect", "[cli][tree]") {
   CHECK(json.out.str() ==
         envelope("schema inspect", kind.substr(0, kind.size() - 1) +
                                        ",\"kind\":\"enum\",\"version\":1,\"constants\":[{\"name\":\"Directional\","
-                                       "\"value\":0},{\"name\":\"Point\",\"value\":1}]}"));
+                                       "\"value\":0},{\"name\":\"Point\",\"value\":1},{\"name\":\"Area\",\"value\":2}]}"));
 }
 
 TEST_CASE("atlantis: world list and world inspect", "[cli][tree]") {

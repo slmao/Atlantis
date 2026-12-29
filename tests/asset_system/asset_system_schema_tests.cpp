@@ -189,7 +189,7 @@ constexpr FieldFlags kAssetRef = FieldFlags::Serializable | FieldFlags::AssetRef
 }  // namespace
 
 TEST_CASE("asset system schema: listing order and table check", "[asset_system][schema]") {
-  constexpr std::array<std::string_view, 28> kExpected{
+  constexpr std::array<std::string_view, 31> kExpected{
       "asset_system::MaterialAssetData",     "asset_system::MaterialKind",
       "asset_system::MaterialAlphaMode",     "asset_system::MaterialSamplerFilter",
       "asset_system::MaterialSamplerAddressMode", "asset_system::EntityRef",
@@ -205,8 +205,11 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
       "asset_system::scene::CameraFog",          "asset_system::scene::CameraBloom",
       "asset_system::scene::Renderable",         "asset_system::scene::Light",
       "asset_system::scene::LightKind",
+      "asset_system::scene::AreaTwoSidedSwitch",
+      "asset_system::scene::AreaEmissionMode",
       "asset_system::scene::LocalShadowSwitch",
       "asset_system::scene::PlanarReflectionSwitch",
+      "asset_system::scene::EmissiveOverrideSwitch",
       "asset_system::MirrorBackfaceSwitch",
       "asset_system::scene::ShadowPcfSwitch",
       "asset_system::MaterialTerrainTilingSpace",
@@ -217,9 +220,9 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
     CHECK(schema[i].name == kExpected[i]);
     const auto name = schema[i].name;
     const auto version = name == "asset_system::scene::Camera" ? 7U :
-        name == "asset_system::scene::Light" ? 5U :
+        name == "asset_system::scene::Light" ? 6U :
         name == "asset_system::MaterialAssetData" ? 4U :
-        name == "asset_system::scene::Renderable" ? 2U : 1U;
+        name == "asset_system::scene::Renderable" ? 3U : 1U;
     CHECK(schema[i].schemaVersion == version);
   }
   CHECK(atlantis::schema::isWellFormed(schema));
@@ -315,9 +318,11 @@ TEST_CASE("asset system schema: authoring target types identify Renderable slots
     }
   }
   const auto& type = requireType(renderable);
-  REQUIRE(type.fields.size() == 3);
+  REQUIRE(type.fields.size() == 5);
   CHECK(type.fields[0].targetAssetType == "mesh");
   CHECK(type.fields[1].targetAssetType == "material");
   CHECK(type.fields[1].flags == (kAssetRef | FieldFlags::Optional));
   CHECK(type.fields[2].name == "planarReflection");
+  CHECK(type.fields[3].name == "emissiveOverride");
+  CHECK(type.fields[4].name == "emissiveColor");
 }

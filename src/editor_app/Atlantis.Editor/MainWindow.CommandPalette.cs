@@ -259,12 +259,14 @@ public sealed partial class MainWindow
             new("studio.ui", "Open UI Editor", "Studio", null, true, OpenUiEditorWindow),
             new("studio.anim", "Open Animation Editor", "Studio", null, true, OpenAnimationEditorWindow),
             new("studio.vfx", "Open VFX Editor", "Studio", null, true, OpenVfxEditorWindow),
+            new("studio.experiment_review", "Open Experiment Review", "Studio", null, true, OpenExperimentReviewWindow, "candidate protection rollback web"),
         };
 
         foreach (SceneObjectPreset preset in new[]
         {
             SceneObjectPreset.Empty, SceneObjectPreset.Camera, SceneObjectPreset.DirectionalLight,
-            SceneObjectPreset.PointLight, SceneObjectPreset.Cube, SceneObjectPreset.Sphere, SceneObjectPreset.Plane,
+            SceneObjectPreset.PointLight, SceneObjectPreset.AreaLight, SceneObjectPreset.EmissiveCard,
+            SceneObjectPreset.Cube, SceneObjectPreset.Sphere, SceneObjectPreset.Plane,
         })
         {
             SceneObjectPreset p = preset;

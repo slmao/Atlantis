@@ -38,7 +38,7 @@ add_custom_command(
           "-p:AtlantisCSharpBuildRoot=${_mcp_root}" -p:BuildProjectReferences=false ${_atlantis_mcp_restore}
           --nologo -nodeReuse:false -v:minimal
   COMMAND ${CMAKE_COMMAND} -E touch "${atlantis_mcp_DLL}"
-  DEPENDS ${_mcp_sources} atlantis_csharp_animation_authoring atlantis_csharp_experiment_authoring atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring atlantis_csharp_vfx_authoring
+  DEPENDS ${_mcp_sources} atlantis_csharp_animation_authoring atlantis_csharp_experiment_authoring atlantis_csharp_webexport_authoring atlantis_csharp_rules_core atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring atlantis_csharp_vfx_authoring
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
   COMMENT "dotnet build Atlantis.Mcp ($<CONFIG>)"
   VERBATIM)

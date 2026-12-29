@@ -1,6 +1,6 @@
-# ADR 0380: Deferred PBR G-Buffer Decals via 3-MRT DBuffer, Transient Pool Aliasing & C ABI v1.35
+# ADR 0386: Deferred PBR G-Buffer Decals via 3-MRT DBuffer, Transient Pool Aliasing & C ABI v1.38
 
-- **Status:** Accepted (slmao, 2026-12-28) | **Date:** 2026-12-28 | **Author:** slmao | **Spec:** [Spec 0346](../specs/0346-deferred-pbr-gbuffer-decals.md)
+- **Status:** Accepted (slmao, 2026-12-28) | **Date:** 2026-12-28 | **Author:** slmao | **Spec:** [Spec 0352](../specs/0352-deferred-pbr-gbuffer-decals.md)
 
 ## Context
 
@@ -13,7 +13,7 @@ Atlantis's `projected_decals` (Spec 0274 / ADR 0311) renders post-resolve unlit 
    - `DeferredDecalsApplySurface` composites `dbufAlbedo` in-place onto `records[0]` (`AttachmentLoad::Load`) using additive `ColorBlendMode::PremultipliedAlphaRgbOnly` (`srcAlpha=ZERO, dstAlpha=ONE`), preserving baked geometry AO in `records[0].a` while letting `dbufAlbedo` die immediately.
    - `DeferredDecalsApplyShading` reads `records[1]`, `dbufNormal`, and `dbufRma`, writing octahedral-encoded normal + roughness + metallic into `shading_decaled`, which `HdrTransientPool` aliases directly onto `dbufAlbedo`'s freed physical slot (disjoint lifetimes enforced by an untagged ordering read). Peak live `RGBA16F` targets remain `6` (`<= +2` lazy targets on ProbeHybrid GI, `0` extra on SSGI+SpecularGI, `0 B` when zero PBR decals are active).
 3. **Pre-Resolve Placement & Zero-Bit `payload.a` Receiver Masks:** Run strictly after `TerrainBaseBlend` and strictly before `DeferredResolve`, `AmbientOcclusion`, and `GI`, forwarding `resolvedSurfaceRecordIdx` and `resolvedShadingRecordIdx` to all downstream consumers so AO, GI, specular reflections, wetness, fog, and filmic grading automatically observe decal PBR edits. Reuse existing `records[2].a` (`payload.a`) tags (`Terrain` bit 3, `Foliage` `5..7`, `Geometry` rest) for per-decal `receiverMask` without widening G-Buffer storage.
-4. **Unified `DecalHost` & Additive C ABI `v1.35`:** Keep unlit `ProjectedDecal` (`v1.13`) intact for tactical overlays; add linear `Rgba8Unorm` texture upload (`atlantis_rt_decal_upload_texture_rgba8_ex`) and `atlantis_rt_set_pbr_decals` (`AtlantisPbrDecalV1`) to `DecalHost` and `IDecalView` (`_abiMinor >= 35u`).
+4. **Unified `DecalHost` & Additive C ABI `v1.38`:** Keep unlit `ProjectedDecal` (`v1.13`) intact for tactical overlays; add linear `Rgba8Unorm` texture upload (`atlantis_rt_decal_upload_texture_rgba8_ex`) and `atlantis_rt_set_pbr_decals` (`AtlantisPbrDecalV1`) to `DecalHost` and `IDecalView` (`_abiMinor >= 38u`).
 
 ## Consequences
 

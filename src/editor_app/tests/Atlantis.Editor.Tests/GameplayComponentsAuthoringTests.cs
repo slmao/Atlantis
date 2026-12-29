@@ -36,14 +36,19 @@ public static partial class Program
             var emptyPe = new GameplaySchemaSnapshot(GameplaySchemaStatus.NoSchemaMetadata, "GameLogic.dll", DateTime.UtcNow,
                 null, Array.Empty<GameplayComponentSchema>(), "none");
             GameplaySchemaSnapshot mergedEmpty = GameplaySchemaInspectorModel.MergeWithBuiltIns(emptyPe);
-            Check(mergedEmpty.Status == GameplaySchemaStatus.Loaded && mergedEmpty.Components.Count == 3 &&
-                  mergedEmpty.Components[0].Name == GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName &&
-                  mergedEmpty.Components[1].Name == GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName &&
-                  mergedEmpty.Components[2].Name == GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName,
-                "0222/0314 R1: MergeWithBuiltIns exposes BoxCollider, TriggerBox & VfxEmitter when PE has zero user components");
+            int expectedBuiltInCount = GameplaySchemaInspectorModel.BuiltInComponents.Count;
+            var mergedNames = mergedEmpty.Components.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+            Check(mergedEmpty.Status == GameplaySchemaStatus.Loaded && mergedEmpty.Components.Count == expectedBuiltInCount &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName) &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName) &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName) &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName) &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName) &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName),
+                "0222/0314/0350 R1: MergeWithBuiltIns exposes all built-in components when PE has zero user components");
             GameplaySchemaSnapshot mergedTwice = GameplaySchemaInspectorModel.MergeWithBuiltIns(mergedEmpty);
-            Check(mergedTwice.Status == GameplaySchemaStatus.Loaded && mergedTwice.Components.Count == 3,
-                "0222/0314 R1: MergeWithBuiltIns is idempotent");
+            Check(mergedTwice.Status == GameplaySchemaStatus.Loaded && mergedTwice.Components.Count == expectedBuiltInCount,
+                "0222/0314/0350 R1: MergeWithBuiltIns is idempotent");
 
             var collidingComp = new GameplayComponentSchema(
                 GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName, "0x0000000000000001", 1UL, 4, 4,

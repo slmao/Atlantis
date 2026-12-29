@@ -2204,6 +2204,10 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
           item.hasEmissiveOverride = true;
         }
       }
+      if (!item.hasEmissiveOverride && renderable.renderable.emissiveOverride) {
+        item.emissiveOverride = renderable.renderable.emissiveColor;
+        item.hasEmissiveOverride = true;
+      }
       if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
       drawItems.push_back(item);
     }
@@ -2341,6 +2345,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       return ResultT::Err(connection::ControlError::CaptureFailed);
     }
     const auto activeSceneRenderables = collectActiveSceneRenderables();
+    lightHost_.mergeAreaLights(lightInputs, mergedAreaLightsScratch_);
     syncDynamicDiffuseGi(activeSceneRenderables, /*waitForCompletion=*/true);
     maybeScrollDiffuseGiVolume(activeCamera->worldMatrix, /*waitForCompletion=*/true);
     const bool hasSkinnedAnimators = animationHost_.hasSkinnedAnimators();
@@ -2387,6 +2392,9 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .gammaRgb = cgCap.gammaRgb,
         .gainRgb = cgCap.gainRgb,
     };
+    captureEffects.volumetricFog = toRendererVolumetricFog(lightHost_.volumetricFog());
+    // Force deterministic single-frame evaluation during capture without mutating live temporal history.
+    captureEffects.volumetricFog.temporalBlend = 0.0f;
     const renderer::LiveViewPrepareInput prepInput{
         .extent = extent,
         .targetFormat = *lastSeenFormat_,
@@ -2402,7 +2410,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .cameraIdentity = cameraIdentity,
         .enableDeferredPath = allowDeferredGiCapture,
         .allowPlanar = true,
-        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth(),
+        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() ||
+                                   vfxHost_.needsSampleableDepth() || lightHost_.hasVolumetricFog(),
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
@@ -2837,7 +2846,9 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                              activeCam, drawItems, temporal && temporal->composition, false, nullptr,
                                              vfxHost_.hasVisibleParticles())
       : std::nullopt;
-  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth()) && !captureTemporalDepth &&
+  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth() ||
+       lightHost_.hasVolumetricFog()) &&
+      !captureTemporalDepth &&
       (!liveView_.depthTexture || !liveView_.depthTexture->isSampleable())) {
     if (auto sampled = device_->createTexture(
             {.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("capture_decal_depth")});
@@ -2933,6 +2944,17 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
           ? foliageFieldHost_.prepareForFrame(*device_, camera.value().view, camera.value().projection,
                                               cameraWorldPosition)
           : std::nullopt;
+  renderer::VolumetricFogResources captureForwardVolFogResources;
+  std::optional<renderer::VolumetricFogRenderInput> captureForwardVolFog;
+  if (lightHost_.hasVolumetricFog() && captureDepth.isSampleable()) {
+    const renderer::ViewCameraState volCam{
+        camera.value().view, camera.value().projection, activeCamera->worldMatrix, cameraWorldPosition};
+    if (auto vf = renderPipeline_->prepareCaptureVolumetricFog(
+            captureForwardVolFogResources, extent, toRendererVolumetricFog(lightHost_.volumetricFog()), volCam,
+            hasDirectionalLight, localShadow.has_value(), /*hasWorldProbe=*/false, blackSkyBackground_)) {
+      captureForwardVolFog.emplace(*vf);
+    }
+  }
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->renderer().drawFrame(
       *commandList.value(), renderer::FrameRenderParams{
       .colorTarget = *target,
@@ -2981,6 +3003,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .wind = screenshotFrameWind,
       .foliageScatter = captureForwardFoliage ? &*captureForwardFoliage : nullptr,
       .filmicOutput = captureFilmicOutput ? &*captureFilmicOutput : nullptr,
+      .volumetricFog = captureForwardVolFog ? &*captureForwardVolFog : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

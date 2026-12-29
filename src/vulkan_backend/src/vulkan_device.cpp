@@ -1299,7 +1299,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   const auto* hdrFormat = std::get_if<atlantis::rhi::HdrFormat>(&params.colorFormat);
   const bool threeColors = params.hasDiffuseGiAttachments ||
       params.colorAttachmentLayout == atlantis::rhi::ColorAttachmentLayout::ThreeHdr;
-  // Spec 0346 / ADR 0380: depthless ThreeHdr DBuffer permits uniform PremultipliedAlpha across all 3 MRTs.
+  // Spec 0352 / ADR 0386: depthless ThreeHdr DBuffer permits uniform PremultipliedAlpha across all 3 MRTs.
   const bool allowThreeColorBlend =
       !params.hasDepthAttachment && params.colorBlendMode == atlantis::rhi::ColorBlendMode::PremultipliedAlpha;
   if (threeColors && (!params.hasColorAttachment ||
@@ -1691,7 +1691,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
       colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
       break;
     case atlantis::rhi::ColorBlendMode::PremultipliedAlphaRgbOnly:
-      // Spec 0346 / ADR 0380: premultiplied RGB over while keeping destination alpha intact (e.g. G-Buffer AO).
+      // Spec 0352 / ADR 0386: premultiplied RGB over while keeping destination alpha intact (e.g. G-Buffer AO).
       colorBlendAttachment.blendEnable = VK_TRUE;
       colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
       colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;

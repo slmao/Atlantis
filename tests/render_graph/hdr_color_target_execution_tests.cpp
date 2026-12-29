@@ -440,7 +440,7 @@ TEST_CASE("An invalid three-color scope stops before its transitions and consume
   CHECK(states[0] == ResourceState::Undefined);
 }
 
-TEST_CASE("Depthless three-color HDR pass executes and transitions cleanly for DBuffer (Spec 0346)",
+TEST_CASE("Depthless three-color HDR pass executes and transitions cleanly for DBuffer (Spec 0352)",
           "[render_graph][execution][three_color]") {
   RenderGraphBuilder builder;
   const auto depth = builder.declareResource("scene_depth");

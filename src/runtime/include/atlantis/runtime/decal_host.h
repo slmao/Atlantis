@@ -49,7 +49,7 @@ struct PreparedDecalCpuData {
   std::vector<PreparedDecalBatchPlan> batches;
 };
 
-// Spec 0346 / ADR 0380: Deferred PBR G-Buffer decal command (Albedo + Normal + Roughness/Metallic/AO).
+// Spec 0352 / ADR 0386: Deferred PBR G-Buffer decal command (Albedo + Normal + Roughness/Metallic/AO).
 struct DeferredPbrDecalCommand {
   std::array<float, 3> position{};
   std::array<float, 3> eulerRadians{};
@@ -87,7 +87,7 @@ struct PreparedPbrDecalCpuData {
   std::vector<PreparedPbrDecalBatchPlan> batches;
 };
 
-// Runtime-owned projected & Deferred PBR decal host (Spec 0274 / Spec 0346).
+// Runtime-owned projected & Deferred PBR decal host (Spec 0274 / Spec 0352).
 // Owns generational RGBA8 sRGB/linear decal textures, atomic per-frame command lists, pure-CPU OBB
 // matrix/frustum/batch builders, and lazy GPU resources (0 B allocated until decals are submitted).
 // Frame-thread-only; not thread-safe.
@@ -117,7 +117,7 @@ class DecalHost {
   [[nodiscard]] bool hasDecals() const noexcept { return !commands_.empty(); }
   [[nodiscard]] std::size_t decalCount() const noexcept { return commands_.size(); }
 
-  // Atomically validates and replaces the active Deferred PBR decal list (Spec 0346).
+  // Atomically validates and replaces the active Deferred PBR decal list (Spec 0352).
   [[nodiscard]] bool setPbrDecals(std::span<const DeferredPbrDecalCommand> commands);
   void clearPbrDecals() noexcept;
   [[nodiscard]] bool hasPbrDecals() const noexcept { return !pbrCommands_.empty(); }
@@ -142,7 +142,7 @@ class DecalHost {
       const std::optional<std::array<float, 16>>& primaryFrustumClip, bool needBlendContinuation,
       atlantis::rhi::HdrColorTarget* externalTransientHdr = nullptr);
 
-  // Lazily prepares Deferred PBR DBuffer GPU resources (Spec 0346). Supplies at most 2 lazy RGBA16F targets when
+  // Lazily prepares Deferred PBR DBuffer GPU resources (Spec 0352). Supplies at most 2 lazy RGBA16F targets when
   // externalThirdTarget is provided (aliased with SceneRenderPipeline's HdrTransientPool).
   [[nodiscard]] std::optional<atlantis::renderer::DeferredPbrDecalsInput> prepareDeferredPbrForFrame(
       atlantis::rhi::Device& device, atlantis::rhi::Extent2D extent, const std::array<float, 16>& cameraView,

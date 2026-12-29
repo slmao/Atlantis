@@ -1,0 +1,537 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Numerics;
+using Atlantis.Gameplay;
+
+namespace Atlantis.Editor.Model;
+
+public sealed record PhysicsColliderOverlayEntity(
+    EntityGuid Entity,
+    IReadOnlyList<GameplayComponentData> Components,
+    bool Selected,
+    byte? AncestorMotionType = null);
+
+public sealed record PhysicsColliderOverlayBuildResult(
+    OverlayGroup? Group,
+    int ColliderCount,
+    int SegmentCount,
+    int InvalidTransformCount);
+
+// Pure-managed, zero-Jolt edit-time collider wireframe builder projecting built-in 3D & legacy colliders
+// into the existing ViewportOverlay surface (Spec 0350 R5 / ADR 0384 D5).
+public static class PhysicsColliderOverlay
+{
+    public const int MaxTotalSegments = 8192;
+    public const int MaxSegmentsPerMesh = 512;
+    private const int CircleSteps = 24;
+    private const float MinScale = 1e-4f;
+    private const float ShearTolerance = 1e-3f;
+    private const float UniformScaleTolerance = 1e-4f;
+
+    public static readonly OverlayColor StaticColor = new(0.22f, 0.90f, 0.42f, 0.92f);
+    public static readonly OverlayColor DynamicColor = new(0.24f, 0.72f, 1.00f, 0.95f);
+    public static readonly OverlayColor KinematicColor = new(1.00f, 0.74f, 0.22f, 0.95f);
+    public static readonly OverlayColor TriggerColor = new(0.96f, 0.36f, 0.92f, 0.94f);
+    public static readonly OverlayColor InvalidColor = new(0.98f, 0.22f, 0.22f, 0.98f);
+
+    public static PhysicsColliderOverlayBuildResult Build(
+        IReadOnlyList<(PhysicsColliderOverlayEntity Entry, float[] WorldMatrix)> entities,
+        Func<AssetGuid, string?>? resolveMeshArtifactPath = null)
+    {
+        if (entities is null || entities.Count == 0)
+            return new PhysicsColliderOverlayBuildResult(null, 0, 0, 0);
+
+        var segments = new List<OverlaySegment>(Math.Min(MaxTotalSegments, entities.Count * 24));
+        int colliderCount = 0;
+        int invalidCount = 0;
+
+        foreach (var (entry, world) in entities)
+        {
+            if (world is not { Length: >= 16 } || entry.Components.Count == 0) continue;
+
+            byte? ownMotionType = TryReadMotionType(entry.Components);
+            byte effectiveMotion = ownMotionType ?? entry.AncestorMotionType ?? 0; // 0 = Static, 1 = Dynamic, 2 = Kinematic
+            bool worldValid = TryDecomposeColumnMajor(world, out Vector3 worldPos, out Quaternion worldRot, out Vector3 worldScale);
+            float lineWidth = entry.Selected ? 2.2f : 1.4f;
+            var fallbackOrigin = new Vector3(world[12], world[13], world[14]);
+
+            foreach (GameplayComponentData comp in entry.Components)
+            {
+                if (segments.Count >= MaxTotalSegments) break;
+
+                if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInBoxCollider3DTypeName, StringComparison.Ordinal))
+                {
+                    if (!ReadBool(comp, "Enabled", true)) continue;
+                    colliderCount++;
+                    bool isTrigger = ReadBool(comp, "IsTrigger", false);
+                    Vector3 center = ReadVec3(comp, "LocalCenter", Vector3.Zero);
+                    Vector3 half = ReadVec3(comp, "HalfExtents", new Vector3(0.5f));
+                    bool valid = worldValid && half.X > 0.0f && half.Y > 0.0f && half.Z > 0.0f;
+                    if (!valid) invalidCount++;
+                    OverlayColor color = ChooseColor(valid, isTrigger, effectiveMotion);
+                    if (worldValid)
+                        EmitOrientedBox(segments, worldPos + Vector3.Transform(center * worldScale, worldRot), worldRot, half * worldScale, color, lineWidth);
+                    else
+                        EmitAxisAlignedFallback(segments, fallbackOrigin + center, Vector3.Max(Vector3.Abs(half), new Vector3(0.25f)), InvalidColor, lineWidth);
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInSphereCollider3DTypeName, StringComparison.Ordinal))
+                {
+                    if (!ReadBool(comp, "Enabled", true)) continue;
+                    colliderCount++;
+                    bool isTrigger = ReadBool(comp, "IsTrigger", false);
+                    Vector3 center = ReadVec3(comp, "LocalCenter", Vector3.Zero);
+                    float radius = ReadFloat(comp, "Radius", 0.5f);
+                    bool uniform = worldValid && IsUniformScale(worldScale);
+                    bool valid = uniform && radius > 0.0f;
+                    if (!valid) invalidCount++;
+                    OverlayColor color = ChooseColor(valid, isTrigger, effectiveMotion);
+                    if (worldValid)
+                    {
+                        float maxS = MathF.Max(worldScale.X, MathF.Max(worldScale.Y, worldScale.Z));
+                        EmitSphere(segments, worldPos + Vector3.Transform(center * worldScale, worldRot), worldRot, MathF.Max(1e-3f, radius * maxS), color, lineWidth);
+                    }
+                    else
+                    {
+                        EmitAxisAlignedFallback(segments, fallbackOrigin + center, new Vector3(MathF.Max(0.25f, MathF.Abs(radius))), InvalidColor, lineWidth);
+                    }
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInCapsuleCollider3DTypeName, StringComparison.Ordinal))
+                {
+                    if (!ReadBool(comp, "Enabled", true)) continue;
+                    colliderCount++;
+                    bool isTrigger = ReadBool(comp, "IsTrigger", false);
+                    Vector3 center = ReadVec3(comp, "LocalCenter", Vector3.Zero);
+                    float radius = ReadFloat(comp, "Radius", 0.5f);
+                    float halfHeight = ReadFloat(comp, "HalfHeight", 0.5f);
+                    bool uniform = worldValid && IsUniformScale(worldScale);
+                    bool valid = uniform && radius > 0.0f && halfHeight > 0.0f;
+                    if (!valid) invalidCount++;
+                    OverlayColor color = ChooseColor(valid, isTrigger, effectiveMotion);
+                    if (worldValid)
+                    {
+                        float maxS = MathF.Max(worldScale.X, MathF.Max(worldScale.Y, worldScale.Z));
+                        EmitCapsule(segments, worldPos + Vector3.Transform(center * worldScale, worldRot), worldRot,
+                            MathF.Max(1e-3f, radius * maxS), MathF.Max(1e-3f, halfHeight * maxS), color, lineWidth);
+                    }
+                    else
+                    {
+                        EmitAxisAlignedFallback(segments, fallbackOrigin + center, new Vector3(MathF.Max(0.25f, radius), MathF.Max(0.25f, halfHeight + radius), MathF.Max(0.25f, radius)), InvalidColor, lineWidth);
+                    }
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName, StringComparison.Ordinal))
+                {
+                    if (!ReadBool(comp, "Enabled", true)) continue;
+                    colliderCount++;
+                    bool isTrigger = ReadBool(comp, "IsTrigger", false);
+                    byte shapeMode = ReadByte(comp, "ShapeMode", 0);
+                    Vector3 center = ReadVec3(comp, "LocalCenter", Vector3.Zero);
+                    AssetGuid meshGuid = ReadAssetGuid(comp, "SourceMeshAsset");
+                    bool concaveNonStatic = shapeMode == 0 && effectiveMotion != 0;
+                    bool valid = worldValid && !concaveNonStatic && !meshGuid.IsNil;
+                    if (!valid) invalidCount++;
+                    OverlayColor color = ChooseColor(valid, isTrigger, effectiveMotion);
+
+                    string? ameshPath = !meshGuid.IsNil ? resolveMeshArtifactPath?.Invoke(meshGuid) : null;
+                    if (worldValid && !string.IsNullOrWhiteSpace(ameshPath) &&
+                        TryEmitAmeshWireframe(segments, ameshPath!, worldPos + Vector3.Transform(center * worldScale, worldRot), worldRot, worldScale, color, lineWidth))
+                    {
+                        continue;
+                    }
+
+                    // Fallback preview AABB when mesh artifact is uncooked or world transform is invalid.
+                    if (worldValid)
+                        EmitOrientedBox(segments, worldPos + Vector3.Transform(center * worldScale, worldRot), worldRot, new Vector3(0.5f) * worldScale, color, lineWidth);
+                    else
+                        EmitAxisAlignedFallback(segments, fallbackOrigin + center, new Vector3(0.5f), InvalidColor, lineWidth);
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName, StringComparison.Ordinal))
+                {
+                    if (!ReadBool(comp, "Enabled", true)) continue;
+                    colliderCount++;
+                    Vector3 center = ReadVec3(comp, "LocalCenter", Vector3.Zero);
+                    Vector3 hfScale = ReadVec3(comp, "Scale", new Vector3(10.0f, 5.0f, 10.0f));
+                    uint sampleCount = ReadUInt(comp, "SampleCount", 16u);
+                    bool valid = worldValid && effectiveMotion == 0 && hfScale.X > 0.0f && hfScale.Y > 0.0f && hfScale.Z > 0.0f;
+                    if (!valid) invalidCount++;
+                    OverlayColor color = ChooseColor(valid, false, effectiveMotion);
+                    if (worldValid)
+                        EmitHeightFieldGrid(segments, worldPos + Vector3.Transform(center * worldScale, worldRot), worldRot, hfScale * worldScale, sampleCount, color, lineWidth);
+                    else
+                        EmitAxisAlignedFallback(segments, fallbackOrigin + center, Vector3.Max(Vector3.Abs(hfScale) * 0.5f, new Vector3(0.5f)), InvalidColor, lineWidth);
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName, StringComparison.Ordinal) ||
+                         string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName, StringComparison.Ordinal))
+                {
+                    if (!ReadBool(comp, "Enabled", true)) continue;
+                    colliderCount++;
+                    bool isTrig = string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName, StringComparison.Ordinal);
+                    Vector3 center = ReadVec3(comp, "LocalCenter", Vector3.Zero);
+                    Vector3 half = ReadVec3(comp, "LocalHalfExtents", new Vector3(0.5f));
+                    bool inheritScale = ReadBool(comp, "InheritScale", !isTrig);
+                    bool inheritRot = ReadBool(comp, "InheritRotation", !isTrig);
+                    Vector3 effScale = (worldValid && inheritScale) ? worldScale : Vector3.One;
+                    Quaternion effRot = (worldValid && inheritRot) ? worldRot : Quaternion.Identity;
+                    Vector3 effPos = (worldValid ? worldPos : fallbackOrigin) + Vector3.Transform(center * effScale, effRot);
+                    EmitOrientedBox(segments, effPos, effRot, Vector3.Abs(half) * effScale, isTrig ? TriggerColor : StaticColor, lineWidth);
+                }
+            }
+        }
+
+        if (segments.Count == 0)
+            return new PhysicsColliderOverlayBuildResult(null, colliderCount, 0, invalidCount);
+
+        return new PhysicsColliderOverlayBuildResult(
+            OverlayGroup.World(segments: segments),
+            colliderCount,
+            segments.Count,
+            invalidCount);
+    }
+
+    // Pure-managed zero-Jolt reader for cooked .amesh v4 (u16) and v5 (u32) artifacts (Spec 0350 R5 / ADR 0384 D5).
+    public static bool TryReadAmeshGeometry(
+        string filePath,
+        out Vector3[] positions,
+        out uint[] indices)
+    {
+        positions = Array.Empty<Vector3>();
+        indices = Array.Empty<uint>();
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(filePath);
+            if (bytes.Length < 40) return false;
+            if (bytes[0] != (byte)'A' || bytes[1] != (byte)'T' || bytes[2] != (byte)'L' || bytes[3] != (byte)'M' ||
+                bytes[4] != (byte)'E' || bytes[5] != (byte)'S' || bytes[6] != (byte)'H' || bytes[7] != 0)
+                return false;
+
+            ReadOnlySpan<byte> span = bytes;
+            uint schemaVersion = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(8, 4));
+            if (schemaVersion is not (4u or 5u)) return false;
+            uint stride = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(12, 4));
+            if (stride < 12u) return false;
+            uint vertexCount = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(24, 4));
+            uint indexCount = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(28, 4));
+            uint vertexOffset = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(32, 4));
+            uint indexOffset = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(36, 4));
+            if (vertexCount == 0u || indexCount < 3u) return false;
+
+            long vertexEnd = (long)vertexOffset + (long)vertexCount * stride;
+            int idxElemBytes = schemaVersion == 5u ? 4 : 2;
+            long indexEnd = (long)indexOffset + (long)indexCount * idxElemBytes;
+            if (vertexEnd > bytes.Length || indexEnd > bytes.Length) return false;
+
+            positions = new Vector3[vertexCount];
+            for (uint i = 0; i < vertexCount; ++i)
+            {
+                int off = (int)(vertexOffset + i * stride);
+                float x = BinaryPrimitives.ReadSingleLittleEndian(span.Slice(off, 4));
+                float y = BinaryPrimitives.ReadSingleLittleEndian(span.Slice(off + 4, 4));
+                float z = BinaryPrimitives.ReadSingleLittleEndian(span.Slice(off + 8, 4));
+                positions[i] = new Vector3(x, y, z);
+            }
+
+            indices = new uint[indexCount];
+            if (schemaVersion == 5u)
+            {
+                for (uint i = 0; i < indexCount; ++i)
+                    indices[i] = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice((int)(indexOffset + i * 4u), 4));
+            }
+            else
+            {
+                for (uint i = 0; i < indexCount; ++i)
+                    indices[i] = BinaryPrimitives.ReadUInt16LittleEndian(span.Slice((int)(indexOffset + i * 2u), 2));
+            }
+            return true;
+        }
+        catch
+        {
+            positions = Array.Empty<Vector3>();
+            indices = Array.Empty<uint>();
+            return false;
+        }
+    }
+
+    // Resolves cooked .amesh file path for an AssetGuid from asset_catalog.txt (zero native dependency).
+    public static Dictionary<AssetGuid, string> LoadCatalogArtifactMap(string? catalogPath)
+    {
+        var map = new Dictionary<AssetGuid, string>();
+        if (string.IsNullOrWhiteSpace(catalogPath) || !File.Exists(catalogPath)) return map;
+        try
+        {
+            string baseDir = Path.GetDirectoryName(Path.GetFullPath(catalogPath)) ?? ".";
+            string? currentGuid = null;
+            foreach (string rawLine in File.ReadLines(catalogPath))
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                int colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                string key = line[..colon].Trim();
+                string val = line[(colon + 1)..].Trim();
+                if (key == "guid")
+                {
+                    currentGuid = val;
+                }
+                else if (key == "artifact" && currentGuid is not null &&
+                         GameplayComponentsCodec.TryParseStrictGuid(currentGuid, out Guid g) && g != Guid.Empty)
+                {
+                    string resolved = Path.IsPathRooted(val) ? val : Path.GetFullPath(Path.Combine(baseDir, val));
+                    map[AssetGuid.Parse(g.ToString("D"))] = resolved;
+                    currentGuid = null;
+                }
+            }
+        }
+        catch { }
+        return map;
+    }
+
+    private static bool TryEmitAmeshWireframe(
+        List<OverlaySegment> segments,
+        string ameshPath,
+        Vector3 origin,
+        Quaternion rot,
+        Vector3 scale,
+        OverlayColor color,
+        float width)
+    {
+        if (!TryReadAmeshGeometry(ameshPath, out Vector3[] verts, out uint[] indices)) return false;
+        int triCount = indices.Length / 3;
+        if (triCount == 0) return false;
+
+        int maxTris = Math.Max(1, MaxSegmentsPerMesh / 3);
+        int triStride = Math.Max(1, (triCount + maxTris - 1) / maxTris);
+        int emitted = 0;
+        for (int t = 0; t < triCount && emitted + 3 <= MaxSegmentsPerMesh && segments.Count + 3 <= MaxTotalSegments; t += triStride)
+        {
+            uint i0 = indices[t * 3];
+            uint i1 = indices[t * 3 + 1];
+            uint i2 = indices[t * 3 + 2];
+            if (i0 >= (uint)verts.Length || i1 >= (uint)verts.Length || i2 >= (uint)verts.Length) continue;
+            Vector3 p0 = origin + Vector3.Transform(verts[i0] * scale, rot);
+            Vector3 p1 = origin + Vector3.Transform(verts[i1] * scale, rot);
+            Vector3 p2 = origin + Vector3.Transform(verts[i2] * scale, rot);
+            AddSeg(segments, p0, p1, color, width);
+            AddSeg(segments, p1, p2, color, width);
+            AddSeg(segments, p2, p0, color, width);
+            emitted += 3;
+        }
+        return emitted > 0;
+    }
+
+    private static void EmitOrientedBox(
+        List<OverlaySegment> segments, Vector3 center, Quaternion rot, Vector3 half, OverlayColor color, float width)
+    {
+        Vector3[] c =
+        [
+            center + Vector3.Transform(new Vector3(-half.X, -half.Y, -half.Z), rot),
+            center + Vector3.Transform(new Vector3(+half.X, -half.Y, -half.Z), rot),
+            center + Vector3.Transform(new Vector3(+half.X, +half.Y, -half.Z), rot),
+            center + Vector3.Transform(new Vector3(-half.X, +half.Y, -half.Z), rot),
+            center + Vector3.Transform(new Vector3(-half.X, -half.Y, +half.Z), rot),
+            center + Vector3.Transform(new Vector3(+half.X, -half.Y, +half.Z), rot),
+            center + Vector3.Transform(new Vector3(+half.X, +half.Y, +half.Z), rot),
+            center + Vector3.Transform(new Vector3(-half.X, +half.Y, +half.Z), rot),
+        ];
+        (int A, int B)[] edges =
+        [
+            (0, 1), (1, 2), (2, 3), (3, 0),
+            (4, 5), (5, 6), (6, 7), (7, 4),
+            (0, 4), (1, 5), (2, 6), (3, 7),
+        ];
+        for (int i = 0; i < edges.Length; ++i) AddSeg(segments, c[edges[i].A], c[edges[i].B], color, width);
+    }
+
+    private static void EmitAxisAlignedFallback(
+        List<OverlaySegment> segments, Vector3 center, Vector3 half, OverlayColor color, float width) =>
+        EmitOrientedBox(segments, center, Quaternion.Identity, half, color, width);
+
+    private static void EmitSphere(
+        List<OverlaySegment> segments, Vector3 center, Quaternion rot, float radius, OverlayColor color, float width)
+    {
+        Vector3 x = Vector3.Transform(Vector3.UnitX, rot);
+        Vector3 y = Vector3.Transform(Vector3.UnitY, rot);
+        Vector3 z = Vector3.Transform(Vector3.UnitZ, rot);
+        EmitCircle(segments, center, x, y, radius, CircleSteps, color, width);
+        EmitCircle(segments, center, x, z, radius, CircleSteps, color, width);
+        EmitCircle(segments, center, y, z, radius, CircleSteps, color, width);
+    }
+
+    private static void EmitCapsule(
+        List<OverlaySegment> segments, Vector3 center, Quaternion rot, float radius, float halfHeight, OverlayColor color, float width)
+    {
+        Vector3 x = Vector3.Transform(Vector3.UnitX, rot);
+        Vector3 y = Vector3.Transform(Vector3.UnitY, rot);
+        Vector3 z = Vector3.Transform(Vector3.UnitZ, rot);
+        Vector3 top = center + y * halfHeight;
+        Vector3 bot = center - y * halfHeight;
+
+        EmitCircle(segments, top, x, z, radius, CircleSteps, color, width);
+        EmitCircle(segments, bot, x, z, radius, CircleSteps, color, width);
+        EmitArc(segments, top, x, y, radius, 0.0f, MathF.PI, CircleSteps / 2, color, width);
+        EmitArc(segments, top, z, y, radius, 0.0f, MathF.PI, CircleSteps / 2, color, width);
+        EmitArc(segments, bot, x, y, radius, MathF.PI, MathF.PI * 2.0f, CircleSteps / 2, color, width);
+        EmitArc(segments, bot, z, y, radius, MathF.PI, MathF.PI * 2.0f, CircleSteps / 2, color, width);
+        AddSeg(segments, bot + x * radius, top + x * radius, color, width);
+        AddSeg(segments, bot - x * radius, top - x * radius, color, width);
+        AddSeg(segments, bot + z * radius, top + z * radius, color, width);
+        AddSeg(segments, bot - z * radius, top - z * radius, color, width);
+    }
+
+    private static void EmitHeightFieldGrid(
+        List<OverlaySegment> segments, Vector3 origin, Quaternion rot, Vector3 scale, uint sampleCount, OverlayColor color, float width)
+    {
+        int cells = (int)Math.Clamp(sampleCount == 0u ? 8u : Math.Min(sampleCount - 1u, 12u), 2u, 12u);
+        float halfX = scale.X * 0.5f;
+        float halfZ = scale.Z * 0.5f;
+        for (int i = 0; i <= cells; ++i)
+        {
+            float t = (float)i / cells;
+            float x = -halfX + t * scale.X;
+            float z = -halfZ + t * scale.Z;
+            AddSeg(segments,
+                origin + Vector3.Transform(new Vector3(x, 0.0f, -halfZ), rot),
+                origin + Vector3.Transform(new Vector3(x, 0.0f, +halfZ), rot), color, width);
+            AddSeg(segments,
+                origin + Vector3.Transform(new Vector3(-halfX, 0.0f, z), rot),
+                origin + Vector3.Transform(new Vector3(+halfX, 0.0f, z), rot), color, width);
+        }
+        // Vertical corner height posts showing Scale.Y envelope.
+        Vector3[] corners =
+        [
+            new(-halfX, 0.0f, -halfZ), new(+halfX, 0.0f, -halfZ),
+            new(+halfX, 0.0f, +halfZ), new(-halfX, 0.0f, +halfZ),
+        ];
+        for (int i = 0; i < 4; ++i)
+        {
+            Vector3 lo = origin + Vector3.Transform(corners[i], rot);
+            Vector3 hi = origin + Vector3.Transform(corners[i] + new Vector3(0.0f, scale.Y, 0.0f), rot);
+            AddSeg(segments, lo, hi, color, width);
+        }
+    }
+
+    private static void EmitCircle(
+        List<OverlaySegment> segments, Vector3 center, Vector3 u, Vector3 v, float radius, int steps, OverlayColor color, float width)
+    {
+        float twoPi = MathF.PI * 2.0f;
+        Vector3 prev = center + u * radius;
+        for (int i = 1; i <= steps; ++i)
+        {
+            float a = twoPi * i / steps;
+            Vector3 cur = center + u * (MathF.Cos(a) * radius) + v * (MathF.Sin(a) * radius);
+            AddSeg(segments, prev, cur, color, width);
+            prev = cur;
+        }
+    }
+
+    private static void EmitArc(
+        List<OverlaySegment> segments, Vector3 center, Vector3 u, Vector3 v, float radius,
+        float startAngle, float endAngle, int steps, OverlayColor color, float width)
+    {
+        Vector3 prev = center + u * (MathF.Cos(startAngle) * radius) + v * (MathF.Sin(startAngle) * radius);
+        for (int i = 1; i <= steps; ++i)
+        {
+            float a = startAngle + (endAngle - startAngle) * ((float)i / steps);
+            Vector3 cur = center + u * (MathF.Cos(a) * radius) + v * (MathF.Sin(a) * radius);
+            AddSeg(segments, prev, cur, color, width);
+            prev = cur;
+        }
+    }
+
+    private static void AddSeg(List<OverlaySegment> segments, Vector3 a, Vector3 b, OverlayColor color, float width)
+    {
+        if (segments.Count >= MaxTotalSegments) return;
+        if (!IsFinite(a) || !IsFinite(b)) return;
+        segments.Add(new OverlaySegment(a, b, color, OverlayDepth.Tested, width));
+    }
+
+    private static OverlayColor ChooseColor(bool valid, bool isTrigger, byte motionType)
+    {
+        if (!valid) return InvalidColor;
+        if (isTrigger) return TriggerColor;
+        return motionType switch
+        {
+            1 => DynamicColor,
+            2 => KinematicColor,
+            _ => StaticColor,
+        };
+    }
+
+    private static bool TryDecomposeColumnMajor(float[] m, out Vector3 position, out Quaternion rotation, out Vector3 scale)
+    {
+        position = default;
+        rotation = Quaternion.Identity;
+        scale = Vector3.One;
+        for (int i = 0; i < 16; ++i)
+            if (!float.IsFinite(m[i])) return false;
+
+        var c0 = new Vector3(m[0], m[1], m[2]);
+        var c1 = new Vector3(m[4], m[5], m[6]);
+        var c2 = new Vector3(m[8], m[9], m[10]);
+        position = new Vector3(m[12], m[13], m[14]);
+
+        float sx = c0.Length();
+        float sy = c1.Length();
+        float sz = c2.Length();
+        if (sx < MinScale || sy < MinScale || sz < MinScale) return false;
+
+        float det = Vector3.Dot(Vector3.Cross(c0, c1), c2);
+        if (!float.IsFinite(det) || det <= 0.0f) return false;
+
+        Vector3 u0 = c0 / sx;
+        Vector3 u1 = c1 / sy;
+        Vector3 u2 = c2 / sz;
+        if (MathF.Abs(Vector3.Dot(u0, u1)) > ShearTolerance ||
+            MathF.Abs(Vector3.Dot(u0, u2)) > ShearTolerance ||
+            MathF.Abs(Vector3.Dot(u1, u2)) > ShearTolerance)
+            return false;
+
+        var rotMat = new Matrix4x4(
+            u0.X, u0.Y, u0.Z, 0.0f,
+            u1.X, u1.Y, u1.Z, 0.0f,
+            u2.X, u2.Y, u2.Z, 0.0f,
+            0.0f, 0.0f, 0.0f, 1.0f);
+        rotation = Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(rotMat));
+        scale = new Vector3(sx, sy, sz);
+        return true;
+    }
+
+    private static bool IsUniformScale(Vector3 s)
+    {
+        float maxS = MathF.Max(s.X, MathF.Max(s.Y, s.Z));
+        float tol = UniformScaleTolerance * MathF.Max(1.0f, maxS);
+        return MathF.Abs(s.X - s.Y) <= tol && MathF.Abs(s.X - s.Z) <= tol;
+    }
+
+    private static byte? TryReadMotionType(IReadOnlyList<GameplayComponentData> comps)
+    {
+        for (int i = 0; i < comps.Count; ++i)
+        {
+            if (string.Equals(comps[i].TypeName, GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, StringComparison.Ordinal))
+                return ReadByte(comps[i], "MotionType", 1);
+        }
+        return null;
+    }
+
+    private static bool ReadBool(GameplayComponentData comp, string name, bool fallback) =>
+        comp.Fields.TryGetValue(name, out GameplayFieldValue v) ? v.UIntValue != 0UL : fallback;
+
+    private static byte ReadByte(GameplayComponentData comp, string name, byte fallback) =>
+        comp.Fields.TryGetValue(name, out GameplayFieldValue v) ? (byte)Math.Min(v.UIntValue, 255UL) : fallback;
+
+    private static uint ReadUInt(GameplayComponentData comp, string name, uint fallback) =>
+        comp.Fields.TryGetValue(name, out GameplayFieldValue v) ? (uint)Math.Min(v.UIntValue, uint.MaxValue) : fallback;
+
+    private static float ReadFloat(GameplayComponentData comp, string name, float fallback) =>
+        comp.Fields.TryGetValue(name, out GameplayFieldValue v) && double.IsFinite(v.FloatValue) ? (float)v.FloatValue : fallback;
+
+    private static Vector3 ReadVec3(GameplayComponentData comp, string name, Vector3 fallback) =>
+        comp.Fields.TryGetValue(name, out GameplayFieldValue v) ? new Vector3(v.VectorValue.X, v.VectorValue.Y, v.VectorValue.Z) : fallback;
+
+    private static AssetGuid ReadAssetGuid(GameplayComponentData comp, string name) =>
+        comp.Fields.TryGetValue(name, out GameplayFieldValue v) ? v.AssetGuidValue : default;
+
+    private static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+}

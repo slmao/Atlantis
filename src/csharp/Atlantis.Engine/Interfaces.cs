@@ -66,6 +66,31 @@ public interface IWorldView
     // Per-entity runtime linear emissive RGB override feeding rendering & incremental GI (Spec 0340 R3 / C ABI v1.29).
     void SetEntityEmissive(EntityGuid entity, Vector3? linearRgb) { }
     Vector3? GetEntityEmissive(EntityGuid entity) => null;
+
+    // Parent-child hierarchy queries for world-space physics & scene sync (Spec 0350 R2 / C ABI v1.36).
+    bool TryGetParent(EntityGuid entity, out EntityGuid parent)
+    {
+        parent = default;
+        return false;
+    }
+
+    bool TryGetWorldMatrix(EntityGuid entity, out Matrix4x4 worldMatrix)
+    {
+        if (!Exists(entity))
+        {
+            worldMatrix = Matrix4x4.Identity;
+            return false;
+        }
+        Matrix4x4 acc = Physics3DTransformMath.BuildLocalMatrix(GetTransform(entity));
+        EntityGuid current = entity;
+        for (int depth = 0; depth < 64 && TryGetParent(current, out EntityGuid parent) && !parent.IsNil && Exists(parent); ++depth)
+        {
+            acc *= Physics3DTransformMath.BuildLocalMatrix(GetTransform(parent));
+            current = parent;
+        }
+        worldMatrix = acc;
+        return true;
+    }
 }
 
 public interface IInputState

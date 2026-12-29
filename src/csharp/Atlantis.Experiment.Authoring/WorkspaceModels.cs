@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Atlantis.Rules.Core;
 
 namespace Atlantis.Experiment.Authoring;
 
@@ -136,6 +137,25 @@ public sealed record PublishActiveReport(
     string ProtectionSha256,
     bool ClosureClean,
     bool ProvenanceVerified);
+
+public sealed record WorkspaceSnapshotContext(
+    string SourceKind,
+    string SnapshotDir,
+    WorkspaceManifest Manifest,
+    int BaseVersion,
+    string? CandidateId,
+    string ContentDigest,
+    string WaveSha256,
+    string SceneSha256,
+    string ComponentsSha256,
+    string ProtectionSha256);
+
+public sealed record WorkspaceDiagnosticsReport(
+    int ActiveVersion,
+    string TargetKind,
+    string? CandidateId,
+    RuleScheduleAnalysis ScheduleAnalysis,
+    RuleRebaseSummary? RebaseDiff);
 
 // Shared atomic I/O and canonical SHA-256 utilities for the offline snapshot store.
 internal static class WorkspaceIO

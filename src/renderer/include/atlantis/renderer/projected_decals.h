@@ -105,7 +105,7 @@ inline constexpr std::uint32_t kProjectedDecalCubeIndexCount = 36;
 // 36 uint16 indices forming 12 CCW outward-facing triangles (so CullMode::Front rasterizes back faces).
 [[nodiscard]] std::array<std::uint16_t, 36> projectedDecalCubeIndices() noexcept;
 
-// Spec 0346 / ADR 0380: surface receiver mask bits matching Deferred records[2].a (payload.a).
+// Spec 0352 / ADR 0386: surface receiver mask bits matching Deferred records[2].a (payload.a).
 inline constexpr std::uint32_t kDecalReceiverTerrain = 1U << 0U;
 inline constexpr std::uint32_t kDecalReceiverGeometry = 1U << 1U;
 inline constexpr std::uint32_t kDecalReceiverFoliage = 1U << 2U;
@@ -142,7 +142,7 @@ struct DeferredPbrDecalBatch {
   rhi::Pipeline* pipeline = nullptr;                   // distinct pipeline slot per batch for descriptor isolation
 };
 
-// Borrowed per-frame view into prepared Deferred PBR DBuffer decal GPU resources (Spec 0346 / ADR 0380).
+// Borrowed per-frame view into prepared Deferred PBR DBuffer decal GPU resources (Spec 0352 / ADR 0386).
 struct DeferredPbrDecalsInput {
   std::array<rhi::HdrColorTarget*, 3> dbufferTargets{};  // [0]=albedo, [1]=normal, [2]=rma
   rhi::Pipeline& accumPipeline;
@@ -165,7 +165,7 @@ struct DeferredPbrDecalsInput {
                                                   const rhi::Texture& depthTarget,
                                                   const ProjectedDecalsInput& decals);
 
-// Records Deferred PBR DBuffer decal instanced batches and returns GPU draw calls issued (Spec 0346).
+// Records Deferred PBR DBuffer decal instanced batches and returns GPU draw calls issued (Spec 0352).
 [[nodiscard]] std::uint32_t recordDeferredPbrDecals(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                     const rhi::Texture& depthTarget,
                                                     const rhi::HdrColorTarget& shadingRecord,

@@ -444,10 +444,12 @@ class RuntimeApplication {
   [[nodiscard]] atlantis::Result<std::uint64_t, SceneSwitchError> switchToCatalogScene(
       const atlantis::asset_system::AssetGuid& targetSceneGuid);
 
-  // Runtime entity lifecycle, active state, and monotonic generation controls (Spec 0219 R1).
+  // Runtime entity lifecycle, active state, parent lookup, and monotonic generation controls (Spec 0219 R1, Spec 0350 R4).
   [[nodiscard]] std::optional<std::uint64_t> entityGeneration(
       const atlantis::asset_system::EntityGuid& guid) const noexcept;
   [[nodiscard]] std::optional<bool> isEntityActive(const atlantis::asset_system::EntityGuid& guid) const noexcept;
+  [[nodiscard]] std::optional<atlantis::asset_system::EntityGuid> entityParent(
+      const atlantis::asset_system::EntityGuid& guid) const noexcept;
   [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> setEntityActive(
       const atlantis::asset_system::EntityGuid& guid, bool active, std::uint64_t expectedGeneration = 0);
   [[nodiscard]] atlantis::Result<std::uint64_t, EntityLifecycleError> spawnEntity(
@@ -519,7 +521,7 @@ class RuntimeApplication {
                                      std::span<const UiSubmittedBatch> batches);
   [[nodiscard]] SafeAreaInsets safeAreaInsets() const noexcept;
   void setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept;
-  // Projected ground & Deferred PBR decals (Spec 0274 / Spec 0346).
+  // Projected ground & Deferred PBR decals (Spec 0274 / Spec 0352).
   [[nodiscard]] std::optional<std::uint32_t> registerDecalTextureRgba8(std::uint32_t width, std::uint32_t height,
                                                                        std::span<const std::uint8_t> rgbaPixels,
                                                                        bool nearestFilter = false,
@@ -594,6 +596,10 @@ class RuntimeApplication {
   [[nodiscard]] bool setColorGrading(const ColorGradingSettings& settings) noexcept;
   void clearColorGrading() noexcept;
   [[nodiscard]] const ColorGradingSettings& colorGrading() const noexcept;
+  // Froxel volumetric fog & light beams coupled with WorldProbe GI and shadows (Spec 0349 / ADR 0383).
+  [[nodiscard]] bool setVolumetricFog(const VolumetricFogSettings& settings) noexcept;
+  void clearVolumetricFog() noexcept;
+  [[nodiscard]] const VolumetricFogSettings& volumetricFog() const noexcept;
   // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
   [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
   [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }
@@ -921,6 +927,7 @@ class RuntimeApplication {
   std::unordered_map<asset_system::AssetId, std::array<float, 3>> diffuseGiTexColorCache_;
   std::vector<StaticVoxelInstance> diffuseGiSyncScratch_;
   std::vector<std::uint8_t> diffuseGiSeenScratch_;
+  std::vector<AreaLightCommand> mergedAreaLightsScratch_;
   std::vector<atlantis::renderer::AreaLightGpu> areaLightGpuScratch_;
   void populateAreaLightGpuScratch() noexcept;
   void pollCompletedDiffuseGiUpload();
@@ -1115,6 +1122,7 @@ class RuntimeApplication {
   struct EntityLifecycleRecord {
     atlantis::world::ecs::EntityId entityId{};
     std::uint64_t generation = 0;
+    atlantis::asset_system::EntityGuid parentGuid{};
   };
   void seedEntityLifecycleState();
   [[nodiscard]] bool isEntityInactive(atlantis::world::ecs::EntityId entity) const noexcept;

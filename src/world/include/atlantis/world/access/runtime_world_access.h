@@ -61,6 +61,7 @@ using PropertyValue = std::variant<std::uint64_t, float, std::array<float, 3>, s
 // trip scene_extraction's fatal check. The Point limit is the scene grammar's.
 inline constexpr std::uint32_t kMaxDirectionalLights = 1;
 inline constexpr std::uint32_t kMaxPointLights = atlantis::asset_system::kMaxPointLightsPerScene;
+inline constexpr std::uint32_t kMaxAreaLights = atlantis::asset_system::kMaxAreaLightsPerScene;
 
 // The five commands (R4). Exactly these; additions are later Specs.
 struct CreateEntity {  // the caller supplies the GUID: non-nil, unique (ruling Q1, a1)

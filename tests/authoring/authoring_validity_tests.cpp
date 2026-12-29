@@ -205,6 +205,24 @@ struct ConstraintCase {
                    return std::vector<ac::Command>{ac::CreateNode{entity(10), 3, {kLight}},
                        setLight(10, "castLocalShadow", wa::EnumValue{1})};
                  }, ac::Error::InvalidLocalShadowSelection});
+  out.push_back({Constraint::AreaLightExtentsMatchKind,
+                 [] { return std::vector<ac::Command>{setLight(3, "areaWidth", 2.0f)}; },
+                 ac::Error::FieldOutOfDomain});
+  out.push_back({Constraint::MaxAreaLights,
+                 [] {
+                   std::vector<ac::Command> commands;
+                   for (std::uint32_t i = 0; i <= as::kMaxAreaLightsPerScene; ++i) {
+                     const std::uint32_t node = 200 + i;
+                     commands.push_back(ac::CreateNode{entity(node), 3, {kLight}});
+                     commands.push_back(
+                         setLight(node, "kind", wa::EnumValue{static_cast<std::int64_t>(scene::LightKind::Area)}));
+                     commands.push_back(setLight(node, "range", 6.0f));
+                     commands.push_back(setLight(node, "areaWidth", 2.0f));
+                     commands.push_back(setLight(node, "areaHeight", 1.0f));
+                   }
+                   return commands;
+                 },
+                 ac::Error::FieldOutOfDomain});
   return out;
 }
 
@@ -289,9 +307,21 @@ struct DomainCase {
       light("shadowDepthOffset", 8.01f),
       light("shadowWidth", 32.1f),
       light("shadowCascadeDistance", 500.1f),
+      light("areaWidth", -0.5f),
+      light("areaHeight", -0.5f),
+      DomainCase{field("Light", "areaTwoSided"), address(kLightNode, kLight, field("Light", "areaTwoSided")),
+                 wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
+      DomainCase{field("Light", "areaMode"), address(kLightNode, kLight, field("Light", "areaMode")),
+                 wa::EnumValue{3}, ac::Error::EnumValueOutOfRange},
       DomainCase{field("Renderable", "planarReflection"),
                  address(kMeshNode, kRenderable, field("Renderable", "planarReflection")),
                  wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
+      DomainCase{field("Renderable", "emissiveOverride"),
+                 address(kMeshNode, kRenderable, field("Renderable", "emissiveOverride")),
+                 wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
+      DomainCase{field("Renderable", "emissiveColor"),
+                 address(kMeshNode, kRenderable, field("Renderable", "emissiveColor")),
+                 std::array<float, 3>{-1.0f, 0.0f, 0.0f}},
       DomainCase{field("Renderable", "meshAsset"), address(kMeshNode, kRenderable, field("Renderable", "meshAsset")),
                  as::AssetGuid{}},
       DomainCase{field("Renderable", "materialAsset"),
@@ -357,4 +387,61 @@ TEST_CASE("authoring validity: a value outside its field's domain is refused, an
     CHECK(refusalOf(*f.connection, {ac::SetProperty{c.address, c.outside}}) == c.expected);
     CHECK(f.document() == baseScene());
   }
+}
+
+TEST_CASE("authoring: area lights, emissive cards, and renderable emissive overrides persist in v27 and revert",
+          "[authoring][spec0346]") {
+  const auto original = baseScene();
+  Fixture f(original);
+  auto& conn = *f.connection;
+  const auto setL = [](std::string_view leaf, ac::PropertyValue v) {
+    return ac::SetProperty{address(kLightNode, kLight, field("Light", leaf)), std::move(v)};
+  };
+  const auto setR = [](std::string_view leaf, ac::PropertyValue v) {
+    return ac::SetProperty{address(kMeshNode, kRenderable, field("Renderable", leaf)), std::move(v)};
+  };
+  REQUIRE_FALSE(refusalOf(conn, {
+      setL("kind", wa::EnumValue{static_cast<std::int64_t>(scene::LightKind::Area)}),
+      setL("range", 8.0f),
+      setL("areaWidth", 2.0f),
+      setL("areaHeight", 1.0f),
+      setL("areaTwoSided", wa::EnumValue{1}),
+      setL("areaMode", wa::EnumValue{static_cast<std::int64_t>(scene::AreaEmissionMode::GiOnly)}),
+      setR("emissiveOverride", wa::EnumValue{1}),
+      setR("emissiveColor", std::array<float, 3>{4.0f, 1.5f, 0.25f}),
+  }));
+  REQUIRE(conn.save().isOk());
+  CHECK(readText(f.source).starts_with("atlantis_scene_source_version: 27"));
+
+  AuthoringSession reopened(DocumentSource{sceneGuid(), HandAuthored{f.source}});
+  auto client = reopened.connect();
+  REQUIRE(client->open().isOk());
+  REQUIRE(reopened.document());
+  const auto& l = *reopened.document()->nodes[kLightNode].light;
+  CHECK(l.kind == scene::LightKind::Area);
+  CHECK(l.areaWidth == 2.0f);
+  CHECK(l.areaHeight == 1.0f);
+  CHECK(l.areaTwoSided == scene::AreaTwoSidedSwitch::On);
+  CHECK(l.areaMode == scene::AreaEmissionMode::GiOnly);
+  const auto& r = *reopened.document()->nodes[kMeshNode].renderable;
+  CHECK(r.emissiveOverride == scene::EmissiveOverrideSwitch::On);
+  CHECK(r.emissiveColor == std::array<float, 3>{4.0f, 1.5f, 0.25f});
+
+  // Directional shadow options and Point local shadow remain refused on Area lights.
+  CHECK(refusalOf(*client, {setL("shadowPcf", wa::EnumValue{1})}) == ac::Error::FieldOutOfDomain);
+  CHECK(refusalOf(*client, {setL("castLocalShadow", wa::EnumValue{1})}) == ac::Error::InvalidLocalShadowSelection);
+
+  // Reverting back to Point + default emissive drops back to the original legacy version byte-for-byte.
+  REQUIRE_FALSE(refusalOf(*client, {
+      setL("kind", wa::EnumValue{static_cast<std::int64_t>(scene::LightKind::Point)}),
+      setL("range", 4.0f),
+      setL("areaWidth", 0.0f),
+      setL("areaHeight", 0.0f),
+      setL("areaTwoSided", wa::EnumValue{0}),
+      setL("areaMode", wa::EnumValue{0}),
+      setR("emissiveOverride", wa::EnumValue{0}),
+      setR("emissiveColor", std::array<float, 3>{0.0f, 0.0f, 0.0f}),
+  }));
+  REQUIRE(client->save().isOk());
+  CHECK(readText(f.source) == textOf(original));
 }

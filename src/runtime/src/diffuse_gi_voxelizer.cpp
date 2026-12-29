@@ -1305,6 +1305,9 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
                                m.emissiveFactor[2] * emissiveTexC[2]};
       }
     }
+    if (item.renderable.emissiveOverride) {
+      inst.linearEmissive = item.renderable.emissiveColor;
+    }
     Vec3f iMin{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
                std::numeric_limits<float>::max()};
     Vec3f iMax{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),

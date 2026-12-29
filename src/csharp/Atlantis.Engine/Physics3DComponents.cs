@@ -1,0 +1,328 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Atlantis.Gameplay;
+
+namespace Atlantis.Engine;
+
+// Pure-managed C11-blittable P1/P2 3D physics value components directly persistable in atlantis.scene_components/1 (Specs 0348 & 0350).
+
+public enum MeshColliderShapeMode : byte
+{
+    StaticTriangleMesh = 0,
+    ConvexHull = 1,
+}
+
+// 20-byte sequential physics material & damping settings (also used for Static colliders or overrides).
+[StructLayout(LayoutKind.Sequential)]
+public struct PhysicsMaterial3D
+{
+    public float Friction;
+    public float Restitution;
+    public float LinearDamping;
+    public float AngularDamping;
+    public float GravityFactor;
+
+    public static PhysicsMaterial3D Default => new()
+    {
+        Friction = 0.5f,
+        Restitution = 0.0f,
+        LinearDamping = 0.05f,
+        AngularDamping = 0.05f,
+        GravityFactor = 1.0f,
+    };
+}
+
+// 28-byte sequential 3D rigidbody descriptor with flat material fields for atlantis.scene_components/1 (ADR 0384 D1).
+[StructLayout(LayoutKind.Sequential)]
+public struct Rigidbody3D
+{
+    public float Mass;
+    public byte MotionType;           // Physics3DMotionType
+    public byte MotionQuality;        // Physics3DMotionQuality
+    public byte AllowSleep;           // 0 = false, non-zero = true
+    public byte SyncTransformToWorld; // 0 = false, non-zero = true
+    public float Friction;
+    public float Restitution;
+    public float LinearDamping;
+    public float AngularDamping;
+    public float GravityFactor;
+
+    public PhysicsMaterial3D Material
+    {
+        readonly get => new()
+        {
+            Friction = Friction,
+            Restitution = Restitution,
+            LinearDamping = LinearDamping,
+            AngularDamping = AngularDamping,
+            GravityFactor = GravityFactor,
+        };
+        set
+        {
+            Friction = value.Friction;
+            Restitution = value.Restitution;
+            LinearDamping = value.LinearDamping;
+            AngularDamping = value.AngularDamping;
+            GravityFactor = value.GravityFactor;
+        }
+    }
+
+    public static Rigidbody3D CreateDynamic(
+        float mass = 1.0f,
+        Physics3DMotionQuality quality = Physics3DMotionQuality.Discrete,
+        PhysicsMaterial3D? material = null,
+        bool allowSleep = true,
+        bool syncTransformToWorld = true)
+    {
+        PhysicsMaterial3D mat = material ?? PhysicsMaterial3D.Default;
+        return new Rigidbody3D
+        {
+            Mass = mass,
+            MotionType = (byte)Physics3DMotionType.Dynamic,
+            MotionQuality = (byte)quality,
+            AllowSleep = allowSleep ? (byte)1 : (byte)0,
+            SyncTransformToWorld = syncTransformToWorld ? (byte)1 : (byte)0,
+            Friction = mat.Friction,
+            Restitution = mat.Restitution,
+            LinearDamping = mat.LinearDamping,
+            AngularDamping = mat.AngularDamping,
+            GravityFactor = mat.GravityFactor,
+        };
+    }
+
+    public static Rigidbody3D CreateKinematic(
+        PhysicsMaterial3D? material = null,
+        bool syncTransformToWorld = true)
+    {
+        PhysicsMaterial3D mat = material ?? PhysicsMaterial3D.Default;
+        return new Rigidbody3D
+        {
+            Mass = 0.0f,
+            MotionType = (byte)Physics3DMotionType.Kinematic,
+            MotionQuality = (byte)Physics3DMotionQuality.Discrete,
+            AllowSleep = 0,
+            SyncTransformToWorld = syncTransformToWorld ? (byte)1 : (byte)0,
+            Friction = mat.Friction,
+            Restitution = mat.Restitution,
+            LinearDamping = mat.LinearDamping,
+            AngularDamping = mat.AngularDamping,
+            GravityFactor = mat.GravityFactor,
+        };
+    }
+
+    public static Rigidbody3D CreateStatic(PhysicsMaterial3D? material = null)
+    {
+        PhysicsMaterial3D mat = material ?? PhysicsMaterial3D.Default;
+        return new Rigidbody3D
+        {
+            Mass = 0.0f,
+            MotionType = (byte)Physics3DMotionType.Static,
+            MotionQuality = (byte)Physics3DMotionQuality.Discrete,
+            AllowSleep = 1,
+            SyncTransformToWorld = 0,
+            Friction = mat.Friction,
+            Restitution = mat.Restitution,
+            LinearDamping = mat.LinearDamping,
+            AngularDamping = mat.AngularDamping,
+            GravityFactor = mat.GravityFactor,
+        };
+    }
+}
+
+// 44-byte sequential 3D oriented box collider descriptor with LocalCenter offset (Spec 0350 R2).
+[StructLayout(LayoutKind.Sequential)]
+public struct BoxCollider3D
+{
+    public Vector3 LocalCenter;
+    public Vector3 HalfExtents;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+    public byte IsTrigger;
+    public byte Enabled;
+    public byte Reserved0;
+    public byte Reserved1;
+
+    public static BoxCollider3D Create(
+        Vector3 halfExtents,
+        uint layerBits = PhysicsLayers.World,
+        uint collisionMask = PhysicsLayers.All,
+        bool isTrigger = false,
+        uint tagId = 0u,
+        uint colliderId = 0u,
+        bool enabled = true,
+        Vector3 localCenter = default) => new()
+    {
+        LocalCenter = localCenter,
+        HalfExtents = halfExtents,
+        LayerBits = layerBits,
+        CollisionMask = collisionMask,
+        TagId = tagId,
+        ColliderId = colliderId,
+        IsTrigger = isTrigger ? (byte)1 : (byte)0,
+        Enabled = enabled ? (byte)1 : (byte)0,
+    };
+}
+
+// 36-byte sequential 3D sphere collider descriptor with LocalCenter offset (Spec 0350 R2).
+[StructLayout(LayoutKind.Sequential)]
+public struct SphereCollider3D
+{
+    public Vector3 LocalCenter;
+    public float Radius;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+    public byte IsTrigger;
+    public byte Enabled;
+    public byte Reserved0;
+    public byte Reserved1;
+
+    public static SphereCollider3D Create(
+        float radius,
+        uint layerBits = PhysicsLayers.World,
+        uint collisionMask = PhysicsLayers.All,
+        bool isTrigger = false,
+        uint tagId = 0u,
+        uint colliderId = 0u,
+        bool enabled = true,
+        Vector3 localCenter = default) => new()
+    {
+        LocalCenter = localCenter,
+        Radius = radius,
+        LayerBits = layerBits,
+        CollisionMask = collisionMask,
+        TagId = tagId,
+        ColliderId = colliderId,
+        IsTrigger = isTrigger ? (byte)1 : (byte)0,
+        Enabled = enabled ? (byte)1 : (byte)0,
+    };
+}
+
+// 40-byte sequential 3D Y-axis capsule collider descriptor with LocalCenter offset (Spec 0350 R2).
+[StructLayout(LayoutKind.Sequential)]
+public struct CapsuleCollider3D
+{
+    public Vector3 LocalCenter;
+    public float Radius;
+    public float HalfHeight;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+    public byte IsTrigger;
+    public byte Enabled;
+    public byte Reserved0;
+    public byte Reserved1;
+
+    public static CapsuleCollider3D Create(
+        float radius,
+        float halfHeight,
+        uint layerBits = PhysicsLayers.World,
+        uint collisionMask = PhysicsLayers.All,
+        bool isTrigger = false,
+        uint tagId = 0u,
+        uint colliderId = 0u,
+        bool enabled = true,
+        Vector3 localCenter = default) => new()
+    {
+        LocalCenter = localCenter,
+        Radius = radius,
+        HalfHeight = halfHeight,
+        LayerBits = layerBits,
+        CollisionMask = collisionMask,
+        TagId = tagId,
+        ColliderId = colliderId,
+        IsTrigger = isTrigger ? (byte)1 : (byte)0,
+        Enabled = enabled ? (byte)1 : (byte)0,
+    };
+}
+
+// 56-byte sequential 3D mesh collider descriptor referencing an independent catalog Mesh AssetGuid (Spec 0350 R2).
+[StructLayout(LayoutKind.Sequential)]
+public struct MeshCollider3D
+{
+    public AssetGuid SourceMeshAsset;
+    public Vector3 LocalCenter;
+    public byte ShapeMode;            // MeshColliderShapeMode (0 = StaticTriangleMesh, 1 = ConvexHull)
+    public byte IsTrigger;
+    public byte Enabled;
+    public byte Reserved0;
+    public float ConvexHullMaxError;
+    public float SimplifyTargetRatio; // (0, 1]; 1.0 = lossless
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+
+    public static MeshCollider3D Create(
+        AssetGuid sourceMeshAsset,
+        MeshColliderShapeMode shapeMode = MeshColliderShapeMode.StaticTriangleMesh,
+        float convexHullMaxError = 0.05f,
+        float simplifyTargetRatio = 1.0f,
+        uint layerBits = PhysicsLayers.World,
+        uint collisionMask = PhysicsLayers.All,
+        bool isTrigger = false,
+        uint tagId = 0u,
+        uint colliderId = 0u,
+        bool enabled = true,
+        Vector3 localCenter = default) => new()
+    {
+        SourceMeshAsset = sourceMeshAsset,
+        LocalCenter = localCenter,
+        ShapeMode = (byte)shapeMode,
+        IsTrigger = isTrigger ? (byte)1 : (byte)0,
+        Enabled = enabled ? (byte)1 : (byte)0,
+        ConvexHullMaxError = convexHullMaxError,
+        SimplifyTargetRatio = simplifyTargetRatio,
+        LayerBits = layerBits,
+        CollisionMask = collisionMask,
+        TagId = tagId,
+        ColliderId = colliderId,
+    };
+}
+
+// 68-byte sequential 3D terrain heightfield collider descriptor referencing a catalog Texture AssetGuid (Spec 0350 R2).
+[StructLayout(LayoutKind.Sequential)]
+public struct HeightFieldCollider3D
+{
+    public AssetGuid HeightMapAsset;
+    public Vector3 LocalCenter;
+    public Vector3 Scale;
+    public uint SampleCount; // 0 = auto from heightmap dimensions; otherwise >= 2 * BlockSize and multiple of BlockSize
+    public uint BlockSize;   // Jolt block size in [2, 8]
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint TagId;
+    public uint ColliderId;
+    public byte Enabled;
+    public byte Reserved0;
+    public byte Reserved1;
+    public byte Reserved2;
+
+    public static HeightFieldCollider3D Create(
+        AssetGuid heightMapAsset,
+        Vector3 scale,
+        uint sampleCount = 0u,
+        uint blockSize = 2u,
+        uint layerBits = PhysicsLayers.World,
+        uint collisionMask = PhysicsLayers.All,
+        uint tagId = 0u,
+        uint colliderId = 0u,
+        bool enabled = true,
+        Vector3 localCenter = default) => new()
+    {
+        HeightMapAsset = heightMapAsset,
+        LocalCenter = localCenter,
+        Scale = scale,
+        SampleCount = sampleCount,
+        BlockSize = blockSize,
+        LayerBits = layerBits,
+        CollisionMask = collisionMask,
+        TagId = tagId,
+        ColliderId = colliderId,
+        Enabled = enabled ? (byte)1 : (byte)0,
+    };
+}

@@ -195,6 +195,8 @@ inline constexpr float kFogColorMax = 65504.0f;
 // module from including a Runtime header. Deliberately not a Runtime
 // constant: the grammar gate must work in cooker-side decode too.
 inline constexpr std::uint32_t kMaxPointLightsPerScene = 64;
+inline constexpr std::uint32_t kMaxAreaLightsPerScene = 16;
+inline constexpr float kEmissiveOverrideColorMax = 65504.0f;
 
 // Plan 0031 (Spec 0031 Requirement 6/7, ADR-0075 Decision 4): the
 // fixed, finite authoring-domain policy for exposureCompensationEv --
@@ -209,18 +211,29 @@ inline constexpr float kExposureCompensationEvMax = 16.0f;
 // material scene binding for this node," Runtime's own existing
 // fallback path (never this type's own concern, which stays a plain,
 // Atlantis::AssetSystem-owned DTO naming no Renderer/RHI type).
+struct DecodedRenderableEmissive {
+  bool enabled = false;
+  float colorR = 0.0f, colorG = 0.0f, colorB = 0.0f;
+
+  [[nodiscard]] bool isDefault() const noexcept {
+    return !enabled && std::bit_cast<std::uint32_t>(colorR) == 0 &&
+           std::bit_cast<std::uint32_t>(colorG) == 0 && std::bit_cast<std::uint32_t>(colorB) == 0;
+  }
+
+  [[nodiscard]] bool isValid() const noexcept {
+    const auto ok = [](float c) { return std::isfinite(c) && c >= 0.0f && c <= kEmissiveOverrideColorMax; };
+    return ok(colorR) && ok(colorG) && ok(colorB);
+  }
+};
+
 struct DecodedRenderable {
   atlantis::asset_system::AssetId meshAsset = 0;
   std::optional<atlantis::asset_system::AssetId> materialAsset;
+  DecodedRenderableEmissive emissiveOverride;
 };
 
-// Spec 0019 D2 / ADR-0061 Decision item 1 / docs/plans/0019-lighting-foundation.md
-// P2: a deliberately separate, Atlantis::AssetSystem-owned shape from
-// atlantis::world::LightKind/Light -- never names a world:: type, the
-// identical reasoning DecodedCamera already establishes. Flat fields
-// (colorR/G/B), matching DecodedTransform's own flat-field convention,
-// not a nested Vec3-shaped field.
-enum class DecodedLightKind { Directional, Point };
+enum class DecodedLightKind { Directional, Point, Area };
+enum class DecodedAreaEmissionMode : std::uint32_t { DirectAndGi = 0, GiOnly = 1, DirectOnly = 2 };
 
 inline constexpr float kLegacyMaxDirectionalShadowDepthOffset = 1.5f;
 inline constexpr float kMaxDirectionalShadowDepthOffset = 8.0f;
@@ -252,9 +265,22 @@ struct DecodedLight {
   float shadowWidth = kDefaultDirectionalShadowWidth;
   bool shadowPcf = false;
   float shadowCascadeDistance = 0.0f;
+  float areaWidth = 0.0f;
+  float areaHeight = 0.0f;
+  bool areaTwoSided = false;
+  DecodedAreaEmissionMode areaMode = DecodedAreaEmissionMode::DirectAndGi;
 
   [[nodiscard]] constexpr bool needsShadowCoverageVersion() const noexcept {
     return shadowWidth != kDefaultDirectionalShadowWidth || shadowDepthOffset > kLegacyMaxDirectionalShadowDepthOffset;
+  }
+
+  [[nodiscard]] bool hasValidAreaFields() const noexcept {
+    if (kind == DecodedLightKind::Area) {
+      return std::isfinite(areaWidth) && areaWidth > 0.0f && std::isfinite(areaHeight) && areaHeight > 0.0f &&
+             static_cast<std::uint32_t>(areaMode) <= static_cast<std::uint32_t>(DecodedAreaEmissionMode::DirectOnly);
+    }
+    return areaWidth == 0.0f && areaHeight == 0.0f && !areaTwoSided &&
+           areaMode == DecodedAreaEmissionMode::DirectAndGi;
   }
 };
 

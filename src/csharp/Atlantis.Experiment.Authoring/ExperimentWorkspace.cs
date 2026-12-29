@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using Atlantis.Rules.Core;
 
 namespace Atlantis.Experiment.Authoring;
 
@@ -28,6 +29,7 @@ public sealed class ExperimentWorkspace
         "Atlantis.Vfx.Cli.dll",
         "Atlantis.Experiment.Authoring.dll",
         "Atlantis.Experiment.Cli.dll",
+        "Atlantis.WebExport.Authoring.dll",
     };
 
     private readonly string _root;
@@ -53,14 +55,44 @@ public sealed class ExperimentWorkspace
         Directory.CreateDirectory(Path.Combine(dst, "versions"));
         Directory.CreateDirectory(Path.Combine(dst, "candidates"));
 
-        string sceneRel = "assets/scenes/tidefront_level.scene.txt";
-        string compRel = "gameplay/scenes/32800000-0000-4000-8000-000000000001.components.json";
-        string waveRel = "gameplay/waves/baseline.waves.json";
-        string protRel = "gameplay/protection/baseline.protection.json";
-        string replayRel = "replays/tidefront_baseline.atlantis-replay.jsonl";
+        // Auto-discover project name, entry scene, protection, schedule/wave, components, and optional replay (Spec 0351 R2).
+        string projectName = Path.GetFileName(src);
+        string? entryScene = null;
+        using (JsonDocument projDoc = JsonDocument.Parse(WorkspaceIO.ReadTextShared(Path.Combine(src, "atlantis.project.json"))))
+        {
+            if (projDoc.RootElement.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nameEl.GetString()))
+                projectName = nameEl.GetString()!;
+            if (projDoc.RootElement.TryGetProperty("entryScene", out JsonElement sceneEl) && sceneEl.ValueKind == JsonValueKind.String)
+                entryScene = sceneEl.GetString()?.Replace('\\', '/');
+        }
+
+        string sceneRel = entryScene ?? DiscoverFirstRelative(src, "assets/scenes", "*.scene.txt") ?? "assets/scenes/tidefront_level.scene.txt";
+        string protRel = DiscoverFirstRelative(src, "gameplay/protection", "baseline.protection.json")
+            ?? DiscoverFirstRelative(src, "gameplay/protection", "*.protection.json")
+            ?? "gameplay/protection/baseline.protection.json";
+        string waveRel = DiscoverFirstRelative(src, "gameplay/waves", "baseline.waves.json")
+            ?? DiscoverFirstRelative(src, "gameplay/schedules", "baseline.schedule.json")
+            ?? DiscoverFirstRelative(src, "gameplay/waves", "*.waves.json")
+            ?? DiscoverFirstRelative(src, "gameplay/schedules", "*.schedule.json")
+            ?? "gameplay/waves/baseline.waves.json";
+
+        if (!File.Exists(Path.Combine(src, sceneRel)))
+            return WorkspaceResult<WorkspaceStatus>.Fail("EX_INVALID_SOURCE", $"Entry scene '{sceneRel}' not found in '{src}'.");
+        if (!File.Exists(Path.Combine(src, protRel)))
+            return WorkspaceResult<WorkspaceStatus>.Fail("EX_INVALID_SOURCE", $"Protection policy '{protRel}' not found in '{src}'.");
+        if (!File.Exists(Path.Combine(src, waveRel)))
+            return WorkspaceResult<WorkspaceStatus>.Fail("EX_INVALID_SOURCE", $"Schedule/wave data '{waveRel}' not found in '{src}'.");
 
         WaveDocument waves = WavePatchValidator.LoadWaves(Path.Combine(src, waveRel));
         ProtectionDocument prot = WavePatchValidator.LoadProtection(Path.Combine(src, protRel));
+
+        string compRel = $"gameplay/scenes/{prot.SceneGuid}.components.json";
+        if (!File.Exists(Path.Combine(src, compRel)))
+            compRel = DiscoverFirstRelative(src, "gameplay/scenes", "*.components.json") ?? compRel;
+        if (!File.Exists(Path.Combine(src, compRel)))
+            return WorkspaceResult<WorkspaceStatus>.Fail("EX_INVALID_SOURCE", $"Components sidecar '{compRel}' not found in '{src}'.");
+
+        string replayRel = DiscoverFirstRelative(src, "replays", "*.atlantis-replay.jsonl") ?? "";
 
         string v1Dir = Path.Combine(dst, "versions", "v0001");
         WorkspaceIO.CopyProjectTree(src, v1Dir);
@@ -70,7 +102,7 @@ public sealed class ExperimentWorkspace
         WorkspaceIO.WriteJsonAtomic(Path.Combine(v1Dir, "snapshot_digest.json"), digest);
 
         var manifest = new WorkspaceManifest(
-            WorkspaceManifest.SchemaId, "Tidefront", src, prot.SceneGuid,
+            WorkspaceManifest.SchemaId, projectName, src, prot.SceneGuid,
             sceneRel, compRel, waveRel, protRel, replayRel,
             waves.HandlerRegistryVersion, prot.PolicyVersion,
             frozenTemplate, templateDigest);
@@ -100,6 +132,111 @@ public sealed class ExperimentWorkspace
         int cands = Directory.Exists(Path.Combine(_root, "candidates")) ? Directory.GetDirectories(Path.Combine(_root, "candidates")).Length : 0;
         int ledgerCount = LoadLedger().Count;
         return WorkspaceResult<WorkspaceStatus>.Success(new WorkspaceStatus(_root, active, versions, cands, ledgerCount));
+    }
+
+    // Resolves a read-only snapshot directory and sealed provenance for active version, historical version, or candidate export.
+    public WorkspaceResult<WorkspaceSnapshotContext> ResolveSnapshotForExport(int? version = null, string? candidateId = null)
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<WorkspaceSnapshotContext>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+        if (version.HasValue && !string.IsNullOrWhiteSpace(candidateId))
+            return WorkspaceResult<WorkspaceSnapshotContext>.Fail("EX_INVALID_ARGS", "Specify at most one of --version or --candidate.");
+
+        TryRecoverWorkspaceOnOpen();
+        WorkspaceManifest m = LoadManifest();
+        if (!string.IsNullOrWhiteSpace(candidateId))
+        {
+            string candDir = Path.Combine(_root, "candidates", candidateId);
+            string cmPath = Path.Combine(candDir, "candidate_manifest.json");
+            if (!File.Exists(cmPath))
+                return WorkspaceResult<WorkspaceSnapshotContext>.Fail("EX_CANDIDATE_NOT_FOUND", $"Candidate '{candidateId}' not found.");
+            CandidateManifest cm = WorkspaceIO.ReadJsonShared<CandidateManifest>(cmPath);
+            return WorkspaceResult<WorkspaceSnapshotContext>.Success(new WorkspaceSnapshotContext(
+                "workspace_candidate", candDir, m, cm.BaseVersion, cm.CandidateId, cm.CandidateDigest,
+                cm.WaveSha256, cm.SceneSha256, cm.ComponentsSha256, cm.ProtectionSha256));
+        }
+
+        if (version.HasValue)
+        {
+            string vDir = Path.Combine(_root, "versions", $"v{version.Value:D4}");
+            string sdPath = Path.Combine(vDir, "snapshot_digest.json");
+            if (version.Value < 1 || !File.Exists(sdPath))
+                return WorkspaceResult<WorkspaceSnapshotContext>.Fail("EX_VERSION_NOT_FOUND", $"Version v{version.Value:D4} not found.");
+            SnapshotDigest sd = WorkspaceIO.ReadJsonShared<SnapshotDigest>(sdPath);
+            return WorkspaceResult<WorkspaceSnapshotContext>.Success(new WorkspaceSnapshotContext(
+                "workspace_version", vDir, m, version.Value, null, sd.ContentDigest,
+                sd.WaveSha256, sd.SceneSha256, sd.ComponentsSha256, sd.ProtectionSha256));
+        }
+
+        ActiveVersionPointer active = LoadActive();
+        return WorkspaceResult<WorkspaceSnapshotContext>.Success(new WorkspaceSnapshotContext(
+            "workspace_active", ResolveActiveDir(active), m, active.ActiveVersion, null, active.ContentDigest,
+            active.WaveSha256, active.SceneSha256, active.ComponentsSha256, active.ProtectionSha256));
+    }
+
+    // Lists all materialized candidate manifests sorted deterministically by candidateId for headless review UIs.
+    public WorkspaceResult<IReadOnlyList<CandidateManifest>> ListCandidates()
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<IReadOnlyList<CandidateManifest>>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+
+        TryRecoverWorkspaceOnOpen();
+        string candsRoot = Path.Combine(_root, "candidates");
+        if (!Directory.Exists(candsRoot))
+            return WorkspaceResult<IReadOnlyList<CandidateManifest>>.Success(Array.Empty<CandidateManifest>());
+
+        var list = new List<CandidateManifest>();
+        foreach (string dir in Directory.GetDirectories(candsRoot).OrderBy(static d => d, StringComparer.Ordinal))
+        {
+            string cmPath = Path.Combine(dir, "candidate_manifest.json");
+            if (File.Exists(cmPath))
+                list.Add(WorkspaceIO.ReadJsonShared<CandidateManifest>(cmPath));
+        }
+        return WorkspaceResult<IReadOnlyList<CandidateManifest>>.Success(list);
+    }
+
+    // Returns chronological ledger entries (init, accept, human_edit, rollback) for workspace history display.
+    public WorkspaceResult<IReadOnlyList<LedgerEntry>> ListLedgerEntries()
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<IReadOnlyList<LedgerEntry>>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+
+        TryRecoverWorkspaceOnOpen();
+        return WorkspaceResult<IReadOnlyList<LedgerEntry>>.Success(LoadLedger());
+    }
+
+    // Computes pre-flight schedule pulse/breather occupancy and optional stale-base rebase diff (Spec 0351 R3).
+    public WorkspaceResult<WorkspaceDiagnosticsReport> DiagnoseWorkspace(int? sinceVersion = null, string? candidateId = null)
+    {
+        if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
+            return WorkspaceResult<WorkspaceDiagnosticsReport>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
+
+        TryRecoverWorkspaceOnOpen();
+        ActiveVersionPointer active = LoadActive();
+        var resolved = ResolveSnapshotForExport(candidateId: candidateId);
+        if (!resolved.Ok)
+            return WorkspaceResult<WorkspaceDiagnosticsReport>.Fail(resolved.Code, resolved.Message, resolved.FieldPath);
+
+        WorkspaceSnapshotContext ctx = resolved.Data!;
+        ProtectionDocument prot = WavePatchValidator.LoadProtection(Path.Combine(ctx.SnapshotDir, ctx.Manifest.ProtectionRelativePath));
+        WaveDocument waves = WavePatchValidator.LoadWaves(Path.Combine(ctx.SnapshotDir, ctx.Manifest.WaveRelativePath));
+        RuleScheduleAnalysis analysis = RuleScheduleAnalyzer.Analyze(waves.ToRuleSchedule(), prot.ToRuleProtection().EditableWindow);
+
+        int? rebaseFrom = sinceVersion;
+        if (!rebaseFrom.HasValue && candidateId is not null && ctx.BaseVersion < active.ActiveVersion)
+            rebaseFrom = ctx.BaseVersion;
+
+        RuleRebaseSummary? rebaseDiff = null;
+        if (rebaseFrom.HasValue)
+        {
+            if (rebaseFrom.Value < 1 || rebaseFrom.Value > active.ActiveVersion)
+                return WorkspaceResult<WorkspaceDiagnosticsReport>.Fail("EX_VERSION_NOT_FOUND",
+                    $"sinceVersion={rebaseFrom.Value} outside [1, {active.ActiveVersion}].", "sinceVersion");
+            rebaseDiff = BuildRebaseSummary(ctx.Manifest, LoadLedger(), rebaseFrom.Value, active.ActiveVersion);
+        }
+
+        return WorkspaceResult<WorkspaceDiagnosticsReport>.Success(new WorkspaceDiagnosticsReport(
+            active.ActiveVersion, ctx.SourceKind, ctx.CandidateId, analysis, rebaseDiff));
     }
 
     public WorkspaceResult<ScopeDescription> DescribeScope()
@@ -141,8 +278,11 @@ public sealed class ExperimentWorkspace
         WorkspaceManifest m = LoadManifest();
         ActiveVersionPointer active = LoadActive();
         if (baseVersion != active.ActiveVersion)
+        {
+            string hint = BuildCompactRebaseHint(LoadLedger(), baseVersion, active.ActiveVersion);
             return WorkspaceResult<CandidateManifest>.Fail("EX_STALE_BASE_VERSION",
-                $"Proposal baseVersion={baseVersion} does not match activeVersion={active.ActiveVersion}.", "baseVersion");
+                $"Proposal baseVersion={baseVersion} does not match activeVersion={active.ActiveVersion}.{hint}", "baseVersion");
+        }
 
         string baseDir = ResolveActiveDir(active);
         ProtectionDocument prot = WavePatchValidator.LoadProtection(Path.Combine(baseDir, m.ProtectionRelativePath));
@@ -263,8 +403,11 @@ public sealed class ExperimentWorkspace
         }
 
         if (active.ActiveVersion != expectedVersion || cm.BaseVersion != active.ActiveVersion || cm.BaseDigest != active.ContentDigest)
+        {
+            string hint = BuildCompactRebaseHint(ledger, cm.BaseVersion, active.ActiveVersion);
             return WorkspaceResult<ActiveVersionPointer>.Fail("EX_STALE_BASE_VERSION",
-                $"Stale base version: active=v{active.ActiveVersion} ({active.ContentDigest[..10]}), expected=v{expectedVersion}, candBase=v{cm.BaseVersion}.");
+                $"Stale base version: active=v{active.ActiveVersion} ({active.ContentDigest[..10]}), expected=v{expectedVersion}, candBase=v{cm.BaseVersion}.{hint}");
+        }
 
         string recPath = Path.Combine(candDir, "verification_receipt.json");
         if (!File.Exists(recPath))
@@ -666,6 +809,73 @@ public sealed class ExperimentWorkspace
         {
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
+    }
+
+    private static string? DiscoverFirstRelative(string root, string subDir, string pattern)
+    {
+        string full = Path.Combine(root, subDir);
+        if (!Directory.Exists(full)) return null;
+        string? first = Directory.EnumerateFiles(full, pattern).OrderBy(static p => p, StringComparer.Ordinal).FirstOrDefault();
+        return first is null ? null : Path.GetRelativePath(root, first).Replace('\\', '/');
+    }
+
+    private RuleRebaseSummary BuildRebaseSummary(WorkspaceManifest m, IReadOnlyList<LedgerEntry> ledger, int fromVersion, int toVersion)
+    {
+        List<RuleRebaseLedgerNote> notes = ledger
+            .Where(e => e.Version > fromVersion && e.Version <= toVersion)
+            .OrderBy(static e => e.Version)
+            .Select(static e => new RuleRebaseLedgerNote(e.Version, e.Kind, e.Actor, e.ReceiptId, e.TouchedTargets))
+            .ToList();
+
+        var entityDeltas = new List<RuleEntityDelta>();
+        var scheduleDeltas = new List<RuleScheduleDelta>();
+        string fromDir = Path.Combine(_root, "versions", $"v{fromVersion:D4}");
+        string toDir = Path.Combine(_root, "versions", $"v{toVersion:D4}");
+
+        if (fromVersion != toVersion && Directory.Exists(fromDir) && Directory.Exists(toDir))
+        {
+            SceneSourceDocument fromScene = SceneSourceDocument.Load(Path.Combine(fromDir, m.SceneRelativePath));
+            SceneSourceDocument toScene = SceneSourceDocument.Load(Path.Combine(toDir, m.SceneRelativePath));
+            foreach (SceneNodeView tn in toScene.Nodes.OrderBy(static n => n.NodeId))
+            {
+                if (!fromScene.TryGetByGuid(tn.Guid, out SceneNodeView? fn) || fn is null) continue;
+                if (SceneSourceDocument.VecEqual(fn.Position, tn.Position)
+                    && SceneSourceDocument.VecEqual(fn.Rotation, tn.Rotation)
+                    && SceneSourceDocument.VecEqual(fn.Scale, tn.Scale))
+                    continue;
+                entityDeltas.Add(new RuleEntityDelta(
+                    tn.Guid.ToString().ToLowerInvariant(),
+                    fn.Position, tn.Position, fn.Rotation, tn.Rotation, fn.Scale, tn.Scale));
+            }
+
+            WaveDocument fromWaves = WavePatchValidator.LoadWaves(Path.Combine(fromDir, m.WaveRelativePath));
+            WaveDocument toWaves = WavePatchValidator.LoadWaves(Path.Combine(toDir, m.WaveRelativePath));
+            var fromById = fromWaves.Spawns.ToDictionary(static s => s.SpawnId, StringComparer.Ordinal);
+            foreach (WaveSpawnItem ts in toWaves.Spawns.OrderBy(static s => s.SpawnId, StringComparer.Ordinal))
+            {
+                if (fromById.TryGetValue(ts.SpawnId, out WaveSpawnItem? fs)
+                    && (fs.AtTick != ts.AtTick || !string.Equals(fs.GroupId, ts.GroupId, StringComparison.Ordinal)))
+                {
+                    scheduleDeltas.Add(new RuleScheduleDelta(ts.SpawnId, fs.AtTick, ts.AtTick, fs.GroupId, ts.GroupId));
+                }
+            }
+        }
+
+        string compact = notes.Count == 0
+            ? $"No changes between v{fromVersion} and v{toVersion}."
+            : $"v{fromVersion}->v{toVersion}: {notes.Count} commit(s) ({string.Join(", ", notes.Select(static n => $"v{n.Version} {n.Kind}/{n.Actor}"))}); {entityDeltas.Count} entity delta(s), {scheduleDeltas.Count} schedule move(s).";
+
+        return new RuleRebaseSummary(fromVersion, toVersion, notes, entityDeltas, scheduleDeltas, compact);
+    }
+
+    private static string BuildCompactRebaseHint(IReadOnlyList<LedgerEntry> ledger, int fromVersion, int activeVersion)
+    {
+        if (fromVersion < 1 || fromVersion >= activeVersion) return "";
+        List<LedgerEntry> intervening = ledger.Where(e => e.Version > fromVersion && e.Version <= activeVersion).OrderBy(static e => e.Version).ToList();
+        if (intervening.Count == 0) return "";
+        string summary = string.Join("; ", intervening.Select(static e =>
+            $"v{e.Version} {e.Kind}({e.Actor}) [{string.Join(",", e.TouchedTargets.Take(4))}{(e.TouchedTargets.Count > 4 ? ",..." : "")}]"));
+        return $" Intervening changes: {summary}. Call diagnose --since {fromVersion} for full rebase diff.";
     }
 
     private WorkspaceManifest LoadManifest() => WorkspaceIO.ReadJsonShared<WorkspaceManifest>(Path.Combine(_root, ManifestFile));

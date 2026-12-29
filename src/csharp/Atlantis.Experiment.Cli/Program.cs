@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Experiment.Authoring;
+using Atlantis.WebExport.Authoring;
 
 namespace Atlantis.Experiment.Cli;
 
@@ -25,7 +26,7 @@ public static class Program
         for (int i = 1; i < args.Length; ++i)
         {
             string a = args[i];
-            if (a is "--json" or "--skip-replay")
+            if (a is "--json" or "--skip-replay" or "--as-human")
             {
                 flags.Add(a);
             }
@@ -56,6 +57,9 @@ public static class Program
                 "human-edit" => RunHumanEdit(opts, asJson),
                 "rollback" => Emit(Open(opts).RollbackTo(ReqInt(opts, "--to"), ReqInt(opts, "--expected-version"), Req(opts, "--request-key")), asJson),
                 "publish-active" => Emit(Open(opts).PublishActiveWindows(Req(opts, "--out"), Req(opts, "--sdk"), !flags.Contains("--skip-replay")), asJson),
+                "export-web" => RunExportWeb(opts, asJson),
+                "import-web-intent" => RunImportWebIntent(opts, flags, asJson),
+                "diagnose" => RunDiagnose(opts, asJson),
                 _ => UsageError($"Unknown command '{cmd}'."),
             };
         }
@@ -105,6 +109,58 @@ public static class Program
         return Emit(Open(opts).ApplyHumanEdit(expectedVer, reqKey, scene, wave), asJson);
     }
 
+    private static int RunExportWeb(Dictionary<string, string> opts, bool asJson)
+    {
+        string outDir = Req(opts, "--out");
+        string threeBase = opts.TryGetValue("--three-module-base", out string? tb) && !string.IsNullOrWhiteSpace(tb) ? tb : "./vendor/three/";
+        int? version = OptInt(opts, "--version");
+        opts.TryGetValue("--candidate", out string? candId);
+        int? compareBase = OptInt(opts, "--compare-base");
+        var webOpts = new WebExportOptions(outDir, version, candId, compareBase, threeBase);
+
+        bool hasWs = opts.TryGetValue("--workspace", out string? ws) && !string.IsNullOrWhiteSpace(ws);
+        bool hasProj = opts.TryGetValue("--project", out string? proj) && !string.IsNullOrWhiteSpace(proj);
+        if (hasWs == hasProj)
+            throw new UsageException("Specify exactly one of '--workspace <dir>' or '--project <dir>'.");
+        if (hasWs)
+            return Emit(WebExporter.ExportFromWorkspace(new ExperimentWorkspace(ws!), webOpts), asJson);
+        return Emit(WebExporter.ExportFromProjectDir(proj!, webOpts), asJson);
+    }
+
+    private static int RunImportWebIntent(Dictionary<string, string> opts, HashSet<string> flags, bool asJson)
+    {
+        WorkspaceResult<WebIntentDocument> parsed;
+        if (opts.TryGetValue("--intent-json", out string? inline))
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(inline, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+                parsed = WebIntentImporter.ParseIntent(doc.RootElement);
+            }
+            catch (JsonException ex)
+            {
+                parsed = WorkspaceResult<WebIntentDocument>.Fail("EX_INVALID_INTENT_JSON", $"Invalid intent JSON: {ex.Message}");
+            }
+        }
+        else
+        {
+            parsed = WebIntentImporter.LoadIntentFile(Req(opts, "--intent"));
+        }
+
+        if (!parsed.Ok) return Emit(parsed, asJson);
+        ExperimentWorkspace ws = Open(opts);
+        if (flags.Contains("--as-human"))
+            return Emit(WebIntentImporter.ApplyIntentAsHuman(ws, parsed.Data!, ReqInt(opts, "--expected-version"), Req(opts, "--request-key")), asJson);
+        return Emit(WebIntentImporter.ProposeFromIntent(ws, parsed.Data!), asJson);
+    }
+
+    private static int RunDiagnose(Dictionary<string, string> opts, bool asJson)
+    {
+        int? sinceVer = OptInt(opts, "--since");
+        opts.TryGetValue("--candidate", out string? candId);
+        return Emit(Open(opts).DiagnoseWorkspace(sinceVer, candId), asJson);
+    }
+
     private static ExperimentWorkspace Open(Dictionary<string, string> opts) => new(Req(opts, "--workspace"));
 
     private static JsonDocument LoadPatchJson(Dictionary<string, string> opts)
@@ -151,6 +207,14 @@ public static class Program
         return v;
     }
 
+    private static int? OptInt(Dictionary<string, string> opts, string key)
+    {
+        if (!opts.TryGetValue(key, out string? s) || string.IsNullOrWhiteSpace(s)) return null;
+        if (!int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
+            throw new UsageException($"Option '{key}' must be an integer, got '{s}'.");
+        return v;
+    }
+
     private static int UsageError(string msg)
     {
         Console.Error.WriteLine("usage error: " + msg);
@@ -160,7 +224,7 @@ public static class Program
     private static void PrintUsage()
     {
         Console.WriteLine("usage: Atlantis.Experiment.Cli <command> [options] [--json]");
-        Console.WriteLine("commands: init | status | describe | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active");
+        Console.WriteLine("commands: init | status | describe | diagnose | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent");
     }
 
     private sealed class UsageException(string message) : Exception(message);

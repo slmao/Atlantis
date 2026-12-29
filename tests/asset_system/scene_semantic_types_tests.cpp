@@ -67,8 +67,17 @@ template <>
 constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::ShadowPcfSwitch> =
     "asset_system::scene::ShadowPcfSwitch";
 template <>
+constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::AreaTwoSidedSwitch> =
+    "asset_system::scene::AreaTwoSidedSwitch";
+template <>
+constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::AreaEmissionMode> =
+    "asset_system::scene::AreaEmissionMode";
+template <>
 constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::PlanarReflectionSwitch> =
     "asset_system::scene::PlanarReflectionSwitch";
+template <>
+constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::EmissiveOverrideSwitch> =
+    "asset_system::scene::EmissiveOverrideSwitch";
 
 template <typename T>
 constexpr std::optional<PrimitiveKind> primitiveKindOf() {
@@ -144,6 +153,7 @@ void expectField(const TypeDescriptor& owner, const Probe<Scope, Member>& probe,
   switch (kind) {
     case LightKind::Directional: return ATLANTIS_SCHEMA_PROBE(LightKind, Directional);
     case LightKind::Point: return ATLANTIS_SCHEMA_PROBE(LightKind, Point);
+    case LightKind::Area: return ATLANTIS_SCHEMA_PROBE(LightKind, Area);
   }
   return {};
 }
@@ -223,9 +233,9 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {
   [[maybe_unused]] const auto& [kind, color, intensity, range, castLocalShadow, shadowDepthOffset, shadowWidth, shadowPcf,
-                                shadowCascadeDistance] = Light{};
+                                shadowCascadeDistance, areaWidth, areaHeight, areaTwoSided, areaMode] = Light{};
   const TypeDescriptor& type = requireType("asset_system::scene::Light");
-  CHECK(type.fields.size() == 9);
+  CHECK(type.fields.size() == 13);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, kind), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, color), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, intensity), kData);
@@ -237,6 +247,14 @@ TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][s
   CHECK(shadowPcf == atlantis::asset_system::scene::ShadowPcfSwitch::Off);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, shadowCascadeDistance), kData);
   CHECK(shadowCascadeDistance == 0.0f);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Light, areaWidth), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Light, areaHeight), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Light, areaTwoSided), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Light, areaMode), kData);
+  CHECK(areaWidth == 0.0f);
+  CHECK(areaHeight == 0.0f);
+  CHECK(areaTwoSided == AreaTwoSidedSwitch::Off);
+  CHECK(areaMode == AreaEmissionMode::DirectAndGi);
 
   const TypeDescriptor& lightKind = requireType("asset_system::scene::LightKind");
   REQUIRE(lightKind.kind == TypeKind::Enum);
@@ -252,12 +270,16 @@ TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][s
 }
 
 TEST_CASE("scene semantic types: Renderable", "[asset_system][schema][scene]") {
-  [[maybe_unused]] const auto& [meshAsset, materialAsset, planarReflection] = Renderable{};
+  [[maybe_unused]] const auto& [meshAsset, materialAsset, planarReflection, emissiveOverride, emissiveColor] = Renderable{};
   const TypeDescriptor& type = requireType("asset_system::scene::Renderable");
-  CHECK(type.fields.size() == 3);
+  CHECK(type.fields.size() == 5);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, meshAsset), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, materialAsset), kAssetRef | FieldFlags::Optional);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, planarReflection), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, emissiveOverride), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, emissiveColor), kData);
+  CHECK(emissiveOverride == EmissiveOverrideSwitch::Off);
+  CHECK(emissiveColor == std::array<float, 3>{0.0f, 0.0f, 0.0f});
 }
 
 TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][scene]") {
@@ -267,6 +289,6 @@ TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][s
         "asset_system::scene::LightKind"}) {
     INFO(name);
     CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Camera" ? 7U :
-        name == "asset_system::scene::Light" ? 5U : name == "asset_system::scene::Renderable" ? 2U : 1U));
+        name == "asset_system::scene::Light" ? 6U : name == "asset_system::scene::Renderable" ? 3U : 1U));
   }
 }

@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 35u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 38u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -186,6 +186,36 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (sizeof(AtlantisPhysicsWorldStatsV1) != 32u) return 258;
   if (offsetof(AtlantisPhysicsWorldStatsV1, struct_size) != 0u) return 259;
   if (offsetof(AtlantisPhysicsWorldStatsV1, step_count) != 24u) return 260;
+  /* Spec 0348 R5 / C ABI v1.35 additive 3D physics gameplay core layout check. */
+  if (sizeof(AtlantisPhysicsCommandV2) != 184u) return 268;
+  if (offsetof(AtlantisPhysicsCommandV2, struct_size) != 0u) return 269;
+  if (offsetof(AtlantisPhysicsCommandV2, handle) != 8u) return 270;
+  if (offsetof(AtlantisPhysicsCommandV2, entity_guid) != 24u) return 271;
+  if (offsetof(AtlantisPhysicsCommandV2, entity_generation) != 40u) return 272;
+  if (offsetof(AtlantisPhysicsCommandV2, layer_bits) != 52u) return 273;
+  if (offsetof(AtlantisPhysicsCommandV2, collision_mask) != 56u) return 274;
+  if (offsetof(AtlantisPhysicsCommandV2, mass) != 68u) return 275;
+  if (offsetof(AtlantisPhysicsCommandV2, position) != 92u) return 276;
+  if (offsetof(AtlantisPhysicsCommandV2, rotation) != 104u) return 277;
+  if (offsetof(AtlantisPhysicsCommandV2, shape_params) != 120u) return 278;
+  if (offsetof(AtlantisPhysicsCommandV2, vector_param) != 168u) return 279;
+  if (sizeof(AtlantisPhysicsQueryV1) != 120u) return 280;
+  if (offsetof(AtlantisPhysicsQueryV1, ignore_body) != 24u) return 281;
+  if (offsetof(AtlantisPhysicsQueryV1, ignore_entity_generation) != 56u) return 282;
+  if (offsetof(AtlantisPhysicsQueryV1, origin) != 64u) return 283;
+  if (offsetof(AtlantisPhysicsQueryV1, shape_params) != 104u) return 284;
+  if (sizeof(AtlantisPhysicsQueryHitV1) != 88u) return 285;
+  if (offsetof(AtlantisPhysicsQueryHitV1, body) != 8u) return 286;
+  if (offsetof(AtlantisPhysicsQueryHitV1, entity_generation) != 40u) return 287;
+  if (offsetof(AtlantisPhysicsQueryHitV1, distance) != 60u) return 288;
+  if (offsetof(AtlantisPhysicsQueryHitV1, normal) != 76u) return 289;
+  if (sizeof(AtlantisPhysicsQueryRangeV1) != 8u) return 290;
+  if (sizeof(AtlantisPhysicsEventV1) != 136u) return 291;
+  if (offsetof(AtlantisPhysicsEventV1, body_a) != 8u) return 292;
+  if (offsetof(AtlantisPhysicsEventV1, entity_a_generation) != 56u) return 293;
+  if (offsetof(AtlantisPhysicsEventV1, entity_b_generation) != 80u) return 294;
+  if (offsetof(AtlantisPhysicsEventV1, contact_point) != 104u) return 295;
+  if (offsetof(AtlantisPhysicsEventV1, normal_impulse) != 132u) return 296;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification (volatile uintptr_t avoids GCC -Werror=address). */
 #define CAPI_REQUIRE_FN(fn, rc)          \
   do {                                   \
@@ -288,15 +318,39 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_physics_step, 265);
   CAPI_REQUIRE_FN(atlantis_physics_read_changes, 266);
   CAPI_REQUIRE_FN(atlantis_physics_world_get_stats, 267);
-  /* Spec 0346 R4 / C ABI v1.35 Deferred PBR G-Buffer decals layout & linkage check. */
-  if (sizeof(AtlantisPbrDecalV1) != 136u) return 268;
-  if (offsetof(AtlantisPbrDecalV1, struct_size) != 0u) return 269;
-  if (offsetof(AtlantisPbrDecalV1, base_color) != 40u) return 270;
-  if (offsetof(AtlantisPbrDecalV1, roughness) != 84u) return 271;
-  if (offsetof(AtlantisPbrDecalV1, receiver_mask) != 116u) return 272;
-  if (offsetof(AtlantisPbrDecalV1, sort_order) != 132u) return 273;
-  CAPI_REQUIRE_FN(atlantis_rt_decal_upload_texture_rgba8_ex, 274);
-  CAPI_REQUIRE_FN(atlantis_rt_set_pbr_decals, 275);
+  CAPI_REQUIRE_FN(atlantis_physics_apply_commands_v2, 297);
+  CAPI_REQUIRE_FN(atlantis_physics_query_batch, 298);
+  CAPI_REQUIRE_FN(atlantis_physics_read_events, 299);
+  if (sizeof(AtlantisVolumetricFogV1) != 80u) return 300;
+  if (offsetof(AtlantisVolumetricFogV1, struct_size) != 0u) return 301;
+  if (offsetof(AtlantisVolumetricFogV1, flags) != 76u) return 302;
+  CAPI_REQUIRE_FN(atlantis_rt_set_volumetric_fog, 303);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_volumetric_fog, 304);
+  if (sizeof(AtlantisPhysicsShapeHandle) != 16u) return 305;
+  if (sizeof(AtlantisPhysicsCommandV3) != 216u) return 306;
+  if (offsetof(AtlantisPhysicsCommandV3, shape_handle) != 48u) return 307;
+  if (offsetof(AtlantisPhysicsCommandV3, local_center) != 136u) return 308;
+  if (offsetof(AtlantisPhysicsCommandV3, scale) != 160u) return 309;
+  if (sizeof(AtlantisPhysicsDebugDrawOptionsV1) != 16u) return 310;
+  if (sizeof(AtlantisDebugLineV1) != 40u) return 311;
+  if (offsetof(AtlantisPhysicsShapeCookDescV1, source_content_sha256) !=
+      offsetof(AtlantisPhysicsShapeCookDescV1, simplify_target_ratio) + 4u) return 312;
+  CAPI_REQUIRE_FN(atlantis_physics_cook_shape, 313);
+  CAPI_REQUIRE_FN(atlantis_physics_shape_create_from_blob, 314);
+  CAPI_REQUIRE_FN(atlantis_physics_shape_destroy, 315);
+  CAPI_REQUIRE_FN(atlantis_physics_apply_commands_v3, 316);
+  CAPI_REQUIRE_FN(atlantis_physics_extract_debug_lines, 317);
+  CAPI_REQUIRE_FN(atlantis_rt_set_debug_lines, 318);
+  CAPI_REQUIRE_FN(atlantis_rt_get_entity_parent, 319);
+  /* Spec 0352 R4 / C ABI v1.38 Deferred PBR G-Buffer decals layout & linkage check. */
+  if (sizeof(AtlantisPbrDecalV1) != 136u) return 320;
+  if (offsetof(AtlantisPbrDecalV1, struct_size) != 0u) return 321;
+  if (offsetof(AtlantisPbrDecalV1, base_color) != 40u) return 322;
+  if (offsetof(AtlantisPbrDecalV1, roughness) != 84u) return 323;
+  if (offsetof(AtlantisPbrDecalV1, receiver_mask) != 116u) return 324;
+  if (offsetof(AtlantisPbrDecalV1, sort_order) != 132u) return 325;
+  CAPI_REQUIRE_FN(atlantis_rt_decal_upload_texture_rgba8_ex, 326);
+  CAPI_REQUIRE_FN(atlantis_rt_set_pbr_decals, 327);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

@@ -35,6 +35,7 @@ enum class ShadowGradeSwitch : std::int64_t {
 enum class LightKind : std::int64_t {
   Directional = 0,
   Point = 1,
+  Area = 2,
 };
 
 struct Transform {
@@ -187,9 +188,10 @@ inline constexpr std::array<::atlantis::gameplay::FieldBinding, 4> kLight{{
     {"intensity", ::atlantis::schema::FieldId{0x000145df4f8a3ceeULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
     {"range", ::atlantis::schema::FieldId{0xaa7c73e95660d0c6ULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
 }};
-inline constexpr std::array<::atlantis::gameplay::EnumConstantBinding, 2> kLightKind{{
+inline constexpr std::array<::atlantis::gameplay::EnumConstantBinding, 3> kLightKind{{
     {"Directional", 0},
     {"Point", 1},
+    {"Area", 2},
 }};
 inline constexpr std::array<::atlantis::gameplay::FieldBinding, 2> kRenderable{{
     {"meshAsset", ::atlantis::schema::FieldId{0x2f10bf2221a9413eULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::UInt64, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},

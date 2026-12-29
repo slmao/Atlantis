@@ -92,17 +92,32 @@ namespace {
 }
 
 [[nodiscard]] Light toSemantic(const DecodedLight& l) {
-  return {l.kind == DecodedLightKind::Point ? LightKind::Point : LightKind::Directional,
+  const LightKind kind = l.kind == DecodedLightKind::Point ? LightKind::Point
+                       : l.kind == DecodedLightKind::Area  ? LightKind::Area
+                                                           : LightKind::Directional;
+  const AreaEmissionMode mode = l.areaMode == DecodedAreaEmissionMode::GiOnly     ? AreaEmissionMode::GiOnly
+                              : l.areaMode == DecodedAreaEmissionMode::DirectOnly ? AreaEmissionMode::DirectOnly
+                                                                                  : AreaEmissionMode::DirectAndGi;
+  return {kind,
           {l.colorR, l.colorG, l.colorB},
           l.intensity,
           l.range,
-          l.castLocalShadow ? LocalShadowSwitch::On : LocalShadowSwitch::Off, l.shadowDepthOffset, l.shadowWidth,
-          l.shadowPcf ? ShadowPcfSwitch::On : ShadowPcfSwitch::Off, l.shadowCascadeDistance};
+          l.castLocalShadow ? LocalShadowSwitch::On : LocalShadowSwitch::Off,
+          l.shadowDepthOffset,
+          l.shadowWidth,
+          l.shadowPcf ? ShadowPcfSwitch::On : ShadowPcfSwitch::Off,
+          l.shadowCascadeDistance,
+          l.areaWidth,
+          l.areaHeight,
+          l.areaTwoSided ? AreaTwoSidedSwitch::On : AreaTwoSidedSwitch::Off,
+          mode};
 }
 
 [[nodiscard]] DecodedLight toDecoded(const Light& l) {
   DecodedLight out;
-  out.kind = l.kind == LightKind::Point ? DecodedLightKind::Point : DecodedLightKind::Directional;
+  out.kind = l.kind == LightKind::Point ? DecodedLightKind::Point
+           : l.kind == LightKind::Area  ? DecodedLightKind::Area
+                                        : DecodedLightKind::Directional;
   out.colorR = l.color[0];
   out.colorG = l.color[1];
   out.colorB = l.color[2];
@@ -113,6 +128,12 @@ namespace {
   out.shadowWidth = l.shadowWidth;
   out.shadowPcf = l.shadowPcf == ShadowPcfSwitch::On;
   out.shadowCascadeDistance = l.shadowCascadeDistance;
+  out.areaWidth = l.areaWidth;
+  out.areaHeight = l.areaHeight;
+  out.areaTwoSided = l.areaTwoSided == AreaTwoSidedSwitch::On;
+  out.areaMode = l.areaMode == AreaEmissionMode::GiOnly     ? DecodedAreaEmissionMode::GiOnly
+               : l.areaMode == AreaEmissionMode::DirectOnly ? DecodedAreaEmissionMode::DirectOnly
+                                                            : DecodedAreaEmissionMode::DirectAndGi;
   return out;
 }
 
@@ -164,8 +185,12 @@ atlantis::Result<AuthoringScene, SceneMappingError> toAuthoringScene(const Parse
       return ResultT::Err(SceneMappingError::MaterialWithoutMesh);
     }
     if (parsed.meshAsset.has_value()) {
-      node.renderable = Renderable{*parsed.meshAsset, parsed.materialAsset,
-          parsed.planarReflection ? PlanarReflectionSwitch::On : PlanarReflectionSwitch::Off};
+      node.renderable = Renderable{
+          *parsed.meshAsset,
+          parsed.materialAsset,
+          parsed.planarReflection ? PlanarReflectionSwitch::On : PlanarReflectionSwitch::Off,
+          parsed.emissiveOverride.enabled ? EmissiveOverrideSwitch::On : EmissiveOverrideSwitch::Off,
+          {parsed.emissiveOverride.colorR, parsed.emissiveOverride.colorG, parsed.emissiveOverride.colorB}};
     }
     if (parsed.light.has_value()) node.light = toSemantic(*parsed.light);
     scene.nodes.push_back(std::move(node));
@@ -212,6 +237,11 @@ atlantis::Result<ParsedSceneSource, SceneMappingError> toParsedSceneSource(const
       parsed.meshAsset = node.renderable->meshAsset;
       parsed.materialAsset = node.renderable->materialAsset;
       parsed.planarReflection = node.renderable->planarReflection == PlanarReflectionSwitch::On;
+      parsed.emissiveOverride = DecodedRenderableEmissive{
+          node.renderable->emissiveOverride == EmissiveOverrideSwitch::On,
+          node.renderable->emissiveColor[0],
+          node.renderable->emissiveColor[1],
+          node.renderable->emissiveColor[2]};
     }
     if (node.light.has_value()) parsed.light = toDecoded(*node.light);
     source.nodes.push_back(std::move(parsed));

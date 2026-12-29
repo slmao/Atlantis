@@ -2,6 +2,7 @@
 add_library(atlantis_physics STATIC
   src/jolt_runtime.cpp
   src/physics_world.cpp
+  src/shape_cooking.cpp
 )
 add_library(Atlantis::Physics ALIAS atlantis_physics)
 

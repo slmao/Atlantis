@@ -1,4 +1,4 @@
-// Spec 0346 / ADR 0380: In-place composite of premultiplied DBuffer albedo onto G-Buffer records[0].
+// Spec 0352 / ADR 0386: In-place composite of premultiplied DBuffer albedo onto G-Buffer records[0].
 // Paired with ColorBlendMode::PremultipliedAlphaRgbOnly to preserve baked geometry AO in records[0].a.
 
 [[vk::binding(0, 0)]] Sampler2D<float4> dbufAlbedo;

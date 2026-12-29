@@ -62,14 +62,14 @@ public readonly record struct ProjectedDecal(
     DecalTextureHandle Texture = default,
     int SortOrder = 0);
 
-// Color space for uploaded RGBA8 decal textures (Spec 0346 R4 / C ABI v1.35).
+// Color space for uploaded RGBA8 decal textures (Spec 0352 R4 / C ABI v1.38).
 public enum DecalColorSpace : uint
 {
     Srgb = 0,
     Linear = 1,
 }
 
-// Surface receiver mask matching Deferred G-Buffer payload.a (Spec 0346 R2, R4).
+// Surface receiver mask matching Deferred G-Buffer payload.a (Spec 0352 R2, R4).
 [Flags]
 public enum DecalReceiverMask : uint
 {
@@ -80,7 +80,7 @@ public enum DecalReceiverMask : uint
     All = Terrain | Geometry | Foliage,
 }
 
-// Immediate-mode Deferred PBR G-Buffer decal command (Spec 0346 R4 / ADR 0380).
+// Immediate-mode Deferred PBR G-Buffer decal command (Spec 0352 R4 / ADR 0386).
 public readonly record struct PbrDecal(
     Vector3 Position,
     Vector3 EulerRadians,
@@ -105,7 +105,7 @@ public readonly record struct PbrDecal(
     DecalTextureHandle ArmTexture = default,
     int SortOrder = 0);
 
-// Immediate-mode projected & Deferred PBR decal submission surface on IGameContext.Decals (Spec 0274 / Spec 0346).
+// Immediate-mode projected & Deferred PBR decal submission surface on IGameContext.Decals (Spec 0274 / Spec 0352).
 public interface IDecalView
 {
     int MaxDecals => 2048;
@@ -332,7 +332,7 @@ public sealed class EmptyDecalView : IDecalView
     public void DrawPbr(in PbrDecal decal) { }
 }
 
-// Pure-managed zero-GPU decal recorder for ReplayRunner and unit tests (Spec 0274 / Spec 0346).
+// Pure-managed zero-GPU decal recorder for ReplayRunner and unit tests (Spec 0274 / Spec 0352).
 public sealed class HeadlessDecalView : IDecalView
 {
     public const int DefaultMaxDecals = 2048;

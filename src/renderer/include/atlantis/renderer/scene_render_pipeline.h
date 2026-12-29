@@ -8,6 +8,7 @@
 #include <atlantis/renderer/material.h>
 #include <atlantis/renderer/planar_reflection.h>
 #include <atlantis/renderer/renderer.h>
+#include <atlantis/renderer/volumetric_fog.h>
 #include <atlantis/result.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
@@ -249,6 +250,7 @@ struct ViewEffectsSettings {
   ViewContactShadowSettings contactShadows{};
   ViewWaterWetnessSettings waterWetness{};
   ViewColorGradingSettings colorGrading{};
+  ViewVolumetricFogSettings volumetricFog{};
 };
 
 struct ViewLocalShadowLight {
@@ -609,6 +611,8 @@ struct SceneRenderView {
   BlendGiPipelineCache forwardProbeGiPipelines;
   std::vector<rhi::Pipeline*> forwardProbeGiDraws;
   bool forwardProbeWorldAttempted = false;
+  // Spec 0349 / ADR 0383: Froxel volumetric fog SSBOs & pipelines (0 B when disabled).
+  VolumetricFogResources volumetricFog;
   std::vector<Material*> deferredLiveMaterials;
   std::uint64_t deferredLiveBytes = 0;
   std::uint64_t deferredFallbackDepthBytes = 0;
@@ -706,6 +710,7 @@ struct SceneRenderView {
     forwardProbeGiPipelines.clear();
     forwardProbeGiDraws.clear();
     forwardProbeWorldAttempted = false;
+    volumetricFog.retire();
     motionTracker.reset();
     motionCandidatesScratch.clear();
     deferredMotionDraws.clear();
@@ -806,6 +811,7 @@ struct PreparedLiveView {
   SpecularComposePush deferredSpecularComposePush{};
   bool deferredHasSpecularGi = false;
   bool deferredHasMotionVectors = false;
+  std::optional<VolumetricFogRenderInput> volumetricFog;
   std::optional<std::array<float, 16>> primaryFrustumClip;
 };
 
@@ -839,7 +845,7 @@ struct LiveViewRecordBindings {
   const DeferredTerrainBaseBlendInput* terrainBaseBlend = nullptr;
   // Spec 0341 / ADR 0375: optional GPU-instanced procedural foliage scatter input.
   const DeferredFoliageScatterInput* foliageScatter = nullptr;
-  // Spec 0346 / ADR 0380: optional pre-resolve Deferred PBR G-Buffer decals input.
+  // Spec 0352 / ADR 0386: optional pre-resolve Deferred PBR G-Buffer decals input.
   const DeferredPbrDecalsInput* deferredPbrDecals = nullptr;
 };
 
@@ -921,6 +927,10 @@ class SceneRenderPipeline {
                                                                 const ViewColorGradingSettings& grading,
                                                                 bool shadowGradeActive, bool lookLutActive,
                                                                 bool lensActive = false);
+  [[nodiscard]] std::optional<VolumetricFogRenderInput> prepareCaptureVolumetricFog(
+      VolumetricFogResources& resources, rhi::Extent2D extent, const ViewVolumetricFogSettings& settings,
+      const ViewCameraState& camera, bool hasShadowMap, bool hasLocalShadow, bool hasWorldProbe,
+      bool blackSkyBackground, bool isolated = false);
   [[nodiscard]] std::optional<BloomPipelineArray> createBloomPipelinesFromBlobs(const ShaderPairBlob& downsample,
                                                                                 const ShaderPairBlob& upsample,
                                                                                 const ShaderPairBlob& composite,

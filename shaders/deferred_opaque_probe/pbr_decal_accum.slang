@@ -1,4 +1,4 @@
-// Spec 0346 / ADR 0380: 3-MRT Deferred PBR decal DBuffer accumulation pass (uniform PremultipliedAlpha).
+// Spec 0352 / ADR 0386: 3-MRT Deferred PBR decal DBuffer accumulation pass (uniform PremultipliedAlpha).
 // Projects Albedo, tangent-space perturbed World Normal, and Roughness/Metallic/AO before DeferredResolve.
 
 #include "camera.slang"

@@ -197,11 +197,24 @@ public static partial class Program
         }
         var directional = SceneObjectPresets.Build(schema, SceneObjectPreset.DirectionalLight, node, 4, null)!;
         var point = SceneObjectPresets.Build(schema, SceneObjectPreset.PointLight, node, 4, null)!;
+        var area = SceneObjectPresets.Build(schema, SceneObjectPreset.AreaLight, node, 4, null)!;
+        var card = SceneObjectPresets.Build(schema, SceneObjectPreset.EmissiveCard, node, 4, null)!;
         var angle = SceneSchema.AddressOf(schema, node, "Transform", "localEulerAnglesRadians");
         var range = SceneSchema.AddressOf(schema, node, "Light", "range");
+        var areaW = SceneSchema.AddressOf(schema, node, "Light", "areaWidth");
+        var areaH = SceneSchema.AddressOf(schema, node, "Light", "areaHeight");
+        var areaMode = SceneSchema.AddressOf(schema, node, "Light", "areaMode");
+        var areaTwoSided = SceneSchema.AddressOf(schema, node, "Light", "areaTwoSided");
         Check(directional.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == angle && s.Value.AsVec3() == new Vector3(-MathF.PI/4, 0, 0)) &&
               point.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == range && s.Value.AsFloat32() == 10),
             "directional and point presets supply a usable angle or positive range");
+        Check(areaW is not null && areaH is not null && areaMode is not null && areaTwoSided is not null &&
+              area.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == areaW && s.Value.AsFloat32() == 2.0f) &&
+              area.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == areaH && s.Value.AsFloat32() == 0.5f) &&
+              card.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == areaH && s.Value.AsFloat32() == 1.0f) &&
+              card.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == areaMode && s.Value == PropertyValue.FromEnum(1)) &&
+              card.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == areaTwoSided && s.Value == PropertyValue.FromEnum(1)),
+            "area light and emissive card presets write explicit rectangular size, mode, and two-sided defaults");
         var offset = SceneSchema.AddressOf(schema, node, "Light", "shadowDepthOffset");
         Check(offset is not null && new[] { directional, point }.All(plan =>
               plan.Expected.Components.SelectMany(c => c.Values).Single(v => v.Address == offset).Value.AsFloat32() == 0 &&

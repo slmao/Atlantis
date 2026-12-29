@@ -5,6 +5,7 @@
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/connection/runtime_connection.h>
+#include <atlantis/connection/viewport_overlay.h>
 #include <atlantis/log.h>
 #include <atlantis/platform/platform_event.h>
 #include <atlantis/remote/remote_server.h>
@@ -12,6 +13,7 @@
 #include <atlantis/runtime/runtime_application.h>
 #include <atlantis/runtime/runtime_control_host.h>
 #include <atlantis/schema.h>
+#include <atlantis/shader_system/shader_manifest.h>
 
 #include <algorithm>
 #include <array>
@@ -598,6 +600,19 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
 #endif
     rt->app = std::make_unique<atlantis::runtime::RuntimeApplication>(std::move(appResult.value()));
     rt->app->setPlatformEventObserver(&observePlatformEvent, rt.get());
+    // Lazily register ViewportOverlay shader paths so atlantis_rt_set_debug_lines draws via RenderGraph (Spec 0350 R4).
+    if (const auto manifest = atlantis::shader_system::loadShaderManifest(boot.shaderManifestPath); manifest.isOk()) {
+      const auto dirOf = [&](std::string_view id) -> std::string {
+        if (const auto frag = manifest.value().resolveFragmentSpirv(id)) return frag->parent_path().generic_string();
+        return {};
+      };
+      const std::string ovDir = dirOf("viewport_overlay");
+      const std::string maskDir = dirOf("selection_mask");
+      const std::string outDir = dirOf("selection_outline");
+      if (!ovDir.empty() && !maskDir.empty() && !outDir.empty()) {
+        rt->app->enableViewportOverlay(atlantis::runtime::ViewportOverlayShaderPaths{ovDir, maskDir, outDir});
+      }
+    }
     rt->connection = rt->app->openConnection();
     rt->hasParentWindow = config->parent_window_handle != 0u;
 
@@ -3905,6 +3920,138 @@ int32_t atlantis_rt_clear_color_grading(AtlantisRuntime* rt) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_color_grading");
+  }
+}
+
+int32_t atlantis_rt_set_volumetric_fog(AtlantisRuntime* rt, const AtlantisVolumetricFogV1* settings) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisVolumetricFogV1) == 80u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (settings == nullptr) {
+      rt->app->clearVolumetricFog();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (settings->struct_size != sizeof(AtlantisVolumetricFogV1)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisVolumetricFogV1::struct_size mismatch");
+    }
+    if (settings->enabled > 1u || settings->flags != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisVolumetricFogV1 enabled/flags out of range");
+    }
+    const atlantis::runtime::VolumetricFogSettings hostSettings{
+        .enabled = settings->enabled != 0u,
+        .density = settings->density,
+        .anisotropy = settings->anisotropy,
+        .albedoRgb = {settings->albedo_rgb[0], settings->albedo_rgb[1], settings->albedo_rgb[2]},
+        .extinctionScale = settings->extinction_scale,
+        .heightBase = settings->height_base,
+        .heightFalloff = settings->height_falloff,
+        .maxDistance = settings->max_distance,
+        .giContribution = settings->gi_contribution,
+        .sunScatteringScale = settings->sun_scattering_scale,
+        .localLightScatteringScale = settings->local_light_scattering_scale,
+        .temporalBlend = settings->temporal_blend,
+        .affectSky = settings->affect_sky,
+        .ambientEmissionRgb = {settings->ambient_emission_rgb[0], settings->ambient_emission_rgb[1],
+                               settings->ambient_emission_rgb[2]},
+    };
+    if (!rt->app->setVolumetricFog(hostSettings)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "volumetric fog parameters out of range");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_volumetric_fog");
+  }
+}
+
+int32_t atlantis_rt_clear_volumetric_fog(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    rt->app->clearVolumetricFog();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_volumetric_fog");
+  }
+}
+
+int32_t atlantis_rt_set_debug_lines(AtlantisRuntime* rt, const AtlantisDebugLineV1* lines, uint32_t count) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisDebugLineV1) == 40u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) {
+      rt->app->setViewportOverlay(std::nullopt);
+      return ATLANTIS_RESULT_OK;
+    }
+    if (lines == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "lines must not be null when count > 0");
+    }
+    if (count > atlantis::connection::kMaxOverlaySegments) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "debug line count exceeds ViewportOverlay segment limit");
+    }
+    atlantis::connection::OverlayGroup group{};
+    group.segments.reserve(count);
+    for (uint32_t i = 0u; i < count; ++i) {
+      const AtlantisDebugLineV1& l = lines[i];
+      if (!std::isfinite(l.a[0]) || !std::isfinite(l.a[1]) || !std::isfinite(l.a[2]) || !std::isfinite(l.b[0]) ||
+          !std::isfinite(l.b[1]) || !std::isfinite(l.b[2]) || !std::isfinite(l.color[0]) ||
+          !std::isfinite(l.color[1]) || !std::isfinite(l.color[2]) || !std::isfinite(l.color[3])) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "debug line contains non-finite value");
+      }
+      const auto clamp01 = [](float v) noexcept { return std::clamp(v, 0.0f, 1.0f); };
+      atlantis::connection::OverlaySegment seg{};
+      seg.a = {l.a[0], l.a[1], l.a[2]};
+      seg.b = {l.b[0], l.b[1], l.b[2]};
+      seg.color = {clamp01(l.color[0]), clamp01(l.color[1]), clamp01(l.color[2]), clamp01(l.color[3])};
+      seg.depth = atlantis::connection::OverlayDepth::Tested;
+      seg.widthPixels = 1.5f;
+      group.segments.push_back(seg);
+    }
+    atlantis::connection::ViewportOverlay overlay{};
+    overlay.groups.push_back(std::move(group));
+    rt->app->setViewportOverlay(std::move(overlay));
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_debug_lines");
+  }
+}
+
+int32_t atlantis_rt_get_entity_parent(const AtlantisRuntime* rt,
+                                      const AtlantisGuid* guid,
+                                      uint8_t* out_has_parent,
+                                      AtlantisGuid* out_parent_guid) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_has_parent == nullptr || out_parent_guid == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_has_parent and out_parent_guid must not be null");
+    }
+    *out_has_parent = 0u;
+    std::memset(out_parent_guid->bytes, 0, 16u);
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+    }
+    const auto parent = rt->app->entityParent(entity.value());
+    if (parent.has_value()) {
+      *out_has_parent = 1u;
+      for (std::size_t i = 0; i < 16u; ++i) {
+        out_parent_guid->bytes[i] = static_cast<uint8_t>(parent->bytes[i]);
+      }
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_parent");
   }
 }
 

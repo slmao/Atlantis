@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 35u
+#define ATLANTIS_CAPI_VERSION_MINOR 38u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1118,16 +1118,43 @@ typedef struct AtlantisPhysicsWorld AtlantisPhysicsWorld;
 
 typedef enum AtlantisPhysicsMotionType {
   ATLANTIS_PHYSICS_MOTION_STATIC = 0,
-  ATLANTIS_PHYSICS_MOTION_DYNAMIC = 1
+  ATLANTIS_PHYSICS_MOTION_DYNAMIC = 1,
+  ATLANTIS_PHYSICS_MOTION_KINEMATIC = 2
 } AtlantisPhysicsMotionType;
+
+typedef enum AtlantisPhysicsShapeKind {
+  ATLANTIS_PHYSICS_SHAPE_BOX = 1,
+  ATLANTIS_PHYSICS_SHAPE_SPHERE = 2,
+  ATLANTIS_PHYSICS_SHAPE_CAPSULE = 3,
+  ATLANTIS_PHYSICS_SHAPE_CONVEX_HULL = 4,
+  ATLANTIS_PHYSICS_SHAPE_TRIANGLE_MESH = 5,
+  ATLANTIS_PHYSICS_SHAPE_HEIGHT_FIELD = 6,
+  ATLANTIS_PHYSICS_SHAPE_COMPOUND = 7
+} AtlantisPhysicsShapeKind;
+
+typedef enum AtlantisPhysicsMotionQuality {
+  ATLANTIS_PHYSICS_QUALITY_DISCRETE = 0,
+  ATLANTIS_PHYSICS_QUALITY_LINEAR_CAST = 1
+} AtlantisPhysicsMotionQuality;
 
 typedef enum AtlantisPhysicsCommandKind {
   ATLANTIS_PHYSICS_CMD_CREATE_BOX_BODY = 1,
   ATLANTIS_PHYSICS_CMD_DESTROY_BODY = 2,
   ATLANTIS_PHYSICS_CMD_SET_BODY_ENABLED = 3,
   ATLANTIS_PHYSICS_CMD_ADD_IMPULSE = 4,
-  ATLANTIS_PHYSICS_CMD_TELEPORT = 5
+  ATLANTIS_PHYSICS_CMD_TELEPORT = 5,
+  ATLANTIS_PHYSICS_CMD_CREATE_BODY = 6,
+  ATLANTIS_PHYSICS_CMD_ADD_FORCE = 7,
+  ATLANTIS_PHYSICS_CMD_SET_VELOCITY = 8,
+  ATLANTIS_PHYSICS_CMD_MOVE_KINEMATIC = 9
 } AtlantisPhysicsCommandKind;
+
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_ALLOW_SLEEP (1u << 0)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_ENABLED (1u << 1)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_CLEAR_VELOCITY (1u << 2)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_IS_TRIGGER (1u << 3)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_SET_LINEAR_VELOCITY (1u << 4)
+#define ATLANTIS_PHYSICS_CMD_V2_FLAG_SET_ANGULAR_VELOCITY (1u << 5)
 
 #define ATLANTIS_PHYSICS_BODY_FLAG_IS_SLEEPING (1u << 0)
 #define ATLANTIS_PHYSICS_BODY_FLAG_JUST_SLEPT (1u << 1)
@@ -1216,7 +1243,283 @@ ATLANTIS_CAPI_API int32_t atlantis_physics_read_changes(const AtlantisPhysicsWor
 ATLANTIS_CAPI_API int32_t atlantis_physics_world_get_stats(const AtlantisPhysicsWorld* world,
                                                            AtlantisPhysicsWorldStatsV1* out_stats);
 
-/* Deferred PBR G-Buffer Decals C ABI (v1.35, Spec 0346 R4 / ADR 0380). */
+/* Additive 3D Physics Gameplay Core C ABI (v1.35, Spec 0348 R5 / ADR 0382 D2). */
+typedef enum AtlantisPhysicsQueryKind {
+  ATLANTIS_PHYSICS_QUERY_RAYCAST = 1,
+  ATLANTIS_PHYSICS_QUERY_OVERLAP_SPHERE = 2,
+  ATLANTIS_PHYSICS_QUERY_OVERLAP_BOX = 3,
+  ATLANTIS_PHYSICS_QUERY_OVERLAP_CAPSULE = 4,
+  ATLANTIS_PHYSICS_QUERY_SHAPECAST_SPHERE = 5,
+  ATLANTIS_PHYSICS_QUERY_SHAPECAST_BOX = 6,
+  ATLANTIS_PHYSICS_QUERY_SHAPECAST_CAPSULE = 7
+} AtlantisPhysicsQueryKind;
+
+#define ATLANTIS_PHYSICS_QUERY_FLAG_INCLUDE_TRIGGERS (1u << 0)
+#define ATLANTIS_PHYSICS_QUERY_FLAG_CLOSEST_ONLY (1u << 1)
+#define ATLANTIS_PHYSICS_QUERY_FLAG_IGNORE_BACKFACES (1u << 2)
+#define ATLANTIS_PHYSICS_QUERY_HIT_FLAG_IS_TRIGGER (1u << 0)
+
+typedef enum AtlantisPhysicsEventKind {
+  ATLANTIS_PHYSICS_EVENT_CONTACT_ENTER = 1,
+  ATLANTIS_PHYSICS_EVENT_CONTACT_STAY = 2,
+  ATLANTIS_PHYSICS_EVENT_CONTACT_EXIT = 3,
+  ATLANTIS_PHYSICS_EVENT_TRIGGER_ENTER = 4,
+  ATLANTIS_PHYSICS_EVENT_TRIGGER_STAY = 5,
+  ATLANTIS_PHYSICS_EVENT_TRIGGER_EXIT = 6
+} AtlantisPhysicsEventKind;
+
+typedef struct AtlantisPhysicsCommandV2 {
+  uint32_t struct_size;
+  uint32_t kind;
+  AtlantisPhysicsBodyHandle handle;
+  AtlantisGuid entity_guid;
+  uint64_t entity_generation;
+  uint8_t motion_type;
+  uint8_t shape_kind;
+  uint8_t motion_quality;
+  uint8_t flags;
+  uint32_t layer_bits;
+  uint32_t collision_mask;
+  uint32_t tag_id;
+  uint32_t collider_id;
+  float mass;
+  float gravity_factor;
+  float friction;
+  float restitution;
+  float linear_damping;
+  float angular_damping;
+  float position[3];
+  float rotation[4];
+  float shape_params[3];
+  float scale[3];
+  float linear_velocity[3];
+  float angular_velocity[3];
+  float vector_param[3];
+  uint32_t reserved;
+} AtlantisPhysicsCommandV2;
+
+typedef struct AtlantisPhysicsQueryV1 {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint32_t layer_mask;
+  uint32_t flags;
+  uint32_t max_hits;
+  float max_distance;
+  AtlantisPhysicsBodyHandle ignore_body;
+  AtlantisGuid ignore_entity_guid;
+  uint64_t ignore_entity_generation;
+  float origin[3];
+  float direction[3];
+  float rotation[4];
+  float shape_params[3];
+  uint32_t reserved;
+} AtlantisPhysicsQueryV1;
+
+typedef struct AtlantisPhysicsQueryHitV1 {
+  uint32_t query_index;
+  uint32_t flags;
+  AtlantisPhysicsBodyHandle body;
+  AtlantisGuid entity_guid;
+  uint64_t entity_generation;
+  uint32_t collider_id;
+  uint32_t tag_id;
+  uint32_t sub_shape_id;
+  float distance;
+  float point[3];
+  float normal[3];
+} AtlantisPhysicsQueryHitV1;
+
+typedef struct AtlantisPhysicsQueryRangeV1 {
+  uint32_t offset;
+  uint32_t count;
+} AtlantisPhysicsQueryRangeV1;
+
+typedef struct AtlantisPhysicsEventV1 {
+  uint32_t kind;
+  uint32_t flags;
+  AtlantisPhysicsBodyHandle body_a;
+  AtlantisPhysicsBodyHandle body_b;
+  AtlantisGuid entity_a_guid;
+  uint64_t entity_a_generation;
+  AtlantisGuid entity_b_guid;
+  uint64_t entity_b_generation;
+  uint32_t tag_id_a;
+  uint32_t tag_id_b;
+  uint32_t collider_id_a;
+  uint32_t collider_id_b;
+  float contact_point[3];
+  float contact_normal[3];
+  float penetration_depth;
+  float normal_impulse;
+} AtlantisPhysicsEventV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_apply_commands_v2(AtlantisPhysicsWorld* world,
+                                                             const AtlantisPhysicsCommandV2* commands,
+                                                             uint32_t count,
+                                                             AtlantisPhysicsBodyHandle* out_handles,
+                                                             uint32_t* out_failed_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_query_batch(const AtlantisPhysicsWorld* world,
+                                                       const AtlantisPhysicsQueryV1* queries,
+                                                       uint32_t query_count,
+                                                       AtlantisPhysicsQueryHitV1* out_hits,
+                                                       uint32_t hit_capacity,
+                                                       AtlantisPhysicsQueryRangeV1* out_ranges,
+                                                       uint32_t* out_hit_count,
+                                                       uint32_t* out_required_hits);
+ATLANTIS_CAPI_API int32_t atlantis_physics_read_events(const AtlantisPhysicsWorld* world,
+                                                       AtlantisPhysicsEventV1* out_events,
+                                                       uint32_t capacity,
+                                                       uint32_t* out_count,
+                                                       uint32_t* out_required);
+
+/* Additive Froxel Volumetric Fog & Light Beams C ABI (v1.36, Spec 0349 R3 / ADR 0383 D4). */
+typedef struct AtlantisVolumetricFogV1 {
+  uint32_t struct_size;
+  uint32_t enabled;                     /* 0 = off (zero GPU passes / zero VRAM), 1 = active */
+  float density;                        /* extinction sigma_t in 1/m, [0.0, 2.0], default 0.0 */
+  float anisotropy;                     /* Henyey-Greenstein g, [-0.9, 0.9], default 0.65 */
+  float albedo_rgb[3];                  /* single-scattering albedo, [0.0, 1.0], default {0.9,0.92,0.96} */
+  float extinction_scale;               /* [0.1, 4.0], default 1.0 */
+  float height_base;                    /* world Y base meters, finite, default 0.0 */
+  float height_falloff;                 /* [0.0, 4.0] 1/m (0 = uniform height), default 0.15 */
+  float max_distance;                   /* Froxel far plane meters, [8.0, 256.0], default 64.0 */
+  float gi_contribution;                /* WorldProbe GI coupling scale, [0.0, 4.0], default 1.0 */
+  float sun_scattering_scale;           /* Directional sun god-ray scale, [0.0, 8.0], default 1.0 */
+  float local_light_scattering_scale;   /* Point/Spot/Area beam scale, [0.0, 8.0], default 1.0 */
+  float temporal_blend;                 /* Temporal reprojection factor, [0.0, 0.95], default 0.85 */
+  float affect_sky;                     /* Sky background scattering mix, [0.0, 1.0], default 1.0 */
+  float ambient_emission_rgb[3];        /* Optional constant fog emission, [0.0, 10.0], default {0,0,0} */
+  uint32_t flags;                       /* reserved = 0 */
+} AtlantisVolumetricFogV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_volumetric_fog(AtlantisRuntime* rt,
+                                                         const AtlantisVolumetricFogV1* settings);
+ATLANTIS_CAPI_API int32_t atlantis_rt_clear_volumetric_fog(AtlantisRuntime* rt);
+
+/* Additive 3D Physics P2 Complex Shapes, Offline Cooking & Debug Lines C ABI (v1.37, Spec 0350 R4 / ADR 0384 D4). */
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_SOLID_BODIES (1u << 0)
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_TRIGGERS (1u << 1)
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_SLEEPING (1u << 2)
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_CENTER_OF_MASS (1u << 3)
+
+typedef struct AtlantisPhysicsShapeHandle {
+  uint32_t world_id;
+  uint32_t slot;
+  uint32_t generation;
+  uint32_t reserved;
+} AtlantisPhysicsShapeHandle;
+
+typedef struct AtlantisPhysicsSubShapeDescV1 {
+  uint32_t struct_size;
+  uint32_t shape_kind;
+  uint32_t sub_collider_id;
+  uint32_t cooked_blob_size;
+  const uint8_t* cooked_blob;
+  float local_position[3];
+  float local_rotation[4];
+  float local_scale[3];
+  float shape_params[3];
+  uint32_t reserved;
+} AtlantisPhysicsSubShapeDescV1;
+
+typedef struct AtlantisPhysicsShapeCookDescV1 {
+  uint32_t struct_size;
+  uint32_t shape_kind;
+  uint32_t vertex_float_count;
+  uint32_t index_count;
+  uint32_t height_sample_count;
+  uint32_t height_block_size;
+  uint32_t compound_child_count;
+  uint32_t reserved;
+  const float* vertices_xyz;
+  const uint32_t* indices;
+  const float* height_samples;
+  const AtlantisPhysicsSubShapeDescV1* compound_children;
+  float height_offset[3];
+  float height_scale[3];
+  float convex_hull_max_error;
+  float simplify_target_ratio;
+  uint8_t source_content_sha256[32];
+  uint8_t config_sha256[32];
+} AtlantisPhysicsShapeCookDescV1;
+
+typedef struct AtlantisPhysicsCommandV3 {
+  uint32_t struct_size;
+  uint32_t kind;
+  AtlantisPhysicsBodyHandle handle;
+  AtlantisGuid entity_guid;
+  uint64_t entity_generation;
+  AtlantisPhysicsShapeHandle shape_handle;
+  uint8_t motion_type;
+  uint8_t shape_kind;
+  uint8_t motion_quality;
+  uint8_t flags;
+  uint32_t layer_bits;
+  uint32_t collision_mask;
+  uint32_t tag_id;
+  uint32_t collider_id;
+  float mass;
+  float gravity_factor;
+  float friction;
+  float restitution;
+  float linear_damping;
+  float angular_damping;
+  float position[3];
+  float rotation[4];
+  float local_center[3];
+  float shape_params[3];
+  float scale[3];
+  float linear_velocity[3];
+  float angular_velocity[3];
+  float vector_param[3];
+  uint32_t reserved;
+  uint32_t reserved2;
+} AtlantisPhysicsCommandV3;
+
+typedef struct AtlantisPhysicsDebugDrawOptionsV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  uint32_t max_segments;
+  uint32_t reserved;
+} AtlantisPhysicsDebugDrawOptionsV1;
+
+typedef struct AtlantisDebugLineV1 {
+  float a[3];
+  float b[3];
+  float color[4];
+} AtlantisDebugLineV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_cook_shape(const AtlantisPhysicsShapeCookDescV1* desc,
+                                                      uint8_t* out_blob,
+                                                      uint32_t capacity,
+                                                      uint32_t* out_size,
+                                                      uint32_t* out_required);
+ATLANTIS_CAPI_API int32_t atlantis_physics_shape_create_from_blob(AtlantisPhysicsWorld* world,
+                                                                  const uint8_t* blob,
+                                                                  uint32_t blob_size,
+                                                                  AtlantisPhysicsShapeHandle* out_shape);
+ATLANTIS_CAPI_API int32_t atlantis_physics_shape_destroy(AtlantisPhysicsWorld* world,
+                                                         AtlantisPhysicsShapeHandle shape);
+ATLANTIS_CAPI_API int32_t atlantis_physics_apply_commands_v3(AtlantisPhysicsWorld* world,
+                                                             const AtlantisPhysicsCommandV3* commands,
+                                                             uint32_t count,
+                                                             AtlantisPhysicsBodyHandle* out_handles,
+                                                             uint32_t* out_failed_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_extract_debug_lines(const AtlantisPhysicsWorld* world,
+                                                               const AtlantisPhysicsDebugDrawOptionsV1* options,
+                                                               AtlantisDebugLineV1* out_lines,
+                                                               uint32_t capacity,
+                                                               uint32_t* out_count,
+                                                               uint32_t* out_required);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_debug_lines(AtlantisRuntime* rt,
+                                                      const AtlantisDebugLineV1* lines,
+                                                      uint32_t count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_parent(const AtlantisRuntime* rt,
+                                                        const AtlantisGuid* guid,
+                                                        uint8_t* out_has_parent,
+                                                        AtlantisGuid* out_parent_guid);
+
+/* Deferred PBR G-Buffer Decals C ABI (v1.38, Spec 0352 R4 / ADR 0386). */
 typedef enum AtlantisDecalColorSpace {
   ATLANTIS_DECAL_COLOR_SPACE_SRGB = 0,
   ATLANTIS_DECAL_COLOR_SPACE_LINEAR = 1

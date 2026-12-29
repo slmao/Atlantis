@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 
 namespace atlantis::physics {
@@ -39,9 +40,37 @@ struct BodyHandle {
   bool operator==(const BodyHandle&) const = default;
 };
 
+// World- and generation-validated opaque handle to a cooked/restored complex shape owned by a PhysicsWorld (Spec 0350 R1).
+struct ShapeHandle {
+  std::uint32_t worldId = 0u;
+  std::uint32_t slot = 0u;
+  std::uint32_t generation = 0u;
+
+  [[nodiscard]] bool isValid() const noexcept { return worldId != 0u && generation != 0u; }
+
+  bool operator==(const ShapeHandle&) const = default;
+};
+
 enum class MotionType : std::uint8_t {
   Static = 0u,
   Dynamic = 1u,
+  Kinematic = 2u,
+};
+
+enum class ShapeKind : std::uint8_t {
+  Box = 1u,
+  Sphere = 2u,
+  Capsule = 3u,
+  // P2 complex collision shapes (Spec 0350 R1 / ADR 0384 D2).
+  ConvexHull = 4u,
+  TriangleMesh = 5u,
+  HeightField = 6u,
+  Compound = 7u,
+};
+
+enum class MotionQuality : std::uint8_t {
+  Discrete = 0u,
+  LinearCast = 1u,
 };
 
 enum class BodyStateFlags : std::uint32_t {
@@ -69,8 +98,14 @@ enum class PhysicsCommandKind : std::uint32_t {
   SetBodyEnabled = 3u,
   AddImpulse = 4u,
   Teleport = 5u,
+  // P1 additive commands (Spec 0348 R1 / ADR 0382 D2).
+  CreateBody = 6u,
+  AddForce = 7u,
+  SetVelocity = 8u,
+  MoveKinematic = 9u,
 };
 
+// P0 command descriptor preserved verbatim for v1.34 compatibility.
 struct PhysicsCommand {
   PhysicsCommandKind kind = PhysicsCommandKind::CreateBoxBody;
   BodyHandle handle{};
@@ -94,6 +129,145 @@ struct PhysicsCommand {
   float angularDamping = 0.05f;
 };
 
+// P1 unified command descriptor (Spec 0348 R1-R2 / ADR 0382 D1-D2).
+struct PhysicsCommandV2 {
+  PhysicsCommandKind kind = PhysicsCommandKind::CreateBody;
+  BodyHandle handle{};
+  EntityRef entity{};
+  MotionType motionType = MotionType::Static;
+  ShapeKind shapeKind = ShapeKind::Box;
+  MotionQuality motionQuality = MotionQuality::Discrete;
+  bool allowSleep = true;
+  bool enabled = true;
+  bool clearVelocity = false;
+  bool isTrigger = false;
+  bool setLinearVelocity = false;
+  bool setAngularVelocity = false;
+  std::uint32_t layerBits = 1u;
+  std::uint32_t collisionMask = 0xFFFFFFFFu;
+  std::uint32_t tagId = 0u;
+  std::uint32_t colliderId = 0u;
+  float mass = 1.0f;
+  float gravityFactor = 1.0f;
+  float friction = 0.5f;
+  float restitution = 0.0f;
+  float linearDamping = 0.05f;
+  float angularDamping = 0.05f;
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  // Unit quaternion in (x, y, z, w) order.
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  // Box: halfExtents; Sphere: {radius, 0, 0}; Capsule: {radius, halfHeight, 0}.
+  std::array<float, 3> shapeParams{0.5f, 0.5f, 0.5f};
+  std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+  std::array<float, 3> linearVelocity{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> angularVelocity{0.0f, 0.0f, 0.0f};
+  // Impulse (AddImpulse) or single-step Force (AddForce).
+  std::array<float, 3> vectorParam{0.0f, 0.0f, 0.0f};
+};
+
+// P2 unified command descriptor adding LocalCenter (origin vs COM), valid shape scaling, and cooked ShapeHandle (Spec 0350 R1/R4).
+struct PhysicsCommandV3 {
+  PhysicsCommandKind kind = PhysicsCommandKind::CreateBody;
+  BodyHandle handle{};
+  EntityRef entity{};
+  ShapeHandle shapeHandle{};
+  MotionType motionType = MotionType::Static;
+  ShapeKind shapeKind = ShapeKind::Box;
+  MotionQuality motionQuality = MotionQuality::Discrete;
+  bool allowSleep = true;
+  bool enabled = true;
+  bool clearVelocity = false;
+  bool isTrigger = false;
+  bool setLinearVelocity = false;
+  bool setAngularVelocity = false;
+  std::uint32_t layerBits = 1u;
+  std::uint32_t collisionMask = 0xFFFFFFFFu;
+  std::uint32_t tagId = 0u;
+  std::uint32_t colliderId = 0u;
+  float mass = 1.0f;
+  float gravityFactor = 1.0f;
+  float friction = 0.5f;
+  float restitution = 0.0f;
+  float linearDamping = 0.05f;
+  float angularDamping = 0.05f;
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  // Unit quaternion in (x, y, z, w) order.
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  // Collider center offset relative to Entity Origin (shifts Jolt COM without shifting Body::GetPosition).
+  std::array<float, 3> localCenter{0.0f, 0.0f, 0.0f};
+  // Box: halfExtents; Sphere: {radius, 0, 0}; Capsule: {radius, halfHeight, 0}; complex shapes use shapeHandle.
+  std::array<float, 3> shapeParams{0.5f, 0.5f, 0.5f};
+  // Positive shape scale (uniform required for Sphere/Capsule; positive non-uniform allowed for Box/ConvexHull/TriangleMesh/HeightField).
+  std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+  std::array<float, 3> linearVelocity{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> angularVelocity{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> vectorParam{0.0f, 0.0f, 0.0f};
+};
+
+// Child sub-shape entry for StaticCompound cooking (Spec 0350 R1).
+struct SubShapeCookDesc {
+  ShapeKind kind = ShapeKind::Box;
+  std::uint32_t subColliderId = 0u;
+  std::array<float, 3> localPosition{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> localRotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> localScale{1.0f, 1.0f, 1.0f};
+  std::array<float, 3> shapeParams{0.5f, 0.5f, 0.5f};
+  // Optional cooked .aphysshape blob when kind is ConvexHull / TriangleMesh / HeightField / Compound.
+  std::span<const std::uint8_t> cookedBlob{};
+};
+
+// Plain CPU geometry & configuration descriptor for deterministic offline/runtime shape cooking (Spec 0350 R1 / ADR 0384 D2).
+struct ShapeCookDesc {
+  ShapeKind kind = ShapeKind::ConvexHull;
+  std::span<const float> verticesXyz{};
+  std::span<const std::uint32_t> indices{};
+  std::span<const float> heightSamples{};
+  std::array<float, 3> heightOffset{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> heightScale{1.0f, 1.0f, 1.0f};
+  std::uint32_t heightSampleCount = 0u;
+  std::uint32_t heightBlockSize = 2u;
+  float convexHullMaxError = 0.05f;
+  float simplifyTargetRatio = 1.0f;
+  std::span<const SubShapeCookDesc> compoundChildren{};
+  std::array<std::uint8_t, 32> sourceContentSha256{};
+  std::array<std::uint8_t, 32> configSha256{};
+};
+
+// Validated header metadata of a derived .aphysshape binary blob (Spec 0350 R1).
+struct ShapeBlobInfo {
+  std::uint32_t schemaVersion = 0u;
+  std::uint64_t joltFingerprint = 0u;
+  ShapeKind shapeKind = ShapeKind::Box;
+  std::uint32_t payloadBytes = 0u;
+  bool isDynamicCompatible = false;
+  std::array<std::uint8_t, 32> sourceContentSha256{};
+  std::array<std::uint8_t, 32> configSha256{};
+};
+
+enum class DebugDrawFlags : std::uint32_t {
+  None = 0u,
+  SolidBodies = 1u << 0,
+  Triggers = 1u << 1,
+  Sleeping = 1u << 2,
+  CenterOfMass = 1u << 3,
+  Default = (1u << 0) | (1u << 1) | (1u << 2),
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(DebugDrawFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+struct DebugDrawOptions {
+  std::uint32_t flags = toMask(DebugDrawFlags::Default);
+  std::uint32_t maxSegments = 65536u;
+};
+
+struct DebugLineSegment {
+  std::array<float, 3> a{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> b{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> color{0.2f, 0.95f, 0.4f, 1.0f};
+};
+
 struct BodyState {
   BodyHandle handle{};
   EntityRef entity{};
@@ -103,6 +277,85 @@ struct BodyState {
   std::array<float, 3> linearVelocity{0.0f, 0.0f, 0.0f};
   std::array<float, 3> angularVelocity{0.0f, 0.0f, 0.0f};
   std::uint32_t flags = 0u;
+};
+
+enum class PhysicsQueryKind : std::uint32_t {
+  Raycast = 1u,
+  OverlapSphere = 2u,
+  OverlapBox = 3u,
+  OverlapCapsule = 4u,
+  ShapeCastSphere = 5u,
+  ShapeCastBox = 6u,
+  ShapeCastCapsule = 7u,
+};
+
+enum class PhysicsQueryFlags : std::uint32_t {
+  None = 0u,
+  IncludeTriggers = 1u << 0,
+  ClosestOnly = 1u << 1,
+  IgnoreBackfaces = 1u << 2,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(PhysicsQueryFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+struct PhysicsQuery {
+  PhysicsQueryKind kind = PhysicsQueryKind::Raycast;
+  std::uint32_t layerMask = 0xFFFFFFFFu;
+  std::uint32_t flags = toMask(PhysicsQueryFlags::IgnoreBackfaces);
+  std::uint32_t maxHits = 0u;  // 0 = unbounded (unless ClosestOnly is set)
+  float maxDistance = 100.0f;
+  BodyHandle ignoreBody{};
+  EntityRef ignoreEntity{};
+  std::array<float, 3> origin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> direction{0.0f, 0.0f, -1.0f};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> shapeParams{0.5f, 0.5f, 0.5f};
+};
+
+struct PhysicsQueryHit {
+  std::uint32_t queryIndex = 0u;
+  std::uint32_t flags = 0u;  // bit 0 = isTrigger
+  BodyHandle body{};
+  EntityRef entity{};
+  std::uint32_t colliderId = 0u;
+  std::uint32_t tagId = 0u;
+  std::uint32_t subShapeId = 0u;
+  float distance = 0.0f;
+  std::array<float, 3> point{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> normal{0.0f, 0.0f, 0.0f};
+};
+
+struct PhysicsQueryRange {
+  std::uint32_t offset = 0u;
+  std::uint32_t count = 0u;
+};
+
+enum class PhysicsEventKind : std::uint32_t {
+  ContactEnter = 1u,
+  ContactStay = 2u,
+  ContactExit = 3u,
+  TriggerEnter = 4u,
+  TriggerStay = 5u,
+  TriggerExit = 6u,
+};
+
+struct PhysicsEvent {
+  PhysicsEventKind kind = PhysicsEventKind::ContactEnter;
+  std::uint32_t flags = 0u;
+  BodyHandle bodyA{};
+  BodyHandle bodyB{};
+  EntityRef entityA{};
+  EntityRef entityB{};
+  std::uint32_t tagIdA = 0u;
+  std::uint32_t tagIdB = 0u;
+  std::uint32_t colliderIdA = 0u;
+  std::uint32_t colliderIdB = 0u;
+  std::array<float, 3> contactPoint{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> contactNormal{0.0f, 0.0f, 0.0f};
+  float penetrationDepth = 0.0f;
+  float normalImpulse = 0.0f;
 };
 
 struct PhysicsWorldStats {

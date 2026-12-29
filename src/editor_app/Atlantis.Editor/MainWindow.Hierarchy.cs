@@ -343,7 +343,7 @@ public sealed partial class MainWindow
                 var (icon, tint) = preset switch
                 {
                     SceneObjectPreset.Camera => (EditorVisuals.Camera, EditorVisuals.TypeCamera),
-                    SceneObjectPreset.DirectionalLight or SceneObjectPreset.PointLight => (EditorVisuals.Light, EditorVisuals.TypeLight),
+                    SceneObjectPreset.DirectionalLight or SceneObjectPreset.PointLight or SceneObjectPreset.AreaLight or SceneObjectPreset.EmissiveCard => (EditorVisuals.Light, EditorVisuals.TypeLight),
                     SceneObjectPreset.Cube or SceneObjectPreset.Sphere or SceneObjectPreset.Plane => (EditorVisuals.Cube, EditorVisuals.TypeMesh),
                     _ => (EditorVisuals.Folder, EditorVisuals.TypeFolder),
                 };
@@ -359,7 +359,7 @@ public sealed partial class MainWindow
             }
         }
         Add(SceneObjectPreset.Empty, SceneObjectPreset.Camera, SceneObjectPreset.UnnamedRoot, SceneObjectPreset.EmptyChild);
-        Add(SceneObjectPreset.DirectionalLight, SceneObjectPreset.PointLight);
+        Add(SceneObjectPreset.DirectionalLight, SceneObjectPreset.PointLight, SceneObjectPreset.AreaLight, SceneObjectPreset.EmissiveCard);
         Add(SceneObjectPreset.Cube, SceneObjectPreset.Sphere, SceneObjectPreset.Plane);
         flyout.Opening += (_, _) => UpdateSceneObjectMenu();
         _create.Flyout = flyout;
@@ -951,7 +951,8 @@ public sealed partial class MainWindow
         _hierarchyLight.ItemsSource = new LightFilterChoice[]
         {
             new(null, "Light filter off"), new(HierarchyLightKind.All, "All lights"),
-            new(HierarchyLightKind.Directional, "Directional lights"), new(HierarchyLightKind.Point, "Point lights")
+            new(HierarchyLightKind.Directional, "Directional lights"), new(HierarchyLightKind.Point, "Point lights"),
+            new(HierarchyLightKind.Area, "Area lights")
         };
         _hierarchyLight.SelectedIndex = 0;
         _hierarchyLight.SelectionChanged += (_, _) => ApplyHierarchyFilters();

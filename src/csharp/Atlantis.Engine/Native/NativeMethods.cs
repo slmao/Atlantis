@@ -111,6 +111,10 @@ internal static unsafe partial class NativeMethods
                                                                   NativeTransform* transforms, uint count);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_entity_world_matrix(nint runtime, in NativeGuid guid,
+                                                                    float* outColMajor16);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_poll_input(nint runtime, byte consumeEdges,
                                                        ref NativeInputSnapshot snapshot);
 
@@ -442,4 +446,17 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_clear_color_grading(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_volumetric_fog(nint runtime, NativeVolumetricFogV1* settings);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_clear_volumetric_fog(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_debug_lines(nint runtime, NativeDebugLine* lines, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_entity_parent(nint runtime, in NativeGuid guid,
+                                                              out byte outHasParent, out NativeGuid outParentGuid);
 }

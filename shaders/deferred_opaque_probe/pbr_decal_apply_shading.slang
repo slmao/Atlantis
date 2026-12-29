@@ -1,4 +1,4 @@
-// Spec 0346 / ADR 0380: Merges DBuffer 3D world normals & roughness/metallic into G-Buffer records[1].
+// Spec 0352 / ADR 0386: Merges DBuffer 3D world normals & roughness/metallic into G-Buffer records[1].
 // Untouched pixels pass through verbatim without octahedral re-encoding drift.
 
 #include "records.slang"

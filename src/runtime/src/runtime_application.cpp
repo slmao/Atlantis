@@ -1117,6 +1117,11 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   environmentData_ = std::move(loadedEnvironment);
   animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
   if (!outcome.parentLinks.empty()) {
+    for (const auto& link : outcome.parentLinks) {
+      if (const auto it = entityLifecycle_.find(link.childGuid); it != entityLifecycle_.end()) {
+        it->second.parentGuid = link.parentGuid;
+      }
+    }
     animationHost_.registerSceneHierarchy(*scene_, outcome.parentLinks);
   }
   if (!outcome.rigCandidates.empty()) {
@@ -1678,6 +1683,11 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   for (auto& [id, texture] : outcome.newTextures) textureDataMap_.emplace(id, std::move(texture));
   animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
   if (const auto parentLinks = collectSceneParentLinks(scene); !parentLinks.empty()) {
+    for (const auto& link : parentLinks) {
+      if (const auto it = entityLifecycle_.find(link.childGuid); it != entityLifecycle_.end()) {
+        it->second.parentGuid = link.parentGuid;
+      }
+    }
     animationHost_.registerSceneHierarchy(*scene_, parentLinks);
   }
   if (const auto rigCandidates = collectSceneRigCandidates(scene); !rigCandidates.empty()) {
@@ -1823,10 +1833,15 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
                                m.emissiveFactor[2] * emissiveTexC[2]};
       }
     }
+    bool hasRuntimeEmissive = false;
     if (!entityEmissiveOverrides_.empty()) {
       if (const auto oit = entityEmissiveOverrides_.find(r.entity); oit != entityEmissiveOverrides_.end()) {
         inst.linearEmissive = oit->second;
+        hasRuntimeEmissive = true;
       }
+    }
+    if (!hasRuntimeEmissive && r.renderable.emissiveOverride) {
+      inst.linearEmissive = r.renderable.emissiveColor;
     }
     diffuseGiSyncScratch_.push_back(inst);
   }
@@ -1837,9 +1852,8 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
       std::numeric_limits<asset_system::AssetId>::max() - 1ULL;
   static constexpr asset_system::AssetId kEmissiveCardTwoSidedMeshId =
       std::numeric_limits<asset_system::AssetId>::max() - 2ULL;
-  const auto areaLights = lightHost_.areaLights();
   bool hasPureEmissiveCard = false;
-  for (const auto& al : areaLights) {
+  for (const auto& al : mergedAreaLightsScratch_) {
     if ((al.flags & kAreaLightFlagAffectDirect) == 0u && (al.flags & kAreaLightFlagAffectGi) != 0u &&
         al.intensity > 0.0f) {
       hasPureEmissiveCard = true;
@@ -1866,8 +1880,8 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
       }
     };
     ensureCardMeshes(pickGeometryRetained_ ? pickGeometry_ : diffuseGiExtraMeshes_);
-    for (std::size_t ci = 0; ci < areaLights.size(); ++ci) {
-      const auto& al = areaLights[ci];
+    for (std::size_t ci = 0; ci < mergedAreaLightsScratch_.size(); ++ci) {
+      const auto& al = mergedAreaLightsScratch_[ci];
       if ((al.flags & kAreaLightFlagAffectDirect) != 0u || (al.flags & kAreaLightFlagAffectGi) == 0u ||
           al.intensity <= 0.0f) {
         continue;
@@ -2124,7 +2138,9 @@ renderer::PlanarReflectionInput RuntimeApplication::writePlanarReflection(
 namespace {
 std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const FrameLightingData& lights,
                               const LocalLightSpotData& spots, float shadowOffset, float shadowWidth,
-                              float shadowCascadeDistance, const FogData& fog) {
+                              float shadowCascadeDistance, const FogData& fog,
+                              const std::vector<renderer::AreaLightGpu>* areaLights = nullptr,
+                              const renderer::ViewVolumetricFogSettings* volumetricFog = nullptr) {
   std::uint64_t digest = 14695981039346656037ULL;
   const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
   for (const auto& draw : draws) {
@@ -2135,12 +2151,39 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
       mix(reinterpret_cast<std::uintptr_t>(draw.skinBuffer));
       mix(draw.skinJointPaletteOffset);
     }
+    if (draw.hasEmissiveOverride) {
+      mix(1ULL);
+      for (const float value : draw.emissiveOverride) mix(std::bit_cast<std::uint32_t>(value));
+    }
   }
   for (const auto byte : std::as_bytes(std::span(&lights, 1))) mix(std::to_integer<unsigned>(byte));
   for (std::uint32_t i = 0; i < std::min(lights.pointLightCount, kMaxPointLights); ++i) {
     for (const auto byte : std::as_bytes(std::span(&spots.spotCones[i], 1))) mix(std::to_integer<unsigned>(byte));
   }
   for (const auto byte : std::as_bytes(std::span(&fog, 1))) mix(std::to_integer<unsigned>(byte));
+  if (areaLights != nullptr) {
+    for (const auto& al : *areaLights) {
+      const auto* bytes = reinterpret_cast<const std::uint8_t*>(&al);
+      for (std::size_t i = 0; i < sizeof(al); ++i) mix(bytes[i]);
+    }
+  }
+  if (volumetricFog != nullptr && volumetricFog->active()) {
+    // Mix active Froxel fog params so TAA resets on live volumetric setting edits; inactive preserves exact Off digest.
+    mix(0x564F4C46ULL);
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->density));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->anisotropy));
+    for (const float c : volumetricFog->albedoRgb) mix(std::bit_cast<std::uint32_t>(c));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->extinctionScale));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->heightBase));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->heightFalloff));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->maxDistance));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->giContribution));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->sunScatteringScale));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->localLightScatteringScale));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->temporalBlend));
+    mix(std::bit_cast<std::uint32_t>(volumetricFog->affectSky));
+    for (const float c : volumetricFog->ambientEmissionRgb) mix(std::bit_cast<std::uint32_t>(c));
+  }
   mix(std::bit_cast<std::uint32_t>(shadowOffset));
   mix(std::bit_cast<std::uint32_t>(shadowWidth));
   mix(std::bit_cast<std::uint32_t>(shadowCascadeDistance));
@@ -2973,6 +3016,10 @@ void RuntimeApplication::runFrame() {
           item.hasEmissiveOverride = true;
         }
       }
+      if (!item.hasEmissiveOverride && renderable.renderable.emissiveOverride) {
+        item.emissiveOverride = renderable.renderable.emissiveColor;
+        item.hasEmissiveOverride = true;
+      }
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       drawItems.push_back(item);
     }
@@ -3017,6 +3064,7 @@ void RuntimeApplication::runFrame() {
       .gammaRgb = cg.gammaRgb,
       .gainRgb = cg.gainRgb,
   };
+  prepareEffects.volumetricFog = toRendererVolumetricFog(lightHost_.volumetricFog());
   std::uint64_t cameraIdentity = 0;
   if (activeCameraEntity_) {
     cameraIdentity = 14695981039346656037ULL;
@@ -3024,6 +3072,7 @@ void RuntimeApplication::runFrame() {
     cameraIdentity = (cameraIdentity ^ activeCameraEntity_->generation()) * 1099511628211ULL;
     if (cameraIdentity == 0) cameraIdentity = 1;
   }
+  lightHost_.mergeAreaLights(lightInputs, mergedAreaLightsScratch_);
   syncDynamicDiffuseGi(visible ? *visible : renderables, /*waitForCompletion=*/false);
   maybeScrollDiffuseGiVolume(cameraWorldMatrix, /*waitForCompletion=*/false);
   populateAreaLightGpuScratch();
@@ -3066,13 +3115,13 @@ void RuntimeApplication::runFrame() {
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
         temporalContent(drawItems, frameLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                        frameFog);
+                        frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog);
     if (frameLighting.localShadowPointSlot != 0) {
       FrameLightingData fallbackLighting = frameLighting;
       fallbackLighting.localShadowPointSlot = 0;
       prepareInput.temporalContentDigestFallback =
           temporalContent(drawItems, fallbackLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                          frameFog);
+                          frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog);
     } else {
       prepareInput.temporalContentDigestFallback = prepareInput.temporalContentDigest;
     }
@@ -4965,7 +5014,7 @@ std::size_t RuntimeApplication::areaLightCount() const noexcept { return lightHo
 
 void RuntimeApplication::populateAreaLightGpuScratch() noexcept {
   areaLightGpuScratch_.clear();
-  for (const auto& al : lightHost_.areaLights()) {
+  for (const auto& al : mergedAreaLightsScratch_) {
     if ((al.flags & kAreaLightFlagAffectDirect) == 0u || al.intensity <= 0.0f) continue;
     if (areaLightGpuScratch_.size() >= renderer::kMaxAreaLights) break;
     areaLightGpuScratch_.push_back(renderer::AreaLightGpu{
@@ -5004,6 +5053,16 @@ void RuntimeApplication::clearColorGrading() noexcept { lightHost_.clearColorGra
 
 const ColorGradingSettings& RuntimeApplication::colorGrading() const noexcept {
   return lightHost_.colorGrading();
+}
+
+bool RuntimeApplication::setVolumetricFog(const VolumetricFogSettings& settings) noexcept {
+  return lightHost_.setVolumetricFog(settings);
+}
+
+void RuntimeApplication::clearVolumetricFog() noexcept { lightHost_.clearVolumetricFog(); }
+
+const VolumetricFogSettings& RuntimeApplication::volumetricFog() const noexcept {
+  return lightHost_.volumetricFog();
 }
 
 bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
@@ -5250,6 +5309,17 @@ std::optional<bool> RuntimeApplication::isEntityActive(
   const auto it = entityLifecycle_.find(guid);
   if (it == entityLifecycle_.end()) return true;
   return !inactiveEntities_.contains(it->second.entityId);
+}
+
+std::optional<atlantis::asset_system::EntityGuid> RuntimeApplication::entityParent(
+    const atlantis::asset_system::EntityGuid& guid) const noexcept {
+  if (!worldAccess_ || !scene_ || !worldAccess_->findEntity(guid)) return std::nullopt;
+  const auto it = entityLifecycle_.find(guid);
+  if (it == entityLifecycle_.end() || it->second.parentGuid == atlantis::asset_system::EntityGuid{}) {
+    return std::nullopt;
+  }
+  if (!worldAccess_->findEntity(it->second.parentGuid)) return std::nullopt;
+  return it->second.parentGuid;
 }
 
 Result<std::monostate, EntityLifecycleError> RuntimeApplication::setEntityActive(

@@ -28,6 +28,9 @@ using schema::TypeKind;
 // is stored as std::int32_t, on MSVC and the Android NDK's Clang alike.
 static_assert(std::is_same_v<std::underlying_type_t<scene::LightKind>, std::int32_t>,
               "Plan 0065 P2: scene::LightKind is stored as std::int32_t");
+static_assert(std::is_same_v<std::underlying_type_t<scene::AreaTwoSidedSwitch>, std::int32_t>);
+static_assert(std::is_same_v<std::underlying_type_t<scene::AreaEmissionMode>, std::int32_t>);
+static_assert(std::is_same_v<std::underlying_type_t<scene::EmissiveOverrideSwitch>, std::int32_t>);
 static_assert(sizeof(std::array<float, 3>) == schema::primitiveSize(PrimitiveKind::Vec3Float32));
 static_assert(sizeof(AssetGuid) == schema::primitiveSize(PrimitiveKind::AssetGuid));
 static_assert(sizeof(EntityGuid) == schema::primitiveSize(PrimitiveKind::EntityGuid));

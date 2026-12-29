@@ -213,10 +213,11 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197..0346 artifact budgets:
-  // <= 67 unique vertex SPIR-Vs (+1 deferred/pbr_decal_accum VS), <= 277 total graphics SPIR-Vs (+1 VS, +3 FS).
+  // Spec 0197..0352 artifact budgets:
+  // <= 67 unique vertex SPIR-Vs (+1 deferred/pbr_decal_accum VS),
+  // <= 278 total graphics SPIR-Vs (+1 volumetric_fog/compose FS, +1 VS & +3 FS for deferred PBR decals).
   CHECK(uniqueVertexSpirv.size() <= 67);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 277);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 278);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -280,9 +281,12 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   for (const auto* entry : androidComputeEntries) androidComputeIds.insert(entry->id);
   CHECK(androidComputeIds ==
         std::set<std::string>{"diffuse_gi/roma_rotate", "diffuse_gi/light_surfaces", "diffuse_gi/world_probe_update_scene"});
-  CHECK(uniqueComputeSpirv.size() <= 19);
+  CHECK(uniqueComputeSpirv.size() <= 21);
 #ifdef _WIN32
   CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);
+  CHECK(manifest.findCompute("volumetric_fog/inject") != nullptr);
+  CHECK(manifest.findCompute("volumetric_fog/integrate") != nullptr);
+  CHECK(manifest.find("volumetric_fog/compose") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/roma_rotate") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/world_probe_update") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/screen_probe_update") != nullptr);

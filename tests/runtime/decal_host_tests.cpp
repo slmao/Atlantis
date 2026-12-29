@@ -334,7 +334,7 @@ TEST_CASE("DecalHost::buildPreparedBatches frustum-culls, stably sorts, and coal
   CHECK(prepared.records[5].color[0] == Catch::Approx(7.0f));
 }
 
-TEST_CASE("DecalHost PBR decals validate atomically, upload linear maps, sort and coalesce (Spec 0346)",
+TEST_CASE("DecalHost PBR decals validate atomically, upload linear maps, sort and coalesce (Spec 0352)",
           "[runtime][decal_host][pbr_decals]") {
   using atlantis::runtime::DeferredPbrDecalCommand;
   DecalHost host;

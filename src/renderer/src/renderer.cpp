@@ -3294,6 +3294,98 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     postIsPooledTransient = useHdrPool;
   }
 
+  const VolumetricFogRenderInput* volumetricFog = params.volumetricFog;
+  const std::size_t volFogResourceBase = bloomResourceBase;
+  const bool volFogInPlacePooled = useHdrPool && postIsPooledTransient;
+  const rhi::HdrColorTarget* volFogInputColor = postColor;
+  const bool volFogHasPrevRes =
+      volumetricFog != nullptr && volumetricFog->prevIncoming != rhi::ResourceState::Undefined;
+  if (volumetricFog != nullptr) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "volumetric_fog requires a sampleable main depthTarget");
+    std::optional<render_graph::ResourceHandle> volPrevRes;
+    if (volFogHasPrevRes) volPrevRes = builder.declareResource("volumetric_fog_prev");
+    const auto volCurrRes = builder.declareResource("volumetric_fog_curr");
+    const auto volIntegRes = builder.declareResource("volumetric_fog_integrated");
+    const auto volHdrRes = builder.declareResource("volumetric_fog_hdr");
+
+    const auto volInjectPass = builder.declarePass("volumetric_fog_inject");
+    builder.reads(volInjectPass, shadowMapResource, rhi::ResourceState::ComputeShaderSampledRead);
+    if (opaqueProbeAtlas) builder.reads(volInjectPass, *opaqueProbeAtlas, rhi::ResourceState::ComputeShaderSampledRead);
+    if (pwCurrProbeRes) builder.reads(volInjectPass, *pwCurrProbeRes, rhi::ResourceState::ComputeShaderRead);
+    if (volPrevRes) builder.reads(volInjectPass, *volPrevRes, rhi::ResourceState::ComputeShaderRead);
+    builder.writes(volInjectPass, volCurrRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(volInjectPass, [&, volumetricFog, activeProbeWorldGi, localShadow](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Volumetric fog inject");
+#endif
+      const auto& vf = *volumetricFog;
+      cmd.bindComputePipeline(vf.injectPipeline);
+      cmd.bindComputeUniformBuffer(0, cameraUniformBuffer);
+      cmd.bindComputeTexture(1, shadowMap, shadowMapSampler);
+      if (localShadow) {
+        cmd.bindComputeTexture(2, localShadow->atlas, localShadow->sampler);
+      } else {
+        cmd.bindComputeTexture(2, shadowMap, shadowMapSampler);
+      }
+      cmd.bindComputeStorageBuffer(3, vf.paramsBuffer);
+      if (activeProbeWorldGi != nullptr) {
+        cmd.bindComputeStorageBuffer(4, activeProbeWorldGi->paramsBuffer);
+        cmd.bindComputeStorageBuffer(5, activeProbeWorldGi->currProbeBuffer);
+      } else {
+        cmd.bindComputeStorageBuffer(4, vf.dummyWorldParamsBuffer);
+        cmd.bindComputeStorageBuffer(5, vf.dummyWorldSlotBuffer);
+      }
+      cmd.bindComputeStorageBuffer(6, vf.prevScatteringBuffer);
+      cmd.bindComputeStorageBuffer(7, vf.currScatteringBuffer);
+      cmd.dispatch((vf.gridX + 7U) / 8U, (vf.gridY + 7U) / 8U, vf.gridZ);
+    });
+
+    const auto volIntegratePass = builder.declarePass("volumetric_fog_integrate");
+    builder.reads(volIntegratePass, volCurrRes, rhi::ResourceState::ComputeShaderRead);
+    builder.writes(volIntegratePass, volIntegRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(volIntegratePass, [volumetricFog](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Volumetric fog integrate");
+#endif
+      const auto& vf = *volumetricFog;
+      cmd.bindComputePipeline(vf.integratePipeline);
+      cmd.bindComputeStorageBuffer(0, vf.paramsBuffer);
+      cmd.bindComputeStorageBuffer(1, vf.currScatteringBuffer);
+      cmd.bindComputeStorageBuffer(2, vf.integratedBuffer);
+      cmd.dispatch((vf.gridX + 7U) / 8U, (vf.gridY + 7U) / 8U, 1U);
+    });
+
+    const auto volComposePass = builder.declarePass("volumetric_fog_compose");
+    // Untagged read establishes in-place AttachmentLoad::Load handoff onto postColor (ADR 0383 D3).
+    builder.reads(volComposePass, postResource);
+    builder.reads(volComposePass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.reads(volComposePass, volIntegRes, rhi::ResourceState::FragmentStorageRead);
+    builder.writes(volComposePass, volHdrRes, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(volComposePass, [&, volumetricFog](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Volumetric fog compose");
+#endif
+      const auto& vf = *volumetricFog;
+      cmd.bindPipeline(vf.composePipeline);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindDepthTexture(0, depthTarget, vf.depthSampler);
+      cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, vf.integratedBuffer);
+      cmd.pushConstant(&vf.composePush, sizeof(vf.composePush));
+      cmd.drawIndexed(3);
+    });
+
+    const std::size_t volResCount = (volFogHasPrevRes ? 1U : 0U) + 3U;
+    const std::size_t volHdrIdx = volFogResourceBase + (volResCount - 1U);
+    if (volFogInPlacePooled) {
+      transientHdrCandidates.push_back(
+          {volHdrIdx, std::optional<std::size_t>{postResourceIndex}, const_cast<rhi::HdrColorTarget*>(volFogInputColor)});
+    }
+    postResource = volHdrRes;
+    postResourceIndex = volHdrIdx;
+    bloomResourceBase += volResCount;
+  }
+
   const auto temporalResourceBase = bloomResourceBase;
   if (temporal) {
     const auto next = builder.declareResource("taa_history_next");
@@ -4260,6 +4352,28 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     bindings.push_back({.resource = compileResult.value().resourceAt(waterResourceIndex),
                         .hdrColorTarget = &waterSurfaces->hdrTarget,
                         .finalState = std::nullopt});
+  }
+  if (volumetricFog != nullptr) {
+    const auto& vf = *volumetricFog;
+    std::size_t idx = volFogResourceBase;
+    if (volFogHasPrevRes) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = vf.prevIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = &vf.prevScatteringBuffer});
+    }
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .incomingState = vf.currIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = &vf.currScatteringBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .incomingState = vf.integratedIncoming,
+                        .finalState = rhi::ResourceState::FragmentStorageRead,
+                        .buffer = &vf.integratedBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .hdrColorTarget = const_cast<rhi::HdrColorTarget*>(volFogInputColor),
+                        .finalState = std::nullopt,
+                        .load = volFogInPlacePooled ? rhi::AttachmentLoad::Clear : rhi::AttachmentLoad::Load});
   }
   if (temporal) {
     bindings.push_back({.resource = compileResult.value().resourceAt(temporalResourceBase),

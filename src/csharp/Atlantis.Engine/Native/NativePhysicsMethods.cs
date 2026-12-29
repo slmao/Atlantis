@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Atlantis.Engine.Native;
 
-// Quarantined [LibraryImport] declarations for standalone C ABI v1.34 3D physics (Spec 0344 R3 / ADR 0378 D3).
+// Quarantined [LibraryImport] declarations for standalone C ABI v1.34/v1.35 3D physics (Specs 0344 & 0348).
 internal static unsafe partial class NativePhysicsMethods
 {
     private const string LibraryName = NativeMethods.LibraryName;
@@ -27,6 +27,14 @@ internal static unsafe partial class NativePhysicsMethods
         out uint outFailedIndex);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_apply_commands_v2(
+        nint world,
+        NativePhysicsCommandV2* commands,
+        uint count,
+        NativePhysicsBodyHandle* outHandles,
+        out uint outFailedIndex);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_physics_step(
         nint world,
         float fixedDt,
@@ -41,7 +49,63 @@ internal static unsafe partial class NativePhysicsMethods
         out uint outRequired);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_read_events(
+        nint world,
+        NativePhysicsEvent* outEvents,
+        uint capacity,
+        out uint outCount,
+        out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_query_batch(
+        nint world,
+        NativePhysicsQuery* queries,
+        uint queryCount,
+        NativePhysicsQueryHit* outHits,
+        uint hitCapacity,
+        NativePhysicsQueryRange* outRanges,
+        out uint outHitCount,
+        out uint outRequiredHits);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_physics_world_get_stats(
         nint world,
         ref NativePhysicsWorldStats outStats);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_cook_shape(
+        in NativePhysicsShapeCookDesc desc,
+        byte* outBlob,
+        uint capacity,
+        out uint outSize,
+        out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_shape_create_from_blob(
+        nint world,
+        byte* blob,
+        uint blobSize,
+        out NativePhysicsShapeHandle outShape);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_shape_destroy(
+        nint world,
+        NativePhysicsShapeHandle shape);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_apply_commands_v3(
+        nint world,
+        NativePhysicsCommandV3* commands,
+        uint count,
+        NativePhysicsBodyHandle* outHandles,
+        out uint outFailedIndex);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_extract_debug_lines(
+        nint world,
+        in NativePhysicsDebugDrawOptions options,
+        NativeDebugLine* outLines,
+        uint capacity,
+        out uint outCount,
+        out uint outRequired);
 }

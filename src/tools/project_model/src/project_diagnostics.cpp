@@ -251,6 +251,42 @@ atlantis::Result<ProjectReferenceReport, std::string> analyzeProjectReferences(
     }
   }
 
+  // Scan gameplay/scenes/*.components.json for P2 3D physics collision asset GUIDs (Spec 0350 R3).
+  const fs::path compScenesDir = projectRoot / "gameplay" / "scenes";
+  if (fs::is_directory(compScenesDir, ec)) {
+    std::vector<fs::path> sidecarFiles;
+    for (const auto& entry : fs::directory_iterator(compScenesDir, ec)) {
+      if (entry.is_regular_file(ec) && entry.path().filename().generic_string().ends_with(".components.json")) {
+        sidecarFiles.push_back(entry.path());
+      }
+    }
+    std::sort(sidecarFiles.begin(), sidecarFiles.end());
+    for (const fs::path& compFile : sidecarFiles) {
+      const auto text = readTextFile(compFile);
+      if (!text.has_value()) continue;
+      const std::string ownerLabel = "gameplay/scenes/" + compFile.filename().generic_string();
+      const auto scanAssetField = [&](std::string_view keyToken, std::string_view fieldName) {
+        std::size_t pos = 0;
+        while ((pos = text->find(keyToken, pos)) != std::string::npos) {
+          pos += keyToken.size();
+          while (pos < text->size() && (text->at(pos) == ' ' || text->at(pos) == '\t' || text->at(pos) == ':')) ++pos;
+          if (pos >= text->size() || text->at(pos) != '"') continue;
+          const std::size_t qStart = pos + 1;
+          const std::size_t qEnd = text->find('"', qStart);
+          if (qEnd == std::string::npos) break;
+          const std::string_view guidStr(text->data() + qStart, qEnd - qStart);
+          pos = qEnd + 1;
+          if (guidStr == "00000000-0000-0000-0000-000000000000") continue;
+          if (const auto parsedGuid = as::parseAssetGuid(guidStr); parsedGuid.isOk()) {
+            checkReference(ownerLabel, "scene_components", 0, {}, fieldName, parsedGuid.value());
+          }
+        }
+      };
+      scanAssetField("\"SourceMeshAsset\"", "SourceMeshAsset");
+      scanAssetField("\"HeightMapAsset\"", "HeightMapAsset");
+    }
+  }
+
   return R::Ok(std::move(report));
 }
 
@@ -320,10 +356,19 @@ atlantis::Result<std::vector<SceneEntityIndexEntry>, std::string> collectProject
     SceneEntityIndexEntry idx;
     idx.sceneGuid = entry.guid;
     idx.entities.reserve(parsed.value().nodes.size());
+    std::map<std::uint32_t, as::EntityGuid> guidByNodeId;
+    for (const as::ParsedSceneNode& node : parsed.value().nodes) {
+      if (node.entityGuid != as::EntityGuid{}) guidByNodeId[node.nodeId] = node.entityGuid;
+    }
     for (const as::ParsedSceneNode& node : parsed.value().nodes) {
       if (node.entityGuid == as::EntityGuid{}) continue;
       SceneNodeIndexEntry ne;
       ne.guid = node.entityGuid;
+      if (node.parentNodeId.has_value()) {
+        if (const auto pit = guidByNodeId.find(*node.parentNodeId); pit != guidByNodeId.end()) {
+          ne.parentGuid = pit->second;
+        }
+      }
       ne.position[0] = node.transform.positionX;
       ne.position[1] = node.transform.positionY;
       ne.position[2] = node.transform.positionZ;
@@ -363,6 +408,9 @@ atlantis::Result<std::vector<SceneEntityIndexEntry>, std::string> collectProject
             const as::ValidatedSceneNode& n = scene.node(i);
             SceneNodeIndexEntry ne;
             ne.guid = scene.entityGuid(i);
+            if (const auto parentIdx = scene.parentOf(i); parentIdx.has_value()) {
+              ne.parentGuid = scene.entityGuid(*parentIdx);
+            }
             ne.position[0] = n.transform.positionX;
             ne.position[1] = n.transform.positionY;
             ne.position[2] = n.transform.positionZ;
@@ -404,7 +452,11 @@ std::string serializeSceneEntityIndexJson(const std::vector<SceneEntityIndexEntr
     for (std::size_t ei = 0; ei < s.entities.size(); ++ei) {
       if (ei > 0) out << ',';
       const SceneNodeIndexEntry& e = s.entities[ei];
-      out << "{\"guid\":\"" << as::toString(e.guid) << "\",\"position\":[" << e.position[0] << ',' << e.position[1]
+      out << "{\"guid\":\"" << as::toString(e.guid) << "\"";
+      if (e.parentGuid.has_value()) {
+        out << ",\"parent\":\"" << as::toString(*e.parentGuid) << "\"";
+      }
+      out << ",\"position\":[" << e.position[0] << ',' << e.position[1]
           << ',' << e.position[2] << "],\"rotation\":[" << e.rotation[0] << ',' << e.rotation[1] << ','
           << e.rotation[2] << "],\"scale\":[" << e.scale[0] << ',' << e.scale[1] << ',' << e.scale[2] << "]}";
     }

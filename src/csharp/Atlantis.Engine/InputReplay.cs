@@ -384,6 +384,12 @@ public static class ReplayRunner
                 throw new InvalidOperationException(msg);
             }
             physics3D = pHost;
+            if (!string.IsNullOrWhiteSpace(componentsRootDirectory))
+            {
+                string shapeManifestCandidate = Path.Combine(componentsRootDirectory, "cooked", "physics_shapes_manifest.json");
+                if (File.Exists(shapeManifestCandidate))
+                    physics3D.DefaultShapesManifestPath = shapeManifestCandidate;
+            }
         }
 
         try
@@ -430,6 +436,7 @@ public static class ReplayRunner
         if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
         ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents, events,
             physics3D, sdkRoot, componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+        if (!ctx.ExitRequested) physics3D?.FlushInitialCommands();
 
         physics3D?.ResetTimingCounters();
 
@@ -583,6 +590,14 @@ public static class ReplayRunner
             SceneManifestEntityEntry e = entry.Entities[i];
             world.SetTransform(e.Guid, e.InitialTransform);
         }
+        if (world is HeadlessWorldView hw)
+        {
+            for (int i = 0; i < entry.Entities.Count; ++i)
+            {
+                SceneManifestEntityEntry e = entry.Entities[i];
+                if (e.Parent is { IsNil: false } parent) hw.SetParent(e.Guid, parent);
+            }
+        }
     }
 
     private static void ApplyHeadlessSceneTransitions(
@@ -638,6 +653,23 @@ public static class ReplayRunner
                     errorWriter?.WriteLine($"[Atlantis.ReplayRunner] Physics3D world preparation failed ({previous} -> {target}): {pErr}; keeping current scene.");
                     continue;
                 }
+
+                if (componentsManifest is not null && componentsManifest.TryGetScene(target, out SceneComponentsManifestScene targetSceneEntry))
+                {
+                    IReadOnlyList<Physics3DSceneDiagnostic> physDiags = Physics3DSceneSync.ValidateTransitionScene(
+                        preparedPhysics!, targetSceneEntry, preparedStore, physics3D.DefaultShapesManifestPath);
+                    if (physDiags.Count > 0)
+                    {
+                        preparedPhysics!.Dispose();
+                        errorWriter?.WriteLine($"[Atlantis.ReplayRunner] Physics3D scene validation failed ({previous} -> {target}); keeping current scene.");
+                        for (int di = 0; di < physDiags.Count; ++di)
+                        {
+                            Physics3DSceneDiagnostic pd = physDiags[di];
+                            errorWriter?.WriteLine($"[{pd.Code}] entity={pd.Entity} component={pd.Component}: {pd.Message}");
+                        }
+                        continue;
+                    }
+                }
             }
 
             if (sceneSwapHook is not null && !sceneSwapHook(target))
@@ -657,7 +689,11 @@ public static class ReplayRunner
             components.SwapFrom(preparedStore);
             hud.Clear();
             module.OnSceneLoaded(ctx, info);
-            if (!scenes.HasPendingTransition) commands.Flush(backend, components);
+            if (!scenes.HasPendingTransition)
+            {
+                commands.Flush(backend, components);
+                physics3D?.FlushInitialCommands();
+            }
         }
 
         if (!ctx.ExitRequested && !commands.IsEmpty && !scenes.HasPendingTransition)

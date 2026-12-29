@@ -1,7 +1,7 @@
 #ifndef ATLANTIS_DECAL_SHAPES_SLANG
 #define ATLANTIS_DECAL_SHAPES_SLANG
 
-// Shared analytical SDF shape evaluator for projected_decal (Spec 0274) and deferred PBR decals (Spec 0346).
+// Shared analytical SDF shape evaluator for projected_decal (Spec 0274) and deferred PBR decals (Spec 0352).
 // Must be evaluated before any non-uniform discard so fwidth() derivatives remain well-defined.
 static const float kDecalTwoPi = 6.28318530718;
 

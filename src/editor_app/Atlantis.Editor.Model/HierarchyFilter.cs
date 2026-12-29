@@ -7,7 +7,7 @@ namespace Atlantis.Editor.Model;
 
 public sealed record HierarchyComponent(TypeId? Id, string Label);
 
-public enum HierarchyLightKind { All, Directional, Point }
+public enum HierarchyLightKind { All, Directional, Point, Area }
 
 public sealed record HierarchySnapshot(long Lifetime, ulong Generation, IReadOnlyList<HierarchyRow> Rows,
     IReadOnlyList<HierarchyComponent> Components, IReadOnlyList<Marker> Markers)

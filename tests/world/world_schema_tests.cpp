@@ -133,6 +133,7 @@ void expectField(const TypeDescriptor& owner, const Probe<Scope, Member>& probe,
   switch (kind) {
     case LightKind::Directional: return ATLANTIS_SCHEMA_PROBE(LightKind, Directional);
     case LightKind::Point: return ATLANTIS_SCHEMA_PROBE(LightKind, Point);
+    case LightKind::Area: return ATLANTIS_SCHEMA_PROBE(LightKind, Area);
   }
   return {};
 }
@@ -223,9 +224,13 @@ TEST_CASE("world schema: Camera", "[world][schema]") {
 
 TEST_CASE("world schema: Light and LightKind", "[world][schema]") {
   [[maybe_unused]] const auto& [kind, color, intensity, range, shadowDepthOffset, shadowWidth, shadowPcf,
-                                shadowCascadeDistance] = Light{};
+                                shadowCascadeDistance, areaWidth, areaHeight, areaTwoSided, areaMode] = Light{};
   CHECK_FALSE(shadowPcf);
   CHECK(shadowCascadeDistance == 0.0f);
+  CHECK(areaWidth == 0.0f);
+  CHECK(areaHeight == 0.0f);
+  CHECK_FALSE(areaTwoSided);
+  CHECK(areaMode == AreaEmissionMode::DirectAndGi);
   const TypeDescriptor& type = requireType("world::Light");
   CHECK(type.fields.size() == 4);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, kind), kComponent);
@@ -237,7 +242,9 @@ TEST_CASE("world schema: Light and LightKind", "[world][schema]") {
 }
 
 TEST_CASE("world schema: Renderable", "[world][schema]") {
-  [[maybe_unused]] const auto& [meshAsset, materialAsset] = Renderable{};
+  [[maybe_unused]] const auto& [meshAsset, materialAsset, emissiveOverride, emissiveColor] = Renderable{};
+  CHECK_FALSE(emissiveOverride);
+  CHECK(emissiveColor == std::array<float, 3>{0.0f, 0.0f, 0.0f});
   const TypeDescriptor& type = requireType("world::Renderable");
   CHECK(type.fields.size() == 2);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, meshAsset), kComponent | FieldFlags::AssetReference);

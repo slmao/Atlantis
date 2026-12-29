@@ -3037,7 +3037,7 @@ public static partial class Program
               "inspector: an enum commits by name");
         inspector.Refresh(light);
         Check(inspector.Find("Light.kind")!.Text == "Point" && inspector.Commit("Light.kind", "1").Refusal == "unchanged" &&
-              inspector.Commit("Light.kind", "Sun").Refusal == "one of Directional, Point", "inspector: an enum shows its name, accepts its number, and lists its choices on a bad name");
+              inspector.Commit("Light.kind", "Sun").Refusal == "one of Directional, Point, Area", "inspector: an enum shows its name, accepts its number, and lists its choices on a bad name");
         inspector.Refresh(camera);
         Check(inspector.Commit("Camera.exposureCompensationEv", "1").Refusal == "the field is read-only", "inspector: a read-only field cannot be committed");
         Check(inspector.Commit("Light.missing", "1").Refusal == "no such field", "inspector: an unknown field is refused");

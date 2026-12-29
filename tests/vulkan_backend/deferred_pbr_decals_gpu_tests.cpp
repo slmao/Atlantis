@@ -1,4 +1,4 @@
-// Spec 0346 / ADR 0380: headless real-GPU verification of Deferred PBR G-Buffer Decals under Fatal VVL:
+// Spec 0352 / ADR 0386: headless real-GPU verification of Deferred PBR G-Buffer Decals under Fatal VVL:
 // lit albedo + directional shadow reception, tangent-space normal map shading response, glossy vs matte
 // specular roughness contrast, receiver-mask isolation (Geometry vs Foliage), overlapping back-to-front
 // compositing, and clean zero-decal baseline restoration.
@@ -314,7 +314,7 @@ void writeCameraUniform(atlantis::rhi::Buffer& buf, atlantis::rhi::Buffer& shado
 
 }  // namespace
 
-TEST_CASE("Spec 0346: Deferred PBR G-Buffer decals lit/shadowed albedo, normal map, roughness, receiver mask & overlap",
+TEST_CASE("Spec 0352: Deferred PBR G-Buffer decals lit/shadowed albedo, normal map, roughness, receiver mask & overlap",
           "[vulkan_backend][gpu][deferred_pbr_decals][spec0346]") {
   constexpr Extent2D kExtent{128, 128};
 

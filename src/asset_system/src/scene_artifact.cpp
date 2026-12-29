@@ -135,6 +135,13 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   const bool hasShadowDepthOffset = std::ranges::any_of(nodes, [](const auto& node) {
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
+  const bool hasAreaLights = std::ranges::any_of(nodes, [](const auto& node) {
+    return node.light && node.light->kind == DecodedLightKind::Area;
+  });
+  const bool hasEmissiveOverride = std::ranges::any_of(nodes, [](const auto& node) {
+    return node.renderable && !node.renderable->emissiveOverride.isDefault();
+  });
+  const bool hasAreaLightsOrEmissive = hasAreaLights || hasEmissiveOverride;
   const auto recordSize = kSceneArtifactNodeRecordSizeBytes + (hasShadowGrade ? 16 : 0) +
       (hasShadowDepthOffset ? 4 : 0) + (hasAmbientOcclusion ? 4 : 0) + (hasTemporalAntialiasing ? 4 : 0) + (hasScreenSpaceDiffuseGi ? 4 : 0);
   const auto lookLutBytes = hasLookLut ? 20U : 0U;
@@ -144,15 +151,17 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   const auto caBytes = hasChromaticAberration ? 4U : 0U;
   const auto aoParamsBytes = hasAmbientOcclusionParams ? 12U : 0U;
   const auto cascadesBytes = hasShadowCascades ? 4U : 0U;
+  const auto areaBytes = hasAreaLights ? 16U : 0U;
+  const auto emissiveBytes = hasEmissiveOverride ? 16U : 0U;
   const auto stride = recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) + pcfBytes + vignetteBytes +
-                      caBytes + aoParamsBytes + cascadesBytes;
+                      caBytes + aoParamsBytes + cascadesBytes + areaBytes + emissiveBytes;
   const auto extensionSize = (environment ? environment->bytes.size() : 0) +
       (hasLocalShadow ? 4 : 0) + (hasPlanarReflection ? 4 : 0);
   out.reserve(kSceneArtifactHeaderSizeBytes + extensionSize + nodes.size() * stride);
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
   const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow, hasPlanarReflection, hasShadowGrade,
-                                                 hasShadowDepthOffset, hasAmbientOcclusion, hasTemporalAntialiasing, hasScreenSpaceDiffuseGi, hasLookLut, hasDepthOfField, hasShadowCoverage, blackSkyBackground, hasShadowPcf, hasLens, hasAmbientOcclusionParams, hasShadowCascades);
+                                                 hasShadowDepthOffset, hasAmbientOcclusion, hasTemporalAntialiasing, hasScreenSpaceDiffuseGi, hasLookLut, hasDepthOfField, hasShadowCoverage, blackSkyBackground, hasShadowPcf, hasLens, hasAmbientOcclusionParams, hasShadowCascades, hasAreaLightsOrEmissive);
   appendU32LE(out, schemaVersion);
   appendU32LE(out, static_cast<std::uint32_t>(nodes.size()));
   appendU32LE(out, activeCameraIndex.has_value() ? 1U : 0U);
@@ -160,7 +169,7 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   // In v9 the header extension word holds the environment-present flag;
   // the required selected node index follows any environment GUID.
   const std::uint32_t flags = (environment ? 1U : 0U) | (hasLocalShadow ? 2U : 0U);
-  const bool lensFlagged = hasLens || hasAmbientOcclusionParams || hasShadowCascades;
+  const bool lensFlagged = hasLens || hasAmbientOcclusionParams || hasShadowCascades || hasAreaLightsOrEmissive;
   const bool explicitCoverage = blackSkyBackground || hasShadowPcf || lensFlagged;
   const bool lensOrLater = hasDepthOfField || hasShadowCoverage || explicitCoverage;
   appendU32LE(out, hasAmbientOcclusion || hasTemporalAntialiasing || hasScreenSpaceDiffuseGi || hasLookLut || lensOrLater
@@ -175,7 +184,9 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
         (lensFlagged && hasVignette ? 8192U : 0U) |
         (lensFlagged && hasChromaticAberration ? 16384U : 0U) |
         (lensFlagged && hasAmbientOcclusionParams ? 32768U : 0U) |
-        (hasShadowCascades ? 65536U : 0U)
+        (hasShadowCascades ? 65536U : 0U) |
+        (hasAreaLights ? 131072U : 0U) |
+        (hasEmissiveOverride ? 262144U : 0U)
       : hasShadowDepthOffset ? flags | (hasPlanarReflection ? 4U : 0U) | (hasShadowGrade ? 8U : 0U)
       : hasShadowGrade ? flags | (hasPlanarReflection ? 4U : 0U)
       : hasPlanarReflection ? flags
@@ -283,6 +294,20 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
     if (hasShadowCascades) {
       appendFloatLE(out, node.light ? node.light->shadowCascadeDistance : 0.0f);
     }
+    if (hasAreaLights) {
+      const bool isArea = node.light && node.light->kind == DecodedLightKind::Area;
+      appendFloatLE(out, isArea ? node.light->areaWidth : 0.0f);
+      appendFloatLE(out, isArea ? node.light->areaHeight : 0.0f);
+      appendU32LE(out, isArea && node.light->areaTwoSided ? 1U : 0U);
+      appendU32LE(out, isArea ? static_cast<std::uint32_t>(node.light->areaMode) : 0U);
+    }
+    if (hasEmissiveOverride) {
+      const auto em = node.renderable ? node.renderable->emissiveOverride : DecodedRenderableEmissive{};
+      appendU32LE(out, em.enabled ? 1U : 0U);
+      appendFloatLE(out, em.colorR);
+      appendFloatLE(out, em.colorG);
+      appendFloatLE(out, em.colorB);
+    }
   }
 
   return out;
@@ -301,12 +326,17 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 4);
   const std::uint32_t extension = readU32LE(bytes.data() + 20);
   // ADR 0234 D1. Only v18 implies a width field in every node record.
+  const bool areaEmissiveVersion = schemaVersion == kSceneAreaLightEmissiveArtifactSchemaVersion;
+  const bool hasAreaLights = areaEmissiveVersion && (extension & 131072U) != 0;
+  const bool hasEmissiveOverride = areaEmissiveVersion && (extension & 262144U) != 0;
   const bool shadowCascadesVersion = schemaVersion == kSceneShadowCascadesArtifactSchemaVersion;
-  const bool hasShadowCascades = shadowCascadesVersion && (extension & 65536U) != 0;
+  const bool hasShadowCascades = (shadowCascadesVersion || areaEmissiveVersion) && (extension & 65536U) != 0;
   const bool aoParamsVersion = schemaVersion == kSceneAmbientOcclusionParamsArtifactSchemaVersion;
-  const bool hasAmbientOcclusionParams = (aoParamsVersion || shadowCascadesVersion) && (extension & 32768U) != 0;
+  const bool hasAmbientOcclusionParams =
+      (aoParamsVersion || shadowCascadesVersion || areaEmissiveVersion) && (extension & 32768U) != 0;
   const bool cameraLensVersion = schemaVersion == kSceneLensArtifactSchemaVersion;
-  const bool lensFlaggedVersion = cameraLensVersion || aoParamsVersion || shadowCascadesVersion;
+  const bool lensFlaggedVersion =
+      cameraLensVersion || aoParamsVersion || shadowCascadesVersion || areaEmissiveVersion;
   const bool hasVignette = lensFlaggedVersion && (extension & 8192U) != 0;
   const bool hasChromaticAberration = lensFlaggedVersion && (extension & 16384U) != 0;
   const bool hasShadowPcf = schemaVersion == kSceneShadowPcfArtifactSchemaVersion ||
@@ -347,7 +377,8 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
       (schemaVersion == kSceneShadowPcfArtifactSchemaVersion && extension > 4095U) ||
       (cameraLensVersion && (extension > 32767U || (!hasVignette && !hasChromaticAberration))) ||
       (aoParamsVersion && (extension > 65535U || !hasAmbientOcclusionParams)) ||
-      (shadowCascadesVersion && (extension > 131071U || !hasShadowCascades))) {
+      (shadowCascadesVersion && (extension > 131071U || !hasShadowCascades)) ||
+      (areaEmissiveVersion && (extension > 524287U || (!hasAreaLights && !hasEmissiveOverride)))) {
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   }
 
@@ -374,8 +405,10 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   const auto caBytes = hasChromaticAberration ? 4U : 0U;
   const auto aoParamsBytes = hasAmbientOcclusionParams ? 12U : 0U;
   const auto cascadesBytes = hasShadowCascades ? 4U : 0U;
+  const auto areaBytes = hasAreaLights ? 16U : 0U;
+  const auto emissiveBytes = hasEmissiveOverride ? 16U : 0U;
   const auto stride = recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) + pcfBytes + vignetteBytes +
-                      caBytes + aoParamsBytes + cascadesBytes;
+                      caBytes + aoParamsBytes + cascadesBytes + areaBytes + emissiveBytes;
   const std::uint64_t expectedSize =
       static_cast<std::uint64_t>(headerSize) +
       static_cast<std::uint64_t>(nodeCount) * stride;
@@ -479,9 +512,10 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
     }
 
     if (hasRenderableFlag != 0) {
-      node.renderable = DecodedRenderable{meshAssetId, hasMaterialFlag != 0
-                                                            ? std::optional<AssetId>(materialAssetId)
-                                                            : std::optional<AssetId>(std::nullopt)};
+      node.renderable = DecodedRenderable{meshAssetId,
+                                          hasMaterialFlag != 0 ? std::optional<AssetId>(materialAssetId)
+                                                               : std::optional<AssetId>(std::nullopt),
+                                          DecodedRenderableEmissive{}};
     }
 
     // Spec 0019 D3/P4: light slot, inserted after material, before
@@ -495,16 +529,19 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
     const float intensity = readFloatLE(record + 136);
     const float range = readFloatLE(record + 140);
     if (hasLightFlag != 0) {
-      if (lightKindRaw != 0 && lightKindRaw != 1) return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
-      const bool isPoint = lightKindRaw == 1;
+      const bool validKind = lightKindRaw == 0 || lightKindRaw == 1 || (hasAreaLights && lightKindRaw == 2);
+      if (!validKind) return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
+      const bool needsRange = lightKindRaw == 1 || lightKindRaw == 2;
       if (!std::isfinite(colorR) || colorR < 0.0f || colorR > 1.0f || !std::isfinite(colorG) || colorG < 0.0f ||
           colorG > 1.0f || !std::isfinite(colorB) || colorB < 0.0f || colorB > 1.0f || !std::isfinite(intensity) ||
-          intensity < 0.0f || (isPoint && (!std::isfinite(range) || range <= 0.0f)) ||
-          (!isPoint && range != 0.0f)) {
+          intensity < 0.0f || (needsRange && (!std::isfinite(range) || range <= 0.0f)) ||
+          (!needsRange && range != 0.0f)) {
         return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
       }
-      node.light = DecodedLight{isPoint ? DecodedLightKind::Point : DecodedLightKind::Directional, colorR, colorG,
-                                 colorB, intensity, isPoint ? range : 0.0f};
+      const DecodedLightKind kind = lightKindRaw == 0   ? DecodedLightKind::Directional
+                                    : lightKindRaw == 1 ? DecodedLightKind::Point
+                                                        : DecodedLightKind::Area;
+      node.light = DecodedLight{kind, colorR, colorG, colorB, intensity, needsRange ? range : 0.0f};
     }
 
     if (hasShadowDepthOffset) {
@@ -612,6 +649,39 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
         return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
       if (node.light) node.light->shadowCascadeDistance = dist;
     }
+    if (hasAreaLights) {
+      const auto* slot = record + recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) +
+                         pcfBytes + vignetteBytes + caBytes + aoParamsBytes + cascadesBytes;
+      const float w = readFloatLE(slot);
+      const float h = readFloatLE(slot + 4);
+      const std::uint32_t twoSidedRaw = readU32LE(slot + 8);
+      const std::uint32_t modeRaw = readU32LE(slot + 12);
+      const bool isArea = node.light && node.light->kind == DecodedLightKind::Area;
+      if (twoSidedRaw > 1U || modeRaw > static_cast<std::uint32_t>(DecodedAreaEmissionMode::DirectOnly)) {
+        return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
+      }
+      if (isArea) {
+        node.light->areaWidth = w;
+        node.light->areaHeight = h;
+        node.light->areaTwoSided = twoSidedRaw != 0U;
+        node.light->areaMode = static_cast<DecodedAreaEmissionMode>(modeRaw);
+        if (!node.light->hasValidAreaFields()) return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
+      } else if (std::bit_cast<std::uint32_t>(w) != 0U || std::bit_cast<std::uint32_t>(h) != 0U ||
+                 twoSidedRaw != 0U || modeRaw != 0U) {
+        return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
+      }
+    }
+    if (hasEmissiveOverride) {
+      const auto* slot = record + recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) +
+                         pcfBytes + vignetteBytes + caBytes + aoParamsBytes + cascadesBytes + areaBytes;
+      const std::uint32_t enabledRaw = readU32LE(slot);
+      const DecodedRenderableEmissive em{enabledRaw == 1U, readFloatLE(slot + 4), readFloatLE(slot + 8),
+                                         readFloatLE(slot + 12)};
+      if (enabledRaw > 1U || !em.isValid() || (!node.renderable && !em.isDefault())) {
+        return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
+      }
+      if (node.renderable) node.renderable->emissiveOverride = em;
+    }
 
     const std::uint32_t hasParentFlag = readU32LE(record + 144);
     const std::uint32_t parentIndex = readU32LE(record + 148);
@@ -647,15 +717,18 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   {
     std::uint32_t directionalCount = 0;
     std::uint32_t pointCount = 0;
+    std::uint32_t areaCount = 0;
     for (const auto& node : decoded.nodes) {
       if (!node.light.has_value()) continue;
       if (node.light->kind == DecodedLightKind::Directional) {
         ++directionalCount;
-      } else {
+      } else if (node.light->kind == DecodedLightKind::Point) {
         ++pointCount;
+      } else {
+        ++areaCount;
       }
     }
-    if (directionalCount > 1 || pointCount > kMaxPointLightsPerScene) {
+    if (directionalCount > 1 || pointCount > kMaxPointLightsPerScene || areaCount > kMaxAreaLightsPerScene) {
       return ResultT::Err(SceneArtifactDecodeError::TooManyLights);
     }
   }
@@ -685,6 +758,14 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   if (hasShadowCoverage && !std::ranges::any_of(decoded.nodes, [](const auto& node) {
         return node.light && node.light->needsShadowCoverageVersion();
+      }))
+    return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
+  if (hasAreaLights && !std::ranges::any_of(decoded.nodes, [](const auto& node) {
+        return node.light && node.light->kind == DecodedLightKind::Area;
+      }))
+    return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
+  if (hasEmissiveOverride && !std::ranges::any_of(decoded.nodes, [](const auto& node) {
+        return node.renderable && !node.renderable->emissiveOverride.isDefault();
       }))
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
 

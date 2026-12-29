@@ -196,7 +196,7 @@ if(ATLANTIS_CSHARP_ENABLED)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:atlantis_runtime_capi>"
         "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/$<TARGET_FILE_NAME:atlantis_runtime_capi>"
-      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
+      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_csharp_components_cli atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
       COMMENT "Staging $<TARGET_FILE_NAME:atlantis_runtime_capi> for Atlantis.Engine.Tests")
     foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-ui-batches live-render-diagnostics live-lights-and-wind live-save-scene live-entity-lifecycle live-query-scheduler-events live-behaviour-profiler live-playtest-trace-polish live-touch-lifecycle)
@@ -279,6 +279,41 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine physics3d-playground-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    # Spec 0348 R6: P1 T6d managed layout/queries, zero-GPU determinism + 0 B/tick alloc, and Live Vulkan Fatal-VVL parity.
+    add_test(NAME "csharp: engine physics3d-p1-layout-and-queries"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p1-layout-and-queries)
+    set_tests_properties("csharp: engine physics3d-p1-layout-and-queries" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 180)
+
+    add_test(NAME "csharp: engine physics3d-p1-gameplay-headless"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p1-gameplay-headless)
+    set_tests_properties("csharp: engine physics3d-p1-gameplay-headless" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 180)
+
+    add_test(NAME "csharp: engine physics3d-p1-gameplay-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p1-gameplay-live
+              --catalog "${ATLANTIS_ASSET_CATALOG_PATH}"
+              --scene-guid "${ATLANTIS_integrated_showcase_demo_scene_GUID}"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine physics3d-p1-gameplay-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    # Spec 0350 R6-R7: P2 T7c built-in scene sync, offline cook-physics caching/invalidation, PHYS201-PHYS206, rollback,
+    # explicit legacy migration, RenderGraph debug lines (Fatal VVL), and Live vs zero-GPU parity.
+    add_test(NAME "csharp: engine physics3d-p2-scene-and-cooking"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p2-scene-and-cooking
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --components-cli "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}")
+    set_tests_properties("csharp: engine physics3d-p2-scene-and-cooking" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 240)
+
+    add_test(NAME "csharp: engine physics3d-p2-level-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p2-level-live
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --components-cli "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine physics3d-p2-level-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 
   # Spec 0328 (P0-A): Tidefront vertical slice verification oracle (Static, Tier A, FI-01..FI-10, Tier B1/B2).
@@ -332,4 +367,40 @@ if(ATLANTIS_CSHARP_ENABLED)
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}"
             --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
   set_tests_properties("csharp: experiment-workspace" PROPERTIES LABELS csharp TIMEOUT 180)
+
+  # Spec 0347 (P1-A): GPU-free, Node-free deterministic WebExporter & closed-loop intent test suite (WE-01..WE-08).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_webexport_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.WebExport.Tests/Atlantis.WebExport.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.WebExport.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.WebExport.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Experiment.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+    DEPENDS atlantis_csharp_webexport_authoring atlantis_csharp_experiment_cli atlantis_csharp_tidefront_oracle)
+
+  add_test(NAME "csharp: webexport"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_webexport_tests_DLL}"
+            --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront"
+            --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}"
+            --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
+  set_tests_properties("csharp: webexport" PROPERTIES LABELS csharp TIMEOUT 180)
+
+  # Spec 0351 (P1-C): GPU-free, Node-free multi-game Atlantis.Rules.Core, SignalOutpost & diagnostics suite (RC-01..RC-07).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_rules_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Rules.Tests/Atlantis.Rules.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Rules.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Rules.Core"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Experiment.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.WebExport.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/SignalOutpost/src/GameLogic"
+    DEPENDS atlantis_csharp_rules_core atlantis_csharp_experiment_authoring atlantis_csharp_webexport_authoring atlantis_csharp_experiment_cli atlantis_csharp_engine)
+
+  add_test(NAME "csharp: rules-core"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_rules_tests_DLL}"
+            --tidefront-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront"
+            --outpost-dir "${CMAKE_SOURCE_DIR}/examples/csharp/SignalOutpost"
+            --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}")
+  set_tests_properties("csharp: rules-core" PROPERTIES LABELS csharp TIMEOUT 180)
 endif()

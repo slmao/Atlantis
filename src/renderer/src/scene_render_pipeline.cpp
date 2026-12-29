@@ -330,6 +330,17 @@ std::optional<FilmicOutput> SceneRenderPipeline::prepareFilmicOutput(
   };
 }
 
+std::optional<VolumetricFogRenderInput> SceneRenderPipeline::prepareCaptureVolumetricFog(
+    VolumetricFogResources& resources, rhi::Extent2D extent, const ViewVolumetricFogSettings& settings,
+    const ViewCameraState& camera, bool hasShadowMap, bool hasLocalShadow, bool hasWorldProbe,
+    bool blackSkyBackground, bool isolated) {
+  if (!settings.active()) return std::nullopt;
+  if (!resources.prepare(*device_, shaders_, extent, isolated)) return std::nullopt;
+  return resources.prepareFrame(settings, camera, extent, hasShadowMap, hasLocalShadow, hasWorldProbe,
+                                blackSkyBackground, /*sceneGeneration=*/0U, /*cameraIdentity=*/0U,
+                                /*allowTemporal=*/false);
+}
+
 std::optional<ShadowGradeOutput> SceneRenderPipeline::prepareShadowGradeOutput(
     rhi::Format format, const ViewShadowGradeSettings& grade, bool lensActive) {
   const auto key = std::pair{format, lensActive};
@@ -1015,7 +1026,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   if (!wantsDof && (view.depthOfField.color || view.depthOfField.unavailable)) {
     view.depthOfField = {};
   }
-  if (input.preserveSampleableDepth && (!view.depthTexture || !view.depthTexture->isSampleable())) {
+  const bool wantsSampleableDepth = input.preserveSampleableDepth || input.effects.volumetricFog.active();
+  if (wantsSampleableDepth && (!view.depthTexture || !view.depthTexture->isSampleable())) {
     auto sampled = device_->createTexture(
         {.extent = input.extent, .sampled = true, .debugName = ATL_DEBUG_NAME("scene_depth_sampled")});
     if (sampled.isOk()) {
@@ -1023,7 +1035,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     }
   } else if (!out.temporal && !out.diffuseGi && !out.depthOfField && view.depthTexture &&
              view.depthTexture->isSampleable() && !(input.enableDeferredPath && deferredFrame) &&
-             !input.preserveSampleableDepth) {
+             !wantsSampleableDepth) {
     auto ordinary = device_->createTexture({.extent = input.extent, .debugName = ATL_DEBUG_NAME("scene_depth")});
     if (ordinary.isOk()) {
       view.depthTexture = std::move(ordinary.value());
@@ -1451,6 +1463,30 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     }
   }
 
+  if (input.effects.volumetricFog.active() && view.depthTexture && view.depthTexture->isSampleable()) {
+    const auto targetGrid = computeVolumetricFogGridDims(input.extent);
+    const bool needsPrepare = !view.volumetricFog.ready() ||
+                              view.volumetricFog.grid.x != targetGrid.x ||
+                              view.volumetricFog.grid.y != targetGrid.y;
+    if (needsPrepare && !view.volumetricFog.unavailable) {
+      if (view.volumetricFog.prepare(*device_, shaders_, input.extent, false)) {
+        ATLANTIS_LOG_INFO("VolumetricFog prepared grid={}x{}x{} bytes={}", view.volumetricFog.grid.x,
+                          view.volumetricFog.grid.y, view.volumetricFog.grid.z, view.volumetricFog.bytes);
+      } else {
+        ATLANTIS_LOG_INFO("VolumetricFog unavailable reason={}", view.volumetricFog.refusal);
+      }
+    }
+    if (view.volumetricFog.ready()) {
+      const bool hasWorldProbe = out.deferredHasProbeWorldGi || out.forwardHasProbeWorldGi;
+      out.volumetricFog.emplace(view.volumetricFog.prepareFrame(
+          input.effects.volumetricFog, out.unjitteredCamera, input.extent, input.hasDirectionalLight,
+          out.localShadow.has_value(), hasWorldProbe, input.effects.blackSkyBackground, input.sceneGeneration,
+          input.cameraIdentity, /*allowTemporal=*/true));
+    }
+  } else if (view.volumetricFog.ready() || view.volumetricFog.unavailable) {
+    view.volumetricFog.retire();
+  }
+
   const auto unjitteredClip = cameraViewProjection(out.unjitteredCamera.view, out.unjitteredCamera.projection);
   out.primaryFrustumClip = out.temporal
                                ? temporalFrustumClip(unjitteredClip, static_cast<float>(input.extent.width),
@@ -1629,6 +1665,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .forwardProbeGiPipelines =
           forwardProbeWorldGi ? std::span<rhi::Pipeline* const>(view.forwardProbeGiDraws)
                               : std::span<rhi::Pipeline* const>{},
+      .volumetricFog = prepared.volumetricFog ? &*prepared.volumetricFog : nullptr,
   });
 }
 
@@ -1642,6 +1679,7 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
     view.deferredLive.gi.frameIndex = 0;
     view.deferredLive.probeWorld.resetScreenHistory();
     view.deferredLive.specularGi.resetHistory();
+    view.volumetricFog.resetHistory();
     view.motionTracker.reset();
     return;
   }
@@ -1695,6 +1733,9 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
     gi.cameraIdentity = prepared.cameraIdentity;
     gi.valid = true;
   }
+  if (prepared.volumetricFog && view.volumetricFog.ready()) {
+    view.volumetricFog.commitFrame(prepared.unjitteredCamera, prepared.sceneGeneration, prepared.cameraIdentity);
+  }
   if (prepared.temporal) {
     view.temporal.initialized[view.temporal.next] = true;
     view.temporal.next = 1U - view.temporal.next;
@@ -1725,6 +1766,7 @@ bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool ha
   view.forwardProbeGiPipelines.clear();
   view.forwardProbeGiDraws.clear();
   view.forwardProbeWorldAttempted = false;
+  view.volumetricFog.retire();
   view.motionTracker.reset();
   view.deferredMotionDraws.clear();
   view.deferredKey.reset();
