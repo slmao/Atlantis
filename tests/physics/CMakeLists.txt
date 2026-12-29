@@ -1,8 +1,9 @@
-# Native CPU physics tests (P0 T1/T2 + P1 T6a/T6b + module boundary; Specs 0344 & 0348).
+# Native CPU physics tests (P0 T1/T2 + P1 T6a/T6b + P2 T7a + module boundary; Specs 0344, 0348 & 0350).
 add_executable(atlantis_physics_tests
   module_boundary_tests.cpp
   physics_world_tests.cpp
   physics_p1_tests.cpp
+  physics_p2_tests.cpp
 )
 
 target_link_libraries(atlantis_physics_tests

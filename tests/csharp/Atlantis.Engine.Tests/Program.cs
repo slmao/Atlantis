@@ -260,6 +260,12 @@ internal static class Program
                 case "physics3d-p1-gameplay-live":
                     Physics3DP1Tests.TestGameplayLive(opts);
                     break;
+                case "physics3d-p2-scene-and-cooking":
+                    Physics3DP2Tests.TestSceneAndCooking(opts);
+                    break;
+                case "physics3d-p2-level-live":
+                    Physics3DP2Tests.TestLevelLive(opts);
+                    break;
                 case "generate-ruins-replays":
                     GenerateRuinsAdventureReplays(opts);
                     break;
@@ -3467,10 +3473,12 @@ internal static class Program
         Assert(genBinders.TryGet(BuiltInComponents.VfxEmitterTypeName, out _, out _), "generated registry missing VfxEmitter");
         BuiltInComponents.RegisterAll(genBinders);
 
+        int expectedBuiltIns = BuiltInComponents.SchemaDocument.Components.Count;
         GameplaySchemaDocument builtInOnly = BuiltInComponents.MergeIntoSchema(null);
-        Assert(builtInOnly.Components.Count == 3, $"expected 3 built-in layouts, got {builtInOnly.Components.Count}");
+        Assert(expectedBuiltIns == 10 && builtInOnly.Components.Count == expectedBuiltIns,
+            $"expected {expectedBuiltIns} built-in layouts (3 legacy/VFX + 7 P2 3D physics), got {builtInOnly.Components.Count}");
         GameplaySchemaDocument idempotent = BuiltInComponents.MergeIntoSchema(builtInOnly);
-        Assert(idempotent.Components.Count == 3, "MergeIntoSchema must be idempotent");
+        Assert(idempotent.Components.Count == expectedBuiltIns, "MergeIntoSchema must be idempotent");
 
         var collidingLayout = ComponentLayout.ComputeC11Layout(
             BuiltInComponents.BoxColliderTypeName,

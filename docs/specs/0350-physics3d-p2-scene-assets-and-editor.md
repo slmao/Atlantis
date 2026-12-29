@@ -1,10 +1,10 @@
 # Spec 0350: 3D Physics Scene Components, Complex Collision Assets & Editor Tooling (P2)
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
 - **Created:** 2026-12-28
 - **Related Plan(s):** [Plan 0350](../plans/0350-physics3d-p2-scene-assets-and-editor.md)
-- **Approval:** Pending joint Spec+Plan human review
+- **Approval:** Jointly approved with Plan 0350 and ADR 0384 in [PR #779](https://github.com/slmao/Atlantis/pull/779) (`5906b43b`)
 - **Related ADR(s):** [ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md); builds on [Spec 0344](0344-physics3d-jolt-p0-foundation.md), [Spec 0348](0348-physics3d-p1-gameplay-core.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0382](../adr/0382-physics3d-p1-filtering-queries-and-deterministic-events.md), and [ADR 0262](../adr/0262-builtin-scene-physics-components-and-transform-sync.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).

@@ -83,9 +83,10 @@ struct ProjectReferenceReport {
 [[nodiscard]] std::vector<AssetReferenceUsage> queryDeletionImpact(
     const ProjectReferenceReport& report, std::string_view guidOrPath);
 
-// Per-node GUID and initial transform extracted for offline component validation and headless parity (Spec 0218 R2/R6).
+// Per-node GUID, optional parent GUID, and initial transform extracted for offline component validation and headless parity (Spec 0218 R2/R6, Spec 0350 R2).
 struct SceneNodeIndexEntry {
   atlantis::asset_system::EntityGuid guid;
+  std::optional<atlantis::asset_system::EntityGuid> parentGuid;
   float position[3] = {0.0f, 0.0f, 0.0f};
   float rotation[3] = {0.0f, 0.0f, 0.0f};
   float scale[3] = {1.0f, 1.0f, 1.0f};

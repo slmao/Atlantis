@@ -1225,6 +1225,8 @@ public sealed partial class EditorWorker : IDisposable
     private IReadOnlyList<SceneVfxResolvedEmitter>? _sceneVfxEmitters;
     private int _sceneVfxTick;
     private bool _sceneVfxShowParticles;
+    private IReadOnlyList<PhysicsColliderOverlayEntity>? _physicsColliderEntities;
+    private Func<AssetGuid, string?>? _physicsMeshArtifactResolver;
 
     // Spec 0314 R3: Additive live VFX preview overlay composed into the existing ViewportOverlay path (zero protocol change).
     public void SetSceneVfxPreview(IReadOnlyList<SceneVfxResolvedEmitter>? emitters, int tick, bool showParticles) => Enqueue(session =>
@@ -1232,6 +1234,16 @@ public sealed partial class EditorWorker : IDisposable
         _sceneVfxEmitters = emitters;
         _sceneVfxTick = tick;
         _sceneVfxShowParticles = showParticles;
+        SendOverlay(session);
+    });
+
+    // Spec 0350 R5: Zero-Jolt edit-time physics collider wireframes composed into ViewportOverlay (zero protocol change).
+    public void SetPhysicsColliderOverlay(
+        IReadOnlyList<PhysicsColliderOverlayEntity>? entities,
+        Func<AssetGuid, string?>? resolveMeshArtifactPath = null) => Enqueue(session =>
+    {
+        _physicsColliderEntities = entities;
+        _physicsMeshArtifactResolver = resolveMeshArtifactPath;
         SendOverlay(session);
     });
 
@@ -1293,6 +1305,24 @@ public sealed partial class EditorWorker : IDisposable
                 SceneVfxPreviewOverlay.BuildResolved(resolvedVfx, _sceneVfxTick, _sceneVfxShowParticles).Group is { } vfxGroup)
             {
                 overlay = overlay with { Groups = [.. overlay.Groups, vfxGroup] };
+            }
+        }
+        if (_document is not null && _physicsColliderEntities is { Count: > 0 })
+        {
+            var resolvedPhys = new List<(PhysicsColliderOverlayEntity Entry, float[] WorldMatrix)>(_physicsColliderEntities.Count);
+            foreach (PhysicsColliderOverlayEntity item in _physicsColliderEntities)
+            {
+                if (!_tree.Contains(item.Entity) || (membership is not null && !membership.Visible(item.Entity)))
+                    continue;
+                float[] world = _gizmo is { Dragging: true, LatestWorld: { } latest } && _selected == item.Entity
+                    ? latest
+                    : _transforms.WorldOf(_document, _tree, item.Entity);
+                resolvedPhys.Add((item, world));
+            }
+            if (resolvedPhys.Count > 0 &&
+                PhysicsColliderOverlay.Build(resolvedPhys, _physicsMeshArtifactResolver).Group is { } physGroup)
+            {
+                overlay = overlay with { Groups = [.. overlay.Groups, physGroup] };
             }
         }
         var guides = _selected is EntityGuid subject && membership?.Visible(subject) == false ? null : _guides;

@@ -71,4 +71,41 @@ internal static unsafe partial class NativePhysicsMethods
     internal static partial int atlantis_physics_world_get_stats(
         nint world,
         ref NativePhysicsWorldStats outStats);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_cook_shape(
+        in NativePhysicsShapeCookDesc desc,
+        byte* outBlob,
+        uint capacity,
+        out uint outSize,
+        out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_shape_create_from_blob(
+        nint world,
+        byte* blob,
+        uint blobSize,
+        out NativePhysicsShapeHandle outShape);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_shape_destroy(
+        nint world,
+        NativePhysicsShapeHandle shape);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_apply_commands_v3(
+        nint world,
+        NativePhysicsCommandV3* commands,
+        uint count,
+        NativePhysicsBodyHandle* outHandles,
+        out uint outFailedIndex);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_extract_debug_lines(
+        nint world,
+        in NativePhysicsDebugDrawOptions options,
+        NativeDebugLine* outLines,
+        uint capacity,
+        out uint outCount,
+        out uint outRequired);
 }

@@ -3402,3 +3402,114 @@ TEST_CASE("Spec 0349 C ABI v1.36 Forward headless Froxel Volumetric Fog with Pro
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
 }
+
+TEST_CASE("Standalone C ABI v1.37 3D physics complex shapes, cooking, V3 LocalCenter/scale & debug lines work zero-GPU",
+          "[runtime_capi][physics3d]") {
+  REQUIRE(atlantis_physics_is_available() == 1u);
+
+  uint32_t major = 0u, minor = 0u, patch = 0u;
+  atlantis_rt_abi_version(&major, &minor, &patch);
+  CHECK(major == 1u);
+  CHECK(minor >= 37u);
+
+  // 1. Cook a ConvexHull cube via C ABI v1.37 (BufferTooSmall reread + deterministic bytes).
+  const float verts[24] = {
+      -0.5f, -0.5f, -0.5f, 0.5f, -0.5f, -0.5f, 0.5f, 0.5f, -0.5f, -0.5f, 0.5f, -0.5f,
+      -0.5f, -0.5f,  0.5f, 0.5f, -0.5f,  0.5f, 0.5f, 0.5f,  0.5f, -0.5f, 0.5f,  0.5f,
+  };
+  AtlantisPhysicsShapeCookDescV1 cookDesc{};
+  cookDesc.struct_size = sizeof(AtlantisPhysicsShapeCookDescV1);
+  cookDesc.shape_kind = ATLANTIS_PHYSICS_SHAPE_CONVEX_HULL;
+  cookDesc.vertex_float_count = 24u;
+  cookDesc.vertices_xyz = verts;
+  cookDesc.convex_hull_max_error = 0.02f;
+  cookDesc.simplify_target_ratio = 1.0f;
+  cookDesc.source_content_sha256[0] = 0x5Au;
+
+  uint32_t outSize = 0u, required = 0u;
+  CHECK(atlantis_physics_cook_shape(&cookDesc, nullptr, 0u, &outSize, &required) == ATLANTIS_RESULT_REFUSED);
+  REQUIRE(required > 104u);
+
+  std::vector<uint8_t> blob(required);
+  REQUIRE(atlantis_physics_cook_shape(&cookDesc, blob.data(), required, &outSize, &required) == ATLANTIS_RESULT_OK);
+  CHECK(outSize == required);
+
+  // 2. Restore blob into world, spawn Dynamic scaled + offset ConvexHull via CommandV3, and extract debug lines.
+  AtlantisPhysicsWorldConfigV1 cfg{};
+  cfg.struct_size = sizeof(AtlantisPhysicsWorldConfigV1);
+  cfg.gravity[1] = -9.81f;
+  cfg.max_bodies = 32u;
+  cfg.max_body_pairs = 256u;
+  cfg.max_contact_constraints = 256u;
+  cfg.temp_allocator_bytes = 256u * 1024u;
+
+  AtlantisPhysicsWorld* world = nullptr;
+  REQUIRE(atlantis_physics_world_create(&cfg, &world) == ATLANTIS_RESULT_OK);
+
+  AtlantisPhysicsShapeHandle hullHandle{};
+  REQUIRE(atlantis_physics_shape_create_from_blob(world, blob.data(), outSize, &hullHandle) == ATLANTIS_RESULT_OK);
+  CHECK(hullHandle.generation != 0u);
+
+  // Corrupt blob rejected cleanly.
+  std::vector<uint8_t> corruptBlob = blob;
+  corruptBlob.back() ^= 0x55u;
+  AtlantisPhysicsShapeHandle badShape{};
+  CHECK(atlantis_physics_shape_create_from_blob(world, corruptBlob.data(), outSize, &badShape) ==
+        ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisPhysicsCommandV3 cmds[2]{};
+  cmds[0].struct_size = sizeof(AtlantisPhysicsCommandV3);
+  cmds[0].kind = ATLANTIS_PHYSICS_CMD_CREATE_BODY;
+  cmds[0].entity_guid.bytes[15] = 1u;
+  cmds[0].entity_generation = 1u;
+  cmds[0].motion_type = ATLANTIS_PHYSICS_MOTION_STATIC;
+  cmds[0].shape_kind = ATLANTIS_PHYSICS_SHAPE_BOX;
+  cmds[0].flags = ATLANTIS_PHYSICS_CMD_V2_FLAG_ENABLED;
+  cmds[0].layer_bits = 1u;
+  cmds[0].collision_mask = 0xFFFFFFFFu;
+  cmds[0].position[1] = -1.0f;
+  cmds[0].rotation[3] = 1.0f;
+  cmds[0].shape_params[0] = 10.0f;
+  cmds[0].shape_params[1] = 1.0f;
+  cmds[0].shape_params[2] = 10.0f;
+  cmds[0].scale[0] = 1.0f;
+  cmds[0].scale[1] = 1.0f;
+  cmds[0].scale[2] = 1.0f;
+
+  cmds[1] = cmds[0];
+  cmds[1].entity_guid.bytes[15] = 2u;
+  cmds[1].motion_type = ATLANTIS_PHYSICS_MOTION_DYNAMIC;
+  cmds[1].shape_kind = ATLANTIS_PHYSICS_SHAPE_CONVEX_HULL;
+  cmds[1].shape_handle = hullHandle;
+  cmds[1].flags = ATLANTIS_PHYSICS_CMD_V2_FLAG_ENABLED | ATLANTIS_PHYSICS_CMD_V2_FLAG_ALLOW_SLEEP;
+  cmds[1].mass = 1.0f;
+  cmds[1].gravity_factor = 1.0f;
+  cmds[1].friction = 0.5f;
+  cmds[1].position[1] = 3.0f;
+  cmds[1].local_center[1] = 0.5f;
+  cmds[1].scale[0] = 2.0f;
+  cmds[1].scale[1] = 1.0f;
+  cmds[1].scale[2] = 1.5f;
+
+  AtlantisPhysicsBodyHandle handles[2]{};
+  uint32_t failedIdx = 99u;
+  REQUIRE(atlantis_physics_apply_commands_v3(world, cmds, 2u, handles, &failedIdx) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_physics_shape_destroy(world, hullHandle) == ATLANTIS_RESULT_OK);
+
+  AtlantisPhysicsDebugDrawOptionsV1 dbgOpts{};
+  dbgOpts.struct_size = sizeof(AtlantisPhysicsDebugDrawOptionsV1);
+  dbgOpts.flags = ATLANTIS_PHYSICS_DEBUG_FLAG_SOLID_BODIES | ATLANTIS_PHYSICS_DEBUG_FLAG_CENTER_OF_MASS;
+  dbgOpts.max_segments = 4096u;
+
+  uint32_t lineCount = 0u, lineReq = 0u;
+  CHECK(atlantis_physics_extract_debug_lines(world, &dbgOpts, nullptr, 0u, &lineCount, &lineReq) ==
+        ATLANTIS_RESULT_REFUSED);
+  REQUIRE(lineReq > 12u);
+
+  std::vector<AtlantisDebugLineV1> lines(lineReq);
+  REQUIRE(atlantis_physics_extract_debug_lines(world, &dbgOpts, lines.data(), lineReq, &lineCount, &lineReq) ==
+          ATLANTIS_RESULT_OK);
+  CHECK(lineCount == lineReq);
+
+  atlantis_physics_world_destroy(world);
+}

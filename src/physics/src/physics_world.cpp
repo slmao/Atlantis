@@ -2,6 +2,7 @@
 
 #include "contact_reconciler.h"
 #include "jolt_runtime.h"
+#include "shape_cooking.h"
 
 #include <algorithm>
 #include <array>
@@ -92,8 +93,18 @@ std::atomic<std::uint32_t> g_nextWorldId{1u};
       return std::isfinite(params[0]) && params[0] > 0.0f;
     case ShapeKind::Capsule:
       return std::isfinite(params[0]) && params[0] > 0.0f && std::isfinite(params[1]) && params[1] > 0.0f;
+    case ShapeKind::ConvexHull:
+    case ShapeKind::TriangleMesh:
+    case ShapeKind::HeightField:
+    case ShapeKind::Compound:
+      return true;
   }
   return false;
+}
+
+[[nodiscard]] bool isComplexShapeKind(ShapeKind kind) noexcept {
+  return kind == ShapeKind::ConvexHull || kind == ShapeKind::TriangleMesh ||
+         kind == ShapeKind::HeightField || kind == ShapeKind::Compound;
 }
 
 [[nodiscard]] bool queryHitLess(const PhysicsQueryHit& lhs, const PhysicsQueryHit& rhs) noexcept {
@@ -290,6 +301,11 @@ class P1ContactListener final : public JPH::ContactListener {
       s.SetEmbedded();
       return s.Create();
     }
+    case ShapeKind::ConvexHull:
+    case ShapeKind::TriangleMesh:
+    case ShapeKind::HeightField:
+    case ShapeKind::Compound:
+      break;
   }
   return JPH::ShapeSettings::ShapeResult{};
 }
@@ -350,8 +366,18 @@ struct PhysicsWorld::Impl {
     JPH::BodyID joltId{};
   };
 
+  struct ShapeSlotEntry {
+    std::uint32_t generation = 0u;
+    bool occupied = false;
+    ShapeKind kind = ShapeKind::ConvexHull;
+    bool isDynamicCompatible = false;
+    JPH::ShapeRefC shape;
+  };
+
   std::vector<SlotEntry> slots;
   std::vector<std::uint32_t> freeSlots;
+  std::vector<ShapeSlotEntry> shapeSlots;
+  std::vector<std::uint32_t> freeShapeSlots;
   std::vector<std::int32_t> joltIndexToSlot;
   std::unordered_map<std::uint32_t, detail::CachedBodyIdentity> bodyIdIdentityMap;
   std::vector<std::uint32_t> retiredBodyIds;
@@ -368,14 +394,21 @@ struct PhysicsWorld::Impl {
 
   // Reusable scratch buffers for zero-allocation steady-state validation, queries, and triggers.
   std::vector<PhysicsCommandV2> scratchV1Convert;
+  std::vector<PhysicsCommandV3> scratchV2Convert;
   std::vector<std::uint8_t> scratchDestroyed;
   std::vector<std::uint8_t> scratchEnabled;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> scratchTriggerPairs;
   mutable std::vector<PhysicsQueryHit> scratchAllQueryHits;
   mutable std::vector<PhysicsQueryHit> scratchSingleQueryHits;
   mutable std::vector<PhysicsQueryRange> scratchQueryRanges;
+  mutable std::vector<DebugLineSegment> scratchDebugLines;
 
   ~Impl() {
+    for (ShapeSlotEntry& sh : shapeSlots) {
+      sh.shape = nullptr;
+      sh.occupied = false;
+    }
+    shapeSlots.clear();
     if (physicsSystem) {
       physicsSystem->SetContactListener(nullptr);
       JPH::BodyInterface& bi = physicsSystem->GetBodyInterfaceNoLock();
@@ -404,6 +437,23 @@ struct PhysicsWorld::Impl {
     if (h.worldId != worldId || h.generation == 0u || h.slot >= slots.size()) return false;
     const SlotEntry& s = slots[h.slot];
     return s.occupied && s.generation == h.generation;
+  }
+
+  [[nodiscard]] bool isValidShapeHandle(const ShapeHandle& h) const noexcept {
+    if (h.worldId != worldId || h.generation == 0u || h.slot >= shapeSlots.size()) return false;
+    const ShapeSlotEntry& s = shapeSlots[h.slot];
+    return s.occupied && s.generation == h.generation && s.shape != nullptr;
+  }
+
+  [[nodiscard]] std::uint32_t allocateShapeSlotIndex() {
+    if (!freeShapeSlots.empty()) {
+      const std::uint32_t idx = freeShapeSlots.back();
+      freeShapeSlots.pop_back();
+      return idx;
+    }
+    const std::uint32_t idx = static_cast<std::uint32_t>(shapeSlots.size());
+    shapeSlots.emplace_back();
+    return idx;
   }
 
   [[nodiscard]] const SlotEntry* tryResolveJoltBody(const JPH::BodyID& id, std::uint32_t* outSlot = nullptr) const noexcept {
@@ -605,9 +655,78 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
     return Result<std::uint32_t, PhysicsError>::Err(
         PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
   }
+  impl_->scratchV2Convert.resize(commands.size());
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    const PhysicsCommandV2& src = commands[i];
+    if (src.kind == PhysicsCommandKind::CreateBoxBody || src.kind == PhysicsCommandKind::CreateBody) {
+      const ShapeKind sk = (src.kind == PhysicsCommandKind::CreateBoxBody) ? ShapeKind::Box : src.shapeKind;
+      if (sk != ShapeKind::Box && sk != ShapeKind::Sphere && sk != ShapeKind::Capsule) {
+        if (outFailedIndex != nullptr) *outFailedIndex = static_cast<std::uint32_t>(i);
+        return Result<std::uint32_t, PhysicsError>::Err(
+            PhysicsError{PhysicsErrorCode::InvalidArgument, "Invalid shapeKind in V2 CreateBody."});
+      }
+      if (!isUnitScale(src.scale)) {
+        if (outFailedIndex != nullptr) *outFailedIndex = static_cast<std::uint32_t>(i);
+        return Result<std::uint32_t, PhysicsError>::Err(PhysicsError{
+            PhysicsErrorCode::InvalidArgument,
+            "P0/P1 CreateBody requires unit scale (1, 1, 1); non-unit scale requires applyCommandsV3."});
+      }
+    }
+    PhysicsCommandV3 dst{};
+    dst.kind = src.kind;
+    dst.handle = src.handle;
+    dst.entity = src.entity;
+    dst.motionType = src.motionType;
+    dst.shapeKind = src.shapeKind;
+    dst.motionQuality = src.motionQuality;
+    dst.allowSleep = src.allowSleep;
+    dst.enabled = src.enabled;
+    dst.clearVelocity = src.clearVelocity;
+    dst.isTrigger = src.isTrigger;
+    dst.setLinearVelocity = src.setLinearVelocity;
+    dst.setAngularVelocity = src.setAngularVelocity;
+    dst.layerBits = src.layerBits;
+    dst.collisionMask = src.collisionMask;
+    dst.tagId = src.tagId;
+    dst.colliderId = src.colliderId;
+    dst.mass = src.mass;
+    dst.gravityFactor = src.gravityFactor;
+    dst.friction = src.friction;
+    dst.restitution = src.restitution;
+    dst.linearDamping = src.linearDamping;
+    dst.angularDamping = src.angularDamping;
+    dst.position = src.position;
+    dst.rotation = src.rotation;
+    dst.localCenter = {0.0f, 0.0f, 0.0f};
+    dst.shapeParams = src.shapeParams;
+    dst.scale = src.scale;
+    dst.linearVelocity = src.linearVelocity;
+    dst.angularVelocity = src.angularVelocity;
+    dst.vectorParam = src.vectorParam;
+    impl_->scratchV2Convert[i] = dst;
+  }
+  return applyCommandsV3(impl_->scratchV2Convert, outHandles, outFailedIndex);
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV3(
+    std::span<const PhysicsCommandV3> commands,
+    std::span<BodyHandle> outHandles,
+    std::uint32_t* outFailedIndex) {
+  if (outFailedIndex != nullptr) *outFailedIndex = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)commands;
+  (void)outHandles;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
   if (!impl_->isOwnerThread()) {
     return Result<std::uint32_t, PhysicsError>::Err(
-        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld::applyCommandsV2 must be called on the owner thread."});
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld::applyCommandsV3 must be called on the owner thread."});
   }
   if (!outHandles.empty() && outHandles.size() != commands.size()) {
     return Result<std::uint32_t, PhysicsError>::Err(
@@ -620,7 +739,7 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
     return Result<std::uint32_t, PhysicsError>::Err(PhysicsError{code, std::move(msg)});
   };
 
-  // Phase 1: Full atomic pre-validation before any Jolt mutation (Spec 0344 R2, Spec 0348 R1).
+  // Phase 1: Full atomic pre-validation before any Jolt mutation (Specs 0344/0348/0350).
   const std::size_t existingSlots = impl_->slots.size();
   impl_->scratchDestroyed.assign(existingSlots, 0u);
   impl_->scratchEnabled.resize(existingSlots);
@@ -630,7 +749,7 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
   std::uint32_t projectedLive = impl_->liveCount;
 
   for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(commands.size()); ++i) {
-    const PhysicsCommandV2& cmd = commands[i];
+    const PhysicsCommandV3& cmd = commands[i];
     switch (cmd.kind) {
       case PhysicsCommandKind::CreateBoxBody:
       case PhysicsCommandKind::CreateBody: {
@@ -639,7 +758,9 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
           return failAt(i, PhysicsErrorCode::InvalidArgument, "Invalid motionType in CreateBody.");
         }
         const ShapeKind shapeKind = (cmd.kind == PhysicsCommandKind::CreateBoxBody) ? ShapeKind::Box : cmd.shapeKind;
-        if (shapeKind != ShapeKind::Box && shapeKind != ShapeKind::Sphere && shapeKind != ShapeKind::Capsule) {
+        const bool isComplex = isComplexShapeKind(shapeKind);
+        if (!isComplex && shapeKind != ShapeKind::Box && shapeKind != ShapeKind::Sphere &&
+            shapeKind != ShapeKind::Capsule) {
           return failAt(i, PhysicsErrorCode::InvalidArgument, "Invalid shapeKind in CreateBody.");
         }
         if (cmd.motionQuality != MotionQuality::Discrete && cmd.motionQuality != MotionQuality::LinearCast) {
@@ -651,15 +772,34 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
         if (cmd.layerBits == 0u) {
           return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBody layerBits must be non-zero.");
         }
-        if (!isFinite3(cmd.position) || !isFinite3(cmd.linearVelocity) || !isFinite3(cmd.angularVelocity)) {
+        if (!isFinite3(cmd.position) || !isFinite3(cmd.localCenter) || !isFinite3(cmd.linearVelocity) ||
+            !isFinite3(cmd.angularVelocity)) {
           return failAt(i, PhysicsErrorCode::InvalidArgument, "Non-finite vector in CreateBody.");
         }
-        if (!isValidShapeParams(shapeKind, cmd.shapeParams)) {
-          return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBody shape dimensions must be finite and > 0.");
-        }
-        if (!isUnitScale(cmd.scale)) {
+        if (!detail::isValidPositiveScaleForShape(shapeKind, cmd.scale)) {
           return failAt(i, PhysicsErrorCode::InvalidArgument,
-                        "P0/P1 CreateBody requires unit scale (1, 1, 1); non-unit scale is rejected.");
+                        "CreateBody scale must be finite, positive, and uniform for Sphere/Capsule.");
+        }
+        if (isComplex) {
+          if (!impl_->isValidShapeHandle(cmd.shapeHandle)) {
+            return failAt(i, PhysicsErrorCode::NotFound, "CreateBody complex ShapeHandle is invalid or destroyed.");
+          }
+          const Impl::ShapeSlotEntry& sh = impl_->shapeSlots[cmd.shapeHandle.slot];
+          if (sh.kind != shapeKind) {
+            return failAt(i, PhysicsErrorCode::InvalidArgument,
+                          "CreateBody ShapeHandle kind does not match command shapeKind.");
+          }
+          if (cmd.motionType != MotionType::Static && !sh.isDynamicCompatible) {
+            return failAt(i, PhysicsErrorCode::Refused,
+                          "Concave/HeightField shapes are Static-only and cannot be attached to Dynamic/Kinematic bodies.");
+          }
+          if (!isUnitScale(cmd.scale) &&
+              !sh.shape->IsValidScale(JPH::Vec3(cmd.scale[0], cmd.scale[1], cmd.scale[2]))) {
+            return failAt(i, PhysicsErrorCode::InvalidArgument,
+                          "CreateBody scale is not supported by the referenced cooked shape.");
+          }
+        } else if (!isValidShapeParams(shapeKind, cmd.shapeParams)) {
+          return failAt(i, PhysicsErrorCode::InvalidArgument, "CreateBody shape dimensions must be finite and > 0.");
         }
         std::array<float, 4> normQ{};
         if (!tryNormalizeQuat(cmd.rotation, normQ)) {
@@ -801,17 +941,28 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
   }
 
   for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(commands.size()); ++i) {
-    const PhysicsCommandV2& cmd = commands[i];
+    const PhysicsCommandV3& cmd = commands[i];
     switch (cmd.kind) {
       case PhysicsCommandKind::CreateBoxBody:
       case PhysicsCommandKind::CreateBody: {
         std::array<float, 4> q{};
         (void)tryNormalizeQuat(cmd.rotation, q);
         const ShapeKind shapeKind = (cmd.kind == PhysicsCommandKind::CreateBoxBody) ? ShapeKind::Box : cmd.shapeKind;
-        const JPH::ShapeSettings::ShapeResult shapeResult = createJoltShape(shapeKind, cmd.shapeParams);
-        if (shapeResult.HasError()) {
-          return failAt(i, PhysicsErrorCode::SimulationError,
-                        std::string("Jolt shape creation failed: ") + shapeResult.GetError().c_str());
+        JPH::ShapeRefC baseShape;
+        if (isComplexShapeKind(shapeKind)) {
+          baseShape = impl_->shapeSlots[cmd.shapeHandle.slot].shape;
+        } else {
+          const JPH::ShapeSettings::ShapeResult shapeResult = createJoltShape(shapeKind, cmd.shapeParams);
+          if (shapeResult.HasError()) {
+            return failAt(i, PhysicsErrorCode::SimulationError,
+                          std::string("Jolt shape creation failed: ") + shapeResult.GetError().c_str());
+          }
+          baseShape = shapeResult.Get();
+        }
+        auto wrappedRes =
+            detail::wrapShapeWithScaleAndLocalCenter(baseShape.GetPtr(), shapeKind, cmd.localCenter, cmd.scale);
+        if (wrappedRes.isErr()) {
+          return failAt(i, wrappedRes.error().code, wrappedRes.error().message);
         }
 
         const bool isDynamic = (cmd.motionType == MotionType::Dynamic);
@@ -823,7 +974,7 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
             (isDynamic || isKinematic) ? layers::kMoving
                                        : (cmd.isTrigger ? layers::kStaticSensor : layers::kStaticSolid);
 
-        JPH::BodyCreationSettings settings(shapeResult.Get(),
+        JPH::BodyCreationSettings settings(wrappedRes.value(),
                                            JPH::RVec3(cmd.position[0], cmd.position[1], cmd.position[2]),
                                            JPH::Quat(q[0], q[1], q[2], q[3]), joltMotion, joltLayer);
         settings.mIsSensor = cmd.isTrigger;
@@ -1017,6 +1168,168 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV2(
   }
 
   return Result<std::uint32_t, PhysicsError>::Ok(static_cast<std::uint32_t>(commands.size()));
+#endif
+}
+
+Result<ShapeHandle, PhysicsError> PhysicsWorld::createShapeFromBlob(std::span<const std::uint8_t> blob) {
+  using R = Result<ShapeHandle, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)blob;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "createShapeFromBlob must be called on the owner thread."});
+  }
+  ShapeBlobInfo info{};
+  auto restored = detail::restoreJoltShapeFromBlob(blob, &info);
+  if (restored.isErr()) return R::Err(restored.error());
+
+  const std::uint32_t slotIdx = impl_->allocateShapeSlotIndex();
+  Impl::ShapeSlotEntry& slot = impl_->shapeSlots[slotIdx];
+  slot.generation = (slot.generation == 0u || slot.generation == 0xFFFFFFFFu) ? 1u : (slot.generation + 1u);
+  slot.occupied = true;
+  slot.kind = info.shapeKind;
+  slot.isDynamicCompatible = info.isDynamicCompatible;
+  slot.shape = restored.value();
+  return R::Ok(ShapeHandle{impl_->worldId, slotIdx, slot.generation});
+#endif
+}
+
+Result<bool, PhysicsError> PhysicsWorld::destroyShape(ShapeHandle shape) {
+  using R = Result<bool, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)shape;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "destroyShape must be called on the owner thread."});
+  }
+  if (!impl_->isValidShapeHandle(shape)) {
+    return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "ShapeHandle is invalid or already destroyed."});
+  }
+  Impl::ShapeSlotEntry& slot = impl_->shapeSlots[shape.slot];
+  slot.shape = nullptr;
+  slot.occupied = false;
+  impl_->freeShapeSlots.push_back(shape.slot);
+  return R::Ok(true);
+#endif
+}
+
+Result<std::array<float, 3>, PhysicsError> PhysicsWorld::getBodyCenterOfMass(BodyHandle handle) const {
+  using R = Result<std::array<float, 3>, PhysicsError>;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)handle;
+  return R::Err(PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "getBodyCenterOfMass must be called on the owner thread."});
+  }
+  if (!impl_->isValidHandle(handle)) {
+    return R::Err(PhysicsError{PhysicsErrorCode::NotFound, "BodyHandle is invalid or stale."});
+  }
+  const JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
+  const JPH::RVec3 com = bi.GetCenterOfMassPosition(impl_->slots[handle.slot].joltId);
+  return R::Ok(std::array<float, 3>{static_cast<float>(com.GetX()), static_cast<float>(com.GetY()),
+                                    static_cast<float>(com.GetZ())});
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::extractDebugSegments(
+    const DebugDrawOptions& options,
+    std::span<DebugLineSegment> outSegments,
+    std::uint32_t* outRequired) const {
+  if (outRequired != nullptr) *outRequired = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)options;
+  (void)outSegments;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "extractDebugSegments must be called on the owner thread."});
+  }
+
+  const std::uint32_t maxSegs =
+      options.maxSegments == 0u ? 65536u : std::min<std::uint32_t>(options.maxSegments, 65536u);
+  const bool drawSolid = (options.flags & toMask(DebugDrawFlags::SolidBodies)) != 0u;
+  const bool drawTriggers = (options.flags & toMask(DebugDrawFlags::Triggers)) != 0u;
+  const bool drawSleeping = (options.flags & toMask(DebugDrawFlags::Sleeping)) != 0u;
+  const bool drawCom = (options.flags & toMask(DebugDrawFlags::CenterOfMass)) != 0u;
+
+  impl_->scratchDebugLines.clear();
+  const JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
+
+  constexpr std::array<float, 4> kColorStatic = {0.25f, 0.90f, 0.40f, 0.92f};
+  constexpr std::array<float, 4> kColorDynamic = {0.20f, 0.82f, 1.00f, 0.95f};
+  constexpr std::array<float, 4> kColorSleeping = {0.50f, 0.62f, 0.72f, 0.80f};
+  constexpr std::array<float, 4> kColorKinematic = {1.00f, 0.76f, 0.18f, 0.95f};
+  constexpr std::array<float, 4> kColorTrigger = {0.95f, 0.35f, 0.95f, 0.92f};
+  constexpr std::array<float, 4> kColorCom = {1.00f, 0.30f, 0.30f, 1.00f};
+
+  for (std::uint32_t slotIdx = 0u;
+       slotIdx < static_cast<std::uint32_t>(impl_->slots.size()) && impl_->scratchDebugLines.size() < maxSegs;
+       ++slotIdx) {
+    const Impl::SlotEntry& slot = impl_->slots[slotIdx];
+    if (!slot.occupied || !slot.inBroadPhase) continue;
+    if (slot.isTrigger && !drawTriggers) continue;
+    if (!slot.isTrigger && !drawSolid) continue;
+
+    const bool isDynamic = (slot.motionType == MotionType::Dynamic);
+    const bool isActive = bi.IsActive(slot.joltId);
+    if (!slot.isTrigger && isDynamic && !isActive && !drawSleeping) continue;
+
+    const JPH::RefConst<JPH::Shape> shape = bi.GetShape(slot.joltId);
+    if (shape == nullptr) continue;
+
+    std::array<float, 4> color = kColorStatic;
+    if (slot.isTrigger) {
+      color = kColorTrigger;
+    } else if (slot.motionType == MotionType::Kinematic) {
+      color = kColorKinematic;
+    } else if (isDynamic) {
+      color = isActive ? kColorDynamic : kColorSleeping;
+    }
+
+    const JPH::RMat44 comTransform = bi.GetCenterOfMassTransform(slot.joltId);
+    detail::appendJoltShapeWireframe(shape.GetPtr(), comTransform, JPH::Vec3::sOne(), color, maxSegs,
+                                     impl_->scratchDebugLines);
+
+    if (drawCom && impl_->scratchDebugLines.size() + 3u <= maxSegs) {
+      const JPH::RVec3 c = comTransform.GetTranslation();
+      constexpr float kCross = 0.08f;
+      const float cx = static_cast<float>(c.GetX());
+      const float cy = static_cast<float>(c.GetY());
+      const float cz = static_cast<float>(c.GetZ());
+      impl_->scratchDebugLines.push_back({{cx - kCross, cy, cz}, {cx + kCross, cy, cz}, kColorCom});
+      impl_->scratchDebugLines.push_back({{cx, cy - kCross, cz}, {cx, cy + kCross, cz}, kColorCom});
+      impl_->scratchDebugLines.push_back({{cx, cy, cz - kCross}, {cx, cy, cz + kCross}, kColorCom});
+    }
+  }
+
+  const std::uint32_t required = static_cast<std::uint32_t>(impl_->scratchDebugLines.size());
+  if (outRequired != nullptr) *outRequired = required;
+  if (required == 0u) return Result<std::uint32_t, PhysicsError>::Ok(0u);
+  if (outSegments.size() < required) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::BufferTooSmall,
+                     "Output debug segment buffer capacity is smaller than required segment count."});
+  }
+  std::copy_n(impl_->scratchDebugLines.data(), required, outSegments.data());
+  return Result<std::uint32_t, PhysicsError>::Ok(required);
 #endif
 }
 

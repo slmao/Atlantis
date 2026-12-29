@@ -6,11 +6,21 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace atlantis::physics {
 
 // Reports whether native Jolt Physics support was compiled into this binary.
 [[nodiscard]] bool isPhysicsBackendAvailable() noexcept;
+
+// Returns the deterministic build fingerprint stamped into derived .aphysshape blobs (Jolt commit, precision, layer schema).
+[[nodiscard]] std::uint64_t physicsShapeCacheFingerprint() noexcept;
+
+// Cooks CPU geometry (ConvexHull, TriangleMesh, HeightField, Compound) into a versioned .aphysshape binary blob.
+[[nodiscard]] Result<std::vector<std::uint8_t>, PhysicsError> cookShapeToBlob(const ShapeCookDesc& desc);
+
+// Validates magic, schema version, Jolt fingerprint, and payload integrity of an .aphysshape binary blob.
+[[nodiscard]] Result<ShapeBlobInfo, PhysicsError> inspectShapeBlob(std::span<const std::uint8_t> blob);
 
 // Independent deterministic 3D physics world backed privately by Jolt Physics (ADR 0378 D2, ADR 0382).
 // All calls on a given PhysicsWorld instance must execute on its owning thread.
@@ -39,6 +49,27 @@ class PhysicsWorld {
       std::span<const PhysicsCommandV2> commands,
       std::span<BodyHandle> outHandles = {},
       std::uint32_t* outFailedIndex = nullptr);
+
+  // P2 atomic command batch adding LocalCenter (origin vs COM), valid shape scaling, and cooked ShapeHandle bodies (Spec 0350 R1).
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> applyCommandsV3(
+      std::span<const PhysicsCommandV3> commands,
+      std::span<BodyHandle> outHandles = {},
+      std::uint32_t* outFailedIndex = nullptr);
+
+  // Restores a validated .aphysshape blob into a world-owned Jolt shape handle (released via destroyShape or ~PhysicsWorld).
+  [[nodiscard]] Result<ShapeHandle, PhysicsError> createShapeFromBlob(std::span<const std::uint8_t> blob);
+
+  // Releases a world-owned cooked shape handle (existing live bodies retain their Jolt ShapeRefC until destroyed).
+  [[nodiscard]] Result<bool, PhysicsError> destroyShape(ShapeHandle shape);
+
+  // Returns the world-space center of mass of a live body (distinct from Entity Origin when LocalCenter != 0 or asymmetric Compound).
+  [[nodiscard]] Result<std::array<float, 3>, PhysicsError> getBodyCenterOfMass(BodyHandle handle) const;
+
+  // Extracts deterministic, bounded world-space debug wireframe segments from live Jolt shapes/bodies (zero GPU/RHI coupling).
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> extractDebugSegments(
+      const DebugDrawOptions& options,
+      std::span<DebugLineSegment> outSegments,
+      std::uint32_t* outRequired = nullptr) const;
 
   // Advances simulation by one fixed step; enforces single execution per strictly advancing tickIndex.
   [[nodiscard]] Result<std::uint32_t, PhysicsError> step(float fixedDt, std::uint64_t tickIndex);

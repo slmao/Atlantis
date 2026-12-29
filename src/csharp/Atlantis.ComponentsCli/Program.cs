@@ -295,10 +295,16 @@ public static class Program
             foreach (JsonElement eEl in sEl.GetProperty("entities").EnumerateArray())
             {
                 EntityGuid eg = EntityGuid.Parse(eEl.GetProperty("guid").GetString()!);
+                EntityGuid? parentGuid = null;
+                if (eEl.TryGetProperty("parent", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String)
+                {
+                    string? pStr = pEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(pStr)) parentGuid = EntityGuid.Parse(pStr);
+                }
                 Vector3 pos = ReadVec3(eEl.GetProperty("position"));
                 Vector3 rot = ReadVec3(eEl.GetProperty("rotation"));
                 Vector3 scl = ReadVec3(eEl.GetProperty("scale"));
-                list.Add(new SceneManifestEntityEntry(eg, new TransformData(pos, rot, scl)));
+                list.Add(new SceneManifestEntityEntry(eg, new TransformData(pos, rot, scl), parentGuid));
             }
             map[sg] = list;
         }

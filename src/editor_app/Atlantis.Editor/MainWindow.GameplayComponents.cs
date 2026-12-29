@@ -3,18 +3,94 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform;
 using Atlantis.Editor.Model;
 using Atlantis.Gameplay;
 
 namespace Atlantis.Editor;
 
-// Wires per-scene GameplayComponentsSession, CombinedUndoRouter, Save/Leave, and Inspector UI (Spec 0222 R3/R4).
+// Wires per-scene GameplayComponentsSession, CombinedUndoRouter, Save/Leave, Physics Collider wireframes, and Inspector UI (Specs 0222 & 0350).
 public sealed partial class MainWindow
 {
     private readonly CombinedUndoRouter _undoRouter = new();
     private GameplayComponentsSession? _gameplayComponentsSession;
     private GameplaySchemaSnapshot? _latestRawGameplaySchema;
+    private readonly ToggleButton _physicsColliderToggle = new()
+    {
+        Content = "Physics Colliders",
+        IsChecked = true,
+        IsVisible = false,
+        Focusable = false,
+    };
+    private Dictionary<AssetGuid, string>? _physicsCatalogArtifacts;
+    private string? _physicsCatalogArtifactsPath;
+
+    private void ConfigurePhysicsColliderToggle()
+    {
+        _physicsColliderToggle.Classes.Add("workspace-command");
+        _physicsColliderToggle.IsVisible = HasStandaloneProject;
+        AutomationProperties.SetName(_physicsColliderToggle, "Toggle Physics Colliders");
+        ToolTip.SetTip(_physicsColliderToggle, "Toggle edit-time 3D physics collider wireframes (zero Jolt)");
+        _physicsColliderToggle.IsCheckedChanged += (_, _) => SyncPhysicsColliderOverlayAfterComponentsChanged();
+    }
+
+    private void SyncPhysicsColliderOverlayAfterComponentsChanged()
+    {
+        if (!HasStandaloneProject || _shuttingDown) return;
+        if (PlaytestActive || _physicsColliderToggle.IsChecked != true ||
+            _gameplayComponentsSession is not { ReadOnlyError: false } session)
+        {
+            _worker?.SetPhysicsColliderOverlay(null);
+            return;
+        }
+
+        string? catalogPath = _options.CatalogPath;
+        if (!string.Equals(_physicsCatalogArtifactsPath, catalogPath, StringComparison.OrdinalIgnoreCase))
+        {
+            _physicsCatalogArtifactsPath = catalogPath;
+            _physicsCatalogArtifacts = PhysicsColliderOverlay.LoadCatalogArtifactMap(catalogPath);
+        }
+
+        var parentByNode = new Dictionary<EntityGuid, EntityGuid>(_hierarchyRows.Count);
+        foreach (HierarchyRow row in _hierarchyRows)
+        {
+            if (row.Parent is { IsNil: false } p) parentByNode[row.Node] = p;
+        }
+
+        byte? FindAncestorMotionType(EntityGuid node)
+        {
+            EntityGuid cursor = node;
+            for (int depth = 0; depth < 64 && parentByNode.TryGetValue(cursor, out EntityGuid parent); ++depth)
+            {
+                IReadOnlyList<GameplayComponentData> pComps = session.CurrentDocument.GetComponents(parent);
+                for (int i = 0; i < pComps.Count; ++i)
+                {
+                    if (string.Equals(pComps[i].TypeName, GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, StringComparison.Ordinal) &&
+                        pComps[i].Fields.TryGetValue("MotionType", out GameplayFieldValue mt))
+                    {
+                        return (byte)Math.Min(mt.UIntValue, 255UL);
+                    }
+                }
+                cursor = parent;
+            }
+            return null;
+        }
+
+        var entities = new List<PhysicsColliderOverlayEntity>(session.CurrentDocument.Entities.Count);
+        foreach (var kv in session.CurrentDocument.Entities)
+        {
+            if (kv.Value.Count == 0) continue;
+            bool selected = _selection.Nodes.Contains(kv.Key);
+            entities.Add(new PhysicsColliderOverlayEntity(kv.Key, kv.Value, selected, FindAncestorMotionType(kv.Key)));
+        }
+
+        Dictionary<AssetGuid, string>? artifacts = _physicsCatalogArtifacts;
+        Func<AssetGuid, string?>? resolver = artifacts is { Count: > 0 }
+            ? guid => artifacts.TryGetValue(guid, out string? p) ? p : null
+            : null;
+        _worker?.SetPhysicsColliderOverlay(entities, resolver);
+    }
 
     private bool IsGameplayComponentsDirty => _gameplayComponentsSession?.IsDirty == true;
 
@@ -60,6 +136,7 @@ public sealed partial class MainWindow
         if (!HasStandaloneProject) return;
         EnsureGameplayComponentsLoaded(_documentState.State?.Source, forceReload: true);
         SyncSceneVfxPreviewAfterComponentsChanged();
+        SyncPhysicsColliderOverlayAfterComponentsChanged();
         if (_inspectorShown is { } shown && _selection.Nodes.Count == 1 && _selection.Node == shown.Subject)
             BuildInspector(shown);
         ShowDocumentState(_documentState);
@@ -160,6 +237,7 @@ public sealed partial class MainWindow
         UpdateCombinedUndoButtons();
         ShowDocumentState(_documentState);
         SyncSceneVfxPreviewAfterComponentsChanged();
+        SyncPhysicsColliderOverlayAfterComponentsChanged();
         if (_inspectorShown is { } shown && _selection.Nodes.Count == 1 && _selection.Node == shown.Subject)
             BuildInspector(shown);
     }

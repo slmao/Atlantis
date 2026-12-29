@@ -1,9 +1,9 @@
 # ADR 0384: Physics3D P2 Scene Binding, Derived Offline Shape Cache & Zero-Jolt Editor Wireframes
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-28
 - **Deciders:** slmao
-- **Acceptance:** Pending human review
+- **Acceptance:** Accepted in [PR #779](https://github.com/slmao/Atlantis/pull/779) (`5906b43b`)
 - **Related Spec:** [Spec 0350](../specs/0350-physics3d-p2-scene-assets-and-editor.md)
 - **Related Plan:** [Plan 0350](../plans/0350-physics3d-p2-scene-assets-and-editor.md)
 - **Builds On:** [ADR 0378](0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0382](0382-physics3d-p1-filtering-queries-and-deterministic-events.md), [ADR 0262](0262-builtin-scene-physics-components-and-transform-sync.md), [ADR 0132](0132-viewport-overlay-surface.md), [ADR 0348](0348-builtin-vfx-emitter-component-and-scene-vfx-viewport-coediting.md)

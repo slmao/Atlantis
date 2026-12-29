@@ -27,6 +27,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private NativeAnimationPlayBatchItem[] _animPlayBatchScratch = Array.Empty<NativeAnimationPlayBatchItem>();
     private NativeAnimationPoseCommand[] _animPoseBatchScratch = Array.Empty<NativeAnimationPoseCommand>();
     private NativeAnimationLayeredPoseCommand[] _animLayeredPoseScratch = Array.Empty<NativeAnimationLayeredPoseCommand>();
+    private NativeDebugLine[] _debugLineScratch = Array.Empty<NativeDebugLine>();
     private readonly uint _abiMinor;
     private long _boundaryTicks;
     private long _boundaryCrossings;
@@ -53,6 +54,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsAreaLights => _abiMinor >= 32u;
     internal bool SupportsColorGrading => _abiMinor >= 33u;
     internal bool SupportsVolumetricFog => _abiMinor >= 36u;
+    internal bool SupportsPhysicsP2 => _abiMinor >= NativePhysicsConstants.RequiredP2AbiMinor;
 
     internal static nint ActiveHandle
     {
@@ -1944,6 +1946,89 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         return rc == (int)NativeResult.Ok;
     }
+    internal bool TryGetEntityParent(EntityGuid entity, out EntityGuid parent)
+    {
+        if (!SupportsPhysicsP2 || entity.IsNil)
+        {
+            parent = default;
+            return false;
+        }
+        var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_get_entity_parent(_handle, in guid, out byte hasParent, out NativeGuid parentNative);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc == (int)NativeResult.Ok && hasParent != 0)
+        {
+            parent = parentNative.ToEntity();
+            return !parent.IsNil;
+        }
+        parent = default;
+        return false;
+    }
+
+    internal bool TryGetEntityWorldMatrix(EntityGuid entity, out Matrix4x4 worldMatrix)
+    {
+        if (entity.IsNil)
+        {
+            worldMatrix = Matrix4x4.Identity;
+            return false;
+        }
+        var guid = NativeGuid.FromEntity(entity);
+        float* m = stackalloc float[16];
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_get_entity_world_matrix(_handle, in guid, m);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+        {
+            worldMatrix = Matrix4x4.Identity;
+            return false;
+        }
+        // C++ column-major basis vectors (col0..col3) map 1:1 to System.Numerics.Matrix4x4 row-vector rows (M11..M44).
+        worldMatrix = new Matrix4x4(
+            m[0], m[1], m[2], m[3],
+            m[4], m[5], m[6], m[7],
+            m[8], m[9], m[10], m[11],
+            m[12], m[13], m[14], m[15]);
+        return true;
+    }
+
+    internal void SetDebugLines(ReadOnlySpan<Physics3DDebugLine> lines)
+    {
+        if (!SupportsPhysicsP2) return;
+        int count = lines.Length;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        if (count == 0)
+        {
+            rc = NativeMethods.atlantis_rt_set_debug_lines(_handle, null, 0u);
+        }
+        else
+        {
+            if (_debugLineScratch.Length < count)
+                _debugLineScratch = new NativeDebugLine[Math.Max(count, Math.Max(64, _debugLineScratch.Length * 2))];
+            for (int i = 0; i < count; ++i)
+            {
+                ref readonly Physics3DDebugLine src = ref lines[i];
+                _debugLineScratch[i] = new NativeDebugLine
+                {
+                    AX = src.A.X, AY = src.A.Y, AZ = src.A.Z,
+                    BX = src.B.X, BY = src.B.Y, BZ = src.B.Z,
+                    R = src.Color.X, G = src.Color.Y, B = src.Color.Z, A = src.Color.W,
+                };
+            }
+            fixed (NativeDebugLine* ptr = _debugLineScratch)
+            {
+                rc = NativeMethods.atlantis_rt_set_debug_lines(_handle, ptr, (uint)count);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetDebugLines(count={count}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
     private static TransformData ToManaged(in NativeTransform tr) =>
         new(new Vector3(tr.PosX, tr.PosY, tr.PosZ),
             new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),

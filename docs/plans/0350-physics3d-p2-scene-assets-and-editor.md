@@ -1,9 +1,9 @@
 # Plan 0350: 3D Physics Scene Components, Complex Collision Assets & Editor Tooling (P2)
 
 - **Spec:** [Spec 0350](../specs/0350-physics3d-p2-scene-assets-and-editor.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
-- **Joint Human Review:** Pending — requesting joint Spec 0350 + ADR 0384 + Plan 0350 approval to authorize M1–M7 implementation
+- **Joint Human Review:** Approved via [PR #779](https://github.com/slmao/Atlantis/pull/779) (`5906b43b`) — M1–M7 implementation authorized and verified
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Link [Spec 0350](../specs/0350-physics3d-p2-scene-assets-and-editor.md) requirements and [ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md) decisions rather than restating them.
@@ -56,12 +56,12 @@ Implement P2 of Atlantis's Jolt 3D physics integration: complex shapes (`ConvexH
 
 ## Verification Checklist
 
-- [ ] **T7a — Native complex shapes, COM, scaling/shear & cache (`tests/physics/`):** `ConvexHull`, simplified `TriangleMesh`, `HeightField`, `StaticCompound`, `LocalCenter` (origin vs COM), valid/invalid scale & shear errors, `.aphysshape` round-trip & invalidation, `extractDebugSegments`, and `module_boundary_tests.cpp` clean.
-- [ ] **T7b — C ABI `v1.36`, offline cooker & project diagnostics (`tests/runtime/capi/`, `tests/tools/`):** Strict C11 layout/compile checks for `v1.36` (15 physics + 2 runtime exports); frozen `v1.34`/`v1.35` pass; `cook-physics` cache reuse, source/config/fingerprint invalidation, stale pruning; `project_model` `1.36.` + broken collision-asset refs & deletion impact.
-- [ ] **T7c — Managed scene binding, rollback, debug lines & Live/Headless/Publish parity (`tests/csharp/`):** All 7 built-in components round-trip through `atlantis.scene_components/1` + `Atlantis.ComponentsCli`, hierarchy/compound folding, `PHYS201`–`PHYS206` diagnostics, failed scene-switch rollback preserving prior world, explicit legacy migration, RenderGraph debug lines (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`), and Live vs zero-GPU `ReplayRunner` + zero-SDK publish parity on the distributable P2 collision level.
-- [ ] **T7d — Zero-Jolt Editor authoring & wireframes (`src/editor_app/tests/`):** Zero-DLL Inspector add/edit/remove for all 7 built-in 3D physics components, `CombinedUndoRouter` Undo/Redo, atomic Save/Reload, `PhysicsColliderOverlay` wireframe-to-model alignment & invalid-transform highlight, and zero Jolt linkage verification.
-- [ ] **T9 — P0, P1 & legacy preservation:** P0 T1–T5 (`PhysicsPlayground` 600-tick + 1,000-box `0 B/tick`), P1 T6, `csharp: rules`, and legacy samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing`, `Tidefront`) remain green with untouched baselines.
-- [ ] **Multi-platform, packaging & gate:** Windows Debug/Release + relocated SDK (`v1.36.0`) + zero-SDK publish, Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local + CI), Android `arm64-v8a` `.so` build & 15 `atlantis_physics_*` exports (on-device execution pending hardware), performance gate & docs hygiene verified.
+- [x] **T7a — Native complex shapes, COM, scaling/shear & cache (`tests/physics/`):** `ConvexHull`, simplified `TriangleMesh`, `HeightField`, `StaticCompound`, `LocalCenter` (origin vs COM), valid/invalid scale & shear errors, `.aphysshape` round-trip & invalidation, `extractDebugSegments`, and `module_boundary_tests.cpp` clean.
+- [x] **T7b — C ABI `v1.37` (bumped additively from `v1.36` per Spec 0350 R4), offline cooker & project diagnostics (`tests/runtime/capi/`, `tests/tools/`):** Strict C11 layout/compile checks for `v1.37` (15 physics + 2 runtime exports); frozen `v1.34`/`v1.35`/`v1.36` pass; `cook-physics` cache reuse, source/config/fingerprint invalidation, stale pruning; `project_model` `1.37.` + broken collision-asset refs & deletion impact.
+- [x] **T7c — Managed scene binding, rollback, debug lines & Live/Headless/Publish parity (`tests/csharp/`):** All 7 built-in components round-trip through `atlantis.scene_components/1` + `Atlantis.ComponentsCli`, hierarchy/compound folding, `PHYS201`–`PHYS206` diagnostics, failed scene-switch rollback preserving prior world, explicit legacy migration, RenderGraph debug lines (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`), and Live vs zero-GPU `ReplayRunner` + zero-SDK publish parity on the distributable P2 collision level.
+- [x] **T7d — Zero-Jolt Editor authoring & wireframes (`src/editor_app/tests/`):** Zero-DLL Inspector add/edit/remove for all 7 built-in 3D physics components, `CombinedUndoRouter` Undo/Redo, atomic Save/Reload, `PhysicsColliderOverlay` wireframe-to-model alignment & invalid-transform highlight, and zero Jolt linkage verification.
+- [x] **T9 — P0, P1 & legacy preservation:** P0 T1–T5 (`PhysicsPlayground` 600-tick + 1,000-box `0 B/tick`), P1 T6, `csharp: rules`, and legacy samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, `Tidefront`) remain green with untouched baselines.
+- [x] **Multi-platform, packaging & gate:** Windows Debug/Release + relocated SDK (`v1.37.0`) + zero-SDK publish, Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local verified; GitHub Actions CI runs on PR), Android `arm64-v8a` `.so` build & 17/17 dynamic exports (`15 atlantis_physics_*` + `atlantis_rt_set_debug_lines` + `atlantis_rt_get_entity_parent`; on-device execution pending hardware), performance gate applicability & docs hygiene verified.
 
 ## Rollback Plan
 

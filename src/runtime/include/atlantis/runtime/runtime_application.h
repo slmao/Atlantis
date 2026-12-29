@@ -444,10 +444,12 @@ class RuntimeApplication {
   [[nodiscard]] atlantis::Result<std::uint64_t, SceneSwitchError> switchToCatalogScene(
       const atlantis::asset_system::AssetGuid& targetSceneGuid);
 
-  // Runtime entity lifecycle, active state, and monotonic generation controls (Spec 0219 R1).
+  // Runtime entity lifecycle, active state, parent lookup, and monotonic generation controls (Spec 0219 R1, Spec 0350 R4).
   [[nodiscard]] std::optional<std::uint64_t> entityGeneration(
       const atlantis::asset_system::EntityGuid& guid) const noexcept;
   [[nodiscard]] std::optional<bool> isEntityActive(const atlantis::asset_system::EntityGuid& guid) const noexcept;
+  [[nodiscard]] std::optional<atlantis::asset_system::EntityGuid> entityParent(
+      const atlantis::asset_system::EntityGuid& guid) const noexcept;
   [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> setEntityActive(
       const atlantis::asset_system::EntityGuid& guid, bool active, std::uint64_t expectedGeneration = 0);
   [[nodiscard]] atlantis::Result<std::uint64_t, EntityLifecycleError> spawnEntity(
@@ -1116,6 +1118,7 @@ class RuntimeApplication {
   struct EntityLifecycleRecord {
     atlantis::world::ecs::EntityId entityId{};
     std::uint64_t generation = 0;
+    atlantis::asset_system::EntityGuid parentGuid{};
   };
   void seedEntityLifecycleState();
   [[nodiscard]] bool isEntityInactive(atlantis::world::ecs::EntityId entity) const noexcept;
