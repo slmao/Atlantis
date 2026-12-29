@@ -302,7 +302,7 @@ std::optional<std::array<float, 16>> writeLookUniforms(
     const ActiveCameraInput& input, const std::array<float, 36>* irradiance, float shadowDepthOffset,
     float shadowWidth, const DirectionalShadowCascadeData* cascadeData = nullptr,
     const FogData* fogOverride = nullptr, const LocalLightSpotData* spotData = nullptr,
-    const VegetationWindData* windData = nullptr) {
+    const VegetationWindData* windData = nullptr, const SkyAtmosphereData* skyData = nullptr) {
   auto* data = static_cast<std::byte*>(scratch.camera->mappedData());
   const auto position = extractCameraWorldPosition(input.worldMatrix);
   std::memcpy(data, &camera, sizeof(camera));
@@ -327,8 +327,10 @@ std::optional<std::array<float, 16>> writeLookUniforms(
   std::memcpy(data + kCameraUniformShadowCascadeOffsetBytes, &cascades, sizeof(cascades));
   const LocalLightSpotData spots = spotData ? *spotData : LocalLightSpotData{};
   const VegetationWindData wind = windData ? *windData : VegetationWindData{};
+  const SkyAtmosphereData sky = skyData ? *skyData : SkyAtmosphereData{};
   std::memcpy(data + kCameraUniformSpotOffsetBytes, &spots, sizeof(spots));
   std::memcpy(data + kCameraUniformWindOffsetBytes, &wind, sizeof(wind));
+  std::memcpy(data + kCameraUniformSkyAtmosphereOffsetBytes, &sky, sizeof(sky));
   return shadowClip;
 }
 
@@ -1251,11 +1253,15 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     } else {
       variantLighting.directionalShadowCascadeCount = 0;
     }
+    const SkyAtmosphereData lookSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+    const std::array<float, 36>* lookIrradiance =
+        (lightHost_.skyAtmosphere().enabled && lightHost_.skyAtmosphere().driveAmbientSh)
+            ? &lightHost_.resolveProceduralSkyIrradianceSh(variantLighting)
+            : (environmentLightingResources_ ? &environmentLightingResources_->irradianceSh : nullptr);
     const auto shadowClip = writeLookUniforms(
-        *scratch, camera, variantLighting, active,
-        environmentLightingResources_ ? &environmentLightingResources_->irradianceSh : nullptr,
+        *scratch, camera, variantLighting, active, lookIrradiance,
         variant.shadowDepthOffset, variant.shadowWidth, cascadeData ? &*cascadeData : nullptr,
-        variant.fogOverride ? &*variant.fogOverride : nullptr, &variant.spotData, &variant.windData);
+        variant.fogOverride ? &*variant.fogOverride : nullptr, &variant.spotData, &variant.windData, &lookSkyData);
     std::optional<renderer::PlanarReflectionInput> planar;
     if (planarView) planar.emplace(writePlanarReflection(scratch->planar, *planarView, *scratch->camera));
     auto commands = device_->createIsolatedCommandList(variant.pipelines);
@@ -2463,6 +2469,12 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     *reinterpret_cast<FrameLightingData*>(cameraData + 32) = lighting.value();
     *reinterpret_cast<CameraWorldPositionData*>(cameraData + kCameraUniformWorldPositionOffsetBytes / sizeof(float)) =
         camWorldPos;
+    const SkyAtmosphereData screenshotSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+    if (lightHost_.skyAtmosphere().enabled && lightHost_.skyAtmosphere().driveAmbientSh) {
+      writeEnvironmentIrradianceSh(
+          std::span<float, 36>(cameraData + kCameraUniformIrradianceShOffsetBytes / sizeof(float), 36),
+          &lightHost_.resolveProceduralSkyIrradianceSh(lighting.value()));
+    }
     std::memcpy(cameraData + kCameraUniformShadowCascadeOffsetBytes / sizeof(float), &cascadeData, sizeof(cascadeData));
     Mat4 lightSpaceView = identityMatrix();
     Mat4 lightSpaceProjection = identityMatrix();
@@ -2486,6 +2498,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                 sizeof(screenshotSpotData));
     std::memcpy(cameraData + kCameraUniformWindOffsetBytes / sizeof(float), &screenshotWindData,
                 sizeof(screenshotWindData));
+    std::memcpy(cameraData + kCameraUniformSkyAtmosphereOffsetBytes / sizeof(float), &screenshotSkyData,
+                sizeof(screenshotSkyData));
 
     std::optional<atlantis::renderer::EnvironmentLighting> envView;
     if (environmentLightingResources_.has_value()) envView.emplace(environmentLightingResources_->borrowedView());
@@ -2586,6 +2600,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
             .terrainBaseBlend = captureGiTerrainBlend ? &*captureGiTerrainBlend : nullptr,
             .foliageScatter = captureGiFoliage ? &*captureGiFoliage : nullptr,
             .deferredPbrDecals = captureGiPbrDecals ? &*captureGiPbrDecals : nullptr,
+            .useProceduralSky = lightHost_.hasSkyAtmosphere(),
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(
@@ -2749,6 +2764,12 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   const std::array<float, 3> cameraWorldPosition{cameraWorldPositionData->x, cameraWorldPositionData->y,
                                                  cameraWorldPositionData->z};
   const auto activeCam = toRendererCameraState(camera.value(), activeCamera->worldMatrix, *cameraWorldPositionData);
+  const SkyAtmosphereData forwardSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+  if (lightHost_.skyAtmosphere().enabled && lightHost_.skyAtmosphere().driveAmbientSh) {
+    writeEnvironmentIrradianceSh(
+        std::span<float, 36>(cameraData + kCameraUniformIrradianceShOffsetBytes / sizeof(float), 36),
+        &lightHost_.resolveProceduralSkyIrradianceSh(lighting.value()));
+  }
   std::memcpy(cameraData + kCameraUniformShadowCascadeOffsetBytes / sizeof(float), &cascadeData, sizeof(cascadeData));
   Mat4 lightSpaceView = identityMatrix();
   Mat4 lightSpaceProjection = identityMatrix();
@@ -2774,6 +2795,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
               sizeof(screenshotSpotData));
   std::memcpy(cameraData + kCameraUniformWindOffsetBytes / sizeof(float), &screenshotWindData,
               sizeof(screenshotWindData));
+  std::memcpy(cameraData + kCameraUniformSkyAtmosphereOffsetBytes / sizeof(float), &forwardSkyData,
+              sizeof(forwardSkyData));
 
   renderer::PlanarResources planarScratch;
   std::optional<renderer::PlanarReflectionInput> planar;
@@ -3006,6 +3029,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .foliageScatter = captureForwardFoliage ? &*captureForwardFoliage : nullptr,
       .filmicOutput = captureFilmicOutput ? &*captureFilmicOutput : nullptr,
       .volumetricFog = captureForwardVolFog ? &*captureForwardVolFog : nullptr,
+      .proceduralSkyPipeline = lightHost_.hasSkyAtmosphere() ? renderPipeline_->ensureProceduralSkyPipeline()
+                                                             : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

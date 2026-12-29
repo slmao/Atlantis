@@ -2252,7 +2252,8 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
                               const LocalLightSpotData& spots, float shadowOffset, float shadowWidth,
                               float shadowCascadeDistance, const FogData& fog,
                               const std::vector<renderer::AreaLightGpu>* areaLights = nullptr,
-                              const renderer::ViewVolumetricFogSettings* volumetricFog = nullptr) {
+                              const renderer::ViewVolumetricFogSettings* volumetricFog = nullptr,
+                              const SkyAtmosphereData* skyAtmosphere = nullptr) {
   std::uint64_t digest = 14695981039346656037ULL;
   const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
   for (const auto& draw : draws) {
@@ -2295,6 +2296,19 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
     mix(std::bit_cast<std::uint32_t>(volumetricFog->temporalBlend));
     mix(std::bit_cast<std::uint32_t>(volumetricFog->affectSky));
     for (const float c : volumetricFog->ambientEmissionRgb) mix(std::bit_cast<std::uint32_t>(c));
+  }
+  if (skyAtmosphere != nullptr &&
+      (skyAtmosphere->skyParams0[0] > 0.5f ||
+       (skyAtmosphere->cloudParams0[1] > 0.0f && skyAtmosphere->cloudParams0[0] > 0.0f))) {
+    // Mix static sky/cloud parameters (excluding animated wind drift XZ) so discrete weather edits reset TAA.
+    mix(0x534B5941ULL);
+    for (const float v : skyAtmosphere->skyParams0) mix(std::bit_cast<std::uint32_t>(v));
+    for (const float v : skyAtmosphere->skyParams1) mix(std::bit_cast<std::uint32_t>(v));
+    for (const float v : skyAtmosphere->skyParams2) mix(std::bit_cast<std::uint32_t>(v));
+    for (const float v : skyAtmosphere->skyParams3) mix(std::bit_cast<std::uint32_t>(v));
+    for (const float v : skyAtmosphere->skyParams4) mix(std::bit_cast<std::uint32_t>(v));
+    for (const float v : skyAtmosphere->cloudParams0) mix(std::bit_cast<std::uint32_t>(v));
+    mix(std::bit_cast<std::uint32_t>(skyAtmosphere->cloudParams1[2]));
   }
   mix(std::bit_cast<std::uint32_t>(shadowOffset));
   mix(std::bit_cast<std::uint32_t>(shadowWidth));
@@ -2795,7 +2809,9 @@ void RuntimeApplication::runFrame() {
   // uniform payload after the large CPU texture arrays have been released.
   float* irradianceSh = cameraData + kCameraUniformIrradianceShOffsetBytes / sizeof(float);
   const std::array<float, 36>* irradianceShSource = nullptr;
-  if (environmentData_.has_value()) {
+  if (lightHost_.skyAtmosphere().enabled && lightHost_.skyAtmosphere().driveAmbientSh) {
+    irradianceShSource = &lightHost_.resolveProceduralSkyIrradianceSh(frameLighting);
+  } else if (environmentData_.has_value()) {
     irradianceShSource = &environmentData_->irradianceSh;
   } else if (environmentLightingResources_.has_value()) {
     irradianceShSource = &environmentLightingResources_->irradianceSh;
@@ -3225,16 +3241,17 @@ void RuntimeApplication::runFrame() {
       .diffuseGiFarFieldLighting = makeFarFieldLighting(frameLighting, irradianceShSource),
       .hasVfxParticles = vfxHost_.hasVisibleParticles(),
   };
+  const SkyAtmosphereData skyAtmosphereData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
         temporalContent(drawItems, frameLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                        frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog);
+                        frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog, &skyAtmosphereData);
     if (frameLighting.localShadowPointSlot != 0) {
       FrameLightingData fallbackLighting = frameLighting;
       fallbackLighting.localShadowPointSlot = 0;
       prepareInput.temporalContentDigestFallback =
           temporalContent(drawItems, fallbackLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                          frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog);
+                          frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog, &skyAtmosphereData);
     } else {
       prepareInput.temporalContentDigestFallback = prepareInput.temporalContentDigest;
     }
@@ -3283,6 +3300,8 @@ void RuntimeApplication::runFrame() {
   std::memcpy(cameraData + kCameraUniformShadowCascadeOffsetBytes / sizeof(float), &cascadeData, sizeof(cascadeData));
   std::memcpy(cameraData + kCameraUniformSpotOffsetBytes / sizeof(float), &spotData, sizeof(spotData));
   std::memcpy(cameraData + kCameraUniformWindOffsetBytes / sizeof(float), &windData, sizeof(windData));
+  std::memcpy(cameraData + kCameraUniformSkyAtmosphereOffsetBytes / sizeof(float), &skyAtmosphereData,
+              sizeof(skyAtmosphereData));
   *lightingData = frameLighting;
   ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
   std::memcpy(cameraData + 16, prepared.beautyCamera.projection.data(), sizeof(Mat4));
@@ -3423,6 +3442,7 @@ void RuntimeApplication::runFrame() {
           .terrainBaseBlend = preparedTerrainBlend ? &*preparedTerrainBlend : nullptr,
           .foliageScatter = preparedFoliage ? &*preparedFoliage : nullptr,
           .deferredPbrDecals = preparedPbrDecals ? &*preparedPbrDecals : nullptr,
+          .useProceduralSky = lightHost_.hasSkyAtmosphere(),
       });
   lodHost_.recordFrameStats(sceneEnd.stats);
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
@@ -5176,6 +5196,16 @@ void RuntimeApplication::clearVolumetricFog() noexcept { lightHost_.clearVolumet
 
 const VolumetricFogSettings& RuntimeApplication::volumetricFog() const noexcept {
   return lightHost_.volumetricFog();
+}
+
+bool RuntimeApplication::setSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept {
+  return lightHost_.setSkyAtmosphere(settings);
+}
+
+void RuntimeApplication::clearSkyAtmosphere() noexcept { lightHost_.clearSkyAtmosphere(); }
+
+const SkyAtmosphereSettings& RuntimeApplication::skyAtmosphere() const noexcept {
+  return lightHost_.skyAtmosphere();
 }
 
 bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {

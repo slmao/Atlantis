@@ -454,6 +454,12 @@ internal static unsafe partial class NativeMethods
     internal static partial int atlantis_rt_clear_volumetric_fog(nint runtime);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_sky_atmosphere(nint runtime, NativeSkyAtmosphereV1* settings);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_clear_sky_atmosphere(nint runtime);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_debug_lines(nint runtime, NativeDebugLine* lines, uint count);
 
     [LibraryImport(LibraryName)]

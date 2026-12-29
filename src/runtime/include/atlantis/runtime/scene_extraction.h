@@ -257,7 +257,7 @@ static_assert(offsetof(LocalLightSpotData::SpotConeGpu, packedCones) == 12);
 static_assert(sizeof(LocalLightSpotData::SpotConeGpu) == 16);
 static_assert(sizeof(LocalLightSpotData) == 1024);
 
-// Spec 0289 / ADR 0326 D3: per-frame global vegetation wind parameters appended at the end of CameraUniform.
+// Spec 0289 / ADR 0326 D3: per-frame global vegetation wind parameters.
 // directionStrengthTime[2] (strength) <= 0 disables wind globally.
 struct alignas(16) VegetationWindData {
   float directionStrengthTime[4] = {1.0f, 0.0f, 0.0f, 0.0f};  // {dirX, dirZ, strength, timeSeconds}
@@ -268,6 +268,34 @@ static_assert(alignof(VegetationWindData) == 16);
 static_assert(offsetof(VegetationWindData, directionStrengthTime) == 0);
 static_assert(offsetof(VegetationWindData, params) == 16);
 static_assert(sizeof(VegetationWindData) == 32);
+
+// Spec 0356 / ADR 0390: analytical physical sky atmosphere & lockstep drifting cloud shadow tail (112 B).
+// skyParams0[0] <= 0.5 disables procedural sky; cloudParams0[1] <= 0 disables cloud shadows (exact early-out).
+struct alignas(16) SkyAtmosphereData {
+  float skyParams0[4] = {0.0f, 2.5f, 1.0f, 1.0f};          // {enabled, turbidity, rayleighScale, mieScale}
+  float skyParams1[4] = {0.76f, 0.0f, 0.9999f, 1.0f};      // {mieG, sunDiskIntensity, sunDiskCosRadius, exposure}
+  float skyParams2[4] = {1.0f, 1.0f, 1.0f, 0.18f};         // {zenithTint.rgb, groundHorizonBlend}
+  float skyParams3[4] = {0.82f, 0.88f, 0.96f, 0.0f};       // {horizonTint.rgb, cloudLayerOpacity}
+  float skyParams4[4] = {0.14f, 0.15f, 0.13f, 0.0f};       // {groundAlbedo.rgb, cloudSilverLining}
+  float cloudParams0[4] = {0.0f, 0.0f, 180.0f, 2.0f};      // {coverage, shadowStrength, scaleMeters, sharpness}
+  float cloudParams1[4] = {0.0f, 0.0f, 450.0f, 0.0f};      // {windOffsetX, windOffsetZ, altitudeMeters, reserved}
+};
+static_assert(std::is_standard_layout_v<SkyAtmosphereData>);
+static_assert(alignof(SkyAtmosphereData) == 16);
+static_assert(offsetof(SkyAtmosphereData, skyParams0) == 0);
+static_assert(offsetof(SkyAtmosphereData, skyParams1) == 16);
+static_assert(offsetof(SkyAtmosphereData, skyParams2) == 32);
+static_assert(offsetof(SkyAtmosphereData, skyParams3) == 48);
+static_assert(offsetof(SkyAtmosphereData, skyParams4) == 64);
+static_assert(offsetof(SkyAtmosphereData, cloudParams0) == 80);
+static_assert(offsetof(SkyAtmosphereData, cloudParams1) == 96);
+static_assert(sizeof(SkyAtmosphereData) == 112);
+
+// Pure-CPU 256-sample Fibonacci sphere integration of procedural sky radiance into L2 irradiance SH (float4[9]).
+[[nodiscard]] std::array<float, 36> computeProceduralSkyIrradianceSh(const SkyAtmosphereData& sky,
+                                                                     const Vec3& sunDirToLight,
+                                                                     const std::array<float, 3>& sunColor,
+                                                                     float sunIntensity, bool hasSun) noexcept;
 
 // Deterministic IEEE-754 binary16 conversion (round-to-nearest-even) matching Slang's f16tof32().
 [[nodiscard]] inline std::uint16_t packFloatToHalf(float value) noexcept {
@@ -348,8 +376,10 @@ inline constexpr std::size_t kCameraUniformSpotOffsetBytes =
     kCameraUniformShadowCascadeOffsetBytes + sizeof(DirectionalShadowCascadeData);
 inline constexpr std::size_t kCameraUniformWindOffsetBytes =
     kCameraUniformSpotOffsetBytes + sizeof(LocalLightSpotData);
-inline constexpr std::size_t kCameraUniformBufferSizeBytes =
+inline constexpr std::size_t kCameraUniformSkyAtmosphereOffsetBytes =
     kCameraUniformWindOffsetBytes + sizeof(VegetationWindData);
+inline constexpr std::size_t kCameraUniformBufferSizeBytes =
+    kCameraUniformSkyAtmosphereOffsetBytes + sizeof(SkyAtmosphereData);
 // Plan 0040: 128 / 2224 / 2240 / 2384 at N = 64 (lit_textured's shorter
 // block ends at 2224); Plan 0043: FogData at 2512, total 2544.
 // pbr_reflection_cross_check_tests.cpp proves each against live slangc
@@ -363,8 +393,9 @@ static_assert(kCameraUniformClusterOffsetBytes == 2544);
 static_assert(kCameraUniformShadowCascadeOffsetBytes == 2544 + 32 + 8 * kClusterCount);
 static_assert(kCameraUniformSpotOffsetBytes == 13648);
 static_assert(kCameraUniformWindOffsetBytes == 14672);
-// Spec 0289: 13,648 + 1,024 (LocalLightSpotData) + 32 (VegetationWindData) = 14,704 bytes (+16 B planar = 14,720 <= 16,384).
-static_assert(kCameraUniformBufferSizeBytes == 14704);
+static_assert(kCameraUniformSkyAtmosphereOffsetBytes == 14704);
+// Spec 0356: +112 B SkyAtmosphereData tail -> 14,816 B (+16 B planar = 14,832 <= 16,384 Vulkan 1.0 UBO floor).
+static_assert(kCameraUniformBufferSizeBytes == 14816);
 // ADR-0122 D2: the whole block (and planar receiver +16 B) within Vulkan-guaranteed 16 KB UBO range (Android).
 static_assert(kCameraUniformBufferSizeBytes + 16 <= 16384,
               "the camera block must fit the guaranteed 16 KB uniform range");

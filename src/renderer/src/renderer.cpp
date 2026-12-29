@@ -1184,6 +1184,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const float outputTransformExposureCompensationEv = params.outputTransformExposureCompensationEv;
   const EnvironmentLighting* environmentLighting = params.environmentLighting;
   atlantis::rhi::Pipeline* skyPipeline = params.skyPipeline;
+  atlantis::rhi::Pipeline* proceduralSkyPipeline = params.proceduralSkyPipeline;
   const DirectionalShadowCascadeInput* directionalCascades = params.directionalCascades;
   auto& shadowMap = directionalCascades ? directionalCascades->atlas : params.shadowMap;
   auto& shadowMapSampler = params.shadowMapSampler;
@@ -1799,7 +1800,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                                                  : (!opaqueProbe ? params.forwardProbeGiPipelines
                                                                  : std::span<rhi::Pipeline* const>{});
   const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
-                                environmentLighting, skyPipeline, blackSkyBackground, &fullscreenTriangleVertexBuffer,
+                                environmentLighting, skyPipeline, proceduralSkyPipeline, blackSkyBackground,
+                                &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
                                 &shadowMapSampler, localShadow, meshPlanar, ambientOcclusion, diffuseGi, instancing,
                                 &instanceCursor, skinning, &skinCursor, &drawStats,
@@ -1812,17 +1814,27 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     // geometry the output-transform pass below already uses, and
     // environmentLighting's own already-realized cubemap/sampler --
     // no new caller-owned resource.
-    if (!blackSkyBackground && skyPipeline != nullptr) {
-      ATL_PROFILE_GPU_SCOPE(cmd, "Sky");
-      if (environmentLighting == nullptr) {
-        ATLANTIS_CHECK_MSG(false, "a non-null skyPipeline requires frame-scoped EnvironmentLighting");
-      } else {
-        cmd.bindPipeline(withGi ? *diffuseGi->skyPipeline : *skyPipeline);
+    if (!blackSkyBackground) {
+      if (!withGi && proceduralSkyPipeline != nullptr) {
+        // Spec 0356 / ADR 0390: procedural sky reads CameraUniform only (no cubemap required).
+        ATL_PROFILE_GPU_SCOPE(cmd, "Sky");
+        cmd.bindPipeline(*proceduralSkyPipeline);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
         cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
         cmd.bindUniformBuffer(cameraUniformBuffer);
-        cmd.bindTexture(1, environmentLighting->prefilteredEnvironment, environmentLighting->environmentSampler);
         cmd.drawIndexed(3);
+      } else if (skyPipeline != nullptr) {
+        ATL_PROFILE_GPU_SCOPE(cmd, "Sky");
+        if (environmentLighting == nullptr) {
+          ATLANTIS_CHECK_MSG(false, "a non-null skyPipeline requires frame-scoped EnvironmentLighting");
+        } else {
+          cmd.bindPipeline(withGi ? *diffuseGi->skyPipeline : *skyPipeline);
+          cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+          cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+          cmd.bindUniformBuffer(cameraUniformBuffer);
+          cmd.bindTexture(1, environmentLighting->prefilteredEnvironment, environmentLighting->environmentSampler);
+          cmd.drawIndexed(3);
+        }
       }
     }
 

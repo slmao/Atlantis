@@ -50,7 +50,7 @@ using namespace atlantis::rhi;
 using atlantis::shader_system::loadShaderManifest;
 using atlantis::shader_system::ShaderManifest;
 
-constexpr std::size_t kCameraUniformBytes = 14704;
+constexpr std::size_t kCameraUniformBytes = 14816;
 constexpr float kPi = 3.14159265f;
 
 struct PbrVertex {

@@ -1524,3 +1524,72 @@ internal unsafe struct NativeVolumetricFogV1
         };
     }
 }
+
+// 112-byte sequential layout matching AtlantisSkyAtmosphereV1 in atlantis_runtime_capi.h (Spec 0356 / C ABI v1.40).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeSkyAtmosphereV1
+{
+    public const uint FlagEnabled = 1u << 0;
+    public const uint FlagDriveAmbientSh = 1u << 1;
+
+    public uint StructSize;
+    public uint Flags;
+    public float Turbidity;
+    public float RayleighScale;
+    public float MieScale;
+    public float MieG;
+    public float SunDiskIntensity;
+    public float SunDiskAngularRadiusDeg;
+    public float Exposure;
+    public float ZenithTintR, ZenithTintG, ZenithTintB;
+    public float GroundHorizonBlend;
+    public float HorizonTintR, HorizonTintG, HorizonTintB;
+    public float CloudLayerOpacity;
+    public float GroundAlbedoR, GroundAlbedoG, GroundAlbedoB;
+    public float CloudSilverLining;
+    public float CloudCoverage;
+    public float CloudShadowStrength;
+    public float CloudScaleMeters;
+    public float CloudSharpness;
+    public float CloudAltitudeMeters;
+    public float CloudWindOffsetX, CloudWindOffsetZ;
+
+    public static NativeSkyAtmosphereV1 From(in SkyAtmosphereSettings s)
+    {
+        Vector3 zenith = s.ZenithTint == default ? Vector3.One : s.ZenithTint;
+        Vector3 horizon = s.HorizonTint == default ? new Vector3(0.82f, 0.88f, 0.96f) : s.HorizonTint;
+        Vector3 ground = s.GroundAlbedo == default ? new Vector3(0.14f, 0.15f, 0.13f) : s.GroundAlbedo;
+        uint flags = (s.Enabled ? FlagEnabled : 0u) | (s.DriveAmbientSh ? FlagDriveAmbientSh : 0u);
+        return new()
+        {
+            StructSize = (uint)sizeof(NativeSkyAtmosphereV1),
+            Flags = flags,
+            Turbidity = s.Turbidity,
+            RayleighScale = s.RayleighScale,
+            MieScale = s.MieScale,
+            MieG = s.MieG,
+            SunDiskIntensity = s.SunDiskIntensity,
+            SunDiskAngularRadiusDeg = s.SunDiskAngularRadiusDeg,
+            Exposure = s.Exposure,
+            ZenithTintR = zenith.X,
+            ZenithTintG = zenith.Y,
+            ZenithTintB = zenith.Z,
+            GroundHorizonBlend = s.GroundHorizonBlend,
+            HorizonTintR = horizon.X,
+            HorizonTintG = horizon.Y,
+            HorizonTintB = horizon.Z,
+            CloudLayerOpacity = s.CloudLayerOpacity,
+            GroundAlbedoR = ground.X,
+            GroundAlbedoG = ground.Y,
+            GroundAlbedoB = ground.Z,
+            CloudSilverLining = s.CloudSilverLining,
+            CloudCoverage = s.CloudCoverage,
+            CloudShadowStrength = s.CloudShadowStrength,
+            CloudScaleMeters = s.CloudScaleMeters,
+            CloudSharpness = s.CloudSharpness,
+            CloudAltitudeMeters = s.CloudAltitudeMeters,
+            CloudWindOffsetX = s.CloudWindOffsetXZ.X,
+            CloudWindOffsetZ = s.CloudWindOffsetXZ.Y,
+        };
+    }
+}

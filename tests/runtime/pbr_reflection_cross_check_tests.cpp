@@ -49,7 +49,9 @@ using atlantis::runtime::kCameraUniformBufferSizeBytes;
 using atlantis::runtime::kCameraUniformClusterOffsetBytes;
 using atlantis::runtime::kCameraUniformShadowCascadeOffsetBytes;
 using atlantis::runtime::kCameraUniformSpotOffsetBytes;
+using atlantis::runtime::kCameraUniformSkyAtmosphereOffsetBytes;
 using atlantis::runtime::kCameraUniformWindOffsetBytes;
+using atlantis::runtime::SkyAtmosphereData;
 using atlantis::runtime::kClusterCount;
 using atlantis::runtime::kCameraUniformFogOffsetBytes;
 using atlantis::runtime::kCameraUniformIrradianceShOffsetBytes;
@@ -512,11 +514,13 @@ TEST_CASE("CameraUniform: a real slangc reflection of every one of the eleven de
       CHECK(shadowCascadeParams->size == 16);
       CHECK(shadowCascadeParams->offset + shadowCascadeParams->size ==
             static_cast<long>(kCameraUniformSpotOffsetBytes));  // 13648
-      // Spec 0289 / ADR 0326 D1, D3: LocalLightSpotData (1024 B @ 13648) + VegetationWindData (32 B @ 14672) = 14704 B.
+      // Spec 0289 + Spec 0355: LocalLightSpotData (1024 B) + VegetationWindData (32 B) + SkyAtmosphereData (112 B) = 14816 B.
       const auto spotCones = findFieldLayout(*jsonText, "spotCones");
       const auto vegetationWind = findFieldLayout(*jsonText, "vegetationWind");
+      const auto skyAtmosphere = findFieldLayout(*jsonText, "skyAtmosphere");
       REQUIRE(spotCones.has_value());
       REQUIRE(vegetationWind.has_value());
+      REQUIRE(skyAtmosphere.has_value());
       CHECK(spotCones->offset == static_cast<long>(kCameraUniformSpotOffsetBytes));  // 13648
       CHECK(spotCones->elementStride == static_cast<long>(sizeof(LocalLightSpotData::SpotConeGpu)));  // 16
       CHECK(spotCones->size == static_cast<long>(sizeof(LocalLightSpotData)));  // 1024
@@ -524,7 +528,11 @@ TEST_CASE("CameraUniform: a real slangc reflection of every one of the eleven de
       CHECK(vegetationWind->offset == static_cast<long>(kCameraUniformWindOffsetBytes));  // 14672
       CHECK(vegetationWind->size == static_cast<long>(sizeof(VegetationWindData)));  // 32
       CHECK(vegetationWind->offset + vegetationWind->size ==
-            static_cast<long>(kCameraUniformBufferSizeBytes));  // 14704
+            static_cast<long>(kCameraUniformSkyAtmosphereOffsetBytes));  // 14704
+      CHECK(skyAtmosphere->offset == static_cast<long>(kCameraUniformSkyAtmosphereOffsetBytes));  // 14704
+      CHECK(skyAtmosphere->size == static_cast<long>(sizeof(SkyAtmosphereData)));  // 112
+      CHECK(skyAtmosphere->offset + skyAtmosphere->size ==
+            static_cast<long>(kCameraUniformBufferSizeBytes));  // 14816
       CHECK(kCameraUniformBufferSizeBytes + 16 <= 16384);
       ++fogBlocksChecked;
     }

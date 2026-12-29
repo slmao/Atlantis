@@ -546,3 +546,92 @@ TEST_CASE("Spec 0349: DynamicLightHost validates VolumetricFogSettings atomicall
   host.clearAll();
   CHECK_FALSE(host.hasVolumetricFog());
 }
+
+TEST_CASE("Spec 0356: DynamicLightHost validates, packs, and caches L2 SH for SkyAtmosphereSettings",
+          "[runtime][light_host][spec0356]") {
+  const float kNaN = std::numeric_limits<float>::quiet_NaN();
+  DynamicLightHost host;
+  CHECK_FALSE(host.hasSkyAtmosphere());
+  CHECK_FALSE(host.hasCloudShadows());
+  CHECK(atlantis::runtime::toGpuSkyAtmosphereData(host.skyAtmosphere()).skyParams0[0] == Catch::Approx(0.0f));
+
+  atlantis::runtime::SkyAtmosphereSettings valid{};
+  valid.enabled = true;
+  valid.driveAmbientSh = true;
+  valid.turbidity = 3.2f;
+  valid.rayleighScale = 1.15f;
+  valid.mieScale = 1.3f;
+  valid.mieG = 0.80f;
+  valid.sunDiskIntensity = 24.0f;
+  valid.sunDiskAngularRadiusDeg = 0.75f;
+  valid.exposure = 1.1f;
+  valid.zenithTint = {0.82f, 0.92f, 1.05f};
+  valid.horizonTint = {0.95f, 0.78f, 0.62f};
+  valid.groundAlbedo = {0.16f, 0.15f, 0.12f};
+  valid.groundHorizonBlend = 0.22f;
+  valid.cloudCoverage = 0.45f;
+  valid.cloudShadowStrength = 0.55f;
+  valid.cloudLayerOpacity = 0.85f;
+  valid.cloudScaleMeters = 220.0f;
+  valid.cloudSharpness = 2.4f;
+  valid.cloudAltitudeMeters = 480.0f;
+  valid.cloudSilverLining = 0.9f;
+  valid.cloudWindOffsetXZ = {12.5f, -7.25f};
+  REQUIRE(host.setSkyAtmosphere(valid));
+  CHECK(host.hasSkyAtmosphere());
+  CHECK(host.hasCloudShadows());
+
+  const auto gpu = atlantis::runtime::toGpuSkyAtmosphereData(host.skyAtmosphere());
+  CHECK(gpu.skyParams0[0] == Catch::Approx(1.0f));
+  CHECK(gpu.skyParams0[1] == Catch::Approx(3.2f));
+  CHECK(gpu.cloudParams0[0] == Catch::Approx(0.45f));
+  CHECK(gpu.cloudParams0[1] == Catch::Approx(0.55f));
+  CHECK(gpu.cloudParams1[0] == Catch::Approx(12.5f));
+  CHECK(gpu.cloudParams1[1] == Catch::Approx(-7.25f));
+
+  // Cached SH remains identical across wind drift updates and changes when sun/sky changes.
+  FrameLightingData lighting{};
+  lighting.directionalLightCount = 1u;
+  lighting.directionalLights[0].direction[1] = -0.7f;
+  lighting.directionalLights[0].direction[2] = -0.7141428f;
+  lighting.directionalLights[0].color[0] = 1.0f;
+  lighting.directionalLights[0].color[1] = 0.95f;
+  lighting.directionalLights[0].color[2] = 0.88f;
+  lighting.directionalLights[0].intensity = 3.0f;
+  const auto shA = host.resolveProceduralSkyIrradianceSh(lighting);
+  auto drifted = valid;
+  drifted.cloudWindOffsetXZ = {99.0f, -44.0f};
+  REQUIRE(host.setSkyAtmosphere(drifted));
+  const auto shB = host.resolveProceduralSkyIrradianceSh(lighting);
+  CHECK(shA == shB);
+
+  // Invalid inputs rejected atomically without clobbering active state.
+  auto bad = valid;
+  bad.turbidity = 0.5f;
+  CHECK_FALSE(host.setSkyAtmosphere(bad));
+  bad = valid;
+  bad.mieG = 0.99f;
+  CHECK_FALSE(host.setSkyAtmosphere(bad));
+  bad = valid;
+  bad.cloudScaleMeters = 0.5f;
+  CHECK_FALSE(host.setSkyAtmosphere(bad));
+  bad = valid;
+  bad.cloudAltitudeMeters = 5.0f;
+  CHECK_FALSE(host.setSkyAtmosphere(bad));
+  bad = valid;
+  bad.cloudCoverage = 1.2f;
+  CHECK_FALSE(host.setSkyAtmosphere(bad));
+  bad = valid;
+  bad.cloudWindOffsetXZ[0] = kNaN;
+  CHECK_FALSE(host.setSkyAtmosphere(bad));
+  CHECK(host.skyAtmosphere().turbidity == Catch::Approx(3.2f));
+  CHECK(host.skyAtmosphere().cloudWindOffsetXZ[0] == Catch::Approx(99.0f));
+
+  host.clearSkyAtmosphere();
+  CHECK_FALSE(host.hasSkyAtmosphere());
+  CHECK_FALSE(host.hasCloudShadows());
+  REQUIRE(host.setSkyAtmosphere(valid));
+  host.clearAll();
+  CHECK_FALSE(host.hasSkyAtmosphere());
+  CHECK_FALSE(host.hasCloudShadows());
+}

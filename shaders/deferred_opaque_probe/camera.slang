@@ -1,6 +1,7 @@
 #include "../common/local_light_spot.slang"
 #include "../common/vegetation_wind.slang"
 #include "../common/aerial_fog.slang"
+#include "../common/procedural_sky.slang"
 
 struct DirectionalLightGpu {
     float3 direction;
@@ -61,6 +62,8 @@ struct CameraUniform {
     // Spec 0289 / ADR 0326 D1, D3: spot-cone parameters (1024 B @ 13648) + global wind (32 B @ 14672).
     SpotConeGpu spotCones[64];
     VegetationWindData vegetationWind;
+    // Spec 0355 / ADR 0389: procedural sky & drifting cloud shadow parameters (112 B @ 14704).
+    SkyAtmosphereData skyAtmosphere;
 #ifdef ATLANTIS_PLANAR_REFLECTION
     float4 planarScreenToUv;
 #endif

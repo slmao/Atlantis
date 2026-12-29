@@ -1384,12 +1384,62 @@ TEST_CASE("ClusterLightData and DirectionalShadowCascadeData: camera uniform fit
   STATIC_REQUIRE(sizeof(atlantis::runtime::LocalLightSpotData) == 1024);
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformWindOffsetBytes == 14672);
   STATIC_REQUIRE(sizeof(atlantis::runtime::VegetationWindData) == 32);
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformSkyAtmosphereOffsetBytes == 14704);
+  STATIC_REQUIRE(sizeof(atlantis::runtime::SkyAtmosphereData) == 112);
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes ==
-                 atlantis::runtime::kCameraUniformWindOffsetBytes +
-                     sizeof(atlantis::runtime::VegetationWindData));
-  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes == 14704);
+                 atlantis::runtime::kCameraUniformSkyAtmosphereOffsetBytes +
+                     sizeof(atlantis::runtime::SkyAtmosphereData));
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes == 14816);
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 16 <= 16384);
-  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 128 == 14832);
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 128 == 14944);
+}
+
+TEST_CASE("computeProceduralSkyIrradianceSh produces physically ordered zenith/ground/dusk L2 SH (Spec 0356)",
+          "[runtime][scene_extraction][spec0356]") {
+  using namespace atlantis::runtime;
+  const auto evalSh = [](const std::array<float, 36>& sh, float x, float y, float z) {
+    const float b[9] = {0.282095f,
+                        0.488603f * z,
+                        0.488603f * y,
+                        0.488603f * x,
+                        1.092548f * x * z,
+                        1.092548f * z * y,
+                        0.315392f * (3.0f * y * y - 1.0f),
+                        1.092548f * x * y,
+                        0.546274f * (x * x - z * z)};
+    std::array<float, 3> r{0.0f, 0.0f, 0.0f};
+    for (int i = 0; i < 9; ++i) {
+      for (int c = 0; c < 3; ++c) r[c] += sh[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(c)] * b[i];
+    }
+    return r;
+  };
+
+  SkyAtmosphereData clearDay{};
+  clearDay.skyParams0[0] = 1.0f;
+  clearDay.skyParams0[1] = 2.4f;
+  clearDay.skyParams2[0] = 0.85f;
+  clearDay.skyParams2[1] = 0.94f;
+  clearDay.skyParams2[2] = 1.0f;
+  const auto clearSh = computeProceduralSkyIrradianceSh(clearDay, Vec3{0.3f, 0.85f, 0.43f}, {1.0f, 0.96f, 0.90f}, 3.5f,
+                                                        true);
+  for (float v : clearSh) REQUIRE(std::isfinite(v));
+  const auto upClear = evalSh(clearSh, 0.0f, 1.0f, 0.0f);
+  const auto downClear = evalSh(clearSh, 0.0f, -1.0f, 0.0f);
+  // Clear noon sky: upward normal receives brighter, bluer skylight than downward ground bounce.
+  CHECK(upClear[2] > upClear[0]);
+  CHECK((upClear[0] + upClear[1] + upClear[2]) > (downClear[0] + downClear[1] + downClear[2]));
+
+  SkyAtmosphereData dusk = clearDay;
+  dusk.skyParams0[1] = 4.2f;
+  dusk.skyParams3[0] = 1.15f;
+  dusk.skyParams3[1] = 0.62f;
+  dusk.skyParams3[2] = 0.36f;
+  const auto duskSh = computeProceduralSkyIrradianceSh(dusk, Vec3{0.96f, 0.14f, 0.24f}, {1.0f, 0.52f, 0.24f}, 2.8f,
+                                                       true);
+  const auto sunSideDusk = evalSh(duskSh, 1.0f, 0.2f, 0.0f);
+  const auto clearRatioRB = upClear[0] / std::max(upClear[2], 1e-4f);
+  const auto duskRatioRB = sunSideDusk[0] / std::max(sunSideDusk[2], 1e-4f);
+  CHECK(duskRatioRB > clearRatioRB);
 }
 
 TEST_CASE("computeDirectionalShadowCascades(): splits, 8-corner containment, texel snapping, and rotation invariance "

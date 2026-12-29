@@ -188,6 +188,51 @@ public readonly record struct VolumetricFogSettings(
         80.0f, 1.0f, 2.5f, 1.25f, 0.85f, 1.0f, Vector3.Zero);
 }
 
+// Analytical physical sky atmosphere & lockstep drifting cloud shadows (Spec 0356 / C ABI v1.40).
+public readonly record struct SkyAtmosphereSettings(
+    bool Enabled = false,
+    bool DriveAmbientSh = false,
+    float Turbidity = 2.5f,
+    float RayleighScale = 1.0f,
+    float MieScale = 1.0f,
+    float MieG = 0.76f,
+    float SunDiskIntensity = 18.0f,
+    float SunDiskAngularRadiusDeg = 0.65f,
+    float Exposure = 1.0f,
+    Vector3 ZenithTint = default,
+    Vector3 HorizonTint = default,
+    Vector3 GroundAlbedo = default,
+    float GroundHorizonBlend = 0.18f,
+    float CloudCoverage = 0.0f,
+    float CloudShadowStrength = 0.0f,
+    float CloudLayerOpacity = 0.0f,
+    float CloudScaleMeters = 180.0f,
+    float CloudSharpness = 2.0f,
+    float CloudAltitudeMeters = 450.0f,
+    float CloudSilverLining = 0.6f,
+    Vector2 CloudWindOffsetXZ = default)
+{
+    public static SkyAtmosphereSettings Off => new(
+        false, false, 2.5f, 1.0f, 1.0f, 0.76f, 0.0f, 0.65f, 1.0f,
+        Vector3.One, new Vector3(0.82f, 0.88f, 0.96f), new Vector3(0.14f, 0.15f, 0.13f),
+        0.18f, 0.0f, 0.0f, 0.0f, 180.0f, 2.0f, 450.0f, 0.0f, Vector2.Zero);
+
+    public static SkyAtmosphereSettings ClearDay => new(
+        true, false, 2.4f, 1.05f, 0.90f, 0.78f, 22.0f, 0.60f, 1.05f,
+        new Vector3(0.88f, 0.95f, 1.08f), new Vector3(0.86f, 0.91f, 0.98f), new Vector3(0.16f, 0.17f, 0.14f),
+        0.18f, 0.36f, 0.38f, 0.78f, 210.0f, 2.2f, 460.0f, 0.75f, Vector2.Zero);
+
+    public static SkyAtmosphereSettings GoldenDusk => new(
+        true, false, 3.8f, 0.92f, 1.45f, 0.82f, 28.0f, 0.85f, 1.00f,
+        new Vector3(0.55f, 0.68f, 0.96f), new Vector3(1.18f, 0.68f, 0.38f), new Vector3(0.12f, 0.11f, 0.10f),
+        0.22f, 0.44f, 0.42f, 0.82f, 230.0f, 2.0f, 420.0f, 1.25f, Vector2.Zero);
+
+    public static SkyAtmosphereSettings StormOvercast => new(
+        true, false, 5.5f, 0.52f, 0.65f, 0.68f, 4.0f, 1.20f, 0.82f,
+        new Vector3(0.42f, 0.48f, 0.58f), new Vector3(0.52f, 0.56f, 0.62f), new Vector3(0.09f, 0.10f, 0.11f),
+        0.25f, 0.76f, 0.52f, 0.92f, 190.0f, 1.6f, 360.0f, 0.40f, Vector2.Zero);
+}
+
 // Immediate-mode dynamic local light and atmosphere override surface exposed on IGameContext.Lights (Spec 0289 R5).
 public interface ILightView
 {
@@ -208,6 +253,9 @@ public interface ILightView
     // Froxel volumetric fog & light beams (Spec 0349 / C ABI v1.36).
     void SetVolumetricFog(in VolumetricFogSettings settings) { }
     void ClearVolumetricFog() { }
+    // Procedural physical sky atmosphere & lockstep drifting cloud shadows (Spec 0356 / C ABI v1.40).
+    void SetSkyAtmosphere(in SkyAtmosphereSettings settings) { }
+    void ClearSkyAtmosphere() { }
 }
 
 public sealed class EmptyLightView : ILightView
@@ -226,6 +274,8 @@ public sealed class EmptyLightView : ILightView
     public void ClearColorGrading() { }
     public void SetVolumetricFog(in VolumetricFogSettings settings) { }
     public void ClearVolumetricFog() { }
+    public void SetSkyAtmosphere(in SkyAtmosphereSettings settings) { }
+    public void ClearSkyAtmosphere() { }
 }
 
 // Pure-managed deterministic recorder for ReplayRunner and headless unit tests (Spec 0289 R5).
@@ -237,6 +287,7 @@ public sealed class HeadlessLightView : ILightView
     private ContactShadowSettings _contactShadows = ContactShadowSettings.Off;
     private ColorGradingSettings _colorGrading = ColorGradingSettings.Default;
     private VolumetricFogSettings _volumetricFog = VolumetricFogSettings.Off;
+    private SkyAtmosphereSettings _skyAtmosphere = SkyAtmosphereSettings.Off;
 
     public int Count => _lights.Count;
     public IReadOnlyList<DynamicLight> Lights => _lights;
@@ -245,6 +296,7 @@ public sealed class HeadlessLightView : ILightView
     public ContactShadowSettings CurrentContactShadows => _contactShadows;
     public ColorGradingSettings CurrentColorGrading => _colorGrading;
     public VolumetricFogSettings CurrentVolumetricFog => _volumetricFog;
+    public SkyAtmosphereSettings CurrentSkyAtmosphere => _skyAtmosphere;
 
     public void Clear() => _lights.Clear();
 
@@ -279,6 +331,10 @@ public sealed class HeadlessLightView : ILightView
 
     public void ClearVolumetricFog() => _volumetricFog = VolumetricFogSettings.Off;
 
+    public void SetSkyAtmosphere(in SkyAtmosphereSettings settings) => _skyAtmosphere = settings;
+
+    public void ClearSkyAtmosphere() => _skyAtmosphere = SkyAtmosphereSettings.Off;
+
     public void ClearAll()
     {
         _lights.Clear();
@@ -287,5 +343,6 @@ public sealed class HeadlessLightView : ILightView
         _contactShadows = ContactShadowSettings.Off;
         _colorGrading = ColorGradingSettings.Default;
         _volumetricFog = VolumetricFogSettings.Off;
+        _skyAtmosphere = SkyAtmosphereSettings.Off;
     }
 }

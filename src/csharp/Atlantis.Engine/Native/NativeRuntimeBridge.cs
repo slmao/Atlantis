@@ -56,6 +56,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsVolumetricFog => _abiMinor >= 36u;
     internal bool SupportsPhysicsP2 => _abiMinor >= NativePhysicsConstants.RequiredP2AbiMinor;
     internal bool SupportsPbrDecals => _abiMinor >= 38u;
+    internal bool SupportsSkyAtmosphere => _abiMinor >= 40u;
 
     internal static nint ActiveHandle
     {
@@ -1938,6 +1939,29 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"ClearVolumetricFog failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetSkyAtmosphere(in SkyAtmosphereSettings settings)
+    {
+        if (!SupportsSkyAtmosphere) return;
+        NativeSkyAtmosphereV1 native = NativeSkyAtmosphereV1.From(in settings);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_sky_atmosphere(_handle, &native);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetSkyAtmosphere failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void ClearSkyAtmosphere()
+    {
+        if (!SupportsSkyAtmosphere) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_clear_sky_atmosphere(_handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ClearSkyAtmosphere failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal void SetGlobalWind(in GlobalWind wind)

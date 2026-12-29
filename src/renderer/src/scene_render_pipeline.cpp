@@ -218,6 +218,45 @@ std::optional<SceneRenderPipeline::BloomPipelineArray> SceneRenderPipeline::crea
   return pipelines;
 }
 
+rhi::Pipeline* SceneRenderPipeline::ensureProceduralSkyPipeline() {
+  if (proceduralSkyPipeline_ || proceduralSkyAttempted_) return proceduralSkyPipeline_.get();
+  proceduralSkyAttempted_ = true;
+  const auto* artifact = shaders_.findArtifact("sky/procedural_sky");
+  if (!artifact) return nullptr;
+  const auto fragment = readSpirvFile(artifact->fragmentSpirv);
+  if (!fragment) return nullptr;
+  std::vector<std::uint32_t> vertexStorage;
+  std::span<const std::uint32_t> vertexSpan = shaders_.sky.vertexSpirv;
+  if (vertexSpan.empty()) {
+    auto loadedVert = readSpirvFile(artifact->vertexSpirv);
+    if (!loadedVert) return nullptr;
+    vertexStorage = std::move(*loadedVert);
+    vertexSpan = vertexStorage;
+  }
+  const rhi::VertexInputLayout layout =
+      shaders_.sky.layout.strideBytes != 0U
+          ? shaders_.sky.layout
+          : rhi::VertexInputLayout{sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}};
+  auto created = device_->createPipeline({
+      .vertexShader = {vertexSpan.data(), vertexSpan.size()},
+      .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = layout,
+      .colorFormat = rhi::HdrFormat::Rgba16Float,
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .sampledTextureBindingCount = 0,
+      .hasCameraUniformBinding = true,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = false,
+      .debugName = ATL_DEBUG_NAME("pipeline:procedural_sky"),
+  });
+  if (created.isOk()) {
+    proceduralSkyPipeline_ = std::move(created.value());
+  } else {
+    ATLANTIS_LOG_WARN("Failed to create procedural sky pipeline; falling back to legacy sky");
+  }
+  return proceduralSkyPipeline_.get();
+}
+
 std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::createOutputTransformPipeline(rhi::Format format) {
   const bool useSrgb = isSrgbFormat(format);
   const ShaderPairBlob& pair = useSrgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
@@ -1681,6 +1720,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
           forwardProbeWorldGi ? std::span<rhi::Pipeline* const>(view.forwardProbeGiDraws)
                               : std::span<rhi::Pipeline* const>{},
       .volumetricFog = prepared.volumetricFog ? &*prepared.volumetricFog : nullptr,
+      .proceduralSkyPipeline = (bindings.useProceduralSky && deferredInput == nullptr) ? ensureProceduralSkyPipeline()
+                                                                                       : nullptr,
   });
 }
 
@@ -1872,6 +1913,8 @@ void SceneRenderPipeline::shutdown() noexcept {
   skinnedVertLoadAttempted_ = {};
   shadowMapSampler_.reset();
   shadowMap_.reset();
+  proceduralSkyPipeline_.reset();
+  proceduralSkyAttempted_ = false;
   skyPipeline_.reset();
 }
 

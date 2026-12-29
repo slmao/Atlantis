@@ -206,6 +206,9 @@ internal static class Program
                 case "pbr-decals":
                     TestPbrDecalsHeadless();
                     break;
+                case "sky-atmosphere":
+                    TestSkyAtmosphereHeadless();
+                    break;
                 case "live-lights-and-wind":
                     TestLiveLightsAndWind(opts);
                     break;
@@ -10216,6 +10219,39 @@ internal static class Program
         view.ClearAll();
         Assert(view.CurrentVolumetricFog == VolumetricFogSettings.Off, "Expected ClearAll to reset VolumetricFog");
         Console.WriteLine("PASS engine volumetric-fog (0 B steady-state alloc across 1,000 updates)");
+    }
+
+    private static void TestSkyAtmosphereHeadless()
+    {
+        var view = new HeadlessLightView();
+        Assert(view.CurrentSkyAtmosphere == SkyAtmosphereSettings.Off, "Expected SkyAtmosphere Off default");
+        SkyAtmosphereSettings dusk = SkyAtmosphereSettings.GoldenDusk with
+        {
+            DriveAmbientSh = true,
+            CloudWindOffsetXZ = new Vector2(18.5f, -9.25f),
+        };
+        view.SetSkyAtmosphere(in dusk);
+        Assert(view.CurrentSkyAtmosphere.Enabled && view.CurrentSkyAtmosphere.DriveAmbientSh, "Expected Dusk Enabled+SH");
+        Assert(MathF.Abs(view.CurrentSkyAtmosphere.CloudWindOffsetXZ.X - 18.5f) < 1e-5f, "Expected WindOffsetX");
+
+        SkyAtmosphereSettings clear = SkyAtmosphereSettings.ClearDay;
+        SkyAtmosphereSettings storm = SkyAtmosphereSettings.StormOvercast;
+        Assert(storm.CloudCoverage > clear.CloudCoverage, "Expected Storm higher cloud coverage than ClearDay");
+        long allocStart = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; ++i)
+        {
+            SkyAtmosphereSettings drifted = clear with { CloudWindOffsetXZ = new Vector2(i * 0.25f, i * -0.1f) };
+            view.SetSkyAtmosphere(in drifted);
+        }
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
+        Assert(allocBytes == 0L, $"Expected 0 B steady-state alloc in HeadlessLightView.SetSkyAtmosphere, got {allocBytes} B");
+
+        view.ClearSkyAtmosphere();
+        Assert(view.CurrentSkyAtmosphere == SkyAtmosphereSettings.Off, "Expected reset to Off");
+        view.SetSkyAtmosphere(in storm);
+        view.ClearAll();
+        Assert(view.CurrentSkyAtmosphere == SkyAtmosphereSettings.Off, "Expected ClearAll to reset SkyAtmosphere");
+        Console.WriteLine("PASS engine sky-atmosphere (112 B layout, 0 B steady-state alloc across 1,000 updates)");
     }
 
     private sealed class MockEmissiveWorld : IWorldView

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace atlantis::runtime {
 namespace {
@@ -161,6 +162,66 @@ renderer::ViewVolumetricFogSettings toRendererVolumetricFog(const VolumetricFogS
   };
 }
 
+bool DynamicLightHost::validateSkyAtmosphere(const SkyAtmosphereSettings& s) noexcept {
+  return std::isfinite(s.turbidity) && s.turbidity >= 1.0f && s.turbidity <= 10.0f &&
+         std::isfinite(s.rayleighScale) && s.rayleighScale >= 0.0f && s.rayleighScale <= 4.0f &&
+         std::isfinite(s.mieScale) && s.mieScale >= 0.0f && s.mieScale <= 4.0f &&
+         std::isfinite(s.mieG) && s.mieG >= 0.0f && s.mieG <= 0.95f &&
+         std::isfinite(s.sunDiskIntensity) && s.sunDiskIntensity >= 0.0f && s.sunDiskIntensity <= 100.0f &&
+         std::isfinite(s.sunDiskAngularRadiusDeg) && s.sunDiskAngularRadiusDeg >= 0.1f &&
+         s.sunDiskAngularRadiusDeg <= 10.0f &&
+         std::isfinite(s.exposure) && s.exposure >= 0.05f && s.exposure <= 8.0f &&
+         isFinite3(s.zenithTint) && s.zenithTint[0] >= 0.0f && s.zenithTint[1] >= 0.0f && s.zenithTint[2] >= 0.0f &&
+         isFinite3(s.horizonTint) && s.horizonTint[0] >= 0.0f && s.horizonTint[1] >= 0.0f &&
+         s.horizonTint[2] >= 0.0f &&
+         isFinite3(s.groundAlbedo) && s.groundAlbedo[0] >= 0.0f && s.groundAlbedo[1] >= 0.0f &&
+         s.groundAlbedo[2] >= 0.0f &&
+         std::isfinite(s.groundHorizonBlend) && s.groundHorizonBlend >= 0.0f && s.groundHorizonBlend <= 1.0f &&
+         std::isfinite(s.cloudCoverage) && s.cloudCoverage >= 0.0f && s.cloudCoverage <= 1.0f &&
+         std::isfinite(s.cloudShadowStrength) && s.cloudShadowStrength >= 0.0f && s.cloudShadowStrength <= 1.0f &&
+         std::isfinite(s.cloudLayerOpacity) && s.cloudLayerOpacity >= 0.0f && s.cloudLayerOpacity <= 1.0f &&
+         std::isfinite(s.cloudScaleMeters) && s.cloudScaleMeters >= 1.0f &&
+         std::isfinite(s.cloudSharpness) && s.cloudSharpness >= 0.5f && s.cloudSharpness <= 8.0f &&
+         std::isfinite(s.cloudAltitudeMeters) && s.cloudAltitudeMeters >= 10.0f &&
+         std::isfinite(s.cloudSilverLining) && s.cloudSilverLining >= 0.0f && s.cloudSilverLining <= 4.0f &&
+         std::isfinite(s.cloudWindOffsetXZ[0]) && std::isfinite(s.cloudWindOffsetXZ[1]);
+}
+
+SkyAtmosphereData toGpuSkyAtmosphereData(const SkyAtmosphereSettings& s) noexcept {
+  if (!s.active()) return SkyAtmosphereData{};
+  SkyAtmosphereData out{};
+  const float cosDisk = std::cos(s.sunDiskAngularRadiusDeg * (kPi / 180.0f));
+  out.skyParams0[0] = s.enabled ? 1.0f : 0.0f;
+  out.skyParams0[1] = s.turbidity;
+  out.skyParams0[2] = s.rayleighScale;
+  out.skyParams0[3] = s.mieScale;
+  out.skyParams1[0] = s.mieG;
+  out.skyParams1[1] = s.sunDiskIntensity;
+  out.skyParams1[2] = cosDisk;
+  out.skyParams1[3] = s.exposure;
+  out.skyParams2[0] = s.zenithTint[0];
+  out.skyParams2[1] = s.zenithTint[1];
+  out.skyParams2[2] = s.zenithTint[2];
+  out.skyParams2[3] = s.groundHorizonBlend;
+  out.skyParams3[0] = s.horizonTint[0];
+  out.skyParams3[1] = s.horizonTint[1];
+  out.skyParams3[2] = s.horizonTint[2];
+  out.skyParams3[3] = s.cloudLayerOpacity;
+  out.skyParams4[0] = s.groundAlbedo[0];
+  out.skyParams4[1] = s.groundAlbedo[1];
+  out.skyParams4[2] = s.groundAlbedo[2];
+  out.skyParams4[3] = s.cloudSilverLining;
+  out.cloudParams0[0] = s.cloudCoverage;
+  out.cloudParams0[1] = s.cloudShadowStrength;
+  out.cloudParams0[2] = s.cloudScaleMeters;
+  out.cloudParams0[3] = s.cloudSharpness;
+  out.cloudParams1[0] = s.cloudWindOffsetXZ[0];
+  out.cloudParams1[1] = s.cloudWindOffsetXZ[1];
+  out.cloudParams1[2] = s.cloudAltitudeMeters;
+  out.cloudParams1[3] = 0.0f;
+  return out;
+}
+
 bool DynamicLightHost::setDynamicLights(std::span<const DynamicLightCommand> lights) {
   if (lights.size() > kMaxDynamicLights) return false;
   for (const auto& cmd : lights) {
@@ -316,6 +377,44 @@ bool DynamicLightHost::setVolumetricFog(const VolumetricFogSettings& settings) n
 
 void DynamicLightHost::clearVolumetricFog() noexcept { volumetricFog_ = VolumetricFogSettings{}; }
 
+bool DynamicLightHost::setSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept {
+  if (!validateSkyAtmosphere(settings)) return false;
+  skyAtmosphere_ = settings;
+  return true;
+}
+
+void DynamicLightHost::clearSkyAtmosphere() noexcept {
+  skyAtmosphere_ = SkyAtmosphereSettings{};
+  skyShCacheValid_ = false;
+}
+
+const std::array<float, 36>& DynamicLightHost::resolveProceduralSkyIrradianceSh(
+    const FrameLightingData& lighting) const noexcept {
+  SkyShCacheKey key{};
+  key.gpu = toGpuSkyAtmosphereData(skyAtmosphere_);
+  // Exclude wind drift offset so animated cloud motion never forces SH recomputation.
+  key.gpu.cloudParams1[0] = 0.0f;
+  key.gpu.cloudParams1[1] = 0.0f;
+  key.hasSun = lighting.directionalLightCount > 0u;
+  if (key.hasSun) {
+    const auto& d = lighting.directionalLights[0];
+    key.sunDir = {-d.direction[0], -d.direction[1], -d.direction[2]};
+    key.sunColor = {d.color[0], d.color[1], d.color[2]};
+    key.sunIntensity = d.intensity;
+  }
+  const bool cacheHit =
+      skyShCacheValid_ && std::memcmp(&key.gpu, &skyShCacheKey_.gpu, sizeof(SkyAtmosphereData)) == 0 &&
+      key.hasSun == skyShCacheKey_.hasSun && key.sunDir == skyShCacheKey_.sunDir &&
+      key.sunColor == skyShCacheKey_.sunColor && key.sunIntensity == skyShCacheKey_.sunIntensity;
+  if (!cacheHit) {
+    skyShCache_ = computeProceduralSkyIrradianceSh(
+        key.gpu, Vec3{key.sunDir[0], key.sunDir[1], key.sunDir[2]}, key.sunColor, key.sunIntensity, key.hasSun);
+    skyShCacheKey_ = key;
+    skyShCacheValid_ = true;
+  }
+  return skyShCache_;
+}
+
 void DynamicLightHost::clearAll() noexcept {
   lights_.clear();
   areaLights_.clear();
@@ -323,6 +422,8 @@ void DynamicLightHost::clearAll() noexcept {
   contactShadows_ = ContactShadowSettings{};
   colorGrading_ = ColorGradingSettings{};
   volumetricFog_ = VolumetricFogSettings{};
+  skyAtmosphere_ = SkyAtmosphereSettings{};
+  skyShCacheValid_ = false;
 }
 
 void DynamicLightHost::mergeIntoFrameLighting(FrameLightingData& lighting, LocalLightSpotData& spotData,
