@@ -20,7 +20,14 @@ def summarize_trajectory(
 ) -> dict[str, Any]:
     blocks = {b: [r for r in rounds if r["block"] == b] for b in ("early", "mid", "late")}
     late_rounds = blocks["late"]
-    has_full_blocks = len(blocks["early"]) == 10 and len(blocks["mid"]) == 10 and len(blocks["late"]) == 10 and len(rounds) == 30
+    expected_ids = [f"R{i:02d}" for i in range(1, 31)]
+    round_ids = [r.get("roundId") for r in rounds]
+    has_full_blocks = (
+        round_ids == expected_ids
+        and len(blocks["early"]) == 10
+        and len(blocks["mid"]) == 10
+        and len(blocks["late"]) == 10
+    )
 
     # Never fall back to all rounds when late block is missing (Major 05).
     if not late_rounds:
@@ -59,6 +66,7 @@ def summarize_trajectory(
         "adapter": adapter,
         "mode": mode,
         "full30RoundStructure": has_full_blocks,
+        "distinctRoundCount": len(set(round_ids)),
         "coldStartSetupSeconds": round(cold_start_seconds, 4),
         "primaryEndpoint": {
             "name": "LateVerifiedCost",
@@ -157,16 +165,25 @@ def evaluate_p1_gate(
                 duplicate_ids = True
             arm_b_map[tid] = s
 
-    # Strict 1:1 inner join on trajectoryId (Blocker 05).
+    # Strict 1:1 inner join on trajectoryId; track unpaired trajectories so incomplete pairs cannot silently pass (M03).
     paired_ids = sorted(set(arm_a_map.keys()) & set(arm_b_map.keys()))
+    unpaired_a = sorted(set(arm_a_map.keys()) - set(arm_b_map.keys()))
+    unpaired_b = sorted(set(arm_b_map.keys()) - set(arm_a_map.keys()))
+    excluded = (
+        [{"trajectoryId": tid, "arm": "atlantis_structured", "reason": "unpaired_missing_arm_b"} for tid in unpaired_a]
+        + [{"trajectoryId": tid, "arm": "threejs_equivalent", "reason": "unpaired_missing_arm_a"} for tid in unpaired_b]
+    )
     paired_a = [arm_a_map[tid] for tid in paired_ids]
     paired_b = [arm_b_map[tid] for tid in paired_ids]
     n_paired = len(paired_ids)
+    expected_n = manifest.get("trajectories") if manifest is not None else None
+    has_unpaired_or_missing = bool(excluded) or (isinstance(expected_n, int) and n_paired != expected_n)
 
     # Check whether all paired trajectories are complete 30-round official live trajectories.
     all_complete_30 = n_paired > 0 and all(
         s.get("secondaryMetrics", {}).get("completionRate", {}).get("totalRounds", 0) == 30
-        and s.get("full30RoundStructure", True)
+        and s.get("distinctRoundCount", 30) == 30
+        and s.get("full30RoundStructure", False)
         for s in paired_a + paired_b
     )
     is_formal_live = True
@@ -208,7 +225,7 @@ def evaluate_p1_gate(
         decision = "DRY_RUN_ONLY"
     elif landed_a > 0:
         decision = "NO_GO_PIVOT"
-    elif duplicate_ids or not all_complete_30:
+    elif duplicate_ids or has_unpaired_or_missing or not all_complete_30:
         decision = "INELIGIBLE_SAMPLE"
     elif exploratory:
         decision = "INCONCLUSIVE_EXPLORATORY"
@@ -223,10 +240,11 @@ def evaluate_p1_gate(
 
     return {
         "decision": decision,
-        "formalLiveEligible": is_formal_live and all_complete_30 and not duplicate_ids,
+        "formalLiveEligible": is_formal_live and all_complete_30 and not duplicate_ids and not has_unpaired_or_missing,
         "exploratory": exploratory,
         "pairedTrajectoryCount": n_paired,
         "pairedTrajectoryIds": paired_ids,
+        "excludedTrajectories": excluded,
         "armAMedianLateVerifiedCost": None if med_a in (None, float("inf")) else round(med_a, 4),
         "armAMedianDisplay": "FAILED / ∞" if med_a == float("inf") else (f"{med_a:.3f}s" if med_a is not None else "N/A"),
         "armBMedianLateVerifiedCost": None if med_b in (None, float("inf")) else round(med_b, 4),
@@ -265,18 +283,19 @@ def render_markdown_report(manifest: dict[str, Any], summaries: list[dict[str, A
 
     lines.extend([
         "",
-        "## R10 / R20 / R30 Delivery & Target-Device Checkpoints (Separate Methodology Columns)",
+        "## R10 / R20 / R30 Delivery, Validation Layer & Target-Device Checkpoints (Separate Methodology Columns)",
         "",
-        "| Trajectory | Arm | Round | Delivery / Publish | VVL Hits | Vulkan Window W GPU P95 (ms) | Browser WebGL P95 (ms) |",
-        "|---|---|---|---|---:|---:|---:|",
+        "| Trajectory | Arm | Round | Build / Publish | VVL Status / Hits | Vulkan Tier B2 GPU P95 (ms) | Browser WebGL P95 (ms) |",
+        "|---|---|---|---|---|---:|---:|",
     ])
     for s in summaries:
         for cp in s["secondaryMetrics"]["checkpoints"]:
             v_gpu = cp.get("vulkanWindowWGpuP95Ms")
             b_gpu = cp.get("browserWebglP95Ms")
+            vvl_disp = cp.get("vvlStatus") or str(cp.get("vvlHits", "N/A"))
             lines.append(
                 f"| `{s['trajectoryId']}` | `{s['arm']}` | `{cp['roundId']}` | `{cp.get('publishVerdict', 'N/A')}` | "
-                f"{cp.get('vvlHits', 'N/A')} | {f'{v_gpu:.2f}' if isinstance(v_gpu, (int, float)) else cp.get('vulkanStatus', 'N/A')} | "
+                f"{vvl_disp} | {f'{v_gpu:.2f}' if isinstance(v_gpu, (int, float)) else cp.get('vulkanStatus', 'N/A')} | "
                 f"{f'{b_gpu:.2f}' if isinstance(b_gpu, (int, float)) else cp.get('browserStatus', 'N/A')} |"
             )
     return "\n".join(lines) + "\n"

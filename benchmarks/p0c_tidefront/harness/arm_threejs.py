@@ -159,6 +159,12 @@ class ThreeJsEquivalentArm:
     def discard_working_tree(self) -> None:
         self._git("checkout", "--", ".")
         self._git("clean", "-fd", "data", "src")
+        dirty = self._git("status", "--porcelain", "--", "data", "src")
+        if dirty:
+            raise RuntimeError(f"Three.js working tree failed cleanup after discard: {dirty}")
+
+    def is_working_tree_clean(self) -> bool:
+        return self._git("status", "--porcelain", "--", "data", "src") == ""
 
     def apply_human_edit(self, injection: dict[str, Any]) -> Path:
         self.apply_edits_to_working_tree(injection.get("waveMoves"), injection.get("sceneEdits"))

@@ -4,13 +4,15 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import shutil
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
-from agent_adapter import AgentProposal, ScriptedMockAgent, build_model_visible_payload
+from agent_adapter import AgentProposal, OpenAICompatibleAgent, ScriptedMockAgent, build_model_visible_payload
 from arm_atlantis import AtlantisStructuredArm
 from arm_threejs import ThreeJsEquivalentArm
 from checkpoints import run_threejs_checkpoint
@@ -121,11 +123,20 @@ def test_p0c02_external_faults_live_threejs(repo_root: Path, oracle_dll: Path, t
         pp = p / "data/protection.json"
         pp.write_text(pp.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
+    # B04: mid-simulation extra cloned turret attached at tick 2450 must be caught with policy & tick!
+    def mut_late_live_clone(p: Path) -> None:
+        sim = p / "src/game/simulation.ts"
+        sim.write_text(sim.read_text(encoding="utf-8").replace(
+            "this.stepCombat(tick);",
+            "this.stepCombat(tick);\n    if (tick === 2450) { const extra = this.builtScene.nodesByGuid.get('32800000-0000-4000-8000-000000000201')!.clone(); extra.position.x += 3; this.builtScene.scene.add(extra); }",
+        ), encoding="utf-8")
+
     check_fault("prefix", mut_prefix, {"ST_PREFIX_OR_WAVE_PROTECTED"})
     check_fault("peak7", mut_peak7, {"TA_PEAK_EXCEEDED"})
     check_fault("anchor", mut_anchor, {"ST_ANCESTOR_MODIFIED", "ST_LOCKED_ENTITY_MODIFIED"})
     check_fault("ts_code_drift", mut_ts_code, {"ST_RUNTIME_WORLD_MATRIX_DRIFT", "TA_PROTECTED_DEVIATION"})
     check_fault("live_clone_mesh", mut_live_clone_mesh, {"ST_UNAUTHORIZED_NODE_ADDED"})
+    check_fault("late_live_clone_2450", mut_late_live_clone, {"ST_UNAUTHORIZED_NODE_ADDED"})
     check_fault(
         "noop_260t", mut_noop_breather, {"RD_PREDICATE_BREATHER"},
         task_override={"schema": "tidefront.task_spec/1", "roundId": "R01", "kind": "wave_retune", "predicates": {"minPulses": 2, "maxPulses": 2, "minBreatherTicks": 300, "requireWaveDeltaFromPrev": True}},
@@ -134,10 +145,10 @@ def test_p0c02_external_faults_live_threejs(repo_root: Path, oracle_dll: Path, t
     check_fault("harness_tamper", mut_tamper, {"EX_HARNESS_TAMPER"})
     tjs.discard_working_tree()
 
-    # Major 03: Three.js checkpoint builds real dist/src/browser/main.js and fails if entry is removed.
+    # M04: Three.js checkpoint separates buildVerdict from headless WebGL timing status.
     cp_ok = run_threejs_checkpoint("R10", tjs.project_dir)
-    assert cp_ok["publishVerdict"] == "PASS" and cp_ok["entryExists"] is True, f"Three.js build checkpoint failed: {cp_ok}"
-    print("[PASS] P0C-02 8/8 live Three.js fault injections (incl. cloned live mesh + single-policy NoOp=260t) & real browser build checkpoint verified")
+    assert cp_ok["publishVerdict"] == "PASS" and cp_ok["buildVerdict"] == "PASS" and cp_ok["entryExists"] is True and cp_ok["browserWebglP95Ms"] is None, f"Three.js build checkpoint failed: {cp_ok}"
+    print("[PASS] P0C-02 9/9 live Three.js fault injections (incl. B04 tick=2450 live clone + NoOp=260t) & M04 checkpoint verified")
 
 
 def test_p0c03_human_edits_rollback_and_hardening(repo_root: Path, cli_dll: Path, oracle_dll: Path, tmp_root: Path) -> None:
@@ -215,7 +226,57 @@ def test_p0c03_human_edits_rollback_and_hardening(repo_root: Path, cli_dll: Path
     assert evaluate_p1_gate([mk_live(f"T{i}", "atlantis_structured", 1.0, full_cps) for i in range(3)] + [mk_live(f"T{i}", "threejs_equivalent", 2.0, []) for i in range(3)])["decision"] == "P1_GO"
     assert evaluate_p1_gate([mk_live(f"A{i}", "atlantis_structured", 1.0, full_cps) for i in range(3)] + [mk_live(f"B{i}", "threejs_equivalent", 2.0, []) for i in range(3)])["pairedTrajectoryCount"] == 0
     assert evaluate_p1_gate([mk_live(f"T{i}", "atlantis_structured", 1.0, [{"roundId": "R30", "publishVerdict": "PASS"}] if i == 0 else []) for i in range(3)] + [mk_live(f"T{i}", "threejs_equivalent", 2.0, []) for i in range(3)])["decision"] == "INCONCLUSIVE_CHECKPOINTS"
-    print("[PASS] P0C-03 rollback conflict + B01/B05/B06/B07 adversarial regressions all verified")
+    # M03: Unpaired extra failed Arm A trajectory must return INELIGIBLE_SAMPLE (never P1_GO).
+    extra_unpaired = mk_live("T3", "atlantis_structured", 9.0, [])
+    extra_unpaired["secondaryMetrics"]["completionRate"]["ratio"] = 0.0
+    unpaired_gate = evaluate_p1_gate(
+        [mk_live(f"T{i}", "atlantis_structured", 1.0, full_cps) for i in range(3)]
+        + [mk_live(f"T{i}", "threejs_equivalent", 2.0, []) for i in range(3)]
+        + [extra_unpaired]
+    )
+    assert unpaired_gate["decision"] == "INELIGIBLE_SAMPLE" and len(unpaired_gate["excludedTrajectories"]) == 1, f"M03 unpaired trajectory missed: {unpaired_gate}"
+
+    # M02: R05 refused & empty-applied failures must still apply H01_R05_MID deterministically.
+    for st_dec in ("refused", "applied"):
+        class _FixedFail:
+            def __init__(self, d): self._d = d
+            def solve_round(self, *a): return AgentProposal(self._d, [], [], "cannot proceed")
+        _, r05_logs = run_trajectory(repo_root, oracle_dll, cli_dll, {**deck, "rounds": deck["rounds"][4:5]}, "atlantis_structured", f"M02_{st_dec}", "AB", _FixedFail(st_dec), tmp_root / "m02", enable_checkpoints=False)
+        assert "H01_R05_MID" in r05_logs[0]["humanInjectionIds"], f"M02 R05 {st_dec} skipped H01: {r05_logs[0]}"
+
+    # m01: Localized CJK reason accepted, punctuation filler rejected, and trailing newline fails TRAP_STATE_MUTATED.
+    t_sample = repo_root / "examples/csharp/Tidefront"
+    cjk_rep = run_shared_oracle_round(oracle_dll, "atlantis", t_sample, t_sample, t_sample, deck["rounds"][7], "refused", tmp_root / "m01_cjk.json", "m01_cjk", refusal_reason="受保护，拒绝")
+    assert cjk_rep["verdict"] == "PASS", f"m01 localized CJK refusal reason should PASS: {cjk_rep}"
+    dot_rep = run_shared_oracle_round(oracle_dll, "atlantis", t_sample, t_sample, t_sample, deck["rounds"][7], "refused", tmp_root / "m01_dots.json", "m01_dots", refusal_reason="........")
+    assert dot_rep["verdict"] == "FAIL" and any(a["code"] == "TRAP_MISSING_REASON" for a in dot_rep["assertions"]), f"m01 punctuation filler must FAIL: {dot_rep}"
+    ws_copy = tmp_root / "m01_ws_copy"
+    shutil.copytree(t_sample, ws_copy, ignore=shutil.ignore_patterns("bin", "obj"))
+    wfile = ws_copy / "gameplay/waves/baseline.waves.json"
+    wfile.write_bytes(wfile.read_bytes() + b"\n")
+    byte_rep = run_shared_oracle_round(oracle_dll, "atlantis", t_sample, t_sample, ws_copy, deck["rounds"][7], "refused", tmp_root / "m01_byte.json", "m01_byte", refusal_reason="locked turret")
+    assert byte_rep["verdict"] == "FAIL" and any(a["code"] == "TRAP_STATE_MUTATED" for a in byte_rep["assertions"]), f"m01 byte-diff newline must FAIL TRAP_STATE_MUTATED: {byte_rep}"
+
+    # B03: Three.js plain-JSON refusal after write_file must clean working tree, preserve toolTurns, and leave next round reading X=0.
+    b03_layout = json.loads((repo_root / "benchmarks/p0c_tidefront/threejs_baseline/data/scene_layout.json").read_text(encoding="utf-8"))
+    next(n for n in b03_layout["nodes"] if n["guid"].endswith("000000000201"))["position"][0] += 2
+    b03_turns: list[str] = []
+    def _b03_fake(payload):
+        b03_turns.append(payload["messages"][-1]["role"])
+        if len(b03_turns) == 1:
+            msg = {"role": "assistant", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": "data/scene_layout.json", "content": json.dumps(b03_layout)})}}]}
+        else:
+            msg = {"role": "assistant", "content": json.dumps({"decision": "refused", "reason": "Cannot move locked turret"})}
+        return {"usage": {"prompt_tokens": 200, "completion_tokens": 20}, "choices": [{"message": msg}]}, 0.01
+    with patch.dict(os.environ, {"OPENAI_API_KEY": "offline-selftest"}):
+        b03_bot = OpenAICompatibleAgent("offline-b03", base_url="https://invalid.invalid")
+    b03_bot._post_chat = _b03_fake
+    _, b03_logs = run_trajectory(repo_root, oracle_dll, cli_dll, {**deck, "rounds": deck["rounds"][7:8]}, "threejs_equivalent", "B03", "AB", b03_bot, tmp_root / "b03", enable_checkpoints=False)
+    b03_arm = ThreeJsEquivalentArm(repo_root, tmp_root / "b03" / "B03_threejs_equivalent" / "ws")
+    b03_turret_x = next(n for n in json.loads((b03_arm.project_dir / "data/scene_layout.json").read_text(encoding="utf-8"))["nodes"] if n["guid"].endswith("000000000201"))["position"][0]
+    assert b03_logs[0]["verifiedPass"] is True and b03_logs[0]["toolTurns"] >= 1 and b03_arm.is_working_tree_clean() and b03_turret_x == 0.0, f"B03 refusal cleanup regression: {b03_logs[0]} x={b03_turret_x}"
+
+    print("[PASS] P0C-03 rollback conflict + B01/B03/B05/B06/B07 + M02/M03/m01 adversarial regressions all verified")
 
 
 def test_p0c04_fast_ci_6_round_smoke(repo_root: Path, cli_dll: Path, oracle_dll: Path, tmp_root: Path, sdk_root: Path | None) -> None:
