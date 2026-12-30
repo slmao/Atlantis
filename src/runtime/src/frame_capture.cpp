@@ -978,7 +978,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                                  !variant.camera.camera.depthOfField.active();
       const auto clip = renderer::cameraViewProjection(camera.view, camera.projection);
       if (waterHost_.hasWaterSurfaces()) {
-        if (auto w = waterHost_.prepareForFrame(*device_, extent, camera.view, camera.projection, clip, needLateBlend)) {
+        if (auto w = waterHost_.prepareForFrame(*device_, extent, camera.view, camera.projection, clip, needLateBlend,
+                                                nullptr, {}, lightHost_.surfaceRealism().waterRainIntensity)) {
           screenshotWater.emplace(*w);
         }
         if (screenshotWater) {
@@ -1244,16 +1245,22 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto& active = variant.camera;
     FrameLightingData variantLighting = variant.lighting;
     std::optional<DirectionalShadowCascadeData> cascadeData;
+    const SurfaceRealismSettings& lookRealism = lightHost_.surfaceRealism();
     if (scratch->cascadeShadow && scratch->cascadeTileSize > 0 && variantLighting.directionalLightCount != 0 &&
         variant.shadowCascadeDistance > 0.0f) {
       const auto& dir = variantLighting.directionalLights[0].direction;
       cascadeData = computeDirectionalShadowCascades(camera, Vec3{dir[0], dir[1], dir[2]},
                                                      variant.shadowCascadeDistance, scratch->cascadeTileSize);
+      if (lookRealism.shadowSoftnessTan > 0.0f) {
+        cascadeData->params[2] = lookRealism.shadowSoftnessTan;
+        cascadeData->params[3] = lookRealism.shadowMaxPenumbraTexels;
+      }
       variantLighting.directionalShadowCascadeCount = kDirectionalShadowCascadeCount;
     } else {
       variantLighting.directionalShadowCascadeCount = 0;
     }
-    const SkyAtmosphereData lookSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+    SkyAtmosphereData lookSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+    lookSkyData.cloudParams1[3] = lookRealism.foliageTranslucency;
     const std::array<float, 36>* lookIrradiance =
         (lightHost_.skyAtmosphere().enabled && lightHost_.skyAtmosphere().driveAmbientSh)
             ? &lightHost_.resolveProceduralSkyIrradianceSh(variantLighting)
@@ -2450,6 +2457,10 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         const auto& gpuDir = lighting.value().directionalLights[0].direction;
         cascadeData = computeDirectionalShadowCascades(
             camera.value(), Vec3{gpuDir[0], gpuDir[1], gpuDir[2]}, shadowCascadeDistance, cascadeTileSize);
+        if (lightHost_.surfaceRealism().shadowSoftnessTan > 0.0f) {
+          cascadeData.params[2] = lightHost_.surfaceRealism().shadowSoftnessTan;
+          cascadeData.params[3] = lightHost_.surfaceRealism().shadowMaxPenumbraTexels;
+        }
         lighting.value().directionalShadowCascadeCount = kDirectionalShadowCascadeCount;
         directionalCascades.emplace(renderer::DirectionalShadowCascadeInput{
             .atlas = *cascadeShadowAtlas,
@@ -2470,7 +2481,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     *reinterpret_cast<FrameLightingData*>(cameraData + 32) = lighting.value();
     *reinterpret_cast<CameraWorldPositionData*>(cameraData + kCameraUniformWorldPositionOffsetBytes / sizeof(float)) =
         camWorldPos;
-    const SkyAtmosphereData screenshotSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+    SkyAtmosphereData screenshotSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+    screenshotSkyData.cloudParams1[3] = lightHost_.surfaceRealism().foliageTranslucency;
     if (lightHost_.skyAtmosphere().enabled && lightHost_.skyAtmosphere().driveAmbientSh) {
       writeEnvironmentIrradianceSh(
           std::span<float, 36>(cameraData + kCameraUniformIrradianceShOffsetBytes / sizeof(float), 36),
@@ -2534,7 +2546,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       if (waterHost_.hasWaterSurfaces()) {
         if (auto w = waterHost_.prepareForFrame(*device_, extent, prepared.beautyCamera.view,
                                                 prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                                needLateBlend)) {
+                                                needLateBlend, nullptr, {},
+                                                lightHost_.surfaceRealism().waterRainIntensity)) {
           captureGiWater.emplace(*w);
         }
       }
@@ -2742,6 +2755,10 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       cascadeData = computeDirectionalShadowCascades(
           camera.value(), Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowCascadeDistance,
           cascadeTileSize);
+      if (lightHost_.surfaceRealism().shadowSoftnessTan > 0.0f) {
+        cascadeData.params[2] = lightHost_.surfaceRealism().shadowSoftnessTan;
+        cascadeData.params[3] = lightHost_.surfaceRealism().shadowMaxPenumbraTexels;
+      }
       lighting.value().directionalShadowCascadeCount = kDirectionalShadowCascadeCount;
       directionalCascades.emplace(renderer::DirectionalShadowCascadeInput{
           .atlas = *cascadeShadowAtlas,
@@ -2765,7 +2782,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   const std::array<float, 3> cameraWorldPosition{cameraWorldPositionData->x, cameraWorldPositionData->y,
                                                  cameraWorldPositionData->z};
   const auto activeCam = toRendererCameraState(camera.value(), activeCamera->worldMatrix, *cameraWorldPositionData);
-  const SkyAtmosphereData forwardSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+  SkyAtmosphereData forwardSkyData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+  forwardSkyData.cloudParams1[3] = lightHost_.surfaceRealism().foliageTranslucency;
   if (lightHost_.skyAtmosphere().enabled && lightHost_.skyAtmosphere().driveAmbientSh) {
     writeEnvironmentIrradianceSh(
         std::span<float, 36>(cameraData + kCameraUniformIrradianceShOffsetBytes / sizeof(float), 36),
@@ -2898,7 +2916,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         hasTransparentDraw && !(temporal && temporal->composition) && !(dof && dof->continuation);
     if (waterHost_.hasWaterSurfaces()) {
       if (auto w = waterHost_.prepareForFrame(*device_, extent, camera.value().view, camera.value().projection,
-                                              primaryClip, needLateBlend)) {
+                                              primaryClip, needLateBlend, nullptr, {},
+                                              lightHost_.surfaceRealism().waterRainIntensity)) {
         captureForwardWater.emplace(*w);
       }
     }

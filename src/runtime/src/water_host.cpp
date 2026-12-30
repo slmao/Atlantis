@@ -353,7 +353,7 @@ void WaterHost::composeSurfaceTransform(const std::array<float, 3>& position,
 }
 
 PreparedWaterCpuData WaterHost::buildPreparedBatches(
-    const std::optional<std::array<float, 16>>& primaryFrustumClip) const {
+    const std::optional<std::array<float, 16>>& primaryFrustumClip, float rainRippleIntensity) const {
   PreparedWaterCpuData out;
   if (commands_.empty()) return out;
 
@@ -392,8 +392,9 @@ PreparedWaterCpuData WaterHost::buildPreparedBatches(
                             cmd.reflectionDistortion};
     rec.normalMapParams = {cmd.normalMapScale, cmd.normalMapStrength, cmd.normalDetailScale, cmd.normalFlowSpeed};
     rec.flowMapParams = {cmd.flowMapStrength, cmd.flowCycleSpeed, cmd.flowFoamBoost, cmd.causticsStrength};
+    const float clampedRain = std::isfinite(rainRippleIntensity) ? std::clamp(rainRippleIntensity, 0.0f, 2.0f) : 0.0f;
     rec.planarAndCausticsParams = {cmd.planarReflectionStrength, cmd.planarReflectionDistortion, cmd.causticsScale,
-                                   0.0f};
+                                   clampedRain};
     const auto recIndex = static_cast<std::uint32_t>(out.records.size());
     out.records.push_back(rec);
 
@@ -413,8 +414,8 @@ PreparedWaterCpuData WaterHost::buildPreparedBatches(
 }
 
 std::vector<atlantis::renderer::WaterSurfaceGpuRecord> WaterHost::buildPreparedRecords(
-    const std::optional<std::array<float, 16>>& primaryFrustumClip) const {
-  return buildPreparedBatches(primaryFrustumClip).records;
+    const std::optional<std::array<float, 16>>& primaryFrustumClip, float rainRippleIntensity) const {
+  return buildPreparedBatches(primaryFrustumClip, rainRippleIntensity).records;
 }
 
 std::optional<atlantis::renderer::WaterPlanarRequest> WaterHost::primaryPlanarRequest() const noexcept {
@@ -819,14 +820,14 @@ std::optional<atlantis::renderer::WaterSurfacesInput> WaterHost::prepareForFrame
     atlantis::rhi::Device& device, atlantis::rhi::Extent2D extent, const std::array<float, 16>& cameraView,
     const std::array<float, 16>& cameraProjection, const std::optional<std::array<float, 16>>& primaryFrustumClip,
     bool needBlendContinuation, atlantis::rhi::HdrColorTarget* externalTransientHdr,
-    const std::array<float, 4>& planarScreenToUv) {
+    const std::array<float, 4>& planarScreenToUv, float rainRippleIntensity) {
   if (!retiredTextures_.empty()) {
     static_cast<void>(device.waitIdle());
     retiredTextures_.clear();
   }
   if (commands_.empty() || initFailed_ || extent.width == 0u || extent.height == 0u) return std::nullopt;
 
-  const PreparedWaterCpuData cpu = buildPreparedBatches(primaryFrustumClip);
+  const PreparedWaterCpuData cpu = buildPreparedBatches(primaryFrustumClip, rainRippleIntensity);
   if (cpu.records.empty()) return std::nullopt;
 
   if (!ensureBaseGpuResources(device)) return std::nullopt;

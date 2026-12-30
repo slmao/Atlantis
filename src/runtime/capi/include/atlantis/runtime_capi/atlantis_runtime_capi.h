@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 41u
+#define ATLANTIS_CAPI_VERSION_MINOR 43u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1770,6 +1770,20 @@ typedef struct AtlantisGiStatsV1 {
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_gi_debug_view(AtlantisRuntime* rt, uint32_t debug_view);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_debug_view(const AtlantisRuntime* rt, uint32_t* out_debug_view);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_stats(const AtlantisRuntime* rt, AtlantisGiStatsV1* out_stats);
+
+/* Zero-pass surface realism controls: metric PCSS, backlit foliage SSS & water rain ripples (v1.43, Spec 0360 / ADR 0394). */
+typedef struct AtlantisSurfaceRealismV1 {
+  uint32_t struct_size;
+  uint32_t flags;                     /* reserved, must be 0 */
+  float shadow_softness_tan;          /* [0.0, 0.15]; 0.0 = exact legacy 5x5 Tent PCF */
+  float shadow_max_penumbra_texels;   /* [1.0, 12.0]; default 6.0 */
+  float foliage_translucency;         /* [0.0, 2.0]; 0.0 = off */
+  float water_rain_intensity;         /* [0.0, 2.0]; 0.0 = off */
+} AtlantisSurfaceRealismV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_surface_realism(AtlantisRuntime* rt,
+                                                          const AtlantisSurfaceRealismV1* settings);
+ATLANTIS_CAPI_API int32_t atlantis_rt_clear_surface_realism(AtlantisRuntime* rt);
 
 #ifdef __cplusplus
 }

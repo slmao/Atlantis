@@ -209,6 +209,9 @@ internal static class Program
                 case "sky-atmosphere":
                     TestSkyAtmosphereHeadless();
                     break;
+                case "surface-realism":
+                    TestSurfaceRealismHeadless();
+                    break;
                 case "live-lights-and-wind":
                     TestLiveLightsAndWind(opts);
                     break;
@@ -10252,6 +10255,37 @@ internal static class Program
         view.ClearAll();
         Assert(view.CurrentSkyAtmosphere == SkyAtmosphereSettings.Off, "Expected ClearAll to reset SkyAtmosphere");
         Console.WriteLine("PASS engine sky-atmosphere (112 B layout, 0 B steady-state alloc across 1,000 updates)");
+    }
+
+    private static void TestSurfaceRealismHeadless()
+    {
+        var view = new HeadlessLightView();
+        Assert(view.CurrentSurfaceRealism == SurfaceRealismSettings.Off, "Expected SurfaceRealism Off default");
+        SurfaceRealismSettings dusk = SurfaceRealismSettings.GoldenDusk;
+        SurfaceRealismSettings storm = SurfaceRealismSettings.StormRain;
+        Assert(dusk.ShadowSoftnessTan > 0.0f && dusk.FoliageTranslucency > 0.5f && dusk.WaterRainIntensity == 0.0f,
+            "Expected GoldenDusk PCSS+SSS without rain");
+        Assert(storm.WaterRainIntensity > 1.0f && storm.ShadowSoftnessTan > dusk.ShadowSoftnessTan,
+            "Expected StormRain active water ripples and soft storm penumbra");
+
+        view.SetSurfaceRealism(in dusk);
+        Assert(view.CurrentSurfaceRealism == dusk, "Expected GoldenDusk stored");
+
+        long allocStart = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; ++i)
+        {
+            SurfaceRealismSettings s = storm with { WaterRainIntensity = 0.8f + (i % 10) * 0.05f };
+            view.SetSurfaceRealism(in s);
+        }
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
+        Assert(allocBytes == 0L, $"Expected 0 B steady-state alloc in HeadlessLightView.SetSurfaceRealism, got {allocBytes} B");
+
+        view.ClearSurfaceRealism();
+        Assert(view.CurrentSurfaceRealism == SurfaceRealismSettings.Off, "Expected reset to Off");
+        view.SetSurfaceRealism(in storm);
+        view.ClearAll();
+        Assert(view.CurrentSurfaceRealism == SurfaceRealismSettings.Off, "Expected ClearAll to reset SurfaceRealism");
+        Console.WriteLine("PASS engine surface-realism (24 B layout, 0 B steady-state alloc across 1,000 updates)");
     }
 
     private sealed class MockEmissiveWorld : IWorldView

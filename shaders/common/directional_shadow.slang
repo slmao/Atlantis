@@ -63,8 +63,22 @@ void computeTent5x5Weights(float o, out float w[6]) {
     w[5] = 0.16 * a3;
 }
 
+// Spec 0360 / ADR 0394: rotated Vogel disk offset + IGN rotation for metric PCSS.
+float2 pcssVogelOffset(int index, int sampleCount, float rotationRadians) {
+    float r = sqrt((float(index) + 0.5) / float(sampleCount));
+    float theta = float(index) * 2.39996323 + rotationRadians;
+    return float2(cos(theta), sin(theta)) * r;
+}
+
+float pcssRotationRadians(float2 screenPixel, float3 worldPosition) {
+    float ign = any(screenPixel > float2(0.0, 0.0))
+                    ? frac(52.9829189 * frac(dot(screenPixel, float2(0.06711056, 0.00583715))))
+                    : frac(sin(dot(worldPosition.xz, float2(12.9898, 78.233)) + worldPosition.y * 37.719) * 43758.5453);
+    return ign * 6.2831853;
+}
+
 float sampleDirectionalCascade(uint cascadeIndex, float3 worldPosition, float3 surfaceNormal, float ndotl,
-                               float3 dWorldDx, float3 dWorldDy, out float3 outNdc) {
+                               float3 dWorldDx, float3 dWorldDy, float2 screenPixel, out float3 outNdc) {
     float texelWorld = camera.shadowCascadeTexelWorldSize[cascadeIndex];
     float depthSpan = camera.shadowCascadeDepthSpan[cascadeIndex];
     float sinTheta = sqrt(max(1.0 - ndotl * ndotl, 0.0));
@@ -106,6 +120,47 @@ float sampleDirectionalCascade(uint cascadeIndex, float3 worldPosition, float3 s
         if (!all(isfinite(rpb))) {
             rpb = float2(0.0, 0.0);
         }
+    }
+
+    // Spec 0360 / ADR 0394 D2: opt-in metric variable-penumbra PCSS (0.0 keeps exact 5x5 Tent PCF below).
+    float pcssLightTan = camera.shadowCascadeParams.z;
+    if (pcssLightTan > 0.0) {
+        float maxPenumbra = clamp(camera.shadowCascadeParams.w, 1.0, 12.0);
+        float searchRadius = clamp((28.0 * pcssLightTan) / max(texelWorld, 1e-4), 1.25, maxPenumbra);
+        float2 texelCoord = localUv * tileSize;
+        float2 minTileTex = float2(0.5, 0.5);
+        float2 maxTileTex = float2(tileSize - 0.5, tileSize - 0.5);
+        float rot = pcssRotationRadians(screenPixel, worldPosition);
+
+        float blockerSum = 0.0;
+        float blockerCount = 0.0;
+        [unroll]
+        for (int bi = 0; bi < 8; ++bi) {
+            float2 offTex = pcssVogelOffset(bi, 8, rot) * searchRadius;
+            float2 sampleTex = clamp(texelCoord + offTex, minTileTex, maxTileTex);
+            float mapDepth = shadowMapSampler.SampleLevel((tilePxOrigin + sampleTex) * invAtlasSize, 0.0).r;
+            if (mapDepth < receiverDepth + dot(offTex, rpb)) {
+                blockerSum += mapDepth;
+                blockerCount += 1.0;
+            }
+        }
+        if (blockerCount < 0.5) {
+            return 1.0;
+        }
+
+        float avgBlocker = blockerSum / blockerCount;
+        float blockerDistMeters = max(receiverDepth - avgBlocker, 0.0) * depthSpan;
+        float penumbraTexels = clamp((blockerDistMeters * pcssLightTan) / max(texelWorld, 1e-4), 0.75, maxPenumbra);
+
+        float visAcc = 0.0;
+        [unroll]
+        for (int fi = 0; fi < 16; ++fi) {
+            float2 offTex = pcssVogelOffset(fi, 16, rot) * penumbraTexels;
+            float2 sampleTex = clamp(texelCoord + offTex, minTileTex, maxTileTex);
+            float mapDepth = shadowMapSampler.SampleLevel((tilePxOrigin + sampleTex) * invAtlasSize, 0.0).r;
+            visAcc += (receiverDepth + dot(offTex, rpb) <= mapDepth) ? 1.0 : 0.0;
+        }
+        return visAcc * (1.0 / 16.0);
     }
 
     // ADR 0280 D1: 5x5 Tent PCF over 6x6 texel footprint via 3x3 tile-clamped GatherRed (9 fetches).
@@ -163,7 +218,7 @@ float sampleDirectionalCascade(uint cascadeIndex, float3 worldPosition, float3 s
 }
 
 float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndotl,
-                          float3 dWorldDx, float3 dWorldDy) {
+                          float3 dWorldDx, float3 dWorldDy, float2 screenPixel = float2(0.0, 0.0)) {
     float cloudVis = 1.0;
     if (camera.directionalLightCount > 0u) {
         cloudVis = evaluateCloudShadowFactor(worldPosition, normalize(-camera.directionalLights[0].direction),
@@ -178,7 +233,7 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
             if (chosenCascade == 4u) {
                 float3 ndc;
                 float sampleVis = sampleDirectionalCascade(c, worldPosition, surfaceNormal, ndotl,
-                                                           dWorldDx, dWorldDy, ndc);
+                                                           dWorldDx, dWorldDy, screenPixel, ndc);
                 if (sampleVis >= 0.0) {
                     vis = sampleVis;
                     chosenNdc = ndc;
@@ -193,7 +248,7 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
         if (chosenCascade < 3u && (edge > 0.90 || chosenNdc.z > 0.97)) {
             float3 nextNdc;
             float nextVis = sampleDirectionalCascade(chosenCascade + 1u, worldPosition, surfaceNormal, ndotl,
-                                                     dWorldDx, dWorldDy, nextNdc);
+                                                     dWorldDx, dWorldDy, screenPixel, nextNdc);
             if (nextVis >= 0.0) {
                 float blend = max(saturate((edge - 0.90) / 0.095), saturate((chosenNdc.z - 0.97) / 0.03));
                 vis = lerp(vis, nextVis, blend);

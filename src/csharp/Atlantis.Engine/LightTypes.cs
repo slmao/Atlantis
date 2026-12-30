@@ -233,6 +233,19 @@ public readonly record struct SkyAtmosphereSettings(
         0.25f, 0.76f, 0.52f, 0.92f, 190.0f, 1.6f, 360.0f, 0.40f, Vector2.Zero);
 }
 
+// Zero-pass surface realism controls: metric PCSS soft shadows, backlit foliage SSS & water rain ripples (Spec 0360 / C ABI v1.43).
+public readonly record struct SurfaceRealismSettings(
+    float ShadowSoftnessTan = 0.0f,
+    float ShadowMaxPenumbraTexels = 6.0f,
+    float FoliageTranslucency = 0.0f,
+    float WaterRainIntensity = 0.0f)
+{
+    public static SurfaceRealismSettings Off => new(0.0f, 6.0f, 0.0f, 0.0f);
+    public static SurfaceRealismSettings ClearDay => new(0.024f, 6.0f, 0.55f, 0.0f);
+    public static SurfaceRealismSettings GoldenDusk => new(0.036f, 7.5f, 0.85f, 0.0f);
+    public static SurfaceRealismSettings StormRain => new(0.048f, 8.0f, 0.35f, 1.15f);
+}
+
 // Immediate-mode dynamic local light and atmosphere override surface exposed on IGameContext.Lights (Spec 0289 R5).
 public interface ILightView
 {
@@ -256,6 +269,9 @@ public interface ILightView
     // Procedural physical sky atmosphere & lockstep drifting cloud shadows (Spec 0356 / C ABI v1.40).
     void SetSkyAtmosphere(in SkyAtmosphereSettings settings) { }
     void ClearSkyAtmosphere() { }
+    // Zero-pass surface realism controls: PCSS, backlit foliage SSS & water rain ripples (Spec 0360 / C ABI v1.43).
+    void SetSurfaceRealism(in SurfaceRealismSettings settings) { }
+    void ClearSurfaceRealism() { }
 }
 
 public sealed class EmptyLightView : ILightView
@@ -276,6 +292,8 @@ public sealed class EmptyLightView : ILightView
     public void ClearVolumetricFog() { }
     public void SetSkyAtmosphere(in SkyAtmosphereSettings settings) { }
     public void ClearSkyAtmosphere() { }
+    public void SetSurfaceRealism(in SurfaceRealismSettings settings) { }
+    public void ClearSurfaceRealism() { }
 }
 
 // Pure-managed deterministic recorder for ReplayRunner and headless unit tests (Spec 0289 R5).
@@ -288,6 +306,7 @@ public sealed class HeadlessLightView : ILightView
     private ColorGradingSettings _colorGrading = ColorGradingSettings.Default;
     private VolumetricFogSettings _volumetricFog = VolumetricFogSettings.Off;
     private SkyAtmosphereSettings _skyAtmosphere = SkyAtmosphereSettings.Off;
+    private SurfaceRealismSettings _surfaceRealism = SurfaceRealismSettings.Off;
 
     public int Count => _lights.Count;
     public IReadOnlyList<DynamicLight> Lights => _lights;
@@ -297,6 +316,7 @@ public sealed class HeadlessLightView : ILightView
     public ColorGradingSettings CurrentColorGrading => _colorGrading;
     public VolumetricFogSettings CurrentVolumetricFog => _volumetricFog;
     public SkyAtmosphereSettings CurrentSkyAtmosphere => _skyAtmosphere;
+    public SurfaceRealismSettings CurrentSurfaceRealism => _surfaceRealism;
 
     public void Clear() => _lights.Clear();
 
@@ -335,6 +355,10 @@ public sealed class HeadlessLightView : ILightView
 
     public void ClearSkyAtmosphere() => _skyAtmosphere = SkyAtmosphereSettings.Off;
 
+    public void SetSurfaceRealism(in SurfaceRealismSettings settings) => _surfaceRealism = settings;
+
+    public void ClearSurfaceRealism() => _surfaceRealism = SurfaceRealismSettings.Off;
+
     public void ClearAll()
     {
         _lights.Clear();
@@ -344,5 +368,6 @@ public sealed class HeadlessLightView : ILightView
         _colorGrading = ColorGradingSettings.Default;
         _volumetricFog = VolumetricFogSettings.Off;
         _skyAtmosphere = SkyAtmosphereSettings.Off;
+        _surfaceRealism = SurfaceRealismSettings.Off;
     }
 }

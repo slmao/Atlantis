@@ -4198,4 +4198,44 @@ int32_t atlantis_rt_get_gi_stats(const AtlantisRuntime* rt, AtlantisGiStatsV1* o
   }
 }
 
+int32_t atlantis_rt_set_surface_realism(AtlantisRuntime* rt, const AtlantisSurfaceRealismV1* settings) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisSurfaceRealismV1) == 24u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (settings == nullptr || settings->struct_size != sizeof(AtlantisSurfaceRealismV1)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisSurfaceRealismV1 is null or struct_size mismatch");
+    }
+    if (settings->flags != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisSurfaceRealismV1.flags must be 0");
+    }
+    atlantis::runtime::SurfaceRealismSettings s{};
+    s.shadowSoftnessTan = settings->shadow_softness_tan;
+    s.shadowMaxPenumbraTexels = settings->shadow_max_penumbra_texels;
+    s.foliageTranslucency = settings->foliage_translucency;
+    s.waterRainIntensity = settings->water_rain_intensity;
+    if (!rt->app->setSurfaceRealism(s)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid surface realism parameters");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_surface_realism");
+  }
+}
+
+int32_t atlantis_rt_clear_surface_realism(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    rt->app->clearSurfaceRealism();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_surface_realism");
+  }
+}
+
 }  // extern "C"

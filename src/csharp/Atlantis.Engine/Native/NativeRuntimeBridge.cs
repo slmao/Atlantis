@@ -58,6 +58,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsPbrDecals => _abiMinor >= 38u;
     internal bool SupportsSkyAtmosphere => _abiMinor >= 40u;
     internal bool SupportsGiDebugViews => _abiMinor >= 41u;
+    internal bool SupportsSurfaceRealism => _abiMinor >= 43u;
 
     internal static nint ActiveHandle
     {
@@ -2005,6 +2006,29 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"ClearSkyAtmosphere failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetSurfaceRealism(in SurfaceRealismSettings settings)
+    {
+        if (!SupportsSurfaceRealism) return;
+        NativeSurfaceRealismV1 native = NativeSurfaceRealismV1.From(in settings);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_surface_realism(_handle, &native);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetSurfaceRealism failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void ClearSurfaceRealism()
+    {
+        if (!SupportsSurfaceRealism) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_clear_surface_realism(_handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ClearSurfaceRealism failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal void SetGlobalWind(in GlobalWind wind)

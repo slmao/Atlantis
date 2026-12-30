@@ -35,7 +35,7 @@ struct WaterSurfaceGpuRecord {
     // Spec 0335 / ADR 0369: ripple normal map, flowmap, planar reflection & shallow caustics.
     float4 normalMapParams;         // x: scale, y: strength, z: detailScale, w: flowSpeed
     float4 flowMapParams;           // x: flowStrength, y: cycleSpeed, z: foamBoost, w: causticsStrength
-    float4 planarAndCausticsParams; // x: planarStrength, y: planarDistortion, z: causticsScale, w: reserved
+    float4 planarAndCausticsParams; // x: planarStrength, y: planarDistortion, z: causticsScale, w: rainRippleIntensity (Spec 0360)
 };
 
 static const uint kWaterFlagHasEnvironment = 1u;
@@ -452,6 +452,59 @@ float evaluateShallowCaustics(float2 xz, float scale, float t) {
     return saturate(net0 * 0.65 + net1 * 0.55);
 }
 
+// Spec 0360 / ADR 0394 D4: single jittered Voronoi expanding concentric raindrop ring layer.
+float2 evaluateRainRippleLayer(float2 worldXz, float timeSeconds, float cellScale, float cycleSpeed,
+                               float2 seedOffset, out float impactSparkle) {
+    impactSparkle = 0.0;
+    float2 p = worldXz * cellScale;
+    float2 cell = floor(p);
+    float2 f = frac(p);
+    float2 totalSlope = float2(0.0, 0.0);
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            float2 c = cell + float2(float(dx), float(dy));
+            float phaseHash = hash21(c + seedOffset + float2(73.1, 51.4));
+            float cycleTime = timeSeconds * cycleSpeed + phaseHash;
+            float cycleId = floor(cycleTime);
+            float age = frac(cycleTime);
+            float2 cycleSeed = c + cycleId * float2(13.7, 29.3) + seedOffset;
+            float2 dropOffset = float2(0.18 + 0.64 * hash21(cycleSeed),
+                                       0.18 + 0.64 * hash21(cycleSeed + float2(37.2, 19.8)));
+            float2 dVec = f - (float2(float(dx), float(dy)) + dropOffset);
+            float dist = length(dVec);
+            float ringRadius = age * 0.72;
+            float delta = dist - ringRadius;
+            float waveWidth = 0.085 + 0.055 * age;
+            float env = exp(-(delta * delta) / (waveWidth * waveWidth));
+            float lifeFade = smoothstep(0.0, 0.06, age) * (1.0 - age) * (1.0 - age);
+            float radialMask = 1.0 - smoothstep(0.58, 0.86, dist);
+            float2 dir = dVec / max(dist, 1e-4);
+            totalSlope += dir * (-sin(delta * 38.0) * env * lifeFade * radialMask);
+            float splash = (1.0 - smoothstep(0.0, 0.11, dist)) * (1.0 - smoothstep(0.0, 0.16, age));
+            impactSparkle = max(impactSparkle, splash);
+        }
+    }
+    return totalSlope;
+}
+
+float2 evaluateWaterRainRipples(float2 worldXz, float timeSeconds, float intensity, float camDist,
+                                out float extraRoughness, out float impactSparkle) {
+    extraRoughness = 0.0;
+    impactSparkle = 0.0;
+    float distFade = 1.0 - smoothstep(18.0, 95.0, camDist);
+    float strength = clamp(intensity, 0.0, 2.0) * distFade;
+    if (strength <= 1e-3) return float2(0.0, 0.0);
+    float sp0 = 0.0;
+    float sp1 = 0.0;
+    float2 s0 = evaluateRainRippleLayer(worldXz, timeSeconds, 0.58, 0.72, float2(11.3, 47.9), sp0);
+    float2 s1 = evaluateRainRippleLayer(worldXz, timeSeconds, 1.05, 1.18, float2(83.7, 21.1), sp1);
+    extraRoughness = saturate(0.05 * strength);
+    impactSparkle = saturate((sp0 * 0.65 + sp1 * 0.45) * strength);
+    return (s0 * 0.55 + s1 * 0.35) * strength;
+}
+
 [shader("fragment")]
 float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     int3 pixelAddr = int3(int2(fragCoord.xy), 0);
@@ -492,6 +545,7 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float3 baseUp = normalize(input.baseUp);
     float flowFoam = 0.0;
     float rippleExtraRoughness = 0.0;
+    float rainImpactSparkle = 0.0;
     float2 normalSlope = -waveHG.yz * waveStrength;
     if (rec.normalMapParams.y > 1e-4) {
         float2 texSlope = evaluateTexturedRippleSlope(
@@ -500,6 +554,13 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
         normalSlope = normalSlope * 0.25 + texSlope;
     } else if (rec.flowMapParams.x > 1e-4 && rec.flowMapParams.z > 1e-4) {
         flowFoam = flowMapSampler.Sample(input.localUv).b * rec.flowMapParams.z;
+    }
+    if (rec.planarAndCausticsParams.w > 1e-4) {
+        float rainRough = 0.0;
+        float2 rainSlope = evaluateWaterRainRipples(
+            input.worldPos.xz, rec.lightingAndTime.z, rec.planarAndCausticsParams.w, camDist, rainRough, rainImpactSparkle);
+        normalSlope += rainSlope;
+        rippleExtraRoughness += rainRough;
     }
     float3 N = normalize(baseUp + float3(normalSlope.x, 0.0, normalSlope.y) * depthSlopeMask);
 
@@ -702,6 +763,9 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     }
     if (flowFoam > 1e-4) {
         foamMask = saturate(foamMask + flowFoam * saturate(waterDepth / 0.15));
+    }
+    if (rainImpactSparkle > 1e-4) {
+        foamMask = saturate(foamMask + rainImpactSparkle * 0.22 * saturate(waterDepth / 0.15));
     }
 
     // Lit foam color incorporates scene directional/ambient brightness softly so it never glows unnaturally at night.

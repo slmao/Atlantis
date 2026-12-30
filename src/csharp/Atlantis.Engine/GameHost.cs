@@ -1746,6 +1746,10 @@ public static class GameHost
 
         public void ClearSkyAtmosphere() => _bridge.ClearSkyAtmosphere();
 
+        public void SetSurfaceRealism(in SurfaceRealismSettings settings) => _bridge.SetSurfaceRealism(in settings);
+
+        public void ClearSurfaceRealism() => _bridge.ClearSurfaceRealism();
+
         internal void ResetAfterSceneTransition()
         {
             _count = 0;

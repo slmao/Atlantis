@@ -232,18 +232,38 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     if (resolve.padding == 0u)
 #endif
     {
+        float foliageTranslucency = camera.skyAtmosphere.cloudParams1.w;
+        bool hasFoliageSss = isDeferredFoliageClass(payload.a) && foliageTranslucency > 1e-4;
         for (uint i = 0; i < camera.directionalLightCount; ++i) {
             float3 light = -camera.directionalLights[i].direction;
             float ndotl = max(dot(normal, light), 0.0);
-            if (ndotl > 0.0) {
+            if (ndotl > 0.0 || hasFoliageSss) {
                 float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-                float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor, energyComp);
-                float shadow = computeShadowFactor(worldPosition, normal, ndotl, dWorldDx, dWorldDy);
-                if (i == 0u && shadow > 0.001 && resolve.contactShadowParams.x > 0.0) {
-                    shadow *= evaluateContactShadow(worldPosition, normal, normalize(light), position.xy,
-                                                    resolve.contactShadowParams);
+                float shadow = 0.0;
+                if (ndotl > 0.0) {
+                    float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor, energyComp);
+                    shadow = computeShadowFactor(worldPosition, normal, ndotl, dWorldDx, dWorldDy, position.xy);
+                    if (i == 0u && shadow > 0.001 && resolve.contactShadowParams.x > 0.0) {
+                        shadow *= evaluateContactShadow(worldPosition, normal, normalize(light), position.xy,
+                                                        resolve.contactShadowParams);
+                    }
+                    accumulated += shadow * brdf * radiance * ndotl;
+                } else {
+                    float backNdotL = max(dot(-normal, light), 0.0);
+                    shadow = computeShadowFactor(worldPosition, -normal, backNdotL, dWorldDx, dWorldDy, position.xy);
                 }
-                accumulated += shadow * brdf * radiance * ndotl;
+                // Spec 0360 / ADR 0394 D3: two-sided thin-leaf backlit subsurface transmission.
+                if (hasFoliageSss) {
+                    float3 lightDir = normalize(light);
+                    float3 backH = normalize(lightDir + normal * 0.45);
+                    float viewBack = pow(saturate(dot(view, -backH)), 3.2);
+                    float wrapBack = saturate(dot(-normal, lightDir) * 0.65 + 0.35);
+                    float cloudVis = evaluateCloudShadowFactor(worldPosition, lightDir, camera.skyAtmosphere);
+                    float sssVis = lerp(0.25 * cloudVis, 1.0, shadow);
+                    float3 leafTint = surface.baseColor * float3(1.18, 1.24, 0.72);
+                    accumulated += leafTint * ((1.0 - surface.metallic) * foliageTranslucency * 0.31830989) *
+                                   (viewBack * 0.72 + wrapBack * 0.28) * sssVis * radiance;
+                }
             }
         }
 

@@ -2254,7 +2254,8 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
                               float shadowCascadeDistance, const FogData& fog,
                               const std::vector<renderer::AreaLightGpu>* areaLights = nullptr,
                               const renderer::ViewVolumetricFogSettings* volumetricFog = nullptr,
-                              const SkyAtmosphereData* skyAtmosphere = nullptr) {
+                              const SkyAtmosphereData* skyAtmosphere = nullptr,
+                              const SurfaceRealismSettings* surfaceRealism = nullptr) {
   std::uint64_t digest = 14695981039346656037ULL;
   const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
   for (const auto& draw : draws) {
@@ -2310,6 +2311,14 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
     for (const float v : skyAtmosphere->skyParams4) mix(std::bit_cast<std::uint32_t>(v));
     for (const float v : skyAtmosphere->cloudParams0) mix(std::bit_cast<std::uint32_t>(v));
     mix(std::bit_cast<std::uint32_t>(skyAtmosphere->cloudParams1[2]));
+  }
+  if (surfaceRealism != nullptr && surfaceRealism->active()) {
+    // Mix active surface realism params so live toggles reset TAA while Off keeps exact legacy digest.
+    mix(0x53524541ULL);
+    mix(std::bit_cast<std::uint32_t>(surfaceRealism->shadowSoftnessTan));
+    mix(std::bit_cast<std::uint32_t>(surfaceRealism->shadowMaxPenumbraTexels));
+    mix(std::bit_cast<std::uint32_t>(surfaceRealism->foliageTranslucency));
+    mix(std::bit_cast<std::uint32_t>(surfaceRealism->waterRainIntensity));
   }
   mix(std::bit_cast<std::uint32_t>(shadowOffset));
   mix(std::bit_cast<std::uint32_t>(shadowWidth));
@@ -3243,17 +3252,21 @@ void RuntimeApplication::runFrame() {
       .diffuseGiFarFieldLighting = makeFarFieldLighting(frameLighting, irradianceShSource),
       .hasVfxParticles = vfxHost_.hasVisibleParticles(),
   };
-  const SkyAtmosphereData skyAtmosphereData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+  const SurfaceRealismSettings& surfaceRealism = lightHost_.surfaceRealism();
+  SkyAtmosphereData skyAtmosphereData = toGpuSkyAtmosphereData(lightHost_.skyAtmosphere());
+  skyAtmosphereData.cloudParams1[3] = surfaceRealism.foliageTranslucency;
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
         temporalContent(drawItems, frameLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                        frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog, &skyAtmosphereData);
+                        frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog, &skyAtmosphereData,
+                        &surfaceRealism);
     if (frameLighting.localShadowPointSlot != 0) {
       FrameLightingData fallbackLighting = frameLighting;
       fallbackLighting.localShadowPointSlot = 0;
       prepareInput.temporalContentDigestFallback =
           temporalContent(drawItems, fallbackLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
-                          frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog, &skyAtmosphereData);
+                          frameFog, &areaLightGpuScratch_, &prepareEffects.volumetricFog, &skyAtmosphereData,
+                          &surfaceRealism);
     } else {
       prepareInput.temporalContentDigestFallback = prepareInput.temporalContentDigest;
     }
@@ -3283,6 +3296,10 @@ void RuntimeApplication::runFrame() {
       cascadeData = computeDirectionalShadowCascades(
           unjitteredCam, Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowCascadeDistance,
           liveView_.directionalCascadeTileSize);
+      if (surfaceRealism.shadowSoftnessTan > 0.0f) {
+        cascadeData.params[2] = surfaceRealism.shadowSoftnessTan;
+        cascadeData.params[3] = surfaceRealism.shadowMaxPenumbraTexels;
+      }
       frameLighting.directionalShadowCascadeCount = kDirectionalShadowCascadeCount;
       directionalCascades.emplace(renderer::DirectionalShadowCascadeInput{
           .atlas = *liveView_.directionalCascadeAtlas,
@@ -3348,7 +3365,8 @@ void RuntimeApplication::runFrame() {
           (prepared.planarView && waterPlanarRequest) ? prepared.planarView->screenToUv : std::array<float, 4>{};
       if (auto w = waterHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
                                               prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                              needLateBlend, liveView_.hdrColorTarget.get(), planarScreenToUv)) {
+                                              needLateBlend, liveView_.hdrColorTarget.get(), planarScreenToUv,
+                                              surfaceRealism.waterRainIntensity)) {
         preparedWater.emplace(*w);
       }
     }
@@ -5209,6 +5227,16 @@ void RuntimeApplication::clearSkyAtmosphere() noexcept { lightHost_.clearSkyAtmo
 
 const SkyAtmosphereSettings& RuntimeApplication::skyAtmosphere() const noexcept {
   return lightHost_.skyAtmosphere();
+}
+
+bool RuntimeApplication::setSurfaceRealism(const SurfaceRealismSettings& settings) noexcept {
+  return lightHost_.setSurfaceRealism(settings);
+}
+
+void RuntimeApplication::clearSurfaceRealism() noexcept { lightHost_.clearSurfaceRealism(); }
+
+const SurfaceRealismSettings& RuntimeApplication::surfaceRealism() const noexcept {
+  return lightHost_.surfaceRealism();
 }
 
 bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
