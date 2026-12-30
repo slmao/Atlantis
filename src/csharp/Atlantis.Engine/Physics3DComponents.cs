@@ -600,3 +600,177 @@ public struct DistanceJoint3D
         Flags = (byte)flags,
     };
 }
+
+// Vehicle drivetrain layout preset for VehicleChassis3D (Spec 0359 R2 / ADR 0393 D3).
+public enum VehicleDriveMode : byte
+{
+    FrontWheelDrive = 0,
+    RearWheelDrive = 1,
+    AllWheelDrive = 2,
+}
+
+// Vehicle wheel-ground collision tester shape (Spec 0359 R2 / ADR 0393 D2).
+public enum VehicleCollisionTesterKind : byte
+{
+    Ray = 0,
+    CastSphere = 1,
+    CastCylinder = 2,
+}
+
+// Vehicle transmission shifting mode (Spec 0359 R2 / ADR 0393 D2).
+public enum VehicleTransmissionMode : byte
+{
+    Auto = 0,
+    Manual = 1,
+}
+
+// Bitflags for VehicleChassis3D scene component (Spec 0359 R3 / ADR 0393 D3).
+[Flags]
+public enum VehicleChassis3DFlags : uint
+{
+    None = 0u,
+    Enabled = 1u << 0,
+    EnableSuspensionForcePoint = 1u << 1,
+    Default = Enabled,
+}
+
+// 84-byte sequential C11-blittable wheeled vehicle chassis component (Spec 0359 R3 / ADR 0393 D3).
+[StructLayout(LayoutKind.Sequential)]
+public struct VehicleChassis3D
+{
+    public float EngineMaxTorque;
+    public float EngineMinRpm;
+    public float EngineMaxRpm;
+    public float EngineInertia;
+    public float ShiftUpRpm;
+    public float ShiftDownRpm;
+    public float ClutchStrength;
+    public float DifferentialLimitedSlipRatio;
+    public float AntiRollStiffnessFront;
+    public float AntiRollStiffnessRear;
+    public float MaxPitchRollDegrees;
+    public Vector3 LocalUp;
+    public Vector3 LocalForward;
+    public uint WheelCollisionMask;
+    public uint TagId;
+    public uint Flags;
+    public byte DriveMode;
+    public byte CollisionTesterKind;
+    public byte TransmissionMode;
+    public byte Reserved0;
+
+    public static VehicleChassis3D Create(
+        VehicleDriveMode driveMode = VehicleDriveMode.AllWheelDrive,
+        VehicleCollisionTesterKind collisionTester = VehicleCollisionTesterKind.CastCylinder,
+        VehicleTransmissionMode transmissionMode = VehicleTransmissionMode.Auto,
+        float engineMaxTorque = 550.0f,
+        float engineMinRpm = 1000.0f,
+        float engineMaxRpm = 6500.0f,
+        float engineInertia = 0.5f,
+        float shiftUpRpm = 4500.0f,
+        float shiftDownRpm = 2000.0f,
+        float clutchStrength = 10.0f,
+        float differentialLimitedSlipRatio = 1.4f,
+        float antiRollStiffnessFront = 1400.0f,
+        float antiRollStiffnessRear = 1400.0f,
+        float maxPitchRollDegrees = 60.0f,
+        Vector3? localUp = null,
+        Vector3? localForward = null,
+        uint wheelCollisionMask = PhysicsLayers.World,
+        uint tagId = 0u,
+        VehicleChassis3DFlags flags = VehicleChassis3DFlags.Default) => new()
+    {
+        EngineMaxTorque = engineMaxTorque,
+        EngineMinRpm = engineMinRpm,
+        EngineMaxRpm = engineMaxRpm,
+        EngineInertia = engineInertia,
+        ShiftUpRpm = shiftUpRpm,
+        ShiftDownRpm = shiftDownRpm,
+        ClutchStrength = clutchStrength,
+        DifferentialLimitedSlipRatio = differentialLimitedSlipRatio,
+        AntiRollStiffnessFront = antiRollStiffnessFront,
+        AntiRollStiffnessRear = antiRollStiffnessRear,
+        MaxPitchRollDegrees = maxPitchRollDegrees,
+        LocalUp = localUp ?? Vector3.UnitY,
+        LocalForward = localForward ?? Vector3.UnitZ,
+        WheelCollisionMask = wheelCollisionMask,
+        TagId = tagId,
+        Flags = (uint)flags,
+        DriveMode = (byte)driveMode,
+        CollisionTesterKind = (byte)collisionTester,
+        TransmissionMode = (byte)transmissionMode,
+    };
+}
+
+// Bitflags for VehicleWheel3D scene component (Spec 0359 R3 / ADR 0393 D3).
+[Flags]
+public enum VehicleWheel3DFlags : byte
+{
+    None = 0,
+    Enabled = 1 << 0,
+    Steerable = 1 << 1,
+    Driven = 1 << 2,
+    HandBrake = 1 << 3,
+    SyncVisualEntity = 1 << 4,
+    DefaultFront = Enabled | Steerable | Driven | SyncVisualEntity,
+    DefaultRear = Enabled | Driven | HandBrake | SyncVisualEntity,
+}
+
+// 72-byte sequential C11-blittable wheeled vehicle wheel component (Spec 0359 R3 / ADR 0393 D3).
+[StructLayout(LayoutKind.Sequential)]
+public struct VehicleWheel3D
+{
+    public Vector3 LocalPosition;
+    public Vector3 SuspensionDirection;
+    public float SuspensionMinLength;
+    public float SuspensionMaxLength;
+    public float SuspensionFrequency;
+    public float SuspensionDamping;
+    public float Radius;
+    public float Width;
+    public float MaxSteerDegrees;
+    public float MaxBrakeTorque;
+    public float MaxHandBrakeTorque;
+    public float LongitudinalFriction;
+    public float LateralFriction;
+    public byte AxleIndex;
+    public byte WheelSide;
+    public byte Flags;
+    public byte Reserved0;
+
+    public static VehicleWheel3D Create(
+        Vector3 localPosition,
+        byte axleIndex,
+        byte wheelSide,
+        float radius = 0.36f,
+        float width = 0.24f,
+        float suspensionMinLength = 0.15f,
+        float suspensionMaxLength = 0.55f,
+        float suspensionFrequency = 1.8f,
+        float suspensionDamping = 0.65f,
+        float maxSteerDegrees = 30.0f,
+        float maxBrakeTorque = 1800.0f,
+        float maxHandBrakeTorque = 3500.0f,
+        float longitudinalFriction = 1.25f,
+        float lateralFriction = 1.35f,
+        Vector3? suspensionDirection = null,
+        VehicleWheel3DFlags? flags = null) => new()
+    {
+        LocalPosition = localPosition,
+        SuspensionDirection = suspensionDirection ?? -Vector3.UnitY,
+        SuspensionMinLength = suspensionMinLength,
+        SuspensionMaxLength = suspensionMaxLength,
+        SuspensionFrequency = suspensionFrequency,
+        SuspensionDamping = suspensionDamping,
+        Radius = radius,
+        Width = width,
+        MaxSteerDegrees = axleIndex == 0 ? maxSteerDegrees : 0.0f,
+        MaxBrakeTorque = maxBrakeTorque,
+        MaxHandBrakeTorque = axleIndex > 0 ? maxHandBrakeTorque : 0.0f,
+        LongitudinalFriction = longitudinalFriction,
+        LateralFriction = lateralFriction,
+        AxleIndex = axleIndex,
+        WheelSide = wheelSide,
+        Flags = (byte)(flags ?? (axleIndex == 0 ? VehicleWheel3DFlags.DefaultFront : VehicleWheel3DFlags.DefaultRear)),
+    };
+}

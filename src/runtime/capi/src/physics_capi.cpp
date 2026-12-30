@@ -30,6 +30,13 @@ struct AtlantisPhysicsWorld {
   mutable std::vector<atlantis::physics::CharacterState> charStateScratch;
   std::vector<atlantis::physics::JointControlInput> jointControlScratch;
   mutable std::vector<atlantis::physics::JointState> jointStateScratch;
+  std::vector<atlantis::physics::RagdollPartDesc> ragdollPartDescScratch;
+  std::vector<atlantis::physics::RagdollPartPose> ragdollPoseScratch;
+  mutable std::vector<atlantis::physics::RagdollPartState> ragdollStateScratch;
+  std::vector<atlantis::physics::VehicleWheelDesc> vehicleWheelDescScratch;
+  std::vector<atlantis::physics::VehicleControlInput> vehicleControlScratch;
+  mutable std::vector<atlantis::physics::VehicleState> vehicleStateScratch;
+  mutable std::vector<atlantis::physics::VehicleWheelState> vehicleWheelStateScratch;
 };
 
 namespace {
@@ -57,6 +64,22 @@ static_assert(sizeof(AtlantisPhysicsJointHandle) == 16u);
 static_assert(sizeof(AtlantisPhysicsJointCreateDescV1) == 256u);
 static_assert(sizeof(AtlantisPhysicsJointControlV1) == 112u);
 static_assert(sizeof(AtlantisPhysicsJointStateV1) == 128u);
+static_assert(sizeof(AtlantisPhysicsRagdollHandle) == 16u);
+static_assert(sizeof(AtlantisPhysicsRagdollPartDescV1) == 176u);
+static_assert(sizeof(AtlantisPhysicsRagdollPartPoseV1) == 32u);
+static_assert(sizeof(AtlantisPhysicsRagdollPartStateV1) == 112u);
+static_assert(sizeof(AtlantisPhysicsVehicleHandle) == 16u);
+static_assert(sizeof(AtlantisPhysicsVehicleWheelDescV1) == 160u);
+static_assert(sizeof(AtlantisPhysicsVehicleDifferentialDescV1) == 24u);
+static_assert(sizeof(AtlantisPhysicsVehicleAntiRollBarDescV1) == 12u);
+static_assert(sizeof(AtlantisPhysicsVehicleControlV1) == 48u);
+static_assert(sizeof(AtlantisPhysicsVehicleStateV1) == 96u);
+static_assert(sizeof(AtlantisPhysicsVehicleWheelStateV1) == 152u);
+#if INTPTR_MAX == INT64_MAX
+static_assert(sizeof(AtlantisPhysicsRagdollCreateDescV1) == 32u);
+static_assert(sizeof(AtlantisPhysicsRagdollControlV1) == 48u);
+static_assert(sizeof(AtlantisPhysicsVehicleCreateDescV1) == 280u);
+#endif
 
 [[nodiscard]] AtlantisResult mapErrorCode(atlantis::physics::PhysicsErrorCode code) noexcept {
   switch (code) {
@@ -105,6 +128,22 @@ static_assert(sizeof(AtlantisPhysicsJointStateV1) == 128u);
 
 [[nodiscard]] AtlantisPhysicsJointHandle toC(const atlantis::physics::JointHandle& h) noexcept {
   return AtlantisPhysicsJointHandle{h.worldId, h.slot, h.generation, 0u};
+}
+
+[[nodiscard]] atlantis::physics::RagdollHandle fromC(const AtlantisPhysicsRagdollHandle& h) noexcept {
+  return atlantis::physics::RagdollHandle{h.world_id, h.slot, h.generation};
+}
+
+[[nodiscard]] AtlantisPhysicsRagdollHandle toC(const atlantis::physics::RagdollHandle& h) noexcept {
+  return AtlantisPhysicsRagdollHandle{h.worldId, h.slot, h.generation, 0u};
+}
+
+[[nodiscard]] atlantis::physics::VehicleHandle fromC(const AtlantisPhysicsVehicleHandle& h) noexcept {
+  return atlantis::physics::VehicleHandle{h.world_id, h.slot, h.generation};
+}
+
+[[nodiscard]] AtlantisPhysicsVehicleHandle toC(const atlantis::physics::VehicleHandle& h) noexcept {
+  return AtlantisPhysicsVehicleHandle{h.worldId, h.slot, h.generation, 0u};
 }
 
 }  // namespace
@@ -1359,6 +1398,536 @@ int32_t atlantis_physics_joint_read_states(const AtlantisPhysicsWorld* world,
   } catch (...) {
     return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
                                             "unknown C++ exception in atlantis_physics_joint_read_states");
+  }
+}
+
+int32_t atlantis_physics_ragdoll_create(AtlantisPhysicsWorld* world,
+                                        const AtlantisPhysicsRagdollCreateDescV1* desc,
+                                        AtlantisPhysicsRagdollHandle* out_ragdoll) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (out_ragdoll == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_ragdoll must not be null");
+    }
+    *out_ragdoll = AtlantisPhysicsRagdollHandle{};
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (desc == nullptr || desc->struct_size != sizeof(AtlantisPhysicsRagdollCreateDescV1) || desc->reserved != 0u) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsRagdollCreateDescV1 invalid struct_size or reserved");
+    }
+    if (desc->part_count == 0u || desc->part_count > ATLANTIS_PHYSICS_RAGDOLL_MAX_PARTS || desc->parts == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsRagdollCreateDescV1 invalid parts array");
+    }
+
+    atlantis::physics::RagdollCreateDesc d{};
+    d.initialMode = static_cast<atlantis::physics::RagdollMode>(desc->initial_mode);
+    d.flags = desc->flags;
+    d.tagId = desc->tag_id;
+    world->ragdollPartDescScratch.resize(desc->part_count);
+    for (uint32_t i = 0u; i < desc->part_count; ++i) {
+      const AtlantisPhysicsRagdollPartDescV1& src = desc->parts[i];
+      if (src.struct_size != sizeof(AtlantisPhysicsRagdollPartDescV1) || src.reserved != 0u) {
+        return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                                "AtlantisPhysicsRagdollPartDescV1 invalid struct_size or reserved");
+      }
+      atlantis::physics::RagdollPartDesc& dst = world->ragdollPartDescScratch[i];
+      dst = atlantis::physics::RagdollPartDesc{};
+      std::memcpy(dst.entity.guid.bytes.data(), src.entity.bytes, 16u);
+      dst.entity.generation = src.entity_generation;
+      dst.parentIndex = src.parent_index;
+      dst.jointKind = static_cast<atlantis::physics::RagdollJointKind>(src.joint_kind);
+      dst.shapeKind = static_cast<atlantis::physics::ShapeKind>(src.shape_kind);
+      dst.position = {src.position[0], src.position[1], src.position[2]};
+      dst.rotation = {src.rotation[0], src.rotation[1], src.rotation[2], src.rotation[3]};
+      dst.shapeParams = {src.shape_params[0], src.shape_params[1], src.shape_params[2]};
+      dst.mass = src.mass;
+      dst.friction = src.friction;
+      dst.restitution = src.restitution;
+      dst.linearDamping = src.linear_damping;
+      dst.angularDamping = src.angular_damping;
+      dst.layerBits = src.layer_bits;
+      dst.collisionMask = src.collision_mask;
+      dst.jointPosition = {src.joint_position[0], src.joint_position[1], src.joint_position[2]};
+      dst.jointTwistAxis = {src.joint_twist_axis[0], src.joint_twist_axis[1], src.joint_twist_axis[2]};
+      dst.jointPlaneAxis = {src.joint_plane_axis[0], src.joint_plane_axis[1], src.joint_plane_axis[2]};
+      dst.normalHalfConeRadians = src.normal_half_cone_radians;
+      dst.planeHalfConeRadians = src.plane_half_cone_radians;
+      dst.twistMinRadians = src.twist_min_radians;
+      dst.twistMaxRadians = src.twist_max_radians;
+      dst.motorFrequency = src.motor_frequency;
+      dst.motorDamping = src.motor_damping;
+      dst.motorMaxTorque = src.motor_max_torque;
+    }
+    d.parts = world->ragdollPartDescScratch;
+
+    auto res = world->world->createRagdoll(d);
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    *out_ragdoll = toC(res.value());
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_ragdoll_create");
+  }
+}
+
+int32_t atlantis_physics_ragdoll_destroy(AtlantisPhysicsWorld* world, AtlantisPhysicsRagdollHandle ragdoll) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    auto res = world->world->destroyRagdoll(fromC(ragdoll));
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_ragdoll_destroy");
+  }
+}
+
+int32_t atlantis_physics_ragdoll_set_control(AtlantisPhysicsWorld* world,
+                                             const AtlantisPhysicsRagdollControlV1* control) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (control == nullptr || control->struct_size != sizeof(AtlantisPhysicsRagdollControlV1) ||
+        control->reserved != 0u) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsRagdollControlV1 invalid struct_size or reserved");
+    }
+    if (control->target_pose_count > 0u && control->target_poses == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "target_poses must not be null when target_pose_count > 0");
+    }
+    atlantis::physics::RagdollControlInput ctrl{};
+    ctrl.ragdoll = fromC(control->ragdoll);
+    ctrl.mode = static_cast<atlantis::physics::RagdollMode>(control->mode);
+    ctrl.flags = control->flags;
+    ctrl.driveDeltaTime = control->drive_delta_time;
+    if (control->target_pose_count > 0u) {
+      world->ragdollPoseScratch.resize(control->target_pose_count);
+      for (uint32_t i = 0u; i < control->target_pose_count; ++i) {
+        const AtlantisPhysicsRagdollPartPoseV1& p = control->target_poses[i];
+        world->ragdollPoseScratch[i].position = {p.position[0], p.position[1], p.position[2]};
+        world->ragdollPoseScratch[i].rotation = {p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]};
+      }
+      ctrl.targetPoses = world->ragdollPoseScratch;
+    }
+    auto res = world->world->setRagdollControl(ctrl);
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_ragdoll_set_control");
+  }
+}
+
+int32_t atlantis_physics_ragdoll_add_impulse(AtlantisPhysicsWorld* world,
+                                             AtlantisPhysicsRagdollHandle ragdoll,
+                                             int32_t part_index,
+                                             const float impulse[3]) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (impulse == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "impulse must not be null");
+    }
+    auto res = world->world->addRagdollImpulse(fromC(ragdoll), part_index, {impulse[0], impulse[1], impulse[2]});
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_ragdoll_add_impulse");
+  }
+}
+
+int32_t atlantis_physics_ragdoll_read_poses(const AtlantisPhysicsWorld* world,
+                                            AtlantisPhysicsRagdollHandle ragdoll,
+                                            AtlantisPhysicsRagdollPartStateV1* out_states,
+                                            uint32_t capacity,
+                                            uint32_t* out_count,
+                                            uint32_t* out_required) {
+  atlantis::capi::detail::clearLastError();
+  if (out_count != nullptr) *out_count = 0u;
+  if (out_required != nullptr) *out_required = 0u;
+  try {
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (capacity > 0u && out_states == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "out_states must not be null when capacity > 0");
+    }
+    world->ragdollStateScratch.resize(capacity);
+    uint32_t required = 0u;
+    auto res = world->world->readRagdollPoses(
+        fromC(ragdoll),
+        capacity > 0u ? std::span<atlantis::physics::RagdollPartState>(world->ragdollStateScratch.data(), capacity)
+                      : std::span<atlantis::physics::RagdollPartState>{},
+        &required);
+    if (out_required != nullptr) *out_required = required;
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    const uint32_t count = res.value();
+    for (uint32_t i = 0u; i < count; ++i) {
+      const atlantis::physics::RagdollPartState& src = world->ragdollStateScratch[i];
+      AtlantisPhysicsRagdollPartStateV1 dst{};
+      dst.struct_size = sizeof(AtlantisPhysicsRagdollPartStateV1);
+      dst.part_index = src.partIndex;
+      dst.entity_generation = src.entity.generation;
+      dst.ragdoll = toC(src.ragdoll);
+      std::memcpy(dst.entity.bytes, src.entity.guid.bytes.data(), 16u);
+      dst.position[0] = src.position[0];
+      dst.position[1] = src.position[1];
+      dst.position[2] = src.position[2];
+      dst.flags = src.flags;
+      dst.rotation[0] = src.rotation[0];
+      dst.rotation[1] = src.rotation[1];
+      dst.rotation[2] = src.rotation[2];
+      dst.rotation[3] = src.rotation[3];
+      dst.linear_velocity[0] = src.linearVelocity[0];
+      dst.linear_velocity[1] = src.linearVelocity[1];
+      dst.linear_velocity[2] = src.linearVelocity[2];
+      dst.angular_velocity[0] = src.angularVelocity[0];
+      dst.angular_velocity[1] = src.angularVelocity[1];
+      dst.angular_velocity[2] = src.angularVelocity[2];
+      out_states[i] = dst;
+    }
+    if (out_count != nullptr) *out_count = count;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_ragdoll_read_poses");
+  }
+}
+
+int32_t atlantis_physics_vehicle_create(AtlantisPhysicsWorld* world,
+                                        const AtlantisPhysicsVehicleCreateDescV1* desc,
+                                        AtlantisPhysicsVehicleHandle* out_vehicle) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (out_vehicle == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_vehicle must not be null");
+    }
+    *out_vehicle = AtlantisPhysicsVehicleHandle{};
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (desc == nullptr || desc->struct_size != sizeof(AtlantisPhysicsVehicleCreateDescV1) || desc->reserved != 0u) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsVehicleCreateDescV1 invalid struct_size or reserved");
+    }
+    if (desc->wheel_count == 0u || desc->wheel_count > ATLANTIS_PHYSICS_VEHICLE_MAX_WHEELS || desc->wheels == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsVehicleCreateDescV1 invalid wheels array");
+    }
+    if (desc->differential_count > ATLANTIS_PHYSICS_VEHICLE_MAX_DIFFERENTIALS ||
+        desc->anti_roll_bar_count > ATLANTIS_PHYSICS_VEHICLE_MAX_ANTI_ROLL_BARS) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsVehicleCreateDescV1 differential or anti-roll count out of bounds");
+    }
+
+    atlantis::physics::VehicleCreateDesc d{};
+    d.chassisBody = fromC(desc->chassis_body);
+    d.flags = desc->flags;
+    d.tagId = desc->tag_id;
+    d.up = {desc->up[0], desc->up[1], desc->up[2]};
+    d.forward = {desc->forward[0], desc->forward[1], desc->forward[2]};
+    d.maxPitchRollAngleRadians = desc->max_pitch_roll_angle_radians;
+    d.collisionTesterKind = static_cast<atlantis::physics::VehicleCollisionTesterKind>(desc->collision_tester_kind);
+    d.collisionTesterRadius = desc->collision_tester_radius;
+    d.wheelCollisionMask = desc->wheel_collision_mask;
+    d.engineMaxTorque = desc->engine_max_torque;
+    d.engineMinRpm = desc->engine_min_rpm;
+    d.engineMaxRpm = desc->engine_max_rpm;
+    d.engineInertia = desc->engine_inertia;
+    d.engineAngularDamping = desc->engine_angular_damping;
+    d.transmissionMode = static_cast<atlantis::physics::VehicleTransmissionMode>(desc->transmission_mode);
+    d.shiftUpRpm = desc->shift_up_rpm;
+    d.shiftDownRpm = desc->shift_down_rpm;
+    d.clutchStrength = desc->clutch_strength;
+    d.switchTime = desc->switch_time;
+    d.differentialLimitedSlipRatio = desc->differential_limited_slip_ratio;
+    d.differentialCount = desc->differential_count;
+    for (uint32_t i = 0u; i < desc->differential_count; ++i) {
+      d.differentials[i] = atlantis::physics::VehicleDifferentialDesc{
+          desc->differentials[i].left_wheel, desc->differentials[i].right_wheel,
+          desc->differentials[i].differential_ratio, desc->differentials[i].left_right_split,
+          desc->differentials[i].limited_slip_ratio, desc->differentials[i].engine_torque_ratio};
+    }
+    d.antiRollBarCount = desc->anti_roll_bar_count;
+    for (uint32_t i = 0u; i < desc->anti_roll_bar_count; ++i) {
+      d.antiRollBars[i] = atlantis::physics::VehicleAntiRollBarDesc{
+          desc->anti_roll_bars[i].left_wheel, desc->anti_roll_bars[i].right_wheel,
+          desc->anti_roll_bars[i].stiffness};
+    }
+
+    world->vehicleWheelDescScratch.resize(desc->wheel_count);
+    for (uint32_t i = 0u; i < desc->wheel_count; ++i) {
+      const AtlantisPhysicsVehicleWheelDescV1& src = desc->wheels[i];
+      if (src.struct_size != sizeof(AtlantisPhysicsVehicleWheelDescV1)) {
+        return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                                "AtlantisPhysicsVehicleWheelDescV1 invalid struct_size");
+      }
+      atlantis::physics::VehicleWheelDesc& dst = world->vehicleWheelDescScratch[i];
+      dst = atlantis::physics::VehicleWheelDesc{};
+      std::memcpy(dst.visualEntity.guid.bytes.data(), src.visual_entity.bytes, 16u);
+      dst.visualEntity.generation = src.visual_entity_generation;
+      dst.position = {src.position[0], src.position[1], src.position[2]};
+      dst.suspensionForcePoint = {src.suspension_force_point[0], src.suspension_force_point[1],
+                                  src.suspension_force_point[2]};
+      dst.suspensionDirection = {src.suspension_direction[0], src.suspension_direction[1], src.suspension_direction[2]};
+      dst.steeringAxis = {src.steering_axis[0], src.steering_axis[1], src.steering_axis[2]};
+      dst.wheelUp = {src.wheel_up[0], src.wheel_up[1], src.wheel_up[2]};
+      dst.wheelForward = {src.wheel_forward[0], src.wheel_forward[1], src.wheel_forward[2]};
+      dst.suspensionMinLength = src.suspension_min_length;
+      dst.suspensionMaxLength = src.suspension_max_length;
+      dst.suspensionPreloadLength = src.suspension_preload_length;
+      dst.suspensionFrequency = src.suspension_frequency;
+      dst.suspensionDamping = src.suspension_damping;
+      dst.radius = src.radius;
+      dst.width = src.width;
+      dst.inertia = src.inertia;
+      dst.angularDamping = src.angular_damping;
+      dst.maxSteerAngleRadians = src.max_steer_angle_radians;
+      dst.maxBrakeTorque = src.max_brake_torque;
+      dst.maxHandBrakeTorque = src.max_hand_brake_torque;
+      dst.longitudinalFrictionScale = src.longitudinal_friction_scale;
+      dst.lateralFrictionScale = src.lateral_friction_scale;
+    }
+    d.wheels = world->vehicleWheelDescScratch;
+
+    auto res = world->world->createVehicle(d);
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    *out_vehicle = toC(res.value());
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_vehicle_create");
+  }
+}
+
+int32_t atlantis_physics_vehicle_destroy(AtlantisPhysicsWorld* world, AtlantisPhysicsVehicleHandle vehicle) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    auto res = world->world->destroyVehicle(fromC(vehicle));
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_vehicle_destroy");
+  }
+}
+
+int32_t atlantis_physics_vehicle_set_controls(AtlantisPhysicsWorld* world,
+                                              const AtlantisPhysicsVehicleControlV1* controls,
+                                              uint32_t count,
+                                              uint32_t* out_failed_index) {
+  atlantis::capi::detail::clearLastError();
+  if (out_failed_index != nullptr) *out_failed_index = 0u;
+  try {
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (controls == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "controls must not be null when count > 0");
+    }
+    world->vehicleControlScratch.resize(count);
+    for (uint32_t i = 0u; i < count; ++i) {
+      const AtlantisPhysicsVehicleControlV1& src = controls[i];
+      if (src.struct_size != sizeof(AtlantisPhysicsVehicleControlV1)) {
+        if (out_failed_index != nullptr) *out_failed_index = i;
+        return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                                "AtlantisPhysicsVehicleControlV1 invalid struct_size");
+      }
+      atlantis::physics::VehicleControlInput dst{};
+      dst.vehicle = fromC(src.vehicle);
+      dst.flags = src.flags;
+      dst.forward = src.forward;
+      dst.right = src.right;
+      dst.brake = src.brake;
+      dst.handBrake = src.hand_brake;
+      dst.manualGear = src.manual_gear;
+      dst.clutchFriction = src.clutch_friction;
+      world->vehicleControlScratch[i] = dst;
+    }
+    uint32_t failedIdx = 0u;
+    auto res = world->world->setVehicleControls(world->vehicleControlScratch, &failedIdx);
+    if (res.isErr()) {
+      if (out_failed_index != nullptr) *out_failed_index = failedIdx;
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_vehicle_set_controls");
+  }
+}
+
+int32_t atlantis_physics_vehicle_read_states(const AtlantisPhysicsWorld* world,
+                                             AtlantisPhysicsVehicleStateV1* out_states,
+                                             uint32_t capacity,
+                                             uint32_t* out_count,
+                                             uint32_t* out_required) {
+  atlantis::capi::detail::clearLastError();
+  if (out_count != nullptr) *out_count = 0u;
+  if (out_required != nullptr) *out_required = 0u;
+  try {
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (capacity > 0u && out_states == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "out_states must not be null when capacity > 0");
+    }
+    world->vehicleStateScratch.resize(capacity);
+    uint32_t required = 0u;
+    auto res = world->world->readVehicleStates(
+        capacity > 0u ? std::span<atlantis::physics::VehicleState>(world->vehicleStateScratch.data(), capacity)
+                      : std::span<atlantis::physics::VehicleState>{},
+        &required);
+    if (out_required != nullptr) *out_required = required;
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    const uint32_t count = res.value();
+    for (uint32_t i = 0u; i < count; ++i) {
+      const atlantis::physics::VehicleState& src = world->vehicleStateScratch[i];
+      AtlantisPhysicsVehicleStateV1 dst{};
+      dst.struct_size = sizeof(AtlantisPhysicsVehicleStateV1);
+      dst.flags = src.flags;
+      dst.chassis_entity_generation = src.chassisEntity.generation;
+      dst.vehicle = toC(src.vehicle);
+      dst.chassis_body = toC(src.chassisBody);
+      std::memcpy(dst.chassis_entity.bytes, src.chassisEntity.guid.bytes.data(), 16u);
+      dst.tag_id = src.tagId;
+      dst.wheel_count = src.wheelCount;
+      dst.grounded_wheel_count = src.groundedWheelCount;
+      dst.current_gear = src.currentGear;
+      dst.speed_meters_per_second = src.speedMetersPerSecond;
+      dst.forward_speed_meters_per_second = src.forwardSpeedMetersPerSecond;
+      dst.engine_rpm = src.engineRpm;
+      out_states[i] = dst;
+    }
+    if (out_count != nullptr) *out_count = count;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_vehicle_read_states");
+  }
+}
+
+int32_t atlantis_physics_vehicle_read_wheel_states(const AtlantisPhysicsWorld* world,
+                                                   AtlantisPhysicsVehicleHandle vehicle,
+                                                   AtlantisPhysicsVehicleWheelStateV1* out_wheels,
+                                                   uint32_t capacity,
+                                                   uint32_t* out_count,
+                                                   uint32_t* out_required) {
+  atlantis::capi::detail::clearLastError();
+  if (out_count != nullptr) *out_count = 0u;
+  if (out_required != nullptr) *out_required = 0u;
+  try {
+    if (world == nullptr || !world->world) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (capacity > 0u && out_wheels == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "out_wheels must not be null when capacity > 0");
+    }
+    world->vehicleWheelStateScratch.resize(capacity);
+    uint32_t required = 0u;
+    auto res = world->world->readVehicleWheelStates(
+        fromC(vehicle),
+        capacity > 0u ? std::span<atlantis::physics::VehicleWheelState>(world->vehicleWheelStateScratch.data(), capacity)
+                      : std::span<atlantis::physics::VehicleWheelState>{},
+        &required);
+    if (out_required != nullptr) *out_required = required;
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    const uint32_t count = res.value();
+    for (uint32_t i = 0u; i < count; ++i) {
+      const atlantis::physics::VehicleWheelState& src = world->vehicleWheelStateScratch[i];
+      AtlantisPhysicsVehicleWheelStateV1 dst{};
+      dst.struct_size = sizeof(AtlantisPhysicsVehicleWheelStateV1);
+      dst.wheel_index = src.wheelIndex;
+      dst.visual_entity_generation = src.visualEntity.generation;
+      dst.contact_entity_generation = src.contactEntity.generation;
+      dst.vehicle = toC(src.vehicle);
+      std::memcpy(dst.visual_entity.bytes, src.visualEntity.guid.bytes.data(), 16u);
+      std::memcpy(dst.contact_entity.bytes, src.contactEntity.guid.bytes.data(), 16u);
+      dst.world_position[0] = src.worldPosition[0];
+      dst.world_position[1] = src.worldPosition[1];
+      dst.world_position[2] = src.worldPosition[2];
+      dst.flags = src.flags;
+      dst.world_rotation[0] = src.worldRotation[0];
+      dst.world_rotation[1] = src.worldRotation[1];
+      dst.world_rotation[2] = src.worldRotation[2];
+      dst.world_rotation[3] = src.worldRotation[3];
+      dst.contact_point[0] = src.contactPoint[0];
+      dst.contact_point[1] = src.contactPoint[1];
+      dst.contact_point[2] = src.contactPoint[2];
+      dst.suspension_length = src.suspensionLength;
+      dst.contact_normal[0] = src.contactNormal[0];
+      dst.contact_normal[1] = src.contactNormal[1];
+      dst.contact_normal[2] = src.contactNormal[2];
+      dst.steer_angle_radians = src.steerAngleRadians;
+      dst.rotation_angle_radians = src.rotationAngleRadians;
+      dst.angular_velocity = src.angularVelocity;
+      dst.longitudinal_slip = src.longitudinalSlip;
+      dst.lateral_slip = src.lateralSlip;
+      out_wheels[i] = dst;
+    }
+    if (out_count != nullptr) *out_count = count;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_vehicle_read_wheel_states");
   }
 }
 

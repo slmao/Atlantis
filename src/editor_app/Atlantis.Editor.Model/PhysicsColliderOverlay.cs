@@ -37,6 +37,8 @@ public static class PhysicsColliderOverlay
     public static readonly OverlayColor CharacterColor = new(0.18f, 0.96f, 0.88f, 0.96f);
     public static readonly OverlayColor JointColor = new(1.00f, 0.78f, 0.16f, 0.96f);
     public static readonly OverlayColor JointAxisColor = new(0.22f, 0.92f, 1.00f, 0.96f);
+    public static readonly OverlayColor VehicleColor = new(0.28f, 0.94f, 0.56f, 0.96f);
+    public static readonly OverlayColor VehicleStrutColor = new(1.00f, 0.86f, 0.20f, 0.96f);
     public static readonly OverlayColor InvalidColor = new(0.98f, 0.22f, 0.22f, 0.98f);
 
     public static PhysicsColliderOverlayBuildResult Build(
@@ -302,6 +304,86 @@ public static class PhysicsColliderOverlay
                     EmitCrosshair(segments, anchorB, 0.12f, color, lineWidth);
                     EmitCrosshair(segments, anchorA, 0.12f, color, lineWidth);
                     EmitDistanceCoil(segments, anchorA, anchorB, springFreq > 0.0f, color, lineWidth);
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, StringComparison.Ordinal))
+                {
+                    uint vFlags = ReadUInt(comp, "Flags", 1u);
+                    if ((vFlags & 1u) == 0u) continue;
+                    colliderCount++;
+                    Vector3 up = ReadVec3(comp, "LocalUp", Vector3.UnitY);
+                    Vector3 fwd = ReadVec3(comp, "LocalForward", Vector3.UnitZ);
+                    float minRpm = ReadFloat(comp, "EngineMinRpm", 1000.0f);
+                    float maxRpm = ReadFloat(comp, "EngineMaxRpm", 6500.0f);
+                    bool axesOk = up.LengthSquared() > 1e-10f && fwd.LengthSquared() > 1e-10f &&
+                                  Vector3.Cross(Vector3.Normalize(up), Vector3.Normalize(fwd)).LengthSquared() > 1e-6f;
+                    bool valid = worldValid && axesOk && maxRpm > minRpm && minRpm > 0.0f && effectiveMotion == 1;
+                    if (!valid) invalidCount++;
+                    OverlayColor color = valid ? VehicleColor : InvalidColor;
+                    Vector3 origin = worldValid ? worldPos : fallbackOrigin;
+                    Vector3 fwdW = axesOk ? Vector3.Normalize(worldValid ? Vector3.Transform(fwd, worldRot) : fwd) : Vector3.UnitZ;
+                    Vector3 upW = axesOk ? Vector3.Normalize(worldValid ? Vector3.Transform(up, worldRot) : up) : Vector3.UnitY;
+                    Vector3 rightW = Vector3.Normalize(Vector3.Cross(upW, fwdW));
+                    Vector3 tip = origin + fwdW * 1.4f;
+                    AddSeg(segments, origin, tip, color, lineWidth);
+                    AddSeg(segments, tip, tip - fwdW * 0.28f + rightW * 0.18f, color, lineWidth);
+                    AddSeg(segments, tip, tip - fwdW * 0.28f - rightW * 0.18f, color, lineWidth);
+                    AddSeg(segments, origin, origin + upW * 0.55f, valid ? VehicleStrutColor : InvalidColor, lineWidth);
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInVehicleWheel3DTypeName, StringComparison.Ordinal))
+                {
+                    byte wFlags = ReadByte(comp, "Flags", 0x17);
+                    if ((wFlags & 1) == 0) continue;
+                    colliderCount++;
+                    Vector3 localPos = ReadVec3(comp, "LocalPosition", Vector3.Zero);
+                    Vector3 suspDir = ReadVec3(comp, "SuspensionDirection", -Vector3.UnitY);
+                    float suspMin = ReadFloat(comp, "SuspensionMinLength", 0.15f);
+                    float suspMax = ReadFloat(comp, "SuspensionMaxLength", 0.55f);
+                    float radius = ReadFloat(comp, "Radius", 0.36f);
+                    float width = ReadFloat(comp, "Width", 0.24f);
+                    float maxSteer = ReadFloat(comp, "MaxSteerDegrees", 0.0f);
+                    bool valid = worldValid && suspDir.LengthSquared() > 1e-10f &&
+                                 suspMin >= 0.0f && suspMax >= suspMin &&
+                                 radius > 0.0f && width > 0.0f && maxSteer >= 0.0f && maxSteer <= 85.0f;
+                    if (!valid) invalidCount++;
+
+                    OverlayColor wheelCol = valid ? VehicleColor : InvalidColor;
+                    OverlayColor strutCol = valid ? VehicleStrutColor : InvalidColor;
+                    bool sameEntityAsChassis = false;
+                    for (int ci = 0; ci < entry.Components.Count; ++ci)
+                    {
+                        if (string.Equals(entry.Components[ci].TypeName, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, StringComparison.Ordinal))
+                        {
+                            sameEntityAsChassis = true;
+                            break;
+                        }
+                    }
+                    Vector3 hardPoint = worldValid
+                        ? (sameEntityAsChassis ? worldPos + Vector3.Transform(localPos * worldScale, worldRot) : worldPos)
+                        : fallbackOrigin + localPos;
+                    Vector3 dirW = suspDir.LengthSquared() > 1e-10f
+                        ? Vector3.Normalize(worldValid ? Vector3.Transform(suspDir, worldRot) : suspDir)
+                        : -Vector3.UnitY;
+                    Vector3 fwdW = worldValid ? Vector3.Normalize(Vector3.Transform(Vector3.UnitZ, worldRot)) : Vector3.UnitZ;
+                    Vector3 rightW = Vector3.Cross(fwdW, -dirW);
+                    if (rightW.LengthSquared() <= 1e-8f) rightW = Vector3.UnitX;
+                    rightW = Vector3.Normalize(rightW);
+                    Vector3 upW = Vector3.Normalize(Vector3.Cross(rightW, fwdW));
+
+                    float minL = MathF.Max(0.0f, suspMin);
+                    float maxL = MathF.Max(minL, suspMax);
+                    float midL = 0.5f * (minL + maxL);
+                    Vector3 pMin = hardPoint + dirW * minL;
+                    Vector3 pMax = hardPoint + dirW * maxL;
+                    Vector3 wheelCenter = hardPoint + dirW * midL;
+                    AddSeg(segments, hardPoint, pMax, strutCol, lineWidth);
+                    AddSeg(segments, pMin - rightW * 0.08f, pMin + rightW * 0.08f, strutCol, lineWidth);
+                    AddSeg(segments, pMax - rightW * 0.08f, pMax + rightW * 0.08f, strutCol, lineWidth);
+
+                    float r = MathF.Max(0.05f, MathF.Abs(radius));
+                    float halfW = MathF.Max(0.02f, MathF.Abs(width) * 0.5f);
+                    EmitCircle(segments, wheelCenter - rightW * halfW, fwdW, upW, r, CircleSteps, wheelCol, lineWidth);
+                    EmitCircle(segments, wheelCenter + rightW * halfW, fwdW, upW, r, CircleSteps, wheelCol, lineWidth);
+                    AddSeg(segments, wheelCenter - rightW * halfW, wheelCenter + rightW * halfW, wheelCol, lineWidth);
                 }
                 else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName, StringComparison.Ordinal) ||
                          string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName, StringComparison.Ordinal))

@@ -22,10 +22,10 @@ internal static class Physics3DP4ATests
         string cookerExe = RequireOpt(opts, "--cooker");
         string componentsCliDll = RequireOpt(opts, "--components-cli");
 
-        // 1. Verify C ABI v1.42 + all 14 BuiltInComponents (incl. FixedJoint3D 56 B, HingeJoint3D 112 B, DistanceJoint3D 68 B).
+        // 1. Verify C ABI v1.42+ + BuiltInComponents (incl. FixedJoint3D 56 B, HingeJoint3D 112 B, DistanceJoint3D 68 B).
         Physics3DMath.VerifyNativeLayoutParity();
-        Assert(BuiltInComponents.Layouts.Count == 14,
-            $"expected 14 BuiltInComponents, got {BuiltInComponents.Layouts.Count}");
+        Assert(BuiltInComponents.Layouts.Count >= 14,
+            $"expected >= 14 BuiltInComponents, got {BuiltInComponents.Layouts.Count}");
         Assert(BuiltInComponents.FixedJoint3DLayout.SizeBytes == 56 &&
                BuiltInComponents.FixedJoint3DLayout.AlignmentBytes == 4,
             "FixedJoint3D C11 layout must be 56 B align 4");

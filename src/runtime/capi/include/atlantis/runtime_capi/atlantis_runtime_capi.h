@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 42u
+#define ATLANTIS_CAPI_VERSION_MINOR 43u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1902,6 +1902,304 @@ ATLANTIS_CAPI_API int32_t atlantis_physics_joint_read_states(const AtlantisPhysi
                                                              uint32_t capacity,
                                                              uint32_t* out_count,
                                                              uint32_t* out_required);
+
+/* Additive 3D Physics P4-B Articulated Ragdoll & Wheeled Vehicle C ABI (v1.43, Spec 0359 R1-R3 / ADR 0393). */
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_VEHICLES (1u << 5)
+
+#define ATLANTIS_PHYSICS_RAGDOLL_MAX_PARTS 64u
+#define ATLANTIS_PHYSICS_RAGDOLL_JOINT_NONE 0u
+#define ATLANTIS_PHYSICS_RAGDOLL_JOINT_FIXED 1u
+#define ATLANTIS_PHYSICS_RAGDOLL_JOINT_HINGE 2u
+#define ATLANTIS_PHYSICS_RAGDOLL_JOINT_SWING_TWIST 3u
+
+#define ATLANTIS_PHYSICS_RAGDOLL_MODE_DISABLED 0u
+#define ATLANTIS_PHYSICS_RAGDOLL_MODE_KINEMATIC 1u
+#define ATLANTIS_PHYSICS_RAGDOLL_MODE_POWERED 2u
+#define ATLANTIS_PHYSICS_RAGDOLL_MODE_DYNAMIC 3u
+
+#define ATLANTIS_PHYSICS_RAGDOLL_CREATE_FLAG_DISABLE_PARENT_CHILD_COLLISION (1u << 0)
+#define ATLANTIS_PHYSICS_RAGDOLL_CREATE_FLAG_DISABLE_ALL_SELF_COLLISION (1u << 1)
+#define ATLANTIS_PHYSICS_RAGDOLL_CREATE_FLAG_STABILIZE (1u << 2)
+
+#define ATLANTIS_PHYSICS_RAGDOLL_CTRL_FLAG_SET_MODE (1u << 0)
+#define ATLANTIS_PHYSICS_RAGDOLL_CTRL_FLAG_SET_POSE (1u << 1)
+#define ATLANTIS_PHYSICS_RAGDOLL_CTRL_FLAG_DRIVE_KINEMATICS (1u << 2)
+#define ATLANTIS_PHYSICS_RAGDOLL_CTRL_FLAG_DRIVE_MOTORS (1u << 3)
+#define ATLANTIS_PHYSICS_RAGDOLL_CTRL_FLAG_RESET_WARM_START (1u << 4)
+#define ATLANTIS_PHYSICS_RAGDOLL_CTRL_FLAG_WAKE_BODIES (1u << 5)
+
+#define ATLANTIS_PHYSICS_VEHICLE_MAX_WHEELS 16u
+#define ATLANTIS_PHYSICS_VEHICLE_MAX_DIFFERENTIALS 4u
+#define ATLANTIS_PHYSICS_VEHICLE_MAX_ANTI_ROLL_BARS 4u
+
+#define ATLANTIS_PHYSICS_VEHICLE_TESTER_RAY 0u
+#define ATLANTIS_PHYSICS_VEHICLE_TESTER_CAST_SPHERE 1u
+#define ATLANTIS_PHYSICS_VEHICLE_TESTER_CAST_CYLINDER 2u
+
+#define ATLANTIS_PHYSICS_VEHICLE_TRANSMISSION_AUTO 0u
+#define ATLANTIS_PHYSICS_VEHICLE_TRANSMISSION_MANUAL 1u
+
+#define ATLANTIS_PHYSICS_VEHICLE_CREATE_FLAG_ENABLED (1u << 0)
+#define ATLANTIS_PHYSICS_VEHICLE_CREATE_FLAG_ENABLE_SUSPENSION_FORCE_POINT (1u << 1)
+
+#define ATLANTIS_PHYSICS_VEHICLE_CTRL_FLAG_SET_DRIVER_INPUT (1u << 0)
+#define ATLANTIS_PHYSICS_VEHICLE_CTRL_FLAG_SET_MANUAL_GEAR (1u << 1)
+#define ATLANTIS_PHYSICS_VEHICLE_CTRL_FLAG_WAKE_BODY (1u << 2)
+
+#define ATLANTIS_PHYSICS_VEHICLE_STATE_FLAG_ANY_WHEEL_GROUNDED (1u << 0)
+#define ATLANTIS_PHYSICS_VEHICLE_STATE_FLAG_ALL_WHEELS_GROUNDED (1u << 1)
+#define ATLANTIS_PHYSICS_VEHICLE_STATE_FLAG_ACTIVE (1u << 2)
+
+#define ATLANTIS_PHYSICS_WHEEL_STATE_FLAG_HAS_CONTACT (1u << 0)
+#define ATLANTIS_PHYSICS_WHEEL_STATE_FLAG_HIT_HARD_POINT (1u << 1)
+
+typedef struct AtlantisPhysicsRagdollHandle {
+  uint32_t world_id;
+  uint32_t slot;
+  uint32_t generation;
+  uint32_t reserved;
+} AtlantisPhysicsRagdollHandle;
+
+typedef struct AtlantisPhysicsRagdollPartDescV1 {
+  uint32_t struct_size;
+  int32_t parent_index;
+  uint64_t entity_generation;
+  AtlantisGuid entity;
+  uint32_t joint_kind;
+  uint32_t shape_kind;
+  float position[3];
+  float mass;
+  float rotation[4];
+  float shape_params[3];
+  float friction;
+  float joint_position[3];
+  float restitution;
+  float joint_twist_axis[3];
+  float linear_damping;
+  float joint_plane_axis[3];
+  float angular_damping;
+  float normal_half_cone_radians;
+  float plane_half_cone_radians;
+  float twist_min_radians;
+  float twist_max_radians;
+  float motor_frequency;
+  float motor_damping;
+  float motor_max_torque;
+  uint32_t layer_bits;
+  uint32_t collision_mask;
+  uint32_t reserved;
+} AtlantisPhysicsRagdollPartDescV1;
+
+typedef struct AtlantisPhysicsRagdollCreateDescV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  uint32_t initial_mode;
+  uint32_t tag_id;
+  uint32_t part_count;
+  uint32_t reserved;
+  const AtlantisPhysicsRagdollPartDescV1* parts;
+} AtlantisPhysicsRagdollCreateDescV1;
+
+typedef struct AtlantisPhysicsRagdollPartPoseV1 {
+  float position[3];
+  uint32_t reserved;
+  float rotation[4];
+} AtlantisPhysicsRagdollPartPoseV1;
+
+typedef struct AtlantisPhysicsRagdollControlV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  AtlantisPhysicsRagdollHandle ragdoll;
+  uint32_t mode;
+  float drive_delta_time;
+  uint32_t target_pose_count;
+  uint32_t reserved;
+  const AtlantisPhysicsRagdollPartPoseV1* target_poses;
+} AtlantisPhysicsRagdollControlV1;
+
+typedef struct AtlantisPhysicsRagdollPartStateV1 {
+  uint32_t struct_size;
+  uint32_t part_index;
+  uint64_t entity_generation;
+  AtlantisPhysicsRagdollHandle ragdoll;
+  AtlantisGuid entity;
+  float position[3];
+  uint32_t flags;
+  float rotation[4];
+  float linear_velocity[3];
+  uint32_t reserved0;
+  float angular_velocity[3];
+  uint32_t reserved1;
+} AtlantisPhysicsRagdollPartStateV1;
+
+typedef struct AtlantisPhysicsVehicleHandle {
+  uint32_t world_id;
+  uint32_t slot;
+  uint32_t generation;
+  uint32_t reserved;
+} AtlantisPhysicsVehicleHandle;
+
+typedef struct AtlantisPhysicsVehicleWheelDescV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  uint64_t visual_entity_generation;
+  AtlantisGuid visual_entity;
+  float position[3];
+  float suspension_min_length;
+  float suspension_force_point[3];
+  float suspension_max_length;
+  float suspension_direction[3];
+  float suspension_preload_length;
+  float steering_axis[3];
+  float suspension_frequency;
+  float wheel_up[3];
+  float suspension_damping;
+  float wheel_forward[3];
+  float radius;
+  float width;
+  float inertia;
+  float angular_damping;
+  float max_steer_angle_radians;
+  float max_brake_torque;
+  float max_hand_brake_torque;
+  float longitudinal_friction_scale;
+  float lateral_friction_scale;
+} AtlantisPhysicsVehicleWheelDescV1;
+
+typedef struct AtlantisPhysicsVehicleDifferentialDescV1 {
+  int32_t left_wheel;
+  int32_t right_wheel;
+  float differential_ratio;
+  float left_right_split;
+  float limited_slip_ratio;
+  float engine_torque_ratio;
+} AtlantisPhysicsVehicleDifferentialDescV1;
+
+typedef struct AtlantisPhysicsVehicleAntiRollBarDescV1 {
+  int32_t left_wheel;
+  int32_t right_wheel;
+  float stiffness;
+} AtlantisPhysicsVehicleAntiRollBarDescV1;
+
+typedef struct AtlantisPhysicsVehicleCreateDescV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  AtlantisPhysicsBodyHandle chassis_body;
+  uint32_t tag_id;
+  uint32_t collision_tester_kind;
+  uint32_t wheel_collision_mask;
+  uint32_t transmission_mode;
+  float up[3];
+  float max_pitch_roll_angle_radians;
+  float forward[3];
+  float collision_tester_radius;
+  float engine_max_torque;
+  float engine_min_rpm;
+  float engine_max_rpm;
+  float engine_inertia;
+  float engine_angular_damping;
+  float shift_up_rpm;
+  float shift_down_rpm;
+  float clutch_strength;
+  float switch_time;
+  float differential_limited_slip_ratio;
+  uint32_t differential_count;
+  uint32_t anti_roll_bar_count;
+  AtlantisPhysicsVehicleDifferentialDescV1 differentials[4];
+  AtlantisPhysicsVehicleAntiRollBarDescV1 anti_roll_bars[4];
+  uint32_t wheel_count;
+  uint32_t reserved;
+  const AtlantisPhysicsVehicleWheelDescV1* wheels;
+} AtlantisPhysicsVehicleCreateDescV1;
+
+typedef struct AtlantisPhysicsVehicleControlV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  AtlantisPhysicsVehicleHandle vehicle;
+  float forward;
+  float right;
+  float brake;
+  float hand_brake;
+  int32_t manual_gear;
+  float clutch_friction;
+} AtlantisPhysicsVehicleControlV1;
+
+typedef struct AtlantisPhysicsVehicleStateV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  uint64_t chassis_entity_generation;
+  AtlantisPhysicsVehicleHandle vehicle;
+  AtlantisPhysicsBodyHandle chassis_body;
+  AtlantisGuid chassis_entity;
+  uint32_t tag_id;
+  uint32_t wheel_count;
+  uint32_t grounded_wheel_count;
+  int32_t current_gear;
+  float speed_meters_per_second;
+  float forward_speed_meters_per_second;
+  float engine_rpm;
+  uint32_t reserved;
+} AtlantisPhysicsVehicleStateV1;
+
+typedef struct AtlantisPhysicsVehicleWheelStateV1 {
+  uint32_t struct_size;
+  uint32_t wheel_index;
+  uint64_t visual_entity_generation;
+  uint64_t contact_entity_generation;
+  AtlantisPhysicsVehicleHandle vehicle;
+  AtlantisGuid visual_entity;
+  AtlantisGuid contact_entity;
+  float world_position[3];
+  uint32_t flags;
+  float world_rotation[4];
+  float contact_point[3];
+  float suspension_length;
+  float contact_normal[3];
+  float steer_angle_radians;
+  float rotation_angle_radians;
+  float angular_velocity;
+  float longitudinal_slip;
+  float lateral_slip;
+} AtlantisPhysicsVehicleWheelStateV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_ragdoll_create(AtlantisPhysicsWorld* world,
+                                                          const AtlantisPhysicsRagdollCreateDescV1* desc,
+                                                          AtlantisPhysicsRagdollHandle* out_ragdoll);
+ATLANTIS_CAPI_API int32_t atlantis_physics_ragdoll_destroy(AtlantisPhysicsWorld* world,
+                                                           AtlantisPhysicsRagdollHandle ragdoll);
+ATLANTIS_CAPI_API int32_t atlantis_physics_ragdoll_set_control(AtlantisPhysicsWorld* world,
+                                                               const AtlantisPhysicsRagdollControlV1* control);
+ATLANTIS_CAPI_API int32_t atlantis_physics_ragdoll_add_impulse(AtlantisPhysicsWorld* world,
+                                                               AtlantisPhysicsRagdollHandle ragdoll,
+                                                               int32_t part_index,
+                                                               const float impulse[3]);
+ATLANTIS_CAPI_API int32_t atlantis_physics_ragdoll_read_poses(const AtlantisPhysicsWorld* world,
+                                                              AtlantisPhysicsRagdollHandle ragdoll,
+                                                              AtlantisPhysicsRagdollPartStateV1* out_states,
+                                                              uint32_t capacity,
+                                                              uint32_t* out_count,
+                                                              uint32_t* out_required);
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_vehicle_create(AtlantisPhysicsWorld* world,
+                                                          const AtlantisPhysicsVehicleCreateDescV1* desc,
+                                                          AtlantisPhysicsVehicleHandle* out_vehicle);
+ATLANTIS_CAPI_API int32_t atlantis_physics_vehicle_destroy(AtlantisPhysicsWorld* world,
+                                                           AtlantisPhysicsVehicleHandle vehicle);
+ATLANTIS_CAPI_API int32_t atlantis_physics_vehicle_set_controls(AtlantisPhysicsWorld* world,
+                                                                const AtlantisPhysicsVehicleControlV1* controls,
+                                                                uint32_t count,
+                                                                uint32_t* out_failed_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_vehicle_read_states(const AtlantisPhysicsWorld* world,
+                                                               AtlantisPhysicsVehicleStateV1* out_states,
+                                                               uint32_t capacity,
+                                                               uint32_t* out_count,
+                                                               uint32_t* out_required);
+ATLANTIS_CAPI_API int32_t atlantis_physics_vehicle_read_wheel_states(const AtlantisPhysicsWorld* world,
+                                                                     AtlantisPhysicsVehicleHandle vehicle,
+                                                                     AtlantisPhysicsVehicleWheelStateV1* out_wheels,
+                                                                     uint32_t capacity,
+                                                                     uint32_t* out_count,
+                                                                     uint32_t* out_required);
 
 #ifdef __cplusplus
 }

@@ -826,7 +826,8 @@ public enum Physics3DDebugDrawFlags : uint
     Sleeping = 1u << 2,
     CenterOfMass = 1u << 3,
     Joints = 1u << 4,
-    All = SolidBodies | Triggers | Sleeping | CenterOfMass | Joints,
+    Vehicles = 1u << 5,
+    All = SolidBodies | Triggers | Sleeping | CenterOfMass | Joints | Vehicles,
 }
 
 public readonly record struct Physics3DDebugLine(Vector3 A, Vector3 B, Vector4 Color);
@@ -859,7 +860,9 @@ public sealed class Physics3DSceneSyncResult
         int createdCharacters = 0,
         System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DCharacterHandle>? entityCharacters = null,
         int createdJoints = 0,
-        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DJointHandle>? entityJoints = null)
+        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DJointHandle>? entityJoints = null,
+        int createdVehicles = 0,
+        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DVehicleHandle>? entityVehicles = null)
     {
         IsOk = isOk;
         Diagnostics = diagnostics;
@@ -870,11 +873,14 @@ public sealed class Physics3DSceneSyncResult
         EntityCharacters = entityCharacters ?? s_emptyCharacters;
         CreatedJoints = createdJoints;
         EntityJoints = entityJoints ?? s_emptyJoints;
+        CreatedVehicles = createdVehicles;
+        EntityVehicles = entityVehicles ?? s_emptyVehicles;
     }
 
     private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DBodyHandle> s_emptyBodies = new();
     private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DCharacterHandle> s_emptyCharacters = new();
     private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DJointHandle> s_emptyJoints = new();
+    private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DVehicleHandle> s_emptyVehicles = new();
 
     public bool IsOk { get; }
     public System.Collections.Generic.IReadOnlyList<Physics3DSceneDiagnostic> Diagnostics { get; }
@@ -885,6 +891,8 @@ public sealed class Physics3DSceneSyncResult
     public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DCharacterHandle> EntityCharacters { get; }
     public int CreatedJoints { get; }
     public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DJointHandle> EntityJoints { get; }
+    public int CreatedVehicles { get; }
+    public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DVehicleHandle> EntityVehicles { get; }
 }
 
 public sealed class Physics3DWorldConfig
@@ -1476,6 +1484,20 @@ public interface IPhysics3DView
     ReadOnlySpan<Physics3DJointState> LastJointStates { get; }
     ReadOnlySpan<PhysicsJointBrokenEvent> LastJointBrokenEvents { get; }
     bool TryGetJointState(Physics3DJointHandle handle, out Physics3DJointState state);
+
+    // P4-B Articulated Ragdoll & Wheeled Vehicle Constraint (Spec 0359 R1-R3 / ADR 0393)
+    Physics3DRagdollHandle CreateRagdoll(in Ragdoll3DCreateDesc desc);
+    void DestroyRagdoll(Physics3DRagdollHandle handle);
+    void SetRagdollControl(Physics3DRagdollHandle handle, in Ragdoll3DControl control);
+    void AddRagdollImpulse(Physics3DRagdollHandle handle, int partIndex, Vector3 impulse);
+    int ReadRagdollPoses(Physics3DRagdollHandle handle, Span<Physics3DRagdollPartState> outStates, out int requiredParts);
+
+    Physics3DVehicleHandle CreateVehicle(in Vehicle3DCreateDesc desc);
+    void DestroyVehicle(Physics3DVehicleHandle handle);
+    void SetVehicleControl(Physics3DVehicleHandle handle, in Vehicle3DControl control);
+    ReadOnlySpan<Physics3DVehicleState> LastVehicleStates { get; }
+    bool TryGetVehicleState(Physics3DVehicleHandle handle, out Physics3DVehicleState state);
+    int ReadVehicleWheelStates(Physics3DVehicleHandle handle, Span<Physics3DVehicleWheelState> outWheels, out int requiredWheels);
 }
 
 // Opt-in module contract activating Jolt 3D physics identically in Live and ReplayRunner (Spec 0344 R4 / ADR 0378 D4).
@@ -1558,6 +1580,7 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
     public ReadOnlySpan<Physics3DCharacterState> LastCharacterStates => ReadOnlySpan<Physics3DCharacterState>.Empty;
     public ReadOnlySpan<Physics3DJointState> LastJointStates => ReadOnlySpan<Physics3DJointState>.Empty;
     public ReadOnlySpan<PhysicsJointBrokenEvent> LastJointBrokenEvents => ReadOnlySpan<PhysicsJointBrokenEvent>.Empty;
+    public ReadOnlySpan<Physics3DVehicleState> LastVehicleStates => ReadOnlySpan<Physics3DVehicleState>.Empty;
 
     public Physics3DBodyHandle CreateBox(in BoxBodyCreateDesc desc) => throw NotEnabled();
     public Physics3DBodyHandle CreateBody(in Body3DCreateDesc desc) => throw NotEnabled();
@@ -1626,6 +1649,22 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
         return false;
     }
 
+    public Physics3DRagdollHandle CreateRagdoll(in Ragdoll3DCreateDesc desc) => throw NotEnabled();
+    public void DestroyRagdoll(Physics3DRagdollHandle handle) => throw NotEnabled();
+    public void SetRagdollControl(Physics3DRagdollHandle handle, in Ragdoll3DControl control) => throw NotEnabled();
+    public void AddRagdollImpulse(Physics3DRagdollHandle handle, int partIndex, Vector3 impulse) => throw NotEnabled();
+    public int ReadRagdollPoses(Physics3DRagdollHandle handle, Span<Physics3DRagdollPartState> outStates, out int requiredParts) => throw NotEnabled();
+
+    public Physics3DVehicleHandle CreateVehicle(in Vehicle3DCreateDesc desc) => throw NotEnabled();
+    public void DestroyVehicle(Physics3DVehicleHandle handle) => throw NotEnabled();
+    public void SetVehicleControl(Physics3DVehicleHandle handle, in Vehicle3DControl control) => throw NotEnabled();
+    public bool TryGetVehicleState(Physics3DVehicleHandle handle, out Physics3DVehicleState state)
+    {
+        state = default;
+        return false;
+    }
+    public int ReadVehicleWheelStates(Physics3DVehicleHandle handle, Span<Physics3DVehicleWheelState> outWheels, out int requiredWheels) => throw NotEnabled();
+
     public int ExecuteQueries(
         ReadOnlySpan<Physics3DQueryDesc> queries,
         Span<Physics3DQueryHit> outHits,
@@ -1648,4 +1687,354 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
 
     private static InvalidOperationException NotEnabled() =>
         new("Physics3D is not enabled for this module. Implement IPhysics3DModule to opt into Jolt 3D physics.");
+}
+
+// --- P4-B Articulated Ragdoll & Wheeled Vehicle Types (Spec 0359 R1-R3 / ADR 0393) ---
+
+public readonly record struct Physics3DRagdollHandle(uint WorldId, uint Slot, uint Generation)
+{
+    public bool IsValid => WorldId != 0u && Generation != 0u;
+}
+
+public readonly record struct Physics3DVehicleHandle(uint WorldId, uint Slot, uint Generation)
+{
+    public bool IsValid => WorldId != 0u && Generation != 0u;
+}
+
+public enum Physics3DRagdollJointKind : uint
+{
+    None = 0u,
+    Fixed = 1u,
+    Hinge = 2u,
+    SwingTwist = 3u,
+}
+
+public enum Physics3DRagdollMode : uint
+{
+    Disabled = 0u,
+    Kinematic = 1u,
+    Powered = 2u,
+    Dynamic = 3u,
+}
+
+[Flags]
+public enum Physics3DRagdollCreateFlags : uint
+{
+    None = 0u,
+    DisableParentChildCollision = 1u << 0,
+    DisableAllSelfCollision = 1u << 1,
+    Stabilize = 1u << 2,
+    Default = DisableParentChildCollision | Stabilize,
+}
+
+[Flags]
+public enum Physics3DRagdollControlFlags : uint
+{
+    None = 0u,
+    SetMode = 1u << 0,
+    SetPose = 1u << 1,
+    DriveKinematics = 1u << 2,
+    DriveMotors = 1u << 3,
+    ResetWarmStart = 1u << 4,
+    WakeBodies = 1u << 5,
+}
+
+public struct Ragdoll3DPartDesc
+{
+    public EntityRef Entity;
+    public int ParentIndex;
+    public Physics3DRagdollJointKind JointKind;
+    public Physics3DShapeKind ShapeKind;
+    public Vector3 Position;
+    public Quaternion Rotation;
+    public Vector3 ShapeParams;
+    public float Mass;
+    public float Friction;
+    public float Restitution;
+    public float LinearDamping;
+    public float AngularDamping;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public Vector3 JointPosition;
+    public Vector3 JointTwistAxis;
+    public Vector3 JointPlaneAxis;
+    public float NormalHalfConeRadians;
+    public float PlaneHalfConeRadians;
+    public float TwistMinRadians;
+    public float TwistMaxRadians;
+    public float MotorFrequency;
+    public float MotorDamping;
+    public float MotorMaxTorque;
+    public bool SyncTransformToWorld;
+}
+
+public struct Ragdoll3DCreateDesc
+{
+    public Physics3DRagdollMode InitialMode;
+    public Physics3DRagdollCreateFlags Flags;
+    public uint TagId;
+    public Ragdoll3DPartDesc[] Parts;
+}
+
+public readonly record struct Ragdoll3DPartPose(Vector3 Position, Quaternion Rotation);
+
+public struct Ragdoll3DControl
+{
+    public Physics3DRagdollMode Mode;
+    public Physics3DRagdollControlFlags Flags;
+    public float DriveDeltaTime;
+    public Ragdoll3DPartPose[]? TargetPoses;
+
+    public static Ragdoll3DControl SwitchMode(Physics3DRagdollMode mode, bool wakeBodies = true) => new()
+    {
+        Mode = mode,
+        Flags = Physics3DRagdollControlFlags.SetMode | (wakeBodies ? Physics3DRagdollControlFlags.WakeBodies : Physics3DRagdollControlFlags.None),
+    };
+}
+
+public readonly record struct Physics3DRagdollPartState(
+    Physics3DRagdollHandle Ragdoll,
+    uint PartIndex,
+    EntityRef Entity,
+    Vector3 Position,
+    Quaternion Rotation,
+    Vector3 LinearVelocity,
+    Vector3 AngularVelocity,
+    uint Flags)
+{
+    public bool IsActive => (Flags & 1u) != 0u;
+    public bool IsInPhysicsSystem => (Flags & 2u) != 0u;
+}
+
+// Ready-to-use 10-limb humanoid ragdoll preset factory (Spec 0359 R1 / ADR 0393 D1).
+public static class Ragdoll3DPresets
+{
+    public const int HumanoidPartCount = 10;
+
+    public static Ragdoll3DCreateDesc CreateHumanoid(
+        Vector3 rootPosition,
+        ReadOnlySpan<EntityRef> limbEntities = default,
+        Physics3DRagdollMode initialMode = Physics3DRagdollMode.Powered,
+        uint layerBits = PhysicsLayers.World,
+        uint collisionMask = PhysicsLayers.All,
+        uint tagId = 0u,
+        bool syncTransformsToWorld = true)
+    {
+        var parts = new Ragdoll3DPartDesc[HumanoidPartCount];
+
+        void Set(int i, int parent, Physics3DRagdollJointKind jk, Physics3DShapeKind sk,
+            Vector3 sp, Vector3 relPos, float mass, Vector3 jRelPos, Vector3 twistAx, Vector3 planeAx,
+            float normCone, float planeCone, float tMin, float tMax)
+        {
+            parts[i] = new Ragdoll3DPartDesc
+            {
+                ParentIndex = parent,
+                JointKind = jk,
+                ShapeKind = sk,
+                Position = rootPosition + relPos,
+                Rotation = Quaternion.Identity,
+                ShapeParams = sp,
+                Mass = mass,
+                Friction = 0.55f,
+                Restitution = 0.05f,
+                LinearDamping = 0.08f,
+                AngularDamping = 0.15f,
+                LayerBits = layerBits == 0u ? PhysicsLayers.World : layerBits,
+                CollisionMask = collisionMask,
+                JointPosition = rootPosition + jRelPos,
+                JointTwistAxis = twistAx,
+                JointPlaneAxis = planeAx,
+                NormalHalfConeRadians = normCone,
+                PlaneHalfConeRadians = planeCone,
+                TwistMinRadians = tMin,
+                TwistMaxRadians = tMax,
+                MotorFrequency = 10.0f,
+                MotorDamping = 1.0f,
+                MotorMaxTorque = 180.0f,
+                SyncTransformToWorld = syncTransformsToWorld,
+            };
+        }
+
+        Set(0, -1, Physics3DRagdollJointKind.None, Physics3DShapeKind.Box, new(0.16f, 0.10f, 0.12f), new(0f, 0f, 0f), 12f, Vector3.Zero, Vector3.UnitY, Vector3.UnitX, 0f, 0f, 0f, 0f);
+        Set(1, 0, Physics3DRagdollJointKind.SwingTwist, Physics3DShapeKind.Box, new(0.15f, 0.14f, 0.11f), new(0f, 0.24f, 0f), 10f, new(0f, 0.10f, 0f), Vector3.UnitY, Vector3.UnitX, 0.35f, 0.35f, -0.35f, 0.35f);
+        Set(2, 1, Physics3DRagdollJointKind.Fixed, Physics3DShapeKind.Box, new(0.17f, 0.13f, 0.12f), new(0f, 0.50f, 0f), 9f, new(0f, 0.38f, 0f), Vector3.UnitY, Vector3.UnitX, 0f, 0f, 0f, 0f);
+        Set(3, 2, Physics3DRagdollJointKind.SwingTwist, Physics3DShapeKind.Sphere, new(0.11f, 0f, 0f), new(0f, 0.75f, 0f), 4.5f, new(0f, 0.64f, 0f), Vector3.UnitY, Vector3.UnitX, 0.45f, 0.45f, -0.6f, 0.6f);
+        Set(4, 2, Physics3DRagdollJointKind.SwingTwist, Physics3DShapeKind.Capsule, new(0.055f, 0.12f, 0f), new(-0.30f, 0.50f, 0f), 3.0f, new(-0.18f, 0.55f, 0f), -Vector3.UnitX, Vector3.UnitY, 0.9f, 0.9f, -0.5f, 0.5f);
+        Set(5, 4, Physics3DRagdollJointKind.Hinge, Physics3DShapeKind.Capsule, new(0.048f, 0.11f, 0f), new(-0.30f, 0.24f, 0f), 2.2f, new(-0.30f, 0.36f, 0f), Vector3.UnitX, Vector3.UnitZ, 0f, 0f, -1.8f, 0.05f);
+        Set(6, 2, Physics3DRagdollJointKind.SwingTwist, Physics3DShapeKind.Capsule, new(0.055f, 0.12f, 0f), new(0.30f, 0.50f, 0f), 3.0f, new(0.18f, 0.55f, 0f), Vector3.UnitX, Vector3.UnitY, 0.9f, 0.9f, -0.5f, 0.5f);
+        Set(7, 6, Physics3DRagdollJointKind.Hinge, Physics3DShapeKind.Capsule, new(0.048f, 0.11f, 0f), new(0.30f, 0.24f, 0f), 2.2f, new(0.30f, 0.36f, 0f), Vector3.UnitX, Vector3.UnitZ, 0f, 0f, -1.8f, 0.05f);
+        Set(8, 0, Physics3DRagdollJointKind.SwingTwist, Physics3DShapeKind.Capsule, new(0.075f, 0.20f, 0f), new(-0.10f, -0.34f, 0f), 6.0f, new(-0.10f, -0.10f, 0f), -Vector3.UnitY, Vector3.UnitX, 0.7f, 0.7f, -0.4f, 0.4f);
+        Set(9, 0, Physics3DRagdollJointKind.SwingTwist, Physics3DShapeKind.Capsule, new(0.075f, 0.20f, 0f), new(0.10f, -0.34f, 0f), 6.0f, new(0.10f, -0.10f, 0f), -Vector3.UnitY, Vector3.UnitX, 0.7f, 0.7f, -0.4f, 0.4f);
+        for (int i = 0; i < parts.Length && i < limbEntities.Length; ++i)
+        {
+            parts[i].Entity = limbEntities[i];
+        }
+
+        return new Ragdoll3DCreateDesc
+        {
+            InitialMode = initialMode,
+            Flags = Physics3DRagdollCreateFlags.Default,
+            TagId = tagId,
+            Parts = parts,
+        };
+    }
+}
+
+[Flags]
+public enum Physics3DVehicleCreateFlags : uint
+{
+    None = 0u,
+    Enabled = 1u << 0,
+    EnableSuspensionForcePoint = 1u << 1,
+    Default = Enabled,
+}
+
+[Flags]
+public enum Physics3DVehicleControlFlags : uint
+{
+    None = 0u,
+    SetDriverInput = 1u << 0,
+    SetManualGear = 1u << 1,
+    WakeBody = 1u << 2,
+}
+
+[Flags]
+public enum Physics3DVehicleStateFlags : uint
+{
+    None = 0u,
+    AnyWheelGrounded = 1u << 0,
+    AllWheelsGrounded = 1u << 1,
+    Active = 1u << 2,
+}
+
+[Flags]
+public enum Physics3DVehicleWheelStateFlags : uint
+{
+    None = 0u,
+    HasContact = 1u << 0,
+    HitHardPoint = 1u << 1,
+}
+
+public struct Vehicle3DWheelDesc
+{
+    public EntityRef VisualEntity;
+    public Vector3 Position;
+    public Vector3 SuspensionForcePoint;
+    public Vector3 SuspensionDirection;
+    public Vector3 SteeringAxis;
+    public Vector3 WheelUp;
+    public Vector3 WheelForward;
+    public float SuspensionMinLength;
+    public float SuspensionMaxLength;
+    public float SuspensionPreloadLength;
+    public float SuspensionFrequency;
+    public float SuspensionDamping;
+    public float Radius;
+    public float Width;
+    public float Inertia;
+    public float AngularDamping;
+    public float MaxSteerAngleRadians;
+    public float MaxBrakeTorque;
+    public float MaxHandBrakeTorque;
+    public float LongitudinalFrictionScale;
+    public float LateralFrictionScale;
+    public bool SyncVisualEntity;
+    public Vector3 VisualLocalScale;
+}
+
+public readonly record struct Vehicle3DDifferentialDesc(
+    int LeftWheel,
+    int RightWheel,
+    float DifferentialRatio = 3.42f,
+    float LeftRightSplit = 0.5f,
+    float LimitedSlipRatio = 1.4f,
+    float EngineTorqueRatio = 1.0f);
+
+public readonly record struct Vehicle3DAntiRollBarDesc(
+    int LeftWheel,
+    int RightWheel,
+    float Stiffness = 1000.0f);
+
+public struct Vehicle3DCreateDesc
+{
+    public Physics3DBodyHandle ChassisBody;
+    public Physics3DVehicleCreateFlags Flags;
+    public uint TagId;
+    public Vector3 Up;
+    public Vector3 Forward;
+    public float MaxPitchRollAngleRadians;
+    public VehicleCollisionTesterKind CollisionTesterKind;
+    public float CollisionTesterRadius;
+    public uint WheelCollisionMask;
+    public float EngineMaxTorque;
+    public float EngineMinRpm;
+    public float EngineMaxRpm;
+    public float EngineInertia;
+    public float EngineAngularDamping;
+    public VehicleTransmissionMode TransmissionMode;
+    public float ShiftUpRpm;
+    public float ShiftDownRpm;
+    public float ClutchStrength;
+    public float SwitchTime;
+    public float DifferentialLimitedSlipRatio;
+    public Vehicle3DDifferentialDesc[]? Differentials;
+    public Vehicle3DAntiRollBarDesc[]? AntiRollBars;
+    public Vehicle3DWheelDesc[] Wheels;
+}
+
+public struct Vehicle3DControl
+{
+    public Physics3DVehicleControlFlags Flags;
+    public float Forward;
+    public float Right;
+    public float Brake;
+    public float HandBrake;
+    public int ManualGear;
+    public float ClutchFriction;
+
+    public static Vehicle3DControl Driver(float forward, float right, float brake = 0.0f, float handBrake = 0.0f, bool wakeBody = true) => new()
+    {
+        Flags = Physics3DVehicleControlFlags.SetDriverInput | (wakeBody ? Physics3DVehicleControlFlags.WakeBody : Physics3DVehicleControlFlags.None),
+        Forward = forward,
+        Right = right,
+        Brake = brake,
+        HandBrake = handBrake,
+    };
+}
+
+public readonly record struct Physics3DVehicleState(
+    Physics3DVehicleHandle Vehicle,
+    Physics3DBodyHandle ChassisBody,
+    EntityRef ChassisEntity,
+    uint TagId,
+    uint WheelCount,
+    uint GroundedWheelCount,
+    float SpeedMetersPerSecond,
+    float ForwardSpeedMetersPerSecond,
+    float EngineRpm,
+    int CurrentGear,
+    Physics3DVehicleStateFlags Flags)
+{
+    public bool AnyWheelGrounded => (Flags & Physics3DVehicleStateFlags.AnyWheelGrounded) != 0;
+    public bool AllWheelsGrounded => (Flags & Physics3DVehicleStateFlags.AllWheelsGrounded) != 0;
+}
+
+public readonly record struct Physics3DVehicleWheelState(
+    Physics3DVehicleHandle Vehicle,
+    uint WheelIndex,
+    EntityRef VisualEntity,
+    Vector3 WorldPosition,
+    Quaternion WorldRotation,
+    Vector3 ContactPoint,
+    Vector3 ContactNormal,
+    EntityRef ContactEntity,
+    float SuspensionLength,
+    float SteerAngleRadians,
+    float RotationAngleRadians,
+    float AngularVelocity,
+    float LongitudinalSlip,
+    float LateralSlip,
+    Physics3DVehicleWheelStateFlags Flags)
+{
+    public bool HasContact => (Flags & Physics3DVehicleWheelStateFlags.HasContact) != 0;
 }
