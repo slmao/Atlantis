@@ -187,6 +187,14 @@ bool DynamicLightHost::validateSkyAtmosphere(const SkyAtmosphereSettings& s) noe
          std::isfinite(s.cloudWindOffsetXZ[0]) && std::isfinite(s.cloudWindOffsetXZ[1]);
 }
 
+bool DynamicLightHost::validateSurfaceRealism(const SurfaceRealismSettings& s) noexcept {
+  return std::isfinite(s.shadowSoftnessTan) && s.shadowSoftnessTan >= 0.0f && s.shadowSoftnessTan <= 0.15f &&
+         std::isfinite(s.shadowMaxPenumbraTexels) && s.shadowMaxPenumbraTexels >= 1.0f &&
+         s.shadowMaxPenumbraTexels <= 12.0f &&
+         std::isfinite(s.foliageTranslucency) && s.foliageTranslucency >= 0.0f && s.foliageTranslucency <= 2.0f &&
+         std::isfinite(s.waterRainIntensity) && s.waterRainIntensity >= 0.0f && s.waterRainIntensity <= 2.0f;
+}
+
 SkyAtmosphereData toGpuSkyAtmosphereData(const SkyAtmosphereSettings& s) noexcept {
   if (!s.active()) return SkyAtmosphereData{};
   SkyAtmosphereData out{};
@@ -388,6 +396,14 @@ void DynamicLightHost::clearSkyAtmosphere() noexcept {
   skyShCacheValid_ = false;
 }
 
+bool DynamicLightHost::setSurfaceRealism(const SurfaceRealismSettings& settings) noexcept {
+  if (!validateSurfaceRealism(settings)) return false;
+  surfaceRealism_ = settings;
+  return true;
+}
+
+void DynamicLightHost::clearSurfaceRealism() noexcept { surfaceRealism_ = SurfaceRealismSettings{}; }
+
 const std::array<float, 36>& DynamicLightHost::resolveProceduralSkyIrradianceSh(
     const FrameLightingData& lighting) const noexcept {
   SkyShCacheKey key{};
@@ -423,6 +439,7 @@ void DynamicLightHost::clearAll() noexcept {
   colorGrading_ = ColorGradingSettings{};
   volumetricFog_ = VolumetricFogSettings{};
   skyAtmosphere_ = SkyAtmosphereSettings{};
+  surfaceRealism_ = SurfaceRealismSettings{};
   skyShCacheValid_ = false;
 }
 

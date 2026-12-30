@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 43u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 44u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -440,6 +440,16 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_physics_vehicle_set_controls, 409);
   CAPI_REQUIRE_FN(atlantis_physics_vehicle_read_states, 410);
   CAPI_REQUIRE_FN(atlantis_physics_vehicle_read_wheel_states, 411);
+  /* Spec 0360 R3 / C ABI v1.44 Zero-pass surface realism controls layout & linkage check. */
+  if (sizeof(AtlantisSurfaceRealismV1) != 24u) return 412;
+  if (offsetof(AtlantisSurfaceRealismV1, struct_size) != 0u) return 413;
+  if (offsetof(AtlantisSurfaceRealismV1, flags) != 4u) return 414;
+  if (offsetof(AtlantisSurfaceRealismV1, shadow_softness_tan) != 8u) return 415;
+  if (offsetof(AtlantisSurfaceRealismV1, shadow_max_penumbra_texels) != 12u) return 416;
+  if (offsetof(AtlantisSurfaceRealismV1, foliage_translucency) != 16u) return 417;
+  if (offsetof(AtlantisSurfaceRealismV1, water_rain_intensity) != 20u) return 418;
+  CAPI_REQUIRE_FN(atlantis_rt_set_surface_realism, 419);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_surface_realism, 420);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

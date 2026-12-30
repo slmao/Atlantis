@@ -117,6 +117,17 @@ float4 fragmentMain(Varying input, bool frontFacing : SV_IsFrontFace) : SV_Targe
     float backLit = max(dot(-n, lightDir), 0.0) * 0.28;
     float3 amb = max(camera.irradianceSh[0].rgb * 0.282095, float3(0.08)) * input.aoRough.x;
     float3 color = input.albedo * ((ndotl + backLit) * lightCol * 0.3183099 + amb);
+    // Spec 0360 / ADR 0394 D3: Forward foliage backlit SSS with cloud shadow modulation.
+    float foliageTranslucency = camera.skyAtmosphere.cloudParams1.w;
+    if (foliageTranslucency > 1e-4) {
+        float3 viewDir = normalize(camera.cameraWorldPosition - input.worldPosition);
+        float3 backH = normalize(lightDir + n * 0.45);
+        float viewBack = pow(saturate(dot(viewDir, -backH)), 3.2);
+        float wrapBack = saturate(dot(-n, lightDir) * 0.65 + 0.35);
+        float cloudVis = evaluateCloudShadowFactor(input.worldPosition, lightDir, camera.skyAtmosphere);
+        float3 leafTint = input.albedo * float3(1.18, 1.24, 0.72);
+        color += leafTint * (foliageTranslucency * 0.3183099 * (viewBack * 0.72 + wrapBack * 0.28) * cloudVis) * lightCol;
+    }
     if (camera.fog.density > 0.0) {
         float dist = length(input.worldPosition - camera.cameraWorldPosition);
         float h = max(input.worldPosition.y - camera.fog.height, 0.0);

@@ -604,6 +604,10 @@ class RuntimeApplication {
   [[nodiscard]] bool setSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept;
   void clearSkyAtmosphere() noexcept;
   [[nodiscard]] const SkyAtmosphereSettings& skyAtmosphere() const noexcept;
+  // Zero-pass surface realism controls: PCSS shadows, foliage SSS, water rain ripples (Spec 0360 / ADR 0394).
+  [[nodiscard]] bool setSurfaceRealism(const SurfaceRealismSettings& settings) noexcept;
+  void clearSurfaceRealism() noexcept;
+  [[nodiscard]] const SurfaceRealismSettings& surfaceRealism() const noexcept;
   // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
   [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
   [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }

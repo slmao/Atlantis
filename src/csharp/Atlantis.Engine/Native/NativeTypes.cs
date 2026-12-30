@@ -1617,3 +1617,25 @@ internal struct NativeGiStatsV1
     public uint AreaLightCount;
     public uint Reserved;
 }
+
+// 24-byte sequential layout matching AtlantisSurfaceRealismV1 in atlantis_runtime_capi.h (Spec 0360 R3 / C ABI v1.43).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeSurfaceRealismV1
+{
+    public uint StructSize;
+    public uint Flags;
+    public float ShadowSoftnessTan;
+    public float ShadowMaxPenumbraTexels;
+    public float FoliageTranslucency;
+    public float WaterRainIntensity;
+
+    public static NativeSurfaceRealismV1 From(in SurfaceRealismSettings s) => new()
+    {
+        StructSize = (uint)sizeof(NativeSurfaceRealismV1),
+        Flags = 0u,
+        ShadowSoftnessTan = s.ShadowSoftnessTan,
+        ShadowMaxPenumbraTexels = s.ShadowMaxPenumbraTexels,
+        FoliageTranslucency = s.FoliageTranslucency,
+        WaterRainIntensity = s.WaterRainIntensity,
+    };
+}

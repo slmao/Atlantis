@@ -246,4 +246,13 @@ TEST_CASE("Spec 0335: WaterHost manages textures, batches, planar requests, and 
   CHECK(wet.maxX == Catch::Approx(25.0f));
   CHECK(wet.minZ == Catch::Approx(-50.0f));
   CHECK(wet.maxZ == Catch::Approx(10.0f));
+
+  // Spec 0360: rainRippleIntensity packs into planarAndCausticsParams[3] (0.0 default, clamped [0, 2]).
+  CHECK(cpu.records[0].planarAndCausticsParams[3] == Catch::Approx(0.0f));
+  const auto rainy = host.buildPreparedBatches(std::nullopt, 1.35f);
+  REQUIRE(rainy.records.size() == 4u);
+  CHECK(rainy.records[0].planarAndCausticsParams[3] == Catch::Approx(1.35f));
+  CHECK(rainy.records[3].planarAndCausticsParams[3] == Catch::Approx(1.35f));
+  const auto clampedRain = host.buildPreparedRecords(std::nullopt, 5.0f);
+  CHECK(clampedRain[0].planarAndCausticsParams[3] == Catch::Approx(2.0f));
 }

@@ -114,9 +114,11 @@ class WaterHost {
                                       std::array<float, 16>& outSurfaceToWorld) noexcept;
 
   [[nodiscard]] PreparedWaterCpuData buildPreparedBatches(
-      const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt) const;
+      const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt,
+      float rainRippleIntensity = 0.0f) const;
   [[nodiscard]] std::vector<atlantis::renderer::WaterSurfaceGpuRecord> buildPreparedRecords(
-      const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt) const;
+      const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt,
+      float rainRippleIntensity = 0.0f) const;
 
   // Primary horizontal water plane requesting half-res planar reflection (Spec 0335 R4).
   [[nodiscard]] std::optional<atlantis::renderer::WaterPlanarRequest> primaryPlanarRequest() const noexcept;
@@ -128,7 +130,7 @@ class WaterHost {
       const std::array<float, 16>& cameraProjection,
       const std::optional<std::array<float, 16>>& primaryFrustumClip, bool needBlendContinuation,
       atlantis::rhi::HdrColorTarget* externalTransientHdr = nullptr,
-      const std::array<float, 4>& planarScreenToUv = {});
+      const std::array<float, 4>& planarScreenToUv = {}, float rainRippleIntensity = 0.0f);
 
   void releaseGpuResources(atlantis::rhi::Device* device = nullptr) noexcept;
 

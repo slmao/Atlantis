@@ -160,6 +160,18 @@ struct SkyAtmosphereSettings {
 
 [[nodiscard]] SkyAtmosphereData toGpuSkyAtmosphereData(const SkyAtmosphereSettings& settings) noexcept;
 
+// Spec 0360 / ADR 0394: Opt-in zero-pass surface realism controls (PCSS, foliage SSS, water rain ripples).
+struct SurfaceRealismSettings {
+  float shadowSoftnessTan = 0.0f;
+  float shadowMaxPenumbraTexels = 6.0f;
+  float foliageTranslucency = 0.0f;
+  float waterRainIntensity = 0.0f;
+
+  [[nodiscard]] bool active() const noexcept {
+    return shadowSoftnessTan > 0.0f || foliageTranslucency > 0.0f || waterRainIntensity > 0.0f;
+  }
+};
+
 // Pure-CPU, zero-GPU-allocation Runtime host for dynamic Point/Spot/Area lights and live atmosphere overrides.
 // Frame-thread-only; not thread-safe.
 class DynamicLightHost {
@@ -174,6 +186,7 @@ class DynamicLightHost {
   [[nodiscard]] static bool validateColorGrading(const ColorGradingSettings& settings) noexcept;
   [[nodiscard]] static bool validateVolumetricFog(const VolumetricFogSettings& settings) noexcept;
   [[nodiscard]] static bool validateSkyAtmosphere(const SkyAtmosphereSettings& settings) noexcept;
+  [[nodiscard]] static bool validateSurfaceRealism(const SurfaceRealismSettings& settings) noexcept;
 
   // Atomically validates and replaces active dynamic lights; leaves prior list untouched on failure.
   [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
@@ -220,6 +233,12 @@ class DynamicLightHost {
   [[nodiscard]] const std::array<float, 36>& resolveProceduralSkyIrradianceSh(
       const FrameLightingData& lighting) const noexcept;
 
+  // Atomically validates and updates zero-pass surface realism settings (Spec 0360 / ADR 0394).
+  [[nodiscard]] bool setSurfaceRealism(const SurfaceRealismSettings& settings) noexcept;
+  void clearSurfaceRealism() noexcept;
+  [[nodiscard]] const SurfaceRealismSettings& surfaceRealism() const noexcept { return surfaceRealism_; }
+  [[nodiscard]] bool hasSurfaceRealism() const noexcept { return surfaceRealism_.active(); }
+
   void clearAll() noexcept;
 
   [[nodiscard]] bool hasDynamicLights() const noexcept { return !lights_.empty(); }
@@ -249,6 +268,7 @@ class DynamicLightHost {
   ColorGradingSettings colorGrading_{};
   VolumetricFogSettings volumetricFog_{};
   SkyAtmosphereSettings skyAtmosphere_{};
+  SurfaceRealismSettings surfaceRealism_{};
   struct SkyShCacheKey {
     SkyAtmosphereData gpu{};
     bool hasSun = false;

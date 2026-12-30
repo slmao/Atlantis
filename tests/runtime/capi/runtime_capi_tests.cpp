@@ -4430,3 +4430,68 @@ TEST_CASE("Standalone C ABI v1.43 3D physics ragdoll & wheeled vehicle lifecycle
   CHECK(atlantis_physics_ragdoll_destroy(world, rH) == ATLANTIS_RESULT_NOT_FOUND);
   atlantis_physics_world_destroy(world);
 }
+
+TEST_CASE("Spec 0360 C ABI v1.44 surface realism validation and live headless Deferred round-trip",
+          "[runtime_capi][gpu][headless][spec0360]") {
+  AtlantisSurfaceRealismV1 valid{};
+  valid.struct_size = sizeof(AtlantisSurfaceRealismV1);
+  valid.flags = 0u;
+  valid.shadow_softness_tan = 0.028f;
+  valid.shadow_max_penumbra_texels = 6.0f;
+  valid.foliage_translucency = 0.65f;
+  valid.water_rain_intensity = 1.1f;
+
+  CHECK(atlantis_rt_set_surface_realism(nullptr, &valid) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_clear_surface_realism(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI Surface Realism v1.44";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 256u;
+  opts.headless_height = 144u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_OFF;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  CHECK(atlantis_rt_set_surface_realism(rt, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  auto bad = valid;
+  bad.struct_size = 8u;
+  CHECK(atlantis_rt_set_surface_realism(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = valid;
+  bad.flags = 1u;
+  CHECK(atlantis_rt_set_surface_realism(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = valid;
+  bad.shadow_softness_tan = 0.25f;
+  CHECK(atlantis_rt_set_surface_realism(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = valid;
+  bad.shadow_max_penumbra_texels = 0.5f;
+  CHECK(atlantis_rt_set_surface_realism(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = valid;
+  bad.foliage_translucency = -0.1f;
+  CHECK(atlantis_rt_set_surface_realism(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = valid;
+  bad.water_rain_intensity = 2.5f;
+  CHECK(atlantis_rt_set_surface_realism(rt, &bad) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  REQUIRE(atlantis_rt_set_surface_realism(rt, &valid) == ATLANTIS_RESULT_OK);
+  for (int i = 0; i < 2; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_clear_surface_realism(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}

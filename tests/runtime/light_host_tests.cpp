@@ -635,3 +635,57 @@ TEST_CASE("Spec 0356: DynamicLightHost validates, packs, and caches L2 SH for Sk
   CHECK_FALSE(host.hasSkyAtmosphere());
   CHECK_FALSE(host.hasCloudShadows());
 }
+
+TEST_CASE("Spec 0360: DynamicLightHost validates SurfaceRealismSettings atomically and clears on clearAll",
+          "[runtime][light_host][spec0360]") {
+  const float kNaN = std::numeric_limits<float>::quiet_NaN();
+  DynamicLightHost host;
+  CHECK_FALSE(host.hasSurfaceRealism());
+  CHECK(host.surfaceRealism().shadowSoftnessTan == Catch::Approx(0.0f));
+  CHECK(host.surfaceRealism().shadowMaxPenumbraTexels == Catch::Approx(6.0f));
+  CHECK(host.surfaceRealism().foliageTranslucency == Catch::Approx(0.0f));
+  CHECK(host.surfaceRealism().waterRainIntensity == Catch::Approx(0.0f));
+
+  atlantis::runtime::SurfaceRealismSettings valid{};
+  valid.shadowSoftnessTan = 0.032f;
+  valid.shadowMaxPenumbraTexels = 7.5f;
+  valid.foliageTranslucency = 0.65f;
+  valid.waterRainIntensity = 0.90f;
+  REQUIRE(host.setSurfaceRealism(valid));
+  CHECK(host.hasSurfaceRealism());
+  CHECK(host.surfaceRealism().shadowSoftnessTan == Catch::Approx(0.032f));
+  CHECK(host.surfaceRealism().shadowMaxPenumbraTexels == Catch::Approx(7.5f));
+  CHECK(host.surfaceRealism().foliageTranslucency == Catch::Approx(0.65f));
+  CHECK(host.surfaceRealism().waterRainIntensity == Catch::Approx(0.90f));
+
+  // Invalid inputs rejected atomically without mutating prior active state.
+  auto bad = valid;
+  bad.shadowSoftnessTan = -0.01f;
+  CHECK_FALSE(host.setSurfaceRealism(bad));
+  bad = valid;
+  bad.shadowSoftnessTan = 0.20f;
+  CHECK_FALSE(host.setSurfaceRealism(bad));
+  bad = valid;
+  bad.shadowMaxPenumbraTexels = 0.5f;
+  CHECK_FALSE(host.setSurfaceRealism(bad));
+  bad = valid;
+  bad.shadowMaxPenumbraTexels = 13.0f;
+  CHECK_FALSE(host.setSurfaceRealism(bad));
+  bad = valid;
+  bad.foliageTranslucency = 2.5f;
+  CHECK_FALSE(host.setSurfaceRealism(bad));
+  bad = valid;
+  bad.waterRainIntensity = -0.1f;
+  CHECK_FALSE(host.setSurfaceRealism(bad));
+  bad = valid;
+  bad.waterRainIntensity = kNaN;
+  CHECK_FALSE(host.setSurfaceRealism(bad));
+  CHECK(host.surfaceRealism().shadowSoftnessTan == Catch::Approx(0.032f));
+  CHECK(host.surfaceRealism().waterRainIntensity == Catch::Approx(0.90f));
+
+  host.clearSurfaceRealism();
+  CHECK_FALSE(host.hasSurfaceRealism());
+  REQUIRE(host.setSurfaceRealism(valid));
+  host.clearAll();
+  CHECK_FALSE(host.hasSurfaceRealism());
+}
