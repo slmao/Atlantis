@@ -374,6 +374,12 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine physics3d-p4b-timed-racing-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    # Spec 0361 R1-R5: P5 T12d WorkerThreadCount 0T/4T parity, APSN v1 snapshot rewind/branching,
+    # 1,000-box ST/MT benchmark, and 32-world Physics3DBatchRunner 0 B/tick steady-state rollout.
+    add_test(NAME "csharp: engine physics3d-p5-threading-snapshots-and-batch"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p5-threading-snapshots-and-batch)
+    set_tests_properties("csharp: engine physics3d-p5-threading-snapshots-and-batch" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 240)
   endif()
 
   # Spec 0328 (P0-A): Tidefront vertical slice verification oracle (Static, Tier A, FI-01..FI-10, Tier B1/B2).

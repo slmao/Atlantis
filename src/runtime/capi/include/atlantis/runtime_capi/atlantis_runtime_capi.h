@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 44u
+#define ATLANTIS_CAPI_VERSION_MINOR 45u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -2214,6 +2214,82 @@ typedef struct AtlantisSurfaceRealismV1 {
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_surface_realism(AtlantisRuntime* rt,
                                                           const AtlantisSurfaceRealismV1* settings);
 ATLANTIS_CAPI_API int32_t atlantis_rt_clear_surface_realism(AtlantisRuntime* rt);
+
+/* Additive 3D Physics P5 Multithreading, APSN v1 Snapshots, Determinism Digest & Batch AI Worlds C ABI (v1.45, Spec 0361 R5 / ADR 0395 D5). */
+typedef struct AtlantisPhysicsBatch AtlantisPhysicsBatch;
+
+#define ATLANTIS_PHYSICS_WORKER_THREADS_AUTO 0xFFFFFFFFu
+#define ATLANTIS_PHYSICS_DETERMINISM_FLAG_CROSS_PLATFORM (1u << 0)
+#define ATLANTIS_PHYSICS_DETERMINISM_FLAG_DOUBLE_PRECISION (1u << 1)
+
+typedef struct AtlantisPhysicsWorldConfigV2 {
+  uint32_t struct_size;
+  float gravity[3];
+  uint32_t max_bodies;
+  uint32_t max_body_pairs;
+  uint32_t max_contact_constraints;
+  uint32_t temp_allocator_bytes;
+  uint32_t worker_thread_count;
+  uint32_t reserved;
+} AtlantisPhysicsWorldConfigV2;
+
+typedef struct AtlantisPhysicsDeterminismInfoV1 {
+  uint32_t struct_size;
+  uint32_t jolt_version_major;
+  uint32_t jolt_version_minor;
+  uint32_t jolt_version_patch;
+  uint32_t worker_thread_count;
+  uint32_t flags;
+  char jolt_commit_sha[48];
+  char compiler_id[16];
+  char target_arch[16];
+  char build_config[16];
+  uint32_t reserved[2];
+} AtlantisPhysicsDeterminismInfoV1;
+
+typedef struct AtlantisPhysicsBatchConfigV1 {
+  uint32_t struct_size;
+  uint32_t world_count;
+  uint32_t batch_worker_threads;
+  uint32_t reserved;
+  AtlantisPhysicsWorldConfigV2 world_config;
+} AtlantisPhysicsBatchConfigV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_world_create_v2(const AtlantisPhysicsWorldConfigV2* config,
+                                                           AtlantisPhysicsWorld** out_world);
+ATLANTIS_CAPI_API int32_t atlantis_physics_get_determinism_info(const AtlantisPhysicsWorld* world,
+                                                                AtlantisPhysicsDeterminismInfoV1* out_info);
+ATLANTIS_CAPI_API int32_t atlantis_physics_world_compute_digest(const AtlantisPhysicsWorld* world,
+                                                                uint64_t* out_digest);
+ATLANTIS_CAPI_API int32_t atlantis_physics_snapshot_save(const AtlantisPhysicsWorld* world,
+                                                         uint8_t* out_bytes,
+                                                         uint32_t capacity,
+                                                         uint32_t* out_size,
+                                                         uint32_t* out_required);
+ATLANTIS_CAPI_API int32_t atlantis_physics_snapshot_restore(AtlantisPhysicsWorld* world,
+                                                            const uint8_t* bytes,
+                                                            uint32_t size);
+ATLANTIS_CAPI_API int32_t atlantis_physics_batch_create(const AtlantisPhysicsBatchConfigV1* config,
+                                                        AtlantisPhysicsBatch** out_batch);
+ATLANTIS_CAPI_API void atlantis_physics_batch_destroy(AtlantisPhysicsBatch* batch);
+ATLANTIS_CAPI_API int32_t atlantis_physics_batch_get_world(AtlantisPhysicsBatch* batch,
+                                                           uint32_t world_index,
+                                                           AtlantisPhysicsWorld** out_world);
+ATLANTIS_CAPI_API int32_t atlantis_physics_batch_step(AtlantisPhysicsBatch* batch,
+                                                      float fixed_dt,
+                                                      uint64_t tick_index,
+                                                      const uint8_t* active_mask,
+                                                      uint32_t mask_count,
+                                                      uint32_t* out_stepped_count);
+ATLANTIS_CAPI_API int32_t atlantis_physics_batch_compute_digests(const AtlantisPhysicsBatch* batch,
+                                                                 uint64_t* out_digests,
+                                                                 uint32_t capacity,
+                                                                 uint32_t* out_count);
+ATLANTIS_CAPI_API int32_t atlantis_physics_batch_restore_snapshots(AtlantisPhysicsBatch* batch,
+                                                                   const uint8_t* const* snapshots,
+                                                                   const uint32_t* snapshot_sizes,
+                                                                   uint32_t count,
+                                                                   uint32_t* out_restored_count);
 
 #ifdef __cplusplus
 }

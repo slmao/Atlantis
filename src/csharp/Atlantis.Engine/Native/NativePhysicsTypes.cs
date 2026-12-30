@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Atlantis.Engine.Native;
 
-// Blittable C ABI v1.34/v1.35/v1.37/v1.39/v1.42 3D physics structs matching atlantis_runtime_capi.h byte-for-byte (Specs 0344, 0348, 0350, 0354 & 0356).
+// Blittable C ABI v1.34/v1.35/v1.37/v1.39/v1.42/v1.43/v1.45 3D physics structs matching atlantis_runtime_capi.h byte-for-byte (Specs 0344, 0348, 0350, 0354, 0356, 0358 & 0361).
 
 internal static class NativePhysicsConstants
 {
@@ -12,6 +12,11 @@ internal static class NativePhysicsConstants
     internal const uint RequiredP3AbiMinor = 39u;
     internal const uint RequiredP4AAbiMinor = 42u;
     internal const uint RequiredP4BAbiMinor = 43u;
+    internal const uint RequiredP5AbiMinor = 45u;
+
+    internal const uint WorkerThreadsAuto = 0xFFFFFFFFu;
+    internal const uint DeterminismFlagCrossPlatform = 1u << 0;
+    internal const uint DeterminismFlagDoublePrecision = 1u << 1;
 
     internal const uint CmdCreateBoxBody = 1u;
     internal const uint CmdDestroyBody = 2u;
@@ -1026,4 +1031,49 @@ internal struct NativePhysicsVehicleWheelState
     public float AngularVelocity;
     public float LongitudinalSlip;
     public float LateralSlip;
+}
+
+// 40-byte sequential layout matching AtlantisPhysicsWorldConfigV2 in atlantis_runtime_capi.h (Spec 0361 R5).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsWorldConfigV2
+{
+    public uint StructSize;
+    public float GravityX;
+    public float GravityY;
+    public float GravityZ;
+    public uint MaxBodies;
+    public uint MaxBodyPairs;
+    public uint MaxContactConstraints;
+    public uint TempAllocatorBytes;
+    public uint WorkerThreadCount;
+    public uint Reserved;
+}
+
+// 128-byte sequential layout matching AtlantisPhysicsDeterminismInfoV1 in atlantis_runtime_capi.h (Spec 0361 R5).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativePhysicsDeterminismInfo
+{
+    public uint StructSize;
+    public uint JoltVersionMajor;
+    public uint JoltVersionMinor;
+    public uint JoltVersionPatch;
+    public uint WorkerThreadCount;
+    public uint Flags;
+    public fixed byte JoltCommitSha[48];
+    public fixed byte CompilerId[16];
+    public fixed byte TargetArch[16];
+    public fixed byte BuildConfig[16];
+    public uint Reserved0;
+    public uint Reserved1;
+}
+
+// 56-byte sequential layout matching AtlantisPhysicsBatchConfigV1 in atlantis_runtime_capi.h (Spec 0361 R5).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsBatchConfig
+{
+    public uint StructSize;
+    public uint WorldCount;
+    public uint BatchWorkerThreads;
+    public uint Reserved;
+    public NativePhysicsWorldConfigV2 WorldConfig;
 }

@@ -22,6 +22,14 @@ namespace atlantis::physics {
 // Validates magic, schema version, Jolt fingerprint, and payload integrity of an .aphysshape binary blob.
 [[nodiscard]] Result<ShapeBlobInfo, PhysicsError> inspectShapeBlob(std::span<const std::uint8_t> blob);
 
+// Returns static build-level Jolt determinism provenance (workerThreadCount = 0; Spec 0361 R3).
+[[nodiscard]] PhysicsDeterminismInfo queryBuildDeterminismInfo();
+
+// Validates header magic, format version, bounds, and 64-bit payload checksum of an APSN v1 snapshot blob.
+[[nodiscard]] Result<SnapshotInfo, PhysicsError> inspectSnapshot(std::span<const std::uint8_t> snapshot);
+
+class PhysicsWorldBatch;
+
 // Independent deterministic 3D physics world backed privately by Jolt Physics (ADR 0378 D2, ADR 0382).
 // All calls on a given PhysicsWorld instance must execute on its owning thread.
 class PhysicsWorld {
@@ -138,11 +146,25 @@ class PhysicsWorld {
       std::span<VehicleWheelState> outWheels,
       std::uint32_t* outRequired = nullptr) const;
 
+  // P5 determinism provenance, canonical padding-free 64-bit FNV-1a state digest, and APSN v1 snapshots (Spec 0361 R2-R3).
+  [[nodiscard]] PhysicsDeterminismInfo getDeterminismInfo() const;
+  [[nodiscard]] Result<std::uint64_t, PhysicsError> computeStateDigest() const;
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> saveSnapshot(
+      std::span<std::uint8_t> outBuffer,
+      std::uint32_t* outRequiredBytes = nullptr) const;
+  [[nodiscard]] Result<bool, PhysicsError> restoreSnapshot(std::span<const std::uint8_t> snapshot);
+
   [[nodiscard]] PhysicsWorldStats stats() const noexcept;
 
  private:
+  friend class PhysicsWorldBatch;
   struct Impl;
   explicit PhysicsWorld(std::unique_ptr<Impl> impl) noexcept;
+
+  // Internal batch worker hooks invoked strictly while PhysicsWorldBatch's owner thread waits synchronously (ADR 0395 D4).
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> stepFromBatchWorker(float fixedDt, std::uint64_t tickIndex);
+  [[nodiscard]] Result<bool, PhysicsError> restoreSnapshotFromBatchWorker(std::span<const std::uint8_t> snapshot);
+  [[nodiscard]] Result<std::uint64_t, PhysicsError> computeStateDigestFromBatchWorker() const;
 
   std::unique_ptr<Impl> impl_;
 };
