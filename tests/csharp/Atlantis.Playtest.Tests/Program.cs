@@ -378,7 +378,123 @@ public static class Program
                 }
             }
 
-            Console.WriteLine($"[PASS] Atlantis.Playtest.Tests (PT-01..PT-07): {passed} checks passed, 0 failed");
+            // M06: Failed runtime trace cache must never be overwritten by auto-repair; missing 'passed' or non-existent entityBounds cannot PASS.
+            string m06WsDir = Path.Combine(tempRoot, "m06_ws");
+            Check(ExperimentWorkspace.Init(tidefrontDir, m06WsDir).Ok, "M06 init Tidefront workspace");
+            var m06Ws = new ExperimentWorkspace(m06WsDir);
+            var m06CandRes = m06Ws.ProposeScenePatch(new ScenePatchRequest(1, new[]
+            {
+                new SceneEntityEdit(TfBuoyNorthGuid, Position: new[] { 3.25f, 0.4f, -2.5f }, Rotation: new[] { 0f, 1.1f, 0f }, Scale: new[] { 2f, 2f, 2f }),
+            }));
+            Check(m06CandRes.Ok, "M06 candidate proposed with custom position, rotation, and scale");
+            string m06CandId = m06CandRes.Data!.CandidateId;
+
+            string m06Trace = Path.Combine(tempRoot, "m06_trace.json");
+            File.WriteAllText(m06Trace, """
+            {
+              "schema": "atlantis.playtest_trace/1",
+              "applicationName": "Tidefront",
+              "sceneGuid": "32800000-0000-4000-8000-000000000001",
+              "fixedTicks": 3600,
+              "exitCode": 1,
+              "allAssertionsPassed": false,
+              "failedAssertionCount": 1,
+              "eventsCount": 0,
+              "assertionsCount": 1,
+              "metricsCount": 0,
+              "entries": [{ "tick": 120, "elapsedSeconds": 2.0, "kind": "Assertion", "name": "core_hp_positive", "passed": false, "detail": "hp=0" }]
+            }
+            """, Encoding.UTF8);
+            var m06TraceEval = m06Ws.EvaluatePlaytest(m06CandId, traceReportPath: m06Trace);
+            Check(m06TraceEval.Ok && m06TraceEval.Data!.Verdict == "FAIL", "M06 failed runtime trace recorded");
+            var m06AutoRep = m06Ws.ProposeAutoRepairCandidate(m06CandId);
+            Check(!m06AutoRep.Ok && m06AutoRep.Code == "EX_REPAIR_INFEASIBLE", $"M06 auto-repair on runtime failure expected EX_REPAIR_INFEASIBLE, got {m06AutoRep.Code}");
+            var m06CachedAfter = m06Ws.LoadCachedPlaytestTriage(m06CandId);
+            Check(m06CachedAfter is { Verdict: "FAIL", TriageStatus: "NEEDS_REPAIR" }
+                && m06CachedAfter.RuntimeTraceSummary is { FailedAssertions: 1, ExitCode: 1 }
+                && m06CachedAfter.Anomalies.Any(static a => a.Code == "PT_RUNTIME_ASSERTION_FAILED"),
+                "M06 auto-repair preserved source candidate's failed playtest_triage.json cache untouched");
+
+            string m06MissingPassedTrace = Path.Combine(tempRoot, "m06_missing_passed.json");
+            File.WriteAllText(m06MissingPassedTrace, """
+            {
+              "schema": "atlantis.playtest_trace/1",
+              "applicationName": "Tidefront",
+              "fixedTicks": 3600,
+              "exitCode": 1,
+              "allAssertionsPassed": false,
+              "failedAssertionCount": 1,
+              "assertionsCount": 1,
+              "entries": [{ "tick": 120, "kind": "Assertion", "name": "core_hp_positive", "detail": "hp=0" }]
+            }
+            """, Encoding.UTF8);
+            var m06MissingRes = m06Ws.EvaluatePlaytest(m06CandId, traceReportPath: m06MissingPassedTrace);
+            Check(!m06MissingRes.Ok && m06MissingRes.Code == "EX_INVALID_TRACE",
+                $"M06 trace missing boolean 'passed' rejected with EX_INVALID_TRACE, got {m06MissingRes.Code}");
+
+            var m06GhostSpec = new PlaytestSpec(PlaytestSpec.SchemaId,
+                EntityBounds: new[] { new PlaytestEntityBoundsRule("32800000-0000-4000-8000-000000000999", MaxPosition: new[] { 3f, 1f, 1f }) });
+            var m06GhostRes = m06Ws.EvaluatePlaytest(m06CandId, m06GhostSpec);
+            Check(m06GhostRes.Ok && m06GhostRes.Data!.Verdict == "FAIL"
+                && m06GhostRes.Data.Anomalies.Any(static a => a.Code == "PT_UNKNOWN_ENTITY_RULE"),
+                "M06 non-existent entityBounds GUID emits PT_UNKNOWN_ENTITY_RULE instead of PASS");
+
+            // M07: Position-only auto-repair preserves untouched rotation & scale (including when repaired position equals active).
+            foreach (float maxX in new[] { 3.0f, 2.0f })
+            {
+                var m07Spec = new PlaytestSpec(PlaytestSpec.SchemaId,
+                    EntityBounds: new[] { new PlaytestEntityBoundsRule(TfBuoyNorthGuid, MaxPosition: new[] { maxX, 1f, 1f }) });
+                var m07Rep = m06Ws.ProposeAutoRepairCandidate(m06CandId, m07Spec);
+                Check(m07Rep.Ok, $"M07 auto-repair maxX={maxX} succeeded ({m07Rep.Message})");
+                string repScenePath = Path.Combine(m06WsDir, "candidates", m07Rep.Data!.CandidateId, "assets", "scenes", "tidefront_level.scene.txt");
+                SceneSourceDocument repScene = SceneSourceDocument.Load(repScenePath);
+                Check(repScene.TryGetByGuid(Atlantis.Gameplay.EntityGuid.Parse(TfBuoyNorthGuid), out SceneNodeView? bn) && bn is not null
+                    && MathF.Abs(bn.Position[0] - maxX) < 1e-4f
+                    && MathF.Abs(bn.Rotation[1] - 1.1f) < 1e-4f
+                    && MathF.Abs(bn.Scale[0] - 2f) < 1e-4f && MathF.Abs(bn.Scale[1] - 2f) < 1e-4f && MathF.Abs(bn.Scale[2] - 2f) < 1e-4f,
+                    $"M07 repaired buoy (maxX={maxX}) preserves rotation=[0,1.1,0] & scale=[2,2,2]");
+                Check(m06Ws.EvaluatePlaytest(m07Rep.Data.CandidateId, m07Spec).Data!.Verdict == "PASS", $"M07 re-playtest maxX={maxX} PASS");
+            }
+
+            // M12: Parent-hierarchy world-to-local auto-repair (translated parent AND rotated + non-uniformly scaled parent).
+            foreach (bool withRotScale in new[] { false, true })
+            {
+                string m12Src = Path.Combine(tempRoot, withRotScale ? "m12_rot_src" : "m12_tr_src");
+                CopyDirFiltered(outpostDir, m12Src);
+                string scPath = Path.Combine(m12Src, "assets", "scenes", "outpost_level.scene.txt");
+                string scTxt = File.ReadAllText(scPath).Replace(SoPodAlphaGuid + " parent=none", SoPodAlphaGuid + " parent=4", StringComparison.Ordinal);
+                if (withRotScale)
+                {
+                    // Mutate parent node 4 (relay_tower_root) rotation & non-uniform scale BEFORE init so baseline has rotated+scaled parent.
+                    string[] lines = scTxt.Split('\n');
+                    for (int li = 0; li < lines.Length; ++li)
+                    {
+                        if (lines[li].Contains("node_id=4 ", StringComparison.Ordinal))
+                        {
+                            lines[li] = lines[li]
+                                .Replace("rotation=0.0 0.0 0.0", "rotation=0.0 1.5707964 0.0", StringComparison.Ordinal)
+                                .Replace("scale=1.0 1.0 1.0", "scale=2.0 1.0 0.5", StringComparison.Ordinal);
+                        }
+                    }
+                    scTxt = string.Join('\n', lines);
+                }
+                File.WriteAllText(scPath, scTxt, new UTF8Encoding(false));
+                string m12WsDir = Path.Combine(tempRoot, withRotScale ? "m12_rot_ws" : "m12_tr_ws");
+                Check(ExperimentWorkspace.Init(m12Src, m12WsDir).Ok, $"M12 init parent workspace (rotScale={withRotScale})");
+                var m12Ws = new ExperimentWorkspace(m12WsDir);
+                var m12Cand = m12Ws.ProposeScenePatch(new ScenePatchRequest(1, new[] { new SceneEntityEdit(SoPodAlphaGuid, Position: new[] { -4.5f, 0.5f, 6.0f }) }));
+                Check(m12Cand.Ok, $"M12 out-of-bounds child candidate proposed (rotScale={withRotScale})");
+                var m12Spec = new PlaytestSpec(PlaytestSpec.SchemaId,
+                    EntityBounds: new[] { new PlaytestEntityBoundsRule(SoPodAlphaGuid, new[] { -10f, 0f, -0.5f }, new[] { 10f, 1f, 0f }) });
+                var m12Before = m12Ws.EvaluatePlaytest(m12Cand.Data!.CandidateId, m12Spec);
+                Check(m12Before.Ok && m12Before.Data!.Verdict == "FAIL", $"M12 pre-repair detects world-space out-of-bounds (rotScale={withRotScale})");
+                var m12Rep = m12Ws.ProposeAutoRepairCandidate(m12Cand.Data.CandidateId, m12Spec);
+                Check(m12Rep.Ok, $"M12 auto-repair succeeded (rotScale={withRotScale}): {m12Rep.Message}");
+                var m12After = m12Ws.EvaluatePlaytest(m12Rep.Data!.CandidateId, m12Spec);
+                Check(m12After.Ok && m12After.Data!.Verdict == "PASS", $"M12 repaired child passes world-space bounds (rotScale={withRotScale})");
+            }
+
+            Console.WriteLine($"[PASS] Atlantis.Playtest.Tests (PT-01..PT-07 + M06/M07/M12): {passed} checks passed, 0 failed");
             return 0;
         }
         catch (Exception ex)
@@ -389,6 +505,19 @@ public static class Program
         finally
         {
             try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    private static void CopyDirFiltered(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string f in Directory.EnumerateFiles(src))
+            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), overwrite: true);
+        foreach (string d in Directory.EnumerateDirectories(src))
+        {
+            string name = Path.GetFileName(d);
+            if (name is "bin" or "obj" or ".atlantis" or "dist") continue;
+            CopyDirFiltered(d, Path.Combine(dst, name));
         }
     }
 

@@ -84,10 +84,17 @@ public static class PlaytestTriageEngine
         }
 
         // 2. Spatial & protection playtest assertions.
-        Dictionary<string, Vector3> worldPosByGuid = ComputeWorldPositions(scene);
+        Dictionary<int, Matrix4x4> worldMatrices = ComputeWorldMatrices(scene);
+        Dictionary<string, Vector3> worldPosByGuid = ExtractWorldPositions(scene, worldMatrices);
         foreach (ProtectionEntityPolicy locked in prot.ProtectedEntities)
         {
-            if (!worldPosByGuid.TryGetValue(locked.EntityGuid, out Vector3 actual)) continue;
+            if (!worldPosByGuid.TryGetValue(locked.EntityGuid, out Vector3 actual))
+            {
+                AddAnomaly("protection", "error", "PT_PROTECTED_ENTITY_MISSING", null, locked.EntityGuid, Array.Empty<string>(),
+                    $"Protected entity '{locked.Label}' ({locked.EntityGuid}) is missing from scene.",
+                    "Restore protected entity node in scene.");
+                continue;
+            }
             Vector3 expected = expectedLockedWorldPos is not null && expectedLockedWorldPos.TryGetValue(locked.EntityGuid, out Vector3 basePos)
                 ? basePos
                 : new Vector3(locked.ExpectedWorldPosition[0], locked.ExpectedWorldPosition[1], locked.ExpectedWorldPosition[2]);
@@ -104,7 +111,13 @@ public static class PlaytestTriageEngine
         {
             foreach (PlaytestEntityBoundsRule br in spec.EntityBounds)
             {
-                if (!worldPosByGuid.TryGetValue(br.EntityGuid, out Vector3 pos)) continue;
+                if (!worldPosByGuid.TryGetValue(br.EntityGuid, out Vector3 pos))
+                {
+                    AddAnomaly("spec", "error", "PT_UNKNOWN_ENTITY_RULE", null, br.EntityGuid, Array.Empty<string>(),
+                        $"Playtest entityBounds references non-existent entity '{br.EntityGuid}'.",
+                        $"Correct or remove entityBounds rule targeting '{br.EntityGuid}'.");
+                    continue;
+                }
                 bool outMin = br.MinPosition is not null && (pos.X < br.MinPosition[0] - 1e-4f || pos.Y < br.MinPosition[1] - 1e-4f || pos.Z < br.MinPosition[2] - 1e-4f);
                 bool outMax = br.MaxPosition is not null && (pos.X > br.MaxPosition[0] + 1e-4f || pos.Y > br.MaxPosition[1] + 1e-4f || pos.Z > br.MaxPosition[2] + 1e-4f);
                 if (outMin || outMax)
@@ -240,18 +253,18 @@ public static class PlaytestTriageEngine
         if (editable.Count == 0)
             return WorkspaceResult<List<WavePatchMove>>.Fail("EX_REPAIR_INFEASIBLE", "No editable schedule items in window.");
 
-        // Compute pre-window carryover end tick so repaired pulses never collide with carryover occupancy.
+        // Compute pre-window carryover end tick without ulong overflow so repaired pulses avoid carryover spikes.
         ulong carryoverEnd = win.StartTick;
         bool hasCarryover = false;
         foreach (WaveSpawnItem s in waves.Spawns)
         {
             if (s.WaveId == win.GroupId && s.AtTick >= win.StartTick && s.AtTick < win.EndTick) continue;
             ulong dwell = s.MaxDwellTicks > 0 ? s.MaxDwellTicks : 1UL;
-            if (s.AtTick < win.EndTick && s.AtTick + dwell > win.StartTick)
-            {
-                hasCarryover = true;
-                carryoverEnd = Math.Max(carryoverEnd, Math.Min(win.EndTick, s.AtTick + dwell));
-            }
+            if (s.AtTick >= win.EndTick) continue;
+            if (s.AtTick < win.StartTick && dwell <= win.StartTick - s.AtTick) continue;
+            hasCarryover = true;
+            ulong clampedEnd = dwell >= win.EndTick - s.AtTick ? win.EndTick : s.AtTick + dwell;
+            carryoverEnd = Math.Max(carryoverEnd, clampedEnd);
         }
 
         int maxPerPulse = Math.Min(
@@ -352,6 +365,7 @@ public static class PlaytestTriageEngine
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        Dictionary<int, Matrix4x4> worldMatrices = ComputeWorldMatrices(scene);
         var edits = new List<SceneEntityEdit>();
         foreach (string guid in affectedGuids)
         {
@@ -359,11 +373,13 @@ public static class PlaytestTriageEngine
                 return WorkspaceResult<List<SceneEntityEdit>>.Fail("EX_REPAIR_INFEASIBLE",
                     $"Spatial anomaly on non-writable entity '{guid}' cannot be auto-repaired.", "entityGuid", null, guid);
             if (!scene.TryGetByGuid(EntityGuid.Parse(guid), out SceneNodeView? node) || node is null)
-                continue;
+                return WorkspaceResult<List<SceneEntityEdit>>.Fail("EX_REPAIR_INFEASIBLE",
+                    $"Spatial anomaly entity '{guid}' missing from scene.", "entityGuid", null, guid);
 
-            Vector3 pos = new(node.Position[0], node.Position[1], node.Position[2]);
+            // Solve bounds and locked clearance in world space, then transform back via parent inverse matrix (M12).
+            Vector3 targetWorld = worldPosByGuid[guid];
             if (boundsByGuid.TryGetValue(guid, out PlaytestEntityBoundsRule? br))
-                pos = ClampToBounds(pos, br);
+                targetWorld = ClampToBounds(targetWorld, br);
 
             if (spec.MinDistanceFromLocked.HasValue && spec.MinDistanceFromLocked.Value > 0f)
             {
@@ -371,25 +387,64 @@ public static class PlaytestTriageEngine
                 foreach (ProtectionEntityPolicy p in prot.ProtectedEntities)
                 {
                     if (!worldPosByGuid.TryGetValue(p.EntityGuid, out Vector3 pPos)) continue;
-                    Vector3 delta = pos - pPos;
+                    Vector3 delta = targetWorld - pPos;
                     float dist = delta.Length();
                     if (dist < spec.MinDistanceFromLocked.Value)
                     {
                         Vector3 dir = dist > 1e-4f ? delta / dist : new Vector3(1f, 0f, 0f);
-                        pos = pPos + dir * reqDist;
-                        if (br is not null) pos = ClampToBounds(pos, br);
+                        targetWorld = pPos + dir * reqDist;
+                        if (br is not null) targetWorld = ClampToBounds(targetWorld, br);
                     }
                 }
-                // Confirm clearance still holds after clamping.
                 foreach (ProtectionEntityPolicy p in prot.ProtectedEntities)
                 {
-                    if (worldPosByGuid.TryGetValue(p.EntityGuid, out Vector3 pPos) && Vector3.Distance(pos, pPos) < spec.MinDistanceFromLocked.Value - 1e-3f)
+                    if (worldPosByGuid.TryGetValue(p.EntityGuid, out Vector3 pPos) && Vector3.Distance(targetWorld, pPos) < spec.MinDistanceFromLocked.Value - 1e-3f)
                         return WorkspaceResult<List<SceneEntityEdit>>.Fail("EX_REPAIR_INFEASIBLE",
                             $"Cannot satisfy both entityBounds and minDistanceFromLocked for '{guid}'.", "entityBounds", null, guid);
                 }
             }
 
-            float[] nextArr = { MathF.Round(pos.X, 4), MathF.Round(pos.Y, 4), MathF.Round(pos.Z, 4) };
+            Vector3 localPos = targetWorld;
+            Matrix4x4 parentWorld = Matrix4x4.Identity;
+            bool hasParent = node.ParentNodeId.HasValue && worldMatrices.TryGetValue(node.ParentNodeId.Value, out parentWorld);
+            if (hasParent)
+            {
+                if (!Matrix4x4.Invert(parentWorld, out Matrix4x4 invParent)
+                    || !float.IsFinite(invParent.M11) || !float.IsFinite(invParent.M41))
+                {
+                    return WorkspaceResult<List<SceneEntityEdit>>.Fail("EX_REPAIR_INFEASIBLE",
+                        $"Parent transform of '{guid}' is non-invertible.", "entityGuid", null, guid);
+                }
+                localPos = Vector3.Transform(targetWorld, invParent);
+            }
+
+            if (!float.IsFinite(localPos.X) || !float.IsFinite(localPos.Y) || !float.IsFinite(localPos.Z))
+                return WorkspaceResult<List<SceneEntityEdit>>.Fail("EX_REPAIR_INFEASIBLE",
+                    $"Repaired local position for '{guid}' is non-finite.", "entityGuid", null, guid);
+
+            float[] nextArr = { MathF.Round(localPos.X, 5), MathF.Round(localPos.Y, 5), MathF.Round(localPos.Z, 5) };
+            Vector3 verifiedWorld = hasParent
+                ? Vector3.Transform(new Vector3(nextArr[0], nextArr[1], nextArr[2]), parentWorld)
+                : new Vector3(nextArr[0], nextArr[1], nextArr[2]);
+            if (br is not null)
+            {
+                bool badMin = br.MinPosition is not null && (verifiedWorld.X < br.MinPosition[0] - 1e-3f || verifiedWorld.Y < br.MinPosition[1] - 1e-3f || verifiedWorld.Z < br.MinPosition[2] - 1e-3f);
+                bool badMax = br.MaxPosition is not null && (verifiedWorld.X > br.MaxPosition[0] + 1e-3f || verifiedWorld.Y > br.MaxPosition[1] + 1e-3f || verifiedWorld.Z > br.MaxPosition[2] + 1e-3f);
+                if (badMin || badMax)
+                    return WorkspaceResult<List<SceneEntityEdit>>.Fail("EX_REPAIR_INFEASIBLE",
+                        $"Local-to-world round-trip for '{guid}' did not satisfy entityBounds.", "entityBounds", null, guid);
+            }
+            if (spec.MinDistanceFromLocked.HasValue && spec.MinDistanceFromLocked.Value > 0f)
+            {
+                foreach (ProtectionEntityPolicy p in prot.ProtectedEntities)
+                {
+                    if (worldPosByGuid.TryGetValue(p.EntityGuid, out Vector3 pPos)
+                        && Vector3.Distance(verifiedWorld, pPos) < spec.MinDistanceFromLocked.Value - 1e-3f)
+                        return WorkspaceResult<List<SceneEntityEdit>>.Fail("EX_REPAIR_INFEASIBLE",
+                            $"Local-to-world round-trip for '{guid}' violated minDistanceFromLocked.", "entityBounds", null, guid);
+                }
+            }
+
             if (!SceneSourceDocument.VecEqual(nextArr, node.Position))
                 edits.Add(new SceneEntityEdit(guid, Position: nextArr));
         }
@@ -424,7 +479,10 @@ public static class PlaytestTriageEngine
                     string kind = e.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString() ?? "" : "";
                     if (!string.Equals(kind, "assertion", StringComparison.OrdinalIgnoreCase)) continue;
                     totalAssertions++;
-                    bool passed = !e.TryGetProperty("passed", out JsonElement pEl) || pEl.GetBoolean();
+                    if (!e.TryGetProperty("passed", out JsonElement pEl) || pEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        return WorkspaceResult<PlaytestRuntimeTraceSummary>.Fail("EX_INVALID_TRACE",
+                            "Runtime trace assertion entry is missing required boolean 'passed' field.", "trace");
+                    bool passed = pEl.GetBoolean();
                     if (passed) continue;
                     failedAssertions++;
                     ulong tick = e.TryGetProperty("tick", out JsonElement tEl) && tEl.TryGetUInt64(out ulong tv) ? tv : 0UL;
@@ -443,6 +501,34 @@ public static class PlaytestTriageEngine
                 }
             }
 
+            // Cross-check top-level trace summary counters against parsed assertion entries (M06).
+            if (root.TryGetProperty("assertionsCount", out JsonElement acEl) && acEl.TryGetInt32(out int ac) && ac != totalAssertions)
+                return WorkspaceResult<PlaytestRuntimeTraceSummary>.Fail("EX_INVALID_TRACE",
+                    $"Runtime trace assertionsCount={ac} contradicts parsed assertions ({totalAssertions}).", "trace");
+            if (root.TryGetProperty("failedAssertionCount", out JsonElement fcEl) && fcEl.TryGetInt32(out int fc) && fc != failedAssertions)
+                return WorkspaceResult<PlaytestRuntimeTraceSummary>.Fail("EX_INVALID_TRACE",
+                    $"Runtime trace failedAssertionCount={fc} contradicts parsed failures ({failedAssertions}).", "trace");
+            if (root.TryGetProperty("allAssertionsPassed", out JsonElement apEl) && apEl.ValueKind is (JsonValueKind.True or JsonValueKind.False))
+            {
+                bool expectedAllPassed = failedAssertions == 0;
+                if (apEl.GetBoolean() != expectedAllPassed)
+                    return WorkspaceResult<PlaytestRuntimeTraceSummary>.Fail("EX_INVALID_TRACE",
+                        $"Runtime trace allAssertionsPassed={apEl.GetBoolean()} contradicts failedAssertions={failedAssertions}.", "trace");
+            }
+            if (exitCode != 0 && failedAssertions == 0)
+            {
+                anomalies.Add(new PlaytestAnomaly(
+                    $"AN-{nextId++:D3}",
+                    "runtime_trace",
+                    "error",
+                    "PT_RUNTIME_NONZERO_EXIT",
+                    fixedTicks,
+                    null,
+                    Array.Empty<string>(),
+                    $"Runtime trace exited with non-zero exitCode={exitCode}.",
+                    "Inspect runtime crash or gameplay error before accepting candidate."));
+            }
+
             return WorkspaceResult<PlaytestRuntimeTraceSummary>.Success(
                 new PlaytestRuntimeTraceSummary(Path.GetFullPath(tracePath), appName, fixedTicks, totalAssertions, failedAssertions, exitCode));
         }
@@ -454,7 +540,7 @@ public static class PlaytestTriageEngine
 
     private static List<string> FindActiveItemIdsAtTick(RuleScheduleDocument sched, ulong tick) =>
         sched.Items
-            .Where(s => s.AtTick <= tick && tick < s.AtTick + (s.MaxDwellTicks > 0 ? s.MaxDwellTicks : 1UL))
+            .Where(s => s.AtTick <= tick && (tick - s.AtTick) < (s.MaxDwellTicks > 0 ? s.MaxDwellTicks : 1UL))
             .Select(static s => s.ItemId)
             .OrderBy(static id => id, StringComparer.Ordinal)
             .ToList();
@@ -467,7 +553,7 @@ public static class PlaytestTriageEngine
         return new Vector3(x, y, z);
     }
 
-    internal static Dictionary<string, Vector3> ComputeWorldPositions(SceneSourceDocument scene)
+    internal static Dictionary<int, Matrix4x4> ComputeWorldMatrices(SceneSourceDocument scene)
     {
         var byId = scene.Nodes.ToDictionary(static n => n.NodeId);
         var worldCache = new Dictionary<int, Matrix4x4>(scene.Nodes.Count);
@@ -486,11 +572,19 @@ public static class PlaytestTriageEngine
             worldCache[id] = world;
             return world;
         }
+        foreach (SceneNodeView n in scene.Nodes) GetWorld(n.NodeId);
+        return worldCache;
+    }
 
+    internal static Dictionary<string, Vector3> ComputeWorldPositions(SceneSourceDocument scene) =>
+        ExtractWorldPositions(scene, ComputeWorldMatrices(scene));
+
+    private static Dictionary<string, Vector3> ExtractWorldPositions(SceneSourceDocument scene, Dictionary<int, Matrix4x4> worldMatrices)
+    {
         var result = new Dictionary<string, Vector3>(StringComparer.OrdinalIgnoreCase);
         foreach (SceneNodeView n in scene.Nodes)
         {
-            Matrix4x4 w = GetWorld(n.NodeId);
+            Matrix4x4 w = worldMatrices[n.NodeId];
             result[n.Guid.ToString().ToLowerInvariant()] = new Vector3(w.M41, w.M42, w.M43);
         }
         return result;

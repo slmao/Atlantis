@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text.Json;
 using Atlantis.Gameplay;
 
@@ -183,6 +184,15 @@ public static class GltfImportAssetCodec
         float[] emissive = mEl.TryGetProperty("emissiveFactor", out JsonElement ef) && ef.ValueKind == JsonValueKind.Array && ef.GetArrayLength() == 3
             ? ReadJsonFloatArray(ef, 3)
             : new[] { 0f, 0f, 0f };
+        if (mEl.TryGetProperty("extensions", out JsonElement mExts)
+            && mExts.ValueKind == JsonValueKind.Object
+            && mExts.TryGetProperty("KHR_materials_emissive_strength", out JsonElement esExt)
+            && esExt.ValueKind == JsonValueKind.Object
+            && esExt.TryGetProperty("emissiveStrength", out JsonElement esVal)
+            && esVal.TryGetSingle(out float emStrength) && float.IsFinite(emStrength) && emStrength >= 0f)
+        {
+            emissive = new[] { emissive[0] * emStrength, emissive[1] * emStrength, emissive[2] * emStrength };
+        }
         string alphaMode = mEl.TryGetProperty("alphaMode", out JsonElement am) && am.ValueKind == JsonValueKind.String
             ? am.GetString()!
             : "OPAQUE";
@@ -316,9 +326,7 @@ public static class GltfImportAssetCodec
                 ? jn.GetString()!
                 : $"joint_{srcIdx}";
             int? parentLocal = parentOf[srcIdx] >= 0 && localBySrc.TryGetValue(parentOf[srcIdx], out int pl) ? pl : null;
-            float[] t = nEl.TryGetProperty("translation", out JsonElement te) ? ReadJsonFloatArray(te, 3) : new[] { 0f, 0f, 0f };
-            float[] r = nEl.TryGetProperty("rotation", out JsonElement re) ? ReadJsonFloatArray(re, 4) : new[] { 0f, 0f, 0f, 1f };
-            float[] s = nEl.TryGetProperty("scale", out JsonElement se2) ? ReadJsonFloatArray(se2, 3) : new[] { 1f, 1f, 1f };
+            var (t, r, s) = ReadNodeLocalTrs(nEl, jName);
             skelNodes.Add(new GltfImportedJointNode(i, jName, parentLocal, t, r, s));
             localByName.TryAdd(jName, i);
         }
@@ -537,6 +545,68 @@ public static class GltfImportAssetCodec
         "MAT4" => 16,
         _ => throw new InvalidDataException($"[WE_GLTF] Unsupported accessor type '{type}'."),
     };
+
+    // Parses glTF node TRS or decomposes equivalent column-major 4x4 matrix, rejecting shear or conflicting TRS+matrix (M11).
+    private static (float[] Translation, float[] RotationQuat, float[] Scale) ReadNodeLocalTrs(JsonElement nodeEl, string nodeName)
+    {
+        bool hasMatrix = nodeEl.TryGetProperty("matrix", out JsonElement matEl);
+        bool hasT = nodeEl.TryGetProperty("translation", out JsonElement tEl);
+        bool hasR = nodeEl.TryGetProperty("rotation", out JsonElement rEl);
+        bool hasS = nodeEl.TryGetProperty("scale", out JsonElement sEl);
+
+        if (hasMatrix && (hasT || hasR || hasS))
+            throw new InvalidDataException($"[WE_GLTF] Node '{nodeName}' defines both 'matrix' and TRS properties.");
+
+        if (!hasMatrix)
+        {
+            return (
+                hasT ? ReadJsonFloatArray(tEl, 3) : new[] { 0f, 0f, 0f },
+                hasR ? ReadJsonFloatArray(rEl, 4) : new[] { 0f, 0f, 0f, 1f },
+                hasS ? ReadJsonFloatArray(sEl, 3) : new[] { 1f, 1f, 1f });
+        }
+
+        if (matEl.ValueKind != JsonValueKind.Array || matEl.GetArrayLength() != 16)
+            throw new InvalidDataException($"[WE_GLTF] Node '{nodeName}' matrix must contain 16 floats.");
+        float[] cm = ReadJsonFloatArray(matEl, 16);
+        for (int i = 0; i < 16; ++i)
+            if (!float.IsFinite(cm[i]))
+                throw new InvalidDataException($"[WE_GLTF] Node '{nodeName}' matrix contains non-finite value.");
+        if (MathF.Abs(cm[3]) > 1e-4f || MathF.Abs(cm[7]) > 1e-4f || MathF.Abs(cm[11]) > 1e-4f || MathF.Abs(cm[15] - 1f) > 1e-4f)
+            throw new InvalidDataException($"[WE_GLTF] Node '{nodeName}' matrix is not a valid affine transform.");
+
+        // Column-major glTF T*R*S maps directly to row-vector System.Numerics Matrix4x4 S*R*T layout.
+        var m = new Matrix4x4(
+            cm[0], cm[1], cm[2], cm[3],
+            cm[4], cm[5], cm[6], cm[7],
+            cm[8], cm[9], cm[10], cm[11],
+            cm[12], cm[13], cm[14], cm[15]);
+        if (!Matrix4x4.Decompose(m, out Vector3 scale, out Quaternion rot, out Vector3 trans))
+            throw new InvalidDataException($"[WE_GLTF] Node '{nodeName}' matrix cannot be decomposed into TRS.");
+
+        rot = Quaternion.Normalize(rot);
+        Matrix4x4 recomposed = Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(rot) * Matrix4x4.CreateTranslation(trans);
+        float maxErr = MaxMatrixAbsDiff(m, recomposed);
+        if (maxErr > 1e-3f)
+            throw new InvalidDataException($"[WE_GLTF] Node '{nodeName}' matrix contains unsupported shear/non-TRS transform (maxErr={maxErr:0.####}).");
+
+        if (rot.W < 0f || (rot.W == 0f && (rot.X < 0f || (rot.X == 0f && (rot.Y < 0f || (rot.Y == 0f && rot.Z < 0f))))))
+            rot = -rot;
+
+        return (
+            new[] { GltfTransformMath.CleanZero(trans.X), GltfTransformMath.CleanZero(trans.Y), GltfTransformMath.CleanZero(trans.Z) },
+            new[] { GltfTransformMath.CleanZero(rot.X), GltfTransformMath.CleanZero(rot.Y), GltfTransformMath.CleanZero(rot.Z), GltfTransformMath.CleanZero(rot.W) },
+            new[] { GltfTransformMath.CleanZero(scale.X), GltfTransformMath.CleanZero(scale.Y), GltfTransformMath.CleanZero(scale.Z) });
+    }
+
+    private static float MaxMatrixAbsDiff(Matrix4x4 a, Matrix4x4 b)
+    {
+        float d = 0f;
+        d = MathF.Max(d, MathF.Abs(a.M11 - b.M11)); d = MathF.Max(d, MathF.Abs(a.M12 - b.M12)); d = MathF.Max(d, MathF.Abs(a.M13 - b.M13)); d = MathF.Max(d, MathF.Abs(a.M14 - b.M14));
+        d = MathF.Max(d, MathF.Abs(a.M21 - b.M21)); d = MathF.Max(d, MathF.Abs(a.M22 - b.M22)); d = MathF.Max(d, MathF.Abs(a.M23 - b.M23)); d = MathF.Max(d, MathF.Abs(a.M24 - b.M24));
+        d = MathF.Max(d, MathF.Abs(a.M31 - b.M31)); d = MathF.Max(d, MathF.Abs(a.M32 - b.M32)); d = MathF.Max(d, MathF.Abs(a.M33 - b.M33)); d = MathF.Max(d, MathF.Abs(a.M34 - b.M34));
+        d = MathF.Max(d, MathF.Abs(a.M41 - b.M41)); d = MathF.Max(d, MathF.Abs(a.M42 - b.M42)); d = MathF.Max(d, MathF.Abs(a.M43 - b.M43)); d = MathF.Max(d, MathF.Abs(a.M44 - b.M44));
+        return d;
+    }
 
     private static float[] ReadJsonFloatArray(JsonElement arr, int count)
     {

@@ -116,7 +116,13 @@ const objectMap = await fetch("../object_map.json").then((r) => r.json());
 let diffOverlay = null;
 try {
   const dr = await fetch("../diff_overlay.json");
-  if (dr.ok) diffOverlay = await dr.json();
+  if (dr.ok) {
+    const parsed = await dr.json();
+    if (parsed?.schema === "atlantis.web_diff_overlay/1"
+        && parsed?.targetContentDigest === objectMap?.provenance?.contentDigest) {
+      diffOverlay = parsed;
+    }
+  }
 } catch (_) {}
 
 document.getElementById("provenance").innerHTML =

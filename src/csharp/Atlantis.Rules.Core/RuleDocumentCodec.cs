@@ -18,134 +18,381 @@ public static class RuleDocumentCodec
     public const string GenericScheduleSchema = "atlantis.rules.schedule/1";
     public const string LegacyTidefrontWavesSchema = "tidefront.waves/1";
 
+    private const ulong MaxValidTick = 1_000_000_000UL;
+
     public static RuleProtectionDocument LoadProtection(string path) => ParseProtection(ReadBytesShared(path));
 
+    // Rejects duplicate keys, conflicting legacy/generic aliases, unknown nested fields, invalid ranges, and trailing JSON (M05).
     public static RuleProtectionDocument ParseProtection(ReadOnlySpan<byte> utf8)
     {
         string sha = Sha256Hex(utf8);
-        using JsonDocument doc = JsonDocument.Parse(utf8.ToArray(), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
-        JsonElement r = doc.RootElement;
-        string schema = r.GetProperty("schema").GetString() ?? "";
-        if (schema != GenericProtectionSchema && schema != LegacyTidefrontProtectionSchema)
-            throw new InvalidDataException($"[EX_PROT_SCHEMA] Expected '{GenericProtectionSchema}' or '{LegacyTidefrontProtectionSchema}', got '{schema}'.");
+        ReadOnlySpan<byte> jsonSpan = StripUtf8Bom(utf8);
+        var reader = new Utf8JsonReader(jsonSpan, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            throw new InvalidDataException("[EX_PROT_JSON] Protection root must be a JSON object.");
 
-        var prot = new List<RuleProtectedEntity>();
-        foreach (JsonElement e in r.GetProperty("protectedEntities").EnumerateArray())
-        {
-            JsonElement p = e.GetProperty("expectedWorldPosition");
-            prot.Add(new RuleProtectedEntity(
-                EntityGuid.Parse(e.GetProperty("entityGuid").GetString()!).ToString().ToLowerInvariant(),
-                e.GetProperty("label").GetString()!,
-                ReadStrings(e.GetProperty("locks")),
-                new[] { p[0].GetSingle(), p[1].GetSingle(), p[2].GetSingle() }));
-        }
-
-        var writable = new List<RuleWritableEntity>();
-        foreach (JsonElement e in r.GetProperty("writableEntities").EnumerateArray())
-        {
-            writable.Add(new RuleWritableEntity(
-                EntityGuid.Parse(e.GetProperty("entityGuid").GetString()!).ToString().ToLowerInvariant(),
-                e.GetProperty("label").GetString()!,
-                ReadStrings(e.GetProperty("allowedFields"))));
-        }
-
-        JsonElement protectedGroupsEl = r.TryGetProperty("protectedGroupIds", out JsonElement pg) ? pg : r.GetProperty("protectedWaveIds");
-        JsonElement w = r.TryGetProperty("editableScheduleWindow", out JsonElement ew) ? ew : r.GetProperty("editableWindow");
-        string winGroup = w.TryGetProperty("groupId", out JsonElement wg) ? wg.GetString()! : w.GetProperty("waveId").GetString()!;
-        JsonElement allowedFieldsEl = w.TryGetProperty("allowedItemFields", out JsonElement af) ? af : w.GetProperty("allowedSpawnFields");
-
-        return new RuleProtectionDocument(
-            schema,
-            r.GetProperty("policyVersion").GetInt32(),
-            AssetGuid.Parse(r.GetProperty("sceneGuid").GetString()!).ToString().ToLowerInvariant(),
-            prot,
-            writable,
-            ReadStrings(protectedGroupsEl),
-            new RuleEditableWindow(winGroup, w.GetProperty("startTick").GetUInt64(), w.GetProperty("endTick").GetUInt64(), ReadStrings(allowedFieldsEl)),
-            sha);
-    }
-
-    public static RuleScheduleDocument LoadSchedule(string path) => ParseSchedule(ReadBytesShared(path));
-
-    // Rejects duplicate keys, unknown fields, and non-integer ticks deterministically across both generic and Tidefront schedules.
-    public static RuleScheduleDocument ParseSchedule(ReadOnlySpan<byte> utf8)
-    {
-        string sha = Sha256Hex(utf8);
-        var reader = new Utf8JsonReader(utf8, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
-        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[TW002] Root must be object.");
-
-        var seenRoot = new HashSet<string>(StringComparer.Ordinal);
-        string? schema = null;
-        int handlerVer = 0, hz = 0, maxPerTick = 0;
-        ulong endTick = 0, tailTicks = 0;
-        var items = new List<RuleScheduleItem>();
+        var seenCanonical = new HashSet<string>(StringComparer.Ordinal);
+        string? schema = null, sceneGuid = null;
+        int? policyVersion = null;
+        List<RuleProtectedEntity>? prot = null;
+        List<RuleWritableEntity>? writable = null;
+        List<string>? protectedGroups = null;
+        RuleEditableWindow? editableWindow = null;
+        bool sawLegacyAlias = false, sawGenericAlias = false;
 
         while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
         {
             string prop = reader.GetString()!;
-            if (!seenRoot.Add(prop)) throw new InvalidDataException($"[TW003] Duplicate key '{prop}'.");
-            reader.Read();
+            string canon = prop switch
+            {
+                "protectedWaveIds" => "protectedGroupIds",
+                "editableWindow" => "editableScheduleWindow",
+                _ => prop,
+            };
+            if (prop is "protectedWaveIds" or "editableWindow") sawLegacyAlias = true;
+            else if (prop is "protectedGroupIds" or "editableScheduleWindow") sawGenericAlias = true;
+
+            if (!seenCanonical.Add(canon))
+                throw new InvalidDataException($"[EX_PROT_DUP] Duplicate or conflicting protection root key '{prop}'.");
+            if (!reader.Read()) throw new InvalidDataException("[EX_PROT_JSON] Unexpected end of protection JSON.");
+
             switch (prop)
             {
-                case "schema": schema = reader.GetString(); break;
-                case "handlerRegistryVersion": handlerVer = reader.GetInt32(); break;
-                case "tickRateHz": hz = reader.GetInt32(); break;
-                case "scheduleEndTick": endTick = reader.GetUInt64(); break;
-                case "tailObservationTicks": tailTicks = reader.GetUInt64(); break;
+                case "schema":
+                    schema = ReadRequiredString(ref reader, "schema");
+                    break;
+                case "policyVersion":
+                    if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out int pv) || pv < 1)
+                        throw new InvalidDataException("[EX_PROT_JSON] policyVersion must be a positive integer.");
+                    policyVersion = pv;
+                    break;
+                case "sceneGuid":
+                    sceneGuid = AssetGuid.Parse(ReadRequiredString(ref reader, "sceneGuid")).ToString().ToLowerInvariant();
+                    break;
+                case "protectedEntities":
+                    prot = ReadProtectedEntities(ref reader);
+                    break;
+                case "writableEntities":
+                    writable = ReadWritableEntities(ref reader);
+                    break;
+                case "protectedGroupIds":
+                case "protectedWaveIds":
+                    protectedGroups = ReadStrictStringArray(ref reader, prop);
+                    break;
+                case "editableScheduleWindow":
+                case "editableWindow":
+                    editableWindow = ReadEditableWindow(ref reader, ref sawLegacyAlias, ref sawGenericAlias);
+                    break;
+                default:
+                    throw new InvalidDataException($"[EX_PROT_UNKNOWN] Unknown protection root field '{prop}'.");
+            }
+        }
+
+        EnsureNoTrailingTokens(ref reader, "[EX_PROT_TRAILING]");
+        if (schema != GenericProtectionSchema && schema != LegacyTidefrontProtectionSchema)
+            throw new InvalidDataException($"[EX_PROT_SCHEMA] Expected '{GenericProtectionSchema}' or '{LegacyTidefrontProtectionSchema}', got '{schema}'.");
+        if (schema == GenericProtectionSchema && sawLegacyAlias)
+            throw new InvalidDataException("[EX_PROT_SCHEMA] Legacy tidefront key not allowed in atlantis.rules.protection/1.");
+        if (schema == LegacyTidefrontProtectionSchema && sawGenericAlias)
+            throw new InvalidDataException("[EX_PROT_SCHEMA] Generic rules key not allowed in tidefront.protection/1.");
+        if (!policyVersion.HasValue || sceneGuid is null || prot is null || writable is null || protectedGroups is null || editableWindow is null)
+            throw new InvalidDataException("[EX_PROT_JSON] Missing required protection document field.");
+
+        return new RuleProtectionDocument(schema, policyVersion.Value, sceneGuid, prot, writable, protectedGroups, editableWindow, sha);
+    }
+
+    public static RuleScheduleDocument LoadSchedule(string path) => ParseSchedule(ReadBytesShared(path));
+
+    // Rejects duplicate keys, conflicting aliases, unknown fields, out-of-range durations, and trailing JSON (M05).
+    public static RuleScheduleDocument ParseSchedule(ReadOnlySpan<byte> utf8)
+    {
+        string sha = Sha256Hex(utf8);
+        ReadOnlySpan<byte> jsonSpan = StripUtf8Bom(utf8);
+        var reader = new Utf8JsonReader(jsonSpan, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[TW002] Root must be object.");
+
+        var seenRoot = new HashSet<string>(StringComparer.Ordinal);
+        string? schema = null;
+        int? handlerVer = null, hz = null, maxPerTick = null;
+        ulong? endTick = null, tailTicks = null;
+        List<RuleScheduleItem>? items = null;
+        bool sawLegacyAlias = false, sawGenericAlias = false;
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string prop = reader.GetString()!;
+            string canon = prop switch
+            {
+                "maxSpawnsPerTick" => "maxItemsPerTick",
+                "spawns" => "items",
+                _ => prop,
+            };
+            if (prop is "maxSpawnsPerTick" or "spawns") sawLegacyAlias = true;
+            else if (prop is "maxItemsPerTick" or "items") sawGenericAlias = true;
+
+            if (!seenRoot.Add(canon)) throw new InvalidDataException($"[TW003] Duplicate or conflicting key '{prop}'.");
+            if (!reader.Read()) throw new InvalidDataException("[TW002] Unexpected end of schedule JSON.");
+            switch (prop)
+            {
+                case "schema": schema = ReadRequiredString(ref reader, "schema"); break;
+                case "handlerRegistryVersion": handlerVer = ReadRequiredInt32(ref reader, prop); break;
+                case "tickRateHz": hz = ReadRequiredInt32(ref reader, prop); break;
+                case "scheduleEndTick": endTick = ReadBoundedTick(ref reader, prop); break;
+                case "tailObservationTicks": tailTicks = ReadBoundedTick(ref reader, prop); break;
                 case "maxSpawnsPerTick":
                 case "maxItemsPerTick":
-                    maxPerTick = reader.GetInt32();
+                    maxPerTick = ReadRequiredInt32(ref reader, prop);
                     break;
                 case "spawns":
                 case "items":
                     if (reader.TokenType != JsonTokenType.StartArray) throw new InvalidDataException("[TW002] Schedule entries must be array.");
+                    items = new List<RuleScheduleItem>();
                     while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
                     {
                         if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[TW002] Schedule entry must be object.");
                         var seen = new HashSet<string>(StringComparer.Ordinal);
-                        string id = "", grp = "", subGrp = "", kind = "";
-                        ulong at = 0, dwell = 0;
-                        int lane = 0, hp = 0, reward = 0;
+                        string? id = null, grp = null, subGrp = null, kind = null;
+                        ulong? at = null, dwell = null;
+                        int? lane = null, hp = null, reward = null;
                         while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
                         {
                             string sp = reader.GetString()!;
-                            if (!seen.Add(sp)) throw new InvalidDataException($"[TW003] Duplicate schedule key '{sp}'.");
-                            reader.Read();
+                            string spCanon = sp switch
+                            {
+                                "spawnId" => "itemId",
+                                "waveId" or "phaseId" => "groupId",
+                                "groupId" or "subGroupId" => "subGroupId",
+                                "unitType" => "kind",
+                                _ => sp,
+                            };
+                            if (sp is "spawnId" or "waveId" or "groupId" or "unitType") sawLegacyAlias = true;
+                            else if (sp is "itemId" or "phaseId" or "subGroupId" or "kind") sawGenericAlias = true;
+
+                            if (!seen.Add(spCanon)) throw new InvalidDataException($"[TW003] Duplicate or conflicting schedule key '{sp}'.");
+                            if (!reader.Read()) throw new InvalidDataException("[TW002] Unexpected end of schedule item.");
                             switch (sp)
                             {
                                 case "spawnId":
                                 case "itemId":
-                                    id = reader.GetString()!;
+                                    id = ReadRequiredString(ref reader, sp);
                                     break;
                                 case "waveId":
                                 case "phaseId":
-                                    grp = reader.GetString()!;
+                                    grp = ReadRequiredString(ref reader, sp);
                                     break;
                                 case "groupId":
                                 case "subGroupId":
-                                    subGrp = reader.GetString()!;
+                                    subGrp = ReadRequiredString(ref reader, sp);
                                     break;
-                                case "atTick": at = reader.GetUInt64(); break;
+                                case "atTick": at = ReadBoundedTick(ref reader, sp); break;
                                 case "unitType":
                                 case "kind":
-                                    kind = reader.GetString()!;
+                                    kind = ReadRequiredString(ref reader, sp);
                                     break;
-                                case "lane": lane = reader.GetInt32(); break;
-                                case "maxHp": hp = reader.GetInt32(); break;
-                                case "reward": reward = reader.GetInt32(); break;
-                                case "maxDwellTicks": dwell = reader.GetUInt64(); break;
+                                case "lane": lane = ReadRequiredInt32(ref reader, sp); break;
+                                case "maxHp": hp = ReadRequiredInt32(ref reader, sp); break;
+                                case "reward": reward = ReadRequiredInt32(ref reader, sp); break;
+                                case "maxDwellTicks": dwell = ReadBoundedTick(ref reader, sp); break;
                                 default: throw new InvalidDataException($"[TW004] Unknown schedule field '{sp}'.");
                             }
                         }
-                        items.Add(new RuleScheduleItem(id, grp, subGrp, at, kind, lane, hp, reward, dwell));
+                        if (id is null || grp is null || subGrp is null || kind is null || !at.HasValue || !dwell.HasValue || !lane.HasValue || !hp.HasValue || !reward.HasValue)
+                            throw new InvalidDataException("[TW002] Schedule entry missing required field.");
+                        items.Add(new RuleScheduleItem(id, grp, subGrp, at.Value, kind, lane.Value, hp.Value, reward.Value, dwell.Value));
                     }
                     break;
                 default: throw new InvalidDataException($"[TW004] Unknown root field '{prop}'.");
             }
         }
+
+        EnsureNoTrailingTokens(ref reader, "[TW002]");
         if (schema != GenericScheduleSchema && schema != LegacyTidefrontWavesSchema)
             throw new InvalidDataException($"[TW005] Expected schema '{GenericScheduleSchema}' or '{LegacyTidefrontWavesSchema}', got '{schema}'.");
-        return new RuleScheduleDocument(schema, handlerVer, hz, endTick, tailTicks, maxPerTick, items, sha);
+        if (schema == GenericScheduleSchema && sawLegacyAlias)
+            throw new InvalidDataException("[TW005] Legacy tidefront key not allowed in atlantis.rules.schedule/1.");
+        if (schema == LegacyTidefrontWavesSchema && sawGenericAlias)
+            throw new InvalidDataException("[TW005] Generic rules key not allowed in tidefront.waves/1.");
+        if (!handlerVer.HasValue || !hz.HasValue || hz.Value <= 0 || !endTick.HasValue || !tailTicks.HasValue || !maxPerTick.HasValue || maxPerTick.Value < 0 || items is null)
+            throw new InvalidDataException("[TW002] Schedule root missing required or valid metadata fields.");
+
+        return new RuleScheduleDocument(schema, handlerVer.Value, hz.Value, endTick.Value, tailTicks.Value, maxPerTick.Value, items, sha);
+    }
+
+    private static List<RuleProtectedEntity> ReadProtectedEntities(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new InvalidDataException("[EX_PROT_JSON] protectedEntities must be an array.");
+        var list = new List<RuleProtectedEntity>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject)
+                throw new InvalidDataException("[EX_PROT_JSON] protectedEntities entry must be an object.");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            string? guid = null, label = null;
+            List<string>? locks = null;
+            float[]? pos = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!seen.Add(k)) throw new InvalidDataException($"[EX_PROT_DUP] Duplicate protectedEntity key '{k}'.");
+                if (!reader.Read()) throw new InvalidDataException("[EX_PROT_JSON] Unexpected end of protectedEntity.");
+                switch (k)
+                {
+                    case "entityGuid": guid = EntityGuid.Parse(ReadRequiredString(ref reader, k)).ToString().ToLowerInvariant(); break;
+                    case "label": label = ReadRequiredString(ref reader, k); break;
+                    case "locks": locks = ReadStrictStringArray(ref reader, k); break;
+                    case "expectedWorldPosition": pos = ReadStrictVec3(ref reader, k); break;
+                    default: throw new InvalidDataException($"[EX_PROT_UNKNOWN] Unknown protectedEntity field '{k}'.");
+                }
+            }
+            if (guid is null || label is null || locks is null || pos is null)
+                throw new InvalidDataException("[EX_PROT_JSON] protectedEntity missing required field.");
+            list.Add(new RuleProtectedEntity(guid, label, locks, pos));
+        }
+        return list;
+    }
+
+    private static List<RuleWritableEntity> ReadWritableEntities(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new InvalidDataException("[EX_PROT_JSON] writableEntities must be an array.");
+        var list = new List<RuleWritableEntity>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject)
+                throw new InvalidDataException("[EX_PROT_JSON] writableEntities entry must be an object.");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            string? guid = null, label = null;
+            List<string>? allowed = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!seen.Add(k)) throw new InvalidDataException($"[EX_PROT_DUP] Duplicate writableEntity key '{k}'.");
+                if (!reader.Read()) throw new InvalidDataException("[EX_PROT_JSON] Unexpected end of writableEntity.");
+                switch (k)
+                {
+                    case "entityGuid": guid = EntityGuid.Parse(ReadRequiredString(ref reader, k)).ToString().ToLowerInvariant(); break;
+                    case "label": label = ReadRequiredString(ref reader, k); break;
+                    case "allowedFields": allowed = ReadStrictStringArray(ref reader, k); break;
+                    default: throw new InvalidDataException($"[EX_PROT_UNKNOWN] Unknown writableEntity field '{k}'.");
+                }
+            }
+            if (guid is null || label is null || allowed is null)
+                throw new InvalidDataException("[EX_PROT_JSON] writableEntity missing required field.");
+            list.Add(new RuleWritableEntity(guid, label, allowed));
+        }
+        return list;
+    }
+
+    private static RuleEditableWindow ReadEditableWindow(ref Utf8JsonReader reader, ref bool sawLegacyAlias, ref bool sawGenericAlias)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new InvalidDataException("[EX_PROT_JSON] editable window must be an object.");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? groupId = null;
+        ulong? startTick = null, endTick = null;
+        List<string>? allowed = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            string canon = k switch
+            {
+                "waveId" => "groupId",
+                "allowedSpawnFields" => "allowedItemFields",
+                _ => k,
+            };
+            if (k is "waveId" or "allowedSpawnFields") sawLegacyAlias = true;
+            else if (k is "groupId" or "allowedItemFields") sawGenericAlias = true;
+
+            if (!seen.Add(canon)) throw new InvalidDataException($"[EX_PROT_DUP] Duplicate or conflicting editable window key '{k}'.");
+            if (!reader.Read()) throw new InvalidDataException("[EX_PROT_JSON] Unexpected end of editable window.");
+            switch (k)
+            {
+                case "groupId":
+                case "waveId":
+                    groupId = ReadRequiredString(ref reader, k);
+                    break;
+                case "startTick":
+                    startTick = ReadBoundedTick(ref reader, k);
+                    break;
+                case "endTick":
+                    endTick = ReadBoundedTick(ref reader, k);
+                    break;
+                case "allowedItemFields":
+                case "allowedSpawnFields":
+                    allowed = ReadStrictStringArray(ref reader, k);
+                    break;
+                default:
+                    throw new InvalidDataException($"[EX_PROT_UNKNOWN] Unknown editable window field '{k}'.");
+            }
+        }
+        if (groupId is null || !startTick.HasValue || !endTick.HasValue || allowed is null)
+            throw new InvalidDataException("[EX_PROT_JSON] Editable window missing required field.");
+        if (endTick.Value < startTick.Value)
+            throw new InvalidDataException($"[EX_PROT_RANGE] Editable window endTick ({endTick.Value}) < startTick ({startTick.Value}).");
+        return new RuleEditableWindow(groupId, startTick.Value, endTick.Value, allowed);
+    }
+
+    private static ReadOnlySpan<byte> StripUtf8Bom(ReadOnlySpan<byte> utf8) =>
+        utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF ? utf8[3..] : utf8;
+
+    private static void EnsureNoTrailingTokens(ref Utf8JsonReader reader, string tag)
+    {
+        if (reader.Read())
+            throw new InvalidDataException($"{tag} Unexpected trailing JSON token '{reader.TokenType}' after root object.");
+    }
+
+    private static string ReadRequiredString(ref Utf8JsonReader reader, string field)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+            throw new InvalidDataException($"Field '{field}' must be a string.");
+        return reader.GetString()!;
+    }
+
+    private static int ReadRequiredInt32(ref Utf8JsonReader reader, string field)
+    {
+        if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out int val))
+            throw new InvalidDataException($"Field '{field}' must be a 32-bit integer.");
+        return val;
+    }
+
+    private static ulong ReadBoundedTick(ref Utf8JsonReader reader, string field)
+    {
+        if (reader.TokenType != JsonTokenType.Number || !reader.TryGetUInt64(out ulong val))
+            throw new InvalidDataException($"Field '{field}' must be a non-negative integer.");
+        if (val > MaxValidTick)
+            throw new InvalidDataException($"[TW006] Field '{field}' ({val}) exceeds maximum supported tick range ({MaxValidTick}).");
+        return val;
+    }
+
+    private static List<string> ReadStrictStringArray(ref Utf8JsonReader reader, string field)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new InvalidDataException($"Field '{field}' must be an array of strings.");
+        var list = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.String)
+                throw new InvalidDataException($"Field '{field}' elements must be strings.");
+            list.Add(reader.GetString()!);
+        }
+        return list;
+    }
+
+    private static float[] ReadStrictVec3(ref Utf8JsonReader reader, string field)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new InvalidDataException($"Field '{field}' must be a 3-float array.");
+        var arr = new float[3];
+        int i = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (i >= 3 || reader.TokenType != JsonTokenType.Number || !reader.TryGetSingle(out float v) || !float.IsFinite(v))
+                throw new InvalidDataException($"Field '{field}' must contain exactly 3 finite numbers.");
+            arr[i++] = v;
+        }
+        if (i != 3) throw new InvalidDataException($"Field '{field}' must contain exactly 3 finite numbers.");
+        return arr;
     }
 
     // Preserves legacy tidefront.waves/1 key names byte-identically while emitting canonical atlantis.rules.schedule/1 for generic slices.
@@ -249,12 +496,5 @@ public static class RuleDocumentCodec
         if (f == 0f) f = 0f;
         string s = f.ToString("G9", CultureInfo.InvariantCulture);
         return s.Contains('.') || s.Contains('E') || s.Contains('e') ? s : s + ".0";
-    }
-
-    private static List<string> ReadStrings(JsonElement arr)
-    {
-        var list = new List<string>();
-        foreach (JsonElement item in arr.EnumerateArray()) list.Add(item.GetString()!);
-        return list;
     }
 }
