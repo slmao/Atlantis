@@ -391,6 +391,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   }
   diffuseGiMode_ = config.diffuseGiMode;
   specularGiMode_ = config.specularGiMode;
+  giDebugView_ = config.giDebugView;
   renderer::RenderPipelineShaderSet shaderSet{};
   shaderSet.cameraUniformBufferBytes = kCameraUniformBufferSizeBytes;
   bool includeDeferred = false;
@@ -3192,6 +3193,7 @@ void RuntimeApplication::runFrame() {
       .gammaRgb = cg.gammaRgb,
       .gainRgb = cg.gainRgb,
   };
+  prepareEffects.giDebugView = giDebugView_;
   prepareEffects.volumetricFog = toRendererVolumetricFog(lightHost_.volumetricFog());
   std::uint64_t cameraIdentity = 0;
   if (activeCameraEntity_) {
@@ -3258,6 +3260,7 @@ void RuntimeApplication::runFrame() {
   }
 
   const renderer::PreparedLiveView prepared = renderPipeline_->prepareLiveView(liveView_, prepareInput);
+  lastGiStats_ = prepared.giStats;
   if (prepared.fatalMaterialRestoreFailure) {
     lifecycle_.markFailed();
     return;
@@ -5300,6 +5303,22 @@ bool RuntimeApplication::setGiQualityTier(GiQualityTier tier) {
   specularGiMode_ = profile.specularMode;
   lastDiffuseGiLighting_.reset();
   return true;
+}
+
+void RuntimeApplication::setGiDebugView(GiDebugView view) noexcept {
+  giDebugView_ = (static_cast<std::uint32_t>(view) < renderer::kGiDebugViewCount) ? view : GiDebugView::Off;
+}
+
+LiveViewGiStats RuntimeApplication::giStats() const noexcept {
+  LiveViewGiStats s = lastGiStats_;
+  s.qualityTier = giQualityTier_.value_or(GiQualityTier::High);
+  s.diffuseMode = diffuseGiMode_;
+  s.specularMode = specularGiMode_;
+  s.debugView = giDebugView_;
+  if (!s.deferredActive && renderPathRequest_ == RenderPath::Deferred && s.activeFlags == 0U) {
+    s.deferredActive = true;
+  }
+  return s;
 }
 
 Result<std::monostate, EntityLifecycleError> RuntimeApplication::setEntityEmissive(

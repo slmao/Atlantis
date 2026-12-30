@@ -108,6 +108,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   vfx_particle_gpu_tests.cpp
   foliage_vfx_fog_gi_gpu_tests.cpp
   procedural_sky_and_cloud_shadows_gpu_tests.cpp
+  gi_regression_baseline_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests
@@ -271,4 +272,5 @@ target_compile_definitions(atlantis_vulkan_backend_gpu_tests PRIVATE
   ATLANTIS_THREE_COLOR_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/three_color_fixture"
   ATLANTIS_SPEC_CONSTANT_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/spec_constant_fixture"
   ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/compute_fixture"
-  ATLANTIS_TEST_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}")
+  ATLANTIS_TEST_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}"
+  ATLANTIS_GI_BASELINE_JSON_PATH="${CMAKE_SOURCE_DIR}/tests/performance/gi_regression_baseline.json")

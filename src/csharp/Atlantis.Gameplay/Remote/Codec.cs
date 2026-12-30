@@ -540,6 +540,7 @@ public static partial class Codec
         if (status.SupportsViewportRectanglePick) value.Set("supportsViewportRectanglePick", JsonValue.Bool(true));
         if (status.SupportsMetallicEnvironmentDiagnosticCapture) value.Set("supportsMetallicEnvironmentDiagnosticCapture", JsonValue.Bool(true));
         if (status.RenderDocAttached) value.Set("renderDocAttached", JsonValue.Bool(true));
+        if (status.SupportsGiDebugView) value.Set("supportsGiDebugView", JsonValue.Bool(true));
         return value;
     }
 
@@ -579,6 +580,7 @@ public static partial class Codec
             SupportsViewportRectanglePick = value.Find("supportsViewportRectanglePick") is { IsBool: true, AsBool: true },
             SupportsMetallicEnvironmentDiagnosticCapture = value.Find("supportsMetallicEnvironmentDiagnosticCapture") is { IsBool: true, AsBool: true },
             RenderDocAttached = value.Find("renderDocAttached") is { IsBool: true, AsBool: true },
+            SupportsGiDebugView = value.Find("supportsGiDebugView") is { IsBool: true, AsBool: true },
             SceneBlackSkyBackground = black,
             SceneEnvironment = environment
         };
@@ -1300,6 +1302,92 @@ public static partial class Codec
     }
 
     // --- In-band results: {"ok":<value>} / {"err":"<name>"}.
+
+    public static JsonValue EncodeGiControlError(GiControlError error) => JsonValue.String(error.ToString());
+
+    public static GiControlError? DecodeGiControlError(JsonValue value) =>
+        value.IsString && Enum.TryParse(value.AsString, out GiControlError parsed) &&
+        parsed.ToString() == value.AsString && Enum.IsDefined(parsed)
+            ? parsed : null;
+
+    public static JsonValue Encode(GiState state) => JsonValue.NewObject()
+        .Set("deferredActive", JsonValue.Bool(state.DeferredActive))
+        .Set("qualityTier", JsonValue.Number(state.QualityTier))
+        .Set("diffuseMode", JsonValue.Number(state.DiffuseMode))
+        .Set("specularMode", JsonValue.Number(state.SpecularMode))
+        .Set("debugView", JsonValue.Number(state.DebugView))
+        .Set("activeFlags", JsonValue.Number(state.ActiveFlags))
+        .Set("diffuseGiVramBytes", JsonValue.Number(state.DiffuseGiVramBytes))
+        .Set("specularGiVramBytes", JsonValue.Number(state.SpecularGiVramBytes))
+        .Set("nearRomaResolution", JsonValue.Number(state.NearRomaResolution))
+        .Set("nearSurfaceRecords", JsonValue.Number(state.NearSurfaceRecords))
+        .Set("farSurfaceRecords", JsonValue.Number(state.FarSurfaceRecords))
+        .Set("farFieldDimX", JsonValue.Number(state.FarFieldDimX))
+        .Set("farFieldDimZ", JsonValue.Number(state.FarFieldDimZ))
+        .Set("farFieldSlots", JsonValue.Number(state.FarFieldSlots))
+        .Set("surfelCapacity", JsonValue.Number(state.SurfelCapacity))
+        .Set("areaLightCount", JsonValue.Number(state.AreaLightCount));
+
+    public static GiState? DecodeGiState(JsonValue value)
+    {
+        if (!Exact(value, 16)) return null;
+        if (value.Find("deferredActive") is not { IsBool: true } def) return null;
+        static bool ReadU32(JsonValue obj, string key, out uint val)
+        {
+            val = 0;
+            if (obj.Find(key) is not JsonValue v || DecodeUInt64(v) is not ulong n || n > uint.MaxValue) return false;
+            val = (uint)n;
+            return true;
+        }
+        static bool ReadU64(JsonValue obj, string key, out ulong val)
+        {
+            val = 0;
+            if (obj.Find(key) is not JsonValue v || DecodeUInt64(v) is not ulong n) return false;
+            val = n;
+            return true;
+        }
+        if (!ReadU32(value, "qualityTier", out uint qt) || !ReadU32(value, "diffuseMode", out uint dm) ||
+            !ReadU32(value, "specularMode", out uint sm) || !ReadU32(value, "debugView", out uint dv) ||
+            !ReadU32(value, "activeFlags", out uint af) || !ReadU64(value, "diffuseGiVramBytes", out ulong dVram) ||
+            !ReadU64(value, "specularGiVramBytes", out ulong sVram) || !ReadU32(value, "nearRomaResolution", out uint roma) ||
+            !ReadU32(value, "nearSurfaceRecords", out uint nearRec) || !ReadU32(value, "farSurfaceRecords", out uint farRec) ||
+            !ReadU32(value, "farFieldDimX", out uint ffX) || !ReadU32(value, "farFieldDimZ", out uint ffZ) ||
+            !ReadU32(value, "farFieldSlots", out uint ffSlots) || !ReadU32(value, "surfelCapacity", out uint surfelCap) ||
+            !ReadU32(value, "areaLightCount", out uint areaCount))
+        {
+            return null;
+        }
+        return new GiState(def.AsBool, qt, dm, sm, dv, af, dVram, sVram, roma, nearRec, farRec, ffX, ffZ, ffSlots,
+            surfelCap, areaCount);
+    }
+
+    public static JsonValue Encode(SetGiViewRequest request)
+    {
+        var obj = JsonValue.NewObject();
+        if (request.DebugView is uint dv) obj.Set("debugView", JsonValue.Number(dv));
+        if (request.QualityTier is uint qt) obj.Set("qualityTier", JsonValue.Number(qt));
+        return obj;
+    }
+
+    public static SetGiViewRequest? DecodeSetGiViewRequest(JsonValue value)
+    {
+        if (!value.IsObject) return null;
+        uint? dv = null, qt = null;
+        int count = 0;
+        if (value.Find("debugView") is JsonValue dvVal)
+        {
+            if (DecodeUInt64(dvVal) is not ulong n || n > uint.MaxValue) return null;
+            dv = (uint)n;
+            ++count;
+        }
+        if (value.Find("qualityTier") is JsonValue qtVal)
+        {
+            if (DecodeUInt64(qtVal) is not ulong n || n > uint.MaxValue) return null;
+            qt = (uint)n;
+            ++count;
+        }
+        return value.Members.Count == count ? new SetGiViewRequest(dv, qt) : null;
+    }
 
     public static JsonValue Ok(JsonValue value) => JsonValue.NewObject().Set("ok", value);
     public static JsonValue Err(JsonValue name) => JsonValue.NewObject().Set("err", name);

@@ -147,6 +147,12 @@ class OwnedSchema {
 [[nodiscard]] std::optional<connection::RenderDocCaptureRequest> decodeRenderDocCaptureRequest(const Value& value);
 [[nodiscard]] Value encode(const connection::RenderDocCaptureReport& report);
 [[nodiscard]] std::optional<connection::RenderDocCaptureReport> decodeRenderDocCaptureReport(const Value& value);
+[[nodiscard]] Value encodeGiControlError(connection::GiControlError error);
+[[nodiscard]] std::optional<connection::GiControlError> decodeGiControlError(const Value& value);
+[[nodiscard]] Value encode(const connection::GiState& state);
+[[nodiscard]] std::optional<connection::GiState> decodeGiState(const Value& value);
+[[nodiscard]] Value encode(const connection::SetGiViewRequest& request);
+[[nodiscard]] std::optional<connection::SetGiViewRequest> decodeSetGiViewRequest(const Value& value);
 [[nodiscard]] Value encode(const connection::DirectionalShadowDiagnosticRequest& request);
 [[nodiscard]] std::optional<connection::DirectionalShadowDiagnosticRequest> decodeDirectionalShadowDiagnosticRequest(const Value& value);
 [[nodiscard]] Value encode(const connection::DirectionalShadowDiagnosticPair& pair);

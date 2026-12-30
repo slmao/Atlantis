@@ -30,6 +30,8 @@ using RenderPath = atlantis::renderer::RenderPath;
 using DiffuseGiMode = atlantis::renderer::DiffuseGiMode;
 using SpecularGiMode = atlantis::renderer::SpecularGiMode;
 using GiQualityTier = atlantis::renderer::GiQualityTier;
+using GiDebugView = atlantis::renderer::GiDebugView;
+using LiveViewGiStats = atlantis::renderer::LiveViewGiStats;
 
 struct BootstrapConfig {
   // Spec 0197 / ADR 0238 D3: single portable shader_manifest.json path.
@@ -40,6 +42,7 @@ struct BootstrapConfig {
   DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy;
   SpecularGiMode specularGiMode = SpecularGiMode::Off;
   std::optional<GiQualityTier> giQualityTier;
+  GiDebugView giDebugView = GiDebugView::Off;
   std::string deferredShaderDirectory;
 #ifdef ATLANTIS_OPAQUE_PROBE
   bool probeDeferred = false;

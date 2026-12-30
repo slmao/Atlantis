@@ -204,6 +204,7 @@ public sealed partial class MainWindow
         foreach (var (_, popup) in _workspaceMenus)
             if (popup.IsOpen) popup.Hide();
         if (_snapSettingsFlyout?.IsOpen == true) _snapSettingsFlyout.Hide();
+        if (_giDebugFlyout?.IsOpen == true) _giDebugFlyout.Hide();
         if (_activeInspectorFlyout?.IsOpen == true) _activeInspectorFlyout.Hide();
         _activeInspectorFlyout = null;
         CloseSceneFileModal();
@@ -343,6 +344,7 @@ public sealed partial class MainWindow
         _focusSelection.MinWidth = 28;
         EditorVisuals.WorkspaceGlyph(_resetCamera, EditorVisuals.Camera);
         ConfigureRenderDocButton();
+        ConfigureGiDebugMenu();
         ConfigureVfxPreviewToggle();
         ConfigurePhysicsColliderToggle();
         var viewActions = EditorVisuals.Stack(3);
@@ -352,7 +354,7 @@ public sealed partial class MainWindow
         var surfaceMenu = CreateWorkspaceMenu("Surface", surfaceActions);
         var moreMenu = CreateWorkspaceMenu("More", moreActions);
         AutomationProperties.SetHelpText(moreMenu, "Additional viewport commands");
-        var viewTools = new Control[] { _viewDirection, _viewportGuides, _navigationSpeed, _bistroViews, _viewBookmarks };
+        var viewTools = new Control[] { _viewDirection, _viewportGuides, _giDebugButton, _navigationSpeed, _bistroViews, _viewBookmarks };
         _alignSurfaces.Focusable = true;
         ToolTip.SetTip(_navigationSpeed, "Navigation speed");
         moreActions.MinWidth = 192;

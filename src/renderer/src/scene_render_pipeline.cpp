@@ -1399,9 +1399,11 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                                    out.deferredHasMotionVectors));
       out.deferredSpecularComposePush =
           sg.makeComposePush(out.beautyCamera.projection, input.hasEnvironment, out.ambientOcclusion.has_value(),
-                             input.effects.blackSkyBackground, out.specularGiDebugMode);
+                             input.effects.blackSkyBackground, specularGiDebugModeFor(input.effects.giDebugView));
       out.deferredHasSpecularGi = true;
     }
+    out.probeWorldDebugMode = worldProbeDebugModeFor(input.effects.giDebugView);
+    out.specularGiDebugMode = specularGiDebugModeFor(input.effects.giDebugView);
     auto inverseProjection = inverseRelativeProjection(out.beautyCamera.view, out.beautyCamera.projection);
     if (out.jitter != std::array<float, 2>{}) {
       inverseProjection = offsetRelativeProjection(inverseProjection, out.beautyCamera.projection);
@@ -1486,8 +1488,10 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         pw.writeAreaLights(input.diffuseGiAreaLights);
         const bool hasSky = input.hasEnvironment && !input.effects.blackSkyBackground;
         const float worldBlend = pw.dynamicLightingActive ? 0.55f : 0.75f;
+        pw.forwardDebugBits = forwardDebugBitsFor(input.effects.giDebugView);
         pw.writeParams(pw.makeSceneParams(hasSky, worldBlend, -1.0f));
         pw.writeFarFieldParams(input.diffuseGiFarFieldLighting, hasSky);
+        out.probeWorldDebugMode = worldProbeDebugModeFor(input.effects.giDebugView);
         out.forwardHasProbeWorldGi = true;
         view.forwardProbeGiDraws.assign(input.drawItems.size(), nullptr);
         for (std::size_t i = 0; i < input.drawItems.size(); ++i) {
@@ -1547,6 +1551,42 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                                                      static_cast<float>(input.extent.height))
                                : unjitteredClip;
 
+  // Spec 0358 / ADR 0392 D2: populate zero-allocation live GI telemetry snapshot.
+  {
+    LiveViewGiStats& gs = out.giStats;
+    gs.deferredActive = out.deferredActive;
+    gs.qualityTier = input.effects.giQualityTier;
+    gs.diffuseMode = input.effects.diffuseGiMode;
+    gs.specularMode = input.effects.specularGiMode;
+    gs.debugView = input.effects.giDebugView;
+    gs.areaLightCount = static_cast<std::uint32_t>(input.diffuseGiAreaLights.size());
+    const ProbeWorldGiResources* activePw = nullptr;
+    if (out.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
+      activePw = &view.deferredLive.probeWorld;
+    } else if (out.forwardHasProbeWorldGi && view.forwardProbeWorld.ready()) {
+      activePw = &view.forwardProbeWorld;
+      gs.activeFlags |= (1U << 5U);
+    }
+    if (activePw != nullptr) {
+      gs.diffuseGiVramBytes = activePw->bytes;
+      gs.nearRomaResolution = activePw->config.romaResolution;
+      gs.nearSurfaceRecords = activePw->surfaceRecordCount;
+      gs.farSurfaceRecords = activePw->farSurfaceRecordCount;
+      gs.farFieldDimX = activePw->farFieldUploaded ? activePw->farFieldDimX : 0U;
+      gs.farFieldDimZ = activePw->farFieldUploaded ? activePw->farFieldDimZ : 0U;
+      gs.farFieldSlots = activePw->farFieldSlotCount;
+      gs.surfelCapacity = activePw->surfelEnabled ? activePw->surfelMaxCount : 0U;
+      if (activePw->useSurfaceCache && activePw->bomUploaded) gs.activeFlags |= (1U << 0U);
+      if (activePw->farCascadeEnabled) gs.activeFlags |= (1U << 1U);
+      if (activePw->farFieldUploaded && activePw->farFieldDimX >= 4U) gs.activeFlags |= (1U << 2U);
+      if (activePw->surfelEnabled) gs.activeFlags |= (1U << 3U);
+    }
+    if (out.deferredHasSpecularGi && view.deferredLive.specularGi.ready()) {
+      gs.specularGiVramBytes = view.deferredLive.specularGi.bytes;
+      gs.activeFlags |= (1U << 4U);
+    }
+  }
+
   return out;
 }
 
@@ -1581,7 +1621,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
           .constants = prepared.deferredGiConstants,
       });
     }
-    if (prepared.deferredHasSpecularGi && view.deferredLive.specularGi.ready()) {
+    if (prepared.deferredHasSpecularGi && view.deferredLive.specularGi.ready() &&
+        prepared.probeWorldDebugMode == WorldProbeDebugMode::Final) {
       auto composePush = prepared.deferredSpecularComposePush;
       composePush.flagsAndDebug[1] = static_cast<std::uint32_t>(prepared.specularGiDebugMode);
       deferredSpecularGi.emplace(view.deferredLive.specularGi.makeFrameInput(composePush));

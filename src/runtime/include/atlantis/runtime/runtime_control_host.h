@@ -112,6 +112,9 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
         const atlantis::connection::RenderDocCaptureRequest&)> beginRenderDocCapture{};
     std::function<atlantis::Result<std::string, atlantis::connection::RenderDocCaptureError>()> endRenderDocCapture{};
     std::function<void()> discardRenderDocCapture{};
+    // Spec 0358 R4 / ADR 0392 D3: live GI debug view & telemetry control hooks.
+    std::function<atlantis::connection::GiStateResult()> giState{};
+    std::function<atlantis::connection::GiStateResult(const atlantis::connection::SetGiViewRequest&)> setGiView{};
   };
   [[nodiscard]] static Target forApplication(RuntimeApplication& application);
 
@@ -169,6 +172,9 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
       const connection::GlassDiagnosticRequest&) override;
   [[nodiscard]] atlantis::connection::MaterialBindingPickResult pickMaterialBinding(
       const atlantis::connection::MaterialBindingPickRequest& request) override;
+  [[nodiscard]] atlantis::connection::GiStateResult giState() override;
+  [[nodiscard]] atlantis::connection::GiStateResult setGiView(
+      const atlantis::connection::SetGiViewRequest& request) override;
   [[nodiscard]] atlantis::connection::AlignmentFacesResult pickAlignmentFaces(
       std::span<const atlantis::connection::Ray> rays) override;
   [[nodiscard]] atlantis::connection::ViewportNavigationResult viewportNavigation(

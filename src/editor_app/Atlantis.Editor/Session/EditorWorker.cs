@@ -1095,6 +1095,7 @@ public sealed partial class EditorWorker : IDisposable
             var initialStatus = session.Control.Status();
             _supportsMarquee = initialStatus.SupportsViewportRectanglePick;
             _renderDocAttached = initialStatus.RenderDocAttached;
+            _supportsGiDebugView = initialStatus.SupportsGiDebugView;
             _log.Write("connected: port " + _info.Port + ", " + snapshot.Entities.Count + " entities");
             _post(() => Connected?.Invoke(snapshot));
             ReadSceneNavigation(session, 0);

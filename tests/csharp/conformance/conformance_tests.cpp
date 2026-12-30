@@ -458,6 +458,19 @@ void authoringVectors(std::vector<Vector>& out) {
                      "C:\\captures\\bistro_frame45.rdc", 45, 4})});
   out.push_back({"renderdoc.error", "RenderDocCaptureError",
                  codec::encodeRenderDocCaptureError(connection::RenderDocCaptureError::NotAttached)});
+  auto giStatus = connection::RuntimeStatus{false, 46, kAsset, 4};
+  giStatus.supportsGiDebugView = true;
+  out.push_back({"status.gi_debug", "RuntimeStatus", codec::encode(giStatus)});
+  out.push_back({"gi.state", "GiState",
+                 codec::encode(connection::GiState{
+                     true, 4u, 3u, 1u, 5u, 0x1Fu, 19519232ULL, 31327488ULL, 128u, 101914u, 40492u, 128u, 128u,
+                     512u, 32768u, 2u})});
+  out.push_back({"gi.set_view.both", "SetGiViewRequest",
+                 codec::encode(connection::SetGiViewRequest{6u, 4u})});
+  out.push_back({"gi.set_view.debug_only", "SetGiViewRequest",
+                 codec::encode(connection::SetGiViewRequest{0u, std::nullopt})});
+  out.push_back({"gi.error", "GiControlError",
+                 codec::encodeGiControlError(connection::GiControlError::Refused)});
   const connection::MetallicEnvironmentDiagnosticRequest metallic{
       {kEntity, 7}, {kEntity.bytes}, 4, observation, {960, 540}, {kEntity, kAsset, kAsset},
       {"D:/normal.png", "D:/control.png", "D:/metallic.png"}, {}};

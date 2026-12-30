@@ -1733,6 +1733,7 @@ void ProbeWorldGiResources::writeParams(const WorldProbeParamsGpu& params) noexc
     if (pendingCarryOverRefresh) flags |= 2U | packProbeScrollShift(pendingScrollShift);
     if (farCascadeEnabled) flags |= 4U;
     if (farFieldUploaded && farFieldDimX >= 4U && farFieldDimZ >= 4U) flags |= kWorldProbeFlagHasFarField;
+    if (forwardOnly && forwardDebugBits != 0U) flags |= ((forwardDebugBits & 7U) << kWorldProbeDebugShift);
     stamped.surfaceCacheInfo[3] = flags;
     if (useSurfaceCache) stamped.romaInfo[2] = activeAreaLightCount;
     std::memcpy(paramsBuffer->mappedData(), &stamped, sizeof(stamped));
@@ -1909,6 +1910,7 @@ WorldProbeParamsGpu ProbeWorldGiResources::makeSceneParams(bool hasSkyEnv, float
   std::uint32_t cacheFlags = surfelEnabled ? 8U : (screenProbeEnabled ? 1U : 0U);
   if (pendingCarryOverRefresh) cacheFlags |= 2U | packProbeScrollShift(pendingScrollShift);
   if (farCascadeEnabled) cacheFlags |= 4U;
+  if (forwardOnly && forwardDebugBits != 0U) cacheFlags |= ((forwardDebugBits & 7U) << kWorldProbeDebugShift);
   WorldProbeParamsGpu p{};
   p.gridOriginAndSpacing = {config.gridOrigin[0], config.gridOrigin[1], config.gridOrigin[2], config.spacing};
   p.gridDimsAndTotal = {config.gridDims[0], config.gridDims[1], config.gridDims[2], config.totalSlots()};

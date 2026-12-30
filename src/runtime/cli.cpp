@@ -24,6 +24,7 @@ constexpr std::string_view kUsageText =
     "       atlantis_runtime --help\n"
     "       scene and benchmark modes accept --render-path forward|deferred [--diffuse-gi legacy|probe-world|probe-hybrid|probe-surfel]\n"
     "                                       [--specular-gi off|hybrid] [--gi-quality off|low|medium|high]\n"
+    "                                       [--gi-debug-view off|diffuse-gi|world-weight|surfel-weight|surfel-gi|cascade|far-field|surfel-ao|specular-gi|specular-weight|specular-hit]\n"
     "       atlantis_runtime --benchmark <scene> [--warmup <n>] [--frames <n>] [--resolution <W>x<H>]\n"
     "                        [--variant <v>] [--json] [--output <path>] [--baseline <path>] [--series]\n"
     "                        [--gpu-timing=on|off] [--warmup-seconds <s>] [--pin-process on|off]\n"
@@ -144,6 +145,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   std::optional<DiffuseGiMode> diffuseGiMode;
   std::optional<SpecularGiMode> specularGiMode;
   std::optional<GiQualityTier> giQualityTier;
+  std::optional<GiDebugView> giDebugView;
   // Spec 0059 / ADR-0117 D1: --benchmark and its options.
   int benchmarkCount = 0, warmupCount = 0, framesCount = 0, resolutionCount = 0, variantCount = 0;
   int jsonCount = 0, outputCount = 0, baselineCount = 0, seriesCount = 0, gpuTimingCount = 0;
@@ -275,6 +277,22 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       else if (tier == "medium") giQualityTier = GiQualityTier::Medium;
       else if (tier == "high") giQualityTier = GiQualityTier::High;
       else return makeError(std::string("unrecognized --gi-quality value: ").append(tier));
+    } else if (arg == "--gi-debug-view") {
+      if (giDebugView) return makeError("--gi-debug-view supplied more than once");
+      if (i + 1 >= argc) return makeError("--gi-debug-view requires a view name");
+      const std::string_view v = argv[++i];
+      if (v == "off") giDebugView = GiDebugView::Off;
+      else if (v == "diffuse-gi") giDebugView = GiDebugView::DiffuseGiOnly;
+      else if (v == "world-weight") giDebugView = GiDebugView::WorldWeight;
+      else if (v == "surfel-weight") giDebugView = GiDebugView::SurfelWeight;
+      else if (v == "surfel-gi") giDebugView = GiDebugView::SurfelGiOnly;
+      else if (v == "cascade") giDebugView = GiDebugView::CascadeCoverage;
+      else if (v == "far-field") giDebugView = GiDebugView::FarFieldSkyVis;
+      else if (v == "surfel-ao") giDebugView = GiDebugView::SurfelBentAo;
+      else if (v == "specular-gi") giDebugView = GiDebugView::SpecularGiOnly;
+      else if (v == "specular-weight") giDebugView = GiDebugView::SpecularWeight;
+      else if (v == "specular-hit") giDebugView = GiDebugView::SpecularHitSource;
+      else return makeError(std::string("unrecognized --gi-debug-view value: ").append(v));
     } else if (arg == "--benchmark") {
       if (++benchmarkCount > 1) return makeError("--benchmark supplied more than once");
       if (i + 1 >= argc) return makeError("--benchmark requires a scene name");
@@ -489,6 +507,8 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   if (giQualityTier && (*giQualityTier == GiQualityTier::Medium || *giQualityTier == GiQualityTier::High) &&
       renderPath != RenderPath::Deferred)
     return makeError("--gi-quality medium|high requires --render-path deferred");
+  if (giDebugView && (gateCount || canaryCount || helpCount || listScenesCount))
+    return makeError("--gi-debug-view requires scene or benchmark mode");
   if (assetBuildProfile && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
     return makeError("--asset-build-profile is only available when running a scene");
   if (allowSceneSaveAs && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
@@ -773,6 +793,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     result.diffuseGiMode = diffuseGiMode;
     result.specularGiMode = specularGiMode;
     result.giQualityTier = giQualityTier;
+    result.giDebugView = giDebugView;
     result.shaderManifestPath = std::move(shaderManifestPath);
     result.defaultEnvironmentPath = std::move(defaultEnvironmentPath);
     result.defaultEnvironmentMetaPath = std::move(defaultEnvironmentMetaPath);
@@ -843,6 +864,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   result.diffuseGiMode = diffuseGiMode;
   result.specularGiMode = specularGiMode;
   result.giQualityTier = giQualityTier;
+  result.giDebugView = giDebugView;
   result.selectedScene = selectedScene;
   result.catalogPath = std::move(catalogPath);
   result.sceneGuid = sceneGuid;

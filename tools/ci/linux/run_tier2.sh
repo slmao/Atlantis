@@ -13,9 +13,9 @@ mkdir -p "${ARTIFACT_DIR}"
 echo "=== 0. Headless Vulkan summary ==="
 vulkaninfo --summary | head -n 40 || true
 
-echo "=== 1. vulkan_backend_gpu_tests (WSI-free, compute, deferred, attachment_load) ==="
+echo "=== 1. vulkan_backend_gpu_tests (WSI-free, compute, deferred, attachment_load, gi_baseline) ==="
 (cd "${BUILD_DIR}/tests/vulkan_backend" && \
-  ./atlantis_vulkan_backend_gpu_tests "*WSI-free*,[compute],[deferred],[attachment_load]")
+  ./atlantis_vulkan_backend_gpu_tests "*WSI-free*,[compute],[deferred],[attachment_load],[gi_baseline]")
 
 echo "=== 2. runtime_gpu_tests (headless + deferred/terrain/animation/light/wind) ==="
 "${BUILD_DIR}/tests/runtime/atlantis_runtime_gpu_tests" \

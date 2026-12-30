@@ -607,6 +607,10 @@ class RuntimeApplication {
   // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
   [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
   [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }
+  // Live GI visual debug view & read-only telemetry snapshot (Spec 0358 R3 / ADR 0392 D1/D2).
+  void setGiDebugView(GiDebugView view) noexcept;
+  [[nodiscard]] GiDebugView giDebugView() const noexcept { return giDebugView_; }
+  [[nodiscard]] LiveViewGiStats giStats() const noexcept;
   // Per-entity runtime linear emissive RGB override without mutating immutable Material (Spec 0340 R3 / ADR 0373 D3).
   [[nodiscard]] Result<std::monostate, EntityLifecycleError> setEntityEmissive(
       const asset_system::EntityGuid& guid, std::optional<std::array<float, 3>> linearRgb);
@@ -912,6 +916,8 @@ class RuntimeApplication {
   DiffuseGiMode diffuseGiMode_ = DiffuseGiMode::Legacy;
   SpecularGiMode specularGiMode_ = SpecularGiMode::Off;
   std::optional<GiQualityTier> giQualityTier_;
+  GiDebugView giDebugView_ = GiDebugView::Off;
+  LiveViewGiStats lastGiStats_{};
   [[nodiscard]] bool ensureDiffuseGiSurfaceCacheReady();
   std::uint64_t environmentRevision_ = 0;
   std::optional<atlantis::renderer::DiffuseGiLightingSnapshot> lastDiffuseGiLighting_;

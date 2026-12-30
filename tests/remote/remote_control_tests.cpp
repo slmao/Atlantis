@@ -28,6 +28,9 @@ using StepResult = atlantis::Result<connection::FrameReport, connection::Control
 class FakeControl final : public connection::RuntimeControl {
  public:
   bool renderDocAttached = false;
+  bool supportsGiDebugView = false;
+  connection::GiState giStateValue{true, 4u, 3u, 1u, 0u, 0x1Fu, 19519232ULL, 31327488ULL, 128u, 101914u, 40492u,
+                                   128u, 128u, 512u, 32768u, 0u};
   struct PendingRenderDoc {
     connection::RenderDocCaptureRequest request;
     std::function<void(connection::RenderDocCaptureResult)> done;
@@ -38,7 +41,24 @@ class FakeControl final : public connection::RuntimeControl {
   connection::RuntimeStatus status() override {
     connection::RuntimeStatus s{paused_, frame_, {}};
     s.renderDocAttached = renderDocAttached;
+    s.supportsGiDebugView = supportsGiDebugView;
     return s;
+  }
+  connection::GiStateResult giState() override {
+    if (!supportsGiDebugView) return RuntimeControl::giState();
+    return connection::GiStateResult::Ok(giStateValue);
+  }
+  connection::GiStateResult setGiView(const connection::SetGiViewRequest& req) override {
+    if (!supportsGiDebugView) return RuntimeControl::setGiView(req);
+    if (req.debugView.has_value() && *req.debugView > 10u) {
+      return connection::GiStateResult::Err(connection::GiControlError::InvalidRequest);
+    }
+    if (req.qualityTier.has_value() && (*req.qualityTier < 1u || *req.qualityTier > 4u)) {
+      return connection::GiStateResult::Err(connection::GiControlError::InvalidRequest);
+    }
+    if (req.debugView.has_value()) giStateValue.debugView = *req.debugView;
+    if (req.qualityTier.has_value()) giStateValue.qualityTier = *req.qualityTier;
+    return connection::GiStateResult::Ok(giStateValue);
   }
   void captureRenderDoc(connection::RenderDocCaptureRequest request,
                         std::function<void(connection::RenderDocCaptureResult)> done) override {
@@ -556,5 +576,34 @@ TEST_CASE("RenderDoc capture status, immediate refusal, and parked single-frame 
   CHECK(captured->value().sceneGeneration == 2);
   REQUIRE_FALSE(control.renderDocRequests.empty());
   CHECK(control.renderDocRequests.back() == req);
+  CHECK_FALSE(session->failure().has_value());
+}
+
+TEST_CASE("Spec 0358 remote GI debug view & telemetry control crosses the wire cleanly", "[remote][control][gi]") {
+  const auto scene = cookAndDecodeScene(kSceneSource);
+  FakeControl control;
+  ServedWorld world(scene, {}, &control);
+  const auto session = world.attach();
+  auto& remote = session->control();
+
+  // Disabled host advertises supportsGiDebugView == false and returns Unsupported.
+  CHECK_FALSE(remote.status().supportsGiDebugView);
+  CHECK(remote.giState().error() == connection::GiControlError::Unsupported);
+  CHECK(remote.setGiView({5u, std::nullopt}).error() == connection::GiControlError::Unsupported);
+  CHECK_FALSE(session->failure().has_value());
+
+  // Enabled host advertises supportsGiDebugView == true, reads GiState, applies debugView + qualityTier, rejects bad inputs.
+  control.supportsGiDebugView = true;
+  CHECK(remote.status().supportsGiDebugView);
+  const auto s0 = remote.giState();
+  REQUIRE(s0.isOk());
+  CHECK(s0.value() == control.giStateValue);
+
+  const auto s1 = remote.setGiView({6u, 3u});
+  REQUIRE(s1.isOk());
+  CHECK(s1.value().debugView == 6u);
+  CHECK(s1.value().qualityTier == 3u);
+  CHECK(remote.setGiView({99u, std::nullopt}).error() == connection::GiControlError::InvalidRequest);
+  CHECK(remote.setGiView({std::nullopt, 0u}).error() == connection::GiControlError::InvalidRequest);
   CHECK_FALSE(session->failure().has_value());
 }

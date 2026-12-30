@@ -483,9 +483,13 @@ public sealed partial class MainWindow
             _previewSession = session;
             _bistroBuiltIn = session.Scene.ToString() == BistroReferenceView.BistroScene;
             _renderDocAttached = worker.RenderDocAttached;
+            _giDebugSupported = worker.SupportsGiDebugView;
+            _giState = null;
             OnConnected(snapshot);
             UpdatePlaytestControls();
             UpdateRenderDocButton();
+            UpdateGiDebugMenu();
+            RefreshGiDebugState();
             SyncPreviewSelection();
             _newSceneSessionReady = true;
             UpdateNewSceneButton();
@@ -511,7 +515,10 @@ public sealed partial class MainWindow
             _renderDocAttached = false;
             _renderDocBusy = false;
             _renderDocRestarting = false;
+            _giDebugSupported = false;
+            _giState = null;
             UpdateRenderDocButton();
+            UpdateGiDebugMenu();
             LeaveBistroView();
             ShowDocumentState(new(DocumentAvailability.Unavailable, Diagnostic: message));
             _cameraInitialized = _navigationReady = _navigationPending = false;

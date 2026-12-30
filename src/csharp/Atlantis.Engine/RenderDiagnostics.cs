@@ -44,6 +44,58 @@ public enum GiQualityTier : uint
     High = 4u,
 }
 
+// Unified GI visual debug view mirroring AtlantisGiDebugView (Spec 0358 / C ABI v1.41).
+public enum GiDebugView : uint
+{
+    Off = 0u,
+    DiffuseGiOnly = 1u,
+    WorldWeight = 2u,
+    SurfelWeight = 3u,
+    SurfelGiOnly = 4u,
+    CascadeCoverage = 5u,
+    FarFieldSkyVis = 6u,
+    SurfelBentAo = 7u,
+    SpecularGiOnly = 8u,
+    SpecularWeight = 9u,
+    SpecularHitSource = 10u,
+}
+
+[Flags]
+public enum GiActiveFlags : uint
+{
+    None = 0u,
+    SurfaceCache = 1u << 0,
+    FarCascade = 1u << 1,
+    FarField = 1u << 2,
+    Surfel = 1u << 3,
+    SpecularGi = 1u << 4,
+    ForwardProbe = 1u << 5,
+}
+
+// Plain-data read-only GI telemetry snapshot mirroring AtlantisGiStatsV1 (Spec 0358 / C ABI v1.41).
+public readonly record struct GiStats(
+    bool DeferredActive,
+    GiQualityTier QualityTier,
+    DiffuseGiMode DiffuseMode,
+    SpecularGiMode SpecularMode,
+    GiDebugView DebugView,
+    GiActiveFlags ActiveFlags,
+    uint NearRomaResolution,
+    ulong DiffuseGiVramBytes,
+    ulong SpecularGiVramBytes,
+    uint NearSurfaceRecords,
+    uint FarSurfaceRecords,
+    uint FarFieldDimX,
+    uint FarFieldDimZ,
+    uint FarFieldSlots,
+    uint SurfelCapacity,
+    uint AreaLightCount)
+{
+    public static readonly GiStats Empty = new(
+        false, GiQualityTier.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiDebugView.Off,
+        GiActiveFlags.None, 0u, 0UL, 0UL, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+}
+
 // Plain-data per-frame main-view render telemetry snapshot (Spec 0243 R2/R4, 0 B steady-state query).
 public readonly record struct RenderFrameStats(
     ulong FrameIndex,
@@ -81,6 +133,9 @@ public interface IRenderDiagnostics
     bool CaptureFramePng(string outputPath) => CaptureFramePng(outputPath, out _, out _);
     GiQualityTier ActiveGiQualityTier => GiQualityTier.Default;
     bool SetGiQualityTier(GiQualityTier tier) => false;
+    GiDebugView ActiveGiDebugView => GiDebugView.Off;
+    bool SetGiDebugView(GiDebugView view) => false;
+    GiStats GiStats => GiStats.Empty;
 }
 
 public sealed class EmptyRenderDiagnostics : IRenderDiagnostics
@@ -93,6 +148,9 @@ public sealed class EmptyRenderDiagnostics : IRenderDiagnostics
     public void SetPresentMode(PresentMode mode) { }
     public GiQualityTier ActiveGiQualityTier => GiQualityTier.Default;
     public bool SetGiQualityTier(GiQualityTier tier) => false;
+    public GiDebugView ActiveGiDebugView => GiDebugView.Off;
+    public bool SetGiDebugView(GiDebugView view) => false;
+    public GiStats GiStats => GiStats.Empty;
     public bool CaptureFramePng(string outputPath, out uint width, out uint height)
     {
         width = 0u;

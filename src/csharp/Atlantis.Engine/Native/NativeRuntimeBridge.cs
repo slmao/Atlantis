@@ -57,6 +57,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsPhysicsP2 => _abiMinor >= NativePhysicsConstants.RequiredP2AbiMinor;
     internal bool SupportsPbrDecals => _abiMinor >= 38u;
     internal bool SupportsSkyAtmosphere => _abiMinor >= 40u;
+    internal bool SupportsGiDebugViews => _abiMinor >= 41u;
 
     internal static nint ActiveHandle
     {
@@ -1275,6 +1276,48 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         if (tier < GiQualityTier.Off || tier > GiQualityTier.High) return false;
         int rc = NativeMethods.atlantis_rt_set_gi_quality_tier(_handle, (uint)tier);
         return rc == (int)NativeResult.Ok;
+    }
+
+    internal GiDebugView GetGiDebugView()
+    {
+        if (!SupportsGiDebugViews || _handle == nint.Zero) return GiDebugView.Off;
+        int rc = NativeMethods.atlantis_rt_get_gi_debug_view(_handle, out uint raw);
+        return rc == (int)NativeResult.Ok && raw <= (uint)GiDebugView.SpecularHitSource
+            ? (GiDebugView)raw
+            : GiDebugView.Off;
+    }
+
+    internal bool TrySetGiDebugView(GiDebugView view)
+    {
+        if (!SupportsGiDebugViews || _handle == nint.Zero) return false;
+        if (view > GiDebugView.SpecularHitSource) return false;
+        int rc = NativeMethods.atlantis_rt_set_gi_debug_view(_handle, (uint)view);
+        return rc == (int)NativeResult.Ok;
+    }
+
+    internal GiStats GetGiStats()
+    {
+        if (!SupportsGiDebugViews || _handle == nint.Zero) return GiStats.Empty;
+        var raw = new NativeGiStatsV1 { StructSize = (uint)sizeof(NativeGiStatsV1) };
+        int rc = NativeMethods.atlantis_rt_get_gi_stats(_handle, ref raw);
+        if (rc != (int)NativeResult.Ok) return GiStats.Empty;
+        return new GiStats(
+            DeferredActive: raw.RenderPath != 0u,
+            QualityTier: raw.GiQualityTier <= (uint)GiQualityTier.High ? (GiQualityTier)raw.GiQualityTier : GiQualityTier.Default,
+            DiffuseMode: raw.DiffuseGiMode <= (uint)DiffuseGiMode.ProbeSurfel ? (DiffuseGiMode)raw.DiffuseGiMode : DiffuseGiMode.Legacy,
+            SpecularMode: raw.SpecularGiMode <= (uint)SpecularGiMode.Hybrid ? (SpecularGiMode)raw.SpecularGiMode : SpecularGiMode.Off,
+            DebugView: raw.DebugView <= (uint)GiDebugView.SpecularHitSource ? (GiDebugView)raw.DebugView : GiDebugView.Off,
+            ActiveFlags: (GiActiveFlags)raw.ActiveFlags,
+            NearRomaResolution: raw.NearRomaResolution,
+            DiffuseGiVramBytes: raw.DiffuseGiVramBytes,
+            SpecularGiVramBytes: raw.SpecularGiVramBytes,
+            NearSurfaceRecords: raw.NearSurfaceRecords,
+            FarSurfaceRecords: raw.FarSurfaceRecords,
+            FarFieldDimX: raw.FarFieldDimX,
+            FarFieldDimZ: raw.FarFieldDimZ,
+            FarFieldSlots: raw.FarFieldSlots,
+            SurfelCapacity: raw.SurfelCapacity,
+            AreaLightCount: raw.AreaLightCount);
     }
 
     internal void SetEntityEmissive(EntityGuid entity, Vector3? linearRgb)

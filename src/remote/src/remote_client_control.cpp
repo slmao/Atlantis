@@ -436,8 +436,41 @@ class RemoteControl final : public atlantis::connection::RuntimeControl {
     state_->fail(RemoteError::ProtocolError);
     return ResultT::Err(atlantis::connection::ControlError::Stopped);
   }
+  connection::GiStateResult giState() override {
+    return callGiControl("control.giState", Value::object());
+  }
+  connection::GiStateResult setGiView(const connection::SetGiViewRequest& request) override {
+    Value params = Value::object();
+    params.set("request", codec::encode(request));
+    return callGiControl("control.setGiView", std::move(params));
+  }
 
  private:
+  connection::GiStateResult callGiControl(std::string_view method, Value params) {
+    using R = connection::GiStateResult;
+    using E = connection::GiControlError;
+    const auto envelope = state_->awaitResponse(state_->send(method, std::move(params)));
+    if (!envelope) return R::Err(E::Stopped);
+    const auto* result = envelope->find("result");
+    const auto* error = envelope->find("error");
+    if (error && !result && error->isObject() && error->asObject().size() == 2) {
+      const auto* code = error->find("code");
+      const auto* message = error->find("message");
+      if (code && code->isString() && message && message->isString() &&
+          code->asString() == "BadRequest" && message->asString() == "unknown method " + std::string(method)) {
+        return R::Err(E::Unsupported);
+      }
+      return R::Err(E::InvalidRequest);
+    }
+    const auto decoded = result
+        ? decodeInBand<connection::GiState, E>(*result, &codec::decodeGiState, &codec::decodeGiControlError)
+        : std::nullopt;
+    if (!decoded) {
+      state_->fail(RemoteError::ProtocolError);
+      return R::Err(E::Stopped);
+    }
+    return *decoded;
+  }
   template <typename R, typename Decode>
   R requestViewport(std::string_view method, Value params, Decode decode, std::size_t rayCount = 0) {
     using E = atlantis::connection::ViewportVisibilityError;

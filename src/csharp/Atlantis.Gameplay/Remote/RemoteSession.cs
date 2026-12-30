@@ -731,4 +731,29 @@ public sealed class RemoteControl
         }
         throw _session.Malformed("control.raycast");
     }
+
+    /// <summary>Spec 0358 R4 / ADR 0392 D3: queries live GI state and VRAM telemetry.</summary>
+    public GiStateResult GiState() => CallGiControl("control.giState", JsonValue.NewObject());
+
+    /// <summary>Spec 0358 R4 / ADR 0392 D3: sets live GI debug view and/or quality tier.</summary>
+    public GiStateResult SetGiView(SetGiViewRequest request) =>
+        CallGiControl("control.setGiView", JsonValue.NewObject().Set("request", Codec.Encode(request)));
+
+    private GiStateResult CallGiControl(string method, JsonValue parameters)
+    {
+        var response = _session.AwaitResponse(_session.Send(method, parameters));
+        if (response.Find("error") is JsonValue error && response.Find("result") is null)
+        {
+            if (error.Find("code") is { IsString: true, AsString: "BadRequest" } &&
+                error.Find("message") is { IsString: true } msg &&
+                msg.AsString == "unknown method " + method)
+                return new GiStateResult(null, GiControlError.Unsupported);
+            return new GiStateResult(null, GiControlError.InvalidRequest);
+        }
+        if (response.Find("result") is not JsonValue result)
+            throw _session.Malformed(method);
+        Outcome<GiState, GiControlError> outcome =
+            _session.InBand<GiState, GiControlError>(result, method, Codec.DecodeGiState, Codec.DecodeGiControlError);
+        return outcome.IsOk ? new GiStateResult(outcome.Value, null) : new GiStateResult(null, outcome.Error);
+    }
 }

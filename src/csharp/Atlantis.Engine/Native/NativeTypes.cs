@@ -1593,3 +1593,27 @@ internal unsafe struct NativeSkyAtmosphereV1
         };
     }
 }
+
+// 80-byte sequential layout matching AtlantisGiStatsV1 in atlantis_runtime_capi.h (Spec 0358 R3 / C ABI v1.41).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeGiStatsV1
+{
+    public uint StructSize;
+    public uint RenderPath;
+    public uint GiQualityTier;
+    public uint DiffuseGiMode;
+    public uint SpecularGiMode;
+    public uint DebugView;
+    public uint ActiveFlags;
+    public uint NearRomaResolution;
+    public ulong DiffuseGiVramBytes;
+    public ulong SpecularGiVramBytes;
+    public uint NearSurfaceRecords;
+    public uint FarSurfaceRecords;
+    public uint FarFieldDimX;
+    public uint FarFieldDimZ;
+    public uint FarFieldSlots;
+    public uint SurfelCapacity;
+    public uint AreaLightCount;
+    public uint Reserved;
+}

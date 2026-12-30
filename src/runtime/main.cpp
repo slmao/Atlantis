@@ -117,6 +117,16 @@ namespace {
   return std::nullopt;
 }
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+// Keep RuntimeApplication's stack frame out of main() so --benchmark/--gate/--canary stay well within Windows' 1 MiB stack.
+int runInteractiveRuntime(const CommandLineResult& cliResult, BootstrapConfig config,
+                          std::unique_ptr<atlantis::runtime::AssetRebuildHost> rebuild,
+                          std::optional<std::string> execScript);
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -256,6 +266,7 @@ int main(int argc, char** argv) {
                                                          ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH);
   config.renderPath = cliResult.renderPath;
   config.giQualityTier = cliResult.giQualityTier;
+  config.giDebugView = cliResult.giDebugView.value_or(atlantis::runtime::GiDebugView::Off);
   if (cliResult.giQualityTier.has_value()) {
     const auto profile = atlantis::renderer::giQualityProfile(*cliResult.giQualityTier);
     config.diffuseGiMode = profile.diffuseMode;
@@ -330,6 +341,14 @@ int main(int argc, char** argv) {
   if (cliResult.benchmark.has_value()) {
     return atlantis::runtime::benchmark::runBenchmark(*cliResult.benchmark, std::move(config));
   }
+  return runInteractiveRuntime(cliResult, std::move(config), std::move(rebuild), std::move(execScript));
+}
+
+namespace {
+
+int runInteractiveRuntime(const CommandLineResult& cliResult, BootstrapConfig config,
+                          std::unique_ptr<atlantis::runtime::AssetRebuildHost> rebuild,
+                          std::optional<std::string> execScript) {
 
   RuntimeApplication* application = nullptr;  // Preview callbacks run only after Runtime initialization.
   atlantis::runtime::AssetHost assets(config.assetCatalogPath, rebuild.get(),
@@ -1052,3 +1071,5 @@ int main(int argc, char** argv) {
   ATLANTIS_LOG_INFO("Atlantis Runtime finished");
   return toProcessExitCode(reason);
 }
+
+}  // namespace

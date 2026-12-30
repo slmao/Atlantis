@@ -64,6 +64,11 @@
 {"case":"renderdoc.full","type":"RenderDocCaptureRequest","wire":{"outputPathPrefix":"C:\\captures\\bistro","title":"Bistro Deferred","withOverlay":true}}
 {"case":"renderdoc.report","type":"RenderDocCaptureReport","wire":{"path":"C:\\captures\\bistro_frame45.rdc","frame":45,"sceneGeneration":4}}
 {"case":"renderdoc.error","type":"RenderDocCaptureError","wire":"NotAttached"}
+{"case":"status.gi_debug","type":"RuntimeStatus","wire":{"paused":false,"frame":46,"scene":"52052052-00aa-4052-8052-0000000000aa","sceneGeneration":4,"supportsGiDebugView":true}}
+{"case":"gi.state","type":"GiState","wire":{"deferredActive":true,"qualityTier":4,"diffuseMode":3,"specularMode":1,"debugView":5,"activeFlags":31,"diffuseGiVramBytes":19519232,"specularGiVramBytes":31327488,"nearRomaResolution":128,"nearSurfaceRecords":101914,"farSurfaceRecords":40492,"farFieldDimX":128,"farFieldDimZ":128,"farFieldSlots":512,"surfelCapacity":32768,"areaLightCount":2}}
+{"case":"gi.set_view.both","type":"SetGiViewRequest","wire":{"debugView":6,"qualityTier":4}}
+{"case":"gi.set_view.debug_only","type":"SetGiViewRequest","wire":{"debugView":0}}
+{"case":"gi.error","type":"GiControlError","wire":"Refused"}
 {"case":"capture.metallic_environment","type":"MetallicEnvironmentDiagnosticRequest","wire":{"document":{"documentId":"58005800-0000-4000-8000-0000000000b1","documentRevision":7},"applyId":"58005800-0000-4000-8000-0000000000b1","generation":4,"camera":{"worldMatrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,5,1],"fovYRadians":1,"nearZ":0.1,"farZ":100},"extent":{"width":960,"height":540},"target":{"entity":"58005800-0000-4000-8000-0000000000b1","mesh":"52052052-00aa-4052-8052-0000000000aa","material":"52052052-00aa-4052-8052-0000000000aa"},"outputs":["D:/normal.png","D:/control.png","D:/metallic.png"]}}
 {"case":"step.plain","type":"StepRequest","wire":{"frames":1,"image":null,"withOverlay":false}}
 {"case":"step.image","type":"StepRequest","wire":{"frames":3,"image":"C:\\captures\\beacon \"k\" é.png","withOverlay":false}}

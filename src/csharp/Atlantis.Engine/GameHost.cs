@@ -1811,6 +1811,12 @@ public static class GameHost
 
         public bool SetGiQualityTier(GiQualityTier tier) => _bridge.TrySetGiQualityTier(tier);
 
+        public GiDebugView ActiveGiDebugView => _bridge.GetGiDebugView();
+
+        public bool SetGiDebugView(GiDebugView view) => _bridge.TrySetGiDebugView(view);
+
+        public GiStats GiStats => _bridge.GetGiStats();
+
         public bool CaptureFramePng(string outputPath, out uint width, out uint height)
         {
             _bridge.ApplyWorldCommands();
