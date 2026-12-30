@@ -190,28 +190,39 @@ struct VoxelAccum {
 
 }  // namespace
 
-std::array<float, 3> decodeRepresentativeTextureColor(const TextureAssetData& texture) noexcept {
+namespace {
+
+std::array<float, 4> decodeRepresentativeTextureRgba(const TextureAssetData& texture,
+                                                     std::uint32_t layerIndex) noexcept {
   if (texture.width == 0 || texture.height == 0 || texture.mipCount == 0 || texture.pixelBytes.empty()) {
-    return {1.0f, 1.0f, 1.0f};
+    return {1.0f, 1.0f, 1.0f, 1.0f};
   }
   const auto mips = atlantis::asset_system::textureMipLevels(texture.width, texture.height, texture.layout,
                                                              texture.mipCount);
-  if (mips.empty()) return {1.0f, 1.0f, 1.0f};
+  if (mips.empty()) return {1.0f, 1.0f, 1.0f, 1.0f};
+  std::uint64_t layerOffset = 0;
+  if (layerIndex > 0U) {
+    const std::uint32_t layers = texture.isArray ? std::max<std::uint32_t>(1U, texture.arrayLayers) : 1U;
+    if (layerIndex >= layers) return {1.0f, 1.0f, 1.0f, 1.0f};
+    std::uint64_t perLayerBytes = 0;
+    for (const auto& lv : mips) perLayerBytes += lv.sizeBytes;
+    layerOffset = perLayerBytes * layerIndex;
+  }
   const auto& last = mips.back();
-  if (last.offsetBytes + last.sizeBytes > texture.pixelBytes.size()) return {1.0f, 1.0f, 1.0f};
+  const std::uint64_t offset = layerOffset + last.offsetBytes;
+  if (offset + last.sizeBytes > texture.pixelBytes.size()) return {1.0f, 1.0f, 1.0f, 1.0f};
 
-  std::array<float, 3> rgb{1.0f, 1.0f, 1.0f};
+  std::array<float, 4> rgba{1.0f, 1.0f, 1.0f, 1.0f};
   if (texture.layout == TextureDataLayout::Rgba8) {
     const std::size_t pxCount = static_cast<std::size_t>(last.width) * last.height;
-    if (pxCount == 0 || last.sizeBytes < pxCount * 4U) return rgb;
-    double sr = 0.0;
-    double sg = 0.0;
-    double sb = 0.0;
-    const auto* src = texture.pixelBytes.data() + last.offsetBytes;
+    if (pxCount == 0 || last.sizeBytes < pxCount * 4U) return rgba;
+    double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.0;
+    const auto* src = texture.pixelBytes.data() + offset;
     for (std::size_t i = 0; i < pxCount; ++i) {
       float r = static_cast<float>(src[i * 4U + 0U]) / 255.0f;
       float g = static_cast<float>(src[i * 4U + 1U]) / 255.0f;
       float b = static_cast<float>(src[i * 4U + 2U]) / 255.0f;
+      const float a = static_cast<float>(src[i * 4U + 3U]) / 255.0f;
       if (texture.colorSpace == TextureColorSpace::Srgb) {
         r = srgbToLinear(r);
         g = srgbToLinear(g);
@@ -220,15 +231,17 @@ std::array<float, 3> decodeRepresentativeTextureColor(const TextureAssetData& te
       sr += r;
       sg += g;
       sb += b;
+      sa += a;
     }
     const double inv = 1.0 / static_cast<double>(pxCount);
-    return {static_cast<float>(sr * inv), static_cast<float>(sg * inv), static_cast<float>(sb * inv)};
+    return {static_cast<float>(sr * inv), static_cast<float>(sg * inv), static_cast<float>(sb * inv),
+            static_cast<float>(sa * inv)};
   }
 
   if (texture.layout == TextureDataLayout::Bc7 && last.sizeBytes >= 16U) {
-    const auto* blk = texture.pixelBytes.data() + last.offsetBytes;
+    const auto* blk = texture.pixelBytes.data() + offset;
     const int mode = blk[0] == 0 ? 8 : std::countr_zero(blk[0]);
-    if (mode > 7) return rgb;
+    if (mode > 7) return rgba;
     static constexpr int kPartBits[8] = {4, 6, 6, 6, 0, 0, 0, 6};
     static constexpr int kRotBits[8] = {0, 0, 0, 0, 2, 2, 0, 0};
     static constexpr int kIdxSelBits[8] = {0, 0, 0, 0, 1, 0, 0, 0};
@@ -245,20 +258,102 @@ std::array<float, 3> decodeRepresentativeTextureColor(const TextureAssetData& te
     float r = static_cast<float>(readBits128(blk, base, cb)) * invC;
     float g = static_cast<float>(readBits128(blk, base + ne * cb, cb)) * invC;
     float b = static_cast<float>(readBits128(blk, base + 2 * ne * cb, cb)) * invC;
+    float a = (ab > 0) ? (static_cast<float>(readBits128(blk, base + 3 * ne * cb, ab)) /
+                          static_cast<float>((1U << ab) - 1U))
+                       : 1.0f;
     if (rot != 0 && ab > 0) {
-      const float a = static_cast<float>(readBits128(blk, base + 3 * ne * cb, ab)) / static_cast<float>((1U << ab) - 1U);
-      if (rot == 1) r = a;
-      else if (rot == 2) g = a;
-      else if (rot == 3) b = a;
+      if (rot == 1) std::swap(r, a);
+      else if (rot == 2) std::swap(g, a);
+      else if (rot == 3) std::swap(b, a);
     }
     if (texture.colorSpace == TextureColorSpace::Srgb) {
       r = srgbToLinear(r);
       g = srgbToLinear(g);
       b = srgbToLinear(b);
     }
-    return {r, g, b};
+    return {r, g, b, a};
   }
-  return rgb;
+  return rgba;
+}
+
+}  // namespace
+
+std::array<float, 3> decodeRepresentativeTextureColor(const TextureAssetData& texture) noexcept {
+  const auto c = decodeRepresentativeTextureRgba(texture, 0U);
+  return {c[0], c[1], c[2]};
+}
+
+std::array<float, 3> resolveRepresentativeMaterialAlbedo(
+    const MaterialAssetData& m,
+    const std::unordered_map<atlantis::asset_system::AssetId, TextureAssetData>& textures,
+    std::unordered_map<atlantis::asset_system::AssetId, std::array<float, 3>>& texColorCache) noexcept {
+  auto resolveTex = [&](atlantis::asset_system::AssetId texId) -> std::array<float, 3> {
+    if (texId == 0) return {1.0f, 1.0f, 1.0f};
+    if (const auto cit = texColorCache.find(texId); cit != texColorCache.end()) return cit->second;
+    std::array<float, 3> c{1.0f, 1.0f, 1.0f};
+    if (const auto tit = textures.find(texId); tit != textures.end()) c = decodeRepresentativeTextureColor(tit->second);
+    texColorCache.emplace(texId, c);
+    return c;
+  };
+
+  const float metal = std::clamp(m.metallicFactor, 0.0f, 1.0f);
+  const float diffScale = 1.0f - metal;
+
+  if (m.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat ||
+      m.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplatArray) {
+    // Terrain splat materials bind splat weights to m.textureAsset; sample actual layer albedo + macro tint instead.
+    std::array<float, 3> baseC{0.35f, 0.35f, 0.35f};
+    if (m.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat) {
+      if (m.layerAlbedoHeightAtlas != 0) baseC = resolveTex(m.layerAlbedoHeightAtlas);
+    } else if (const auto ait = textures.find(m.layerAlbedoHeightArray); ait != textures.end()) {
+      const TextureAssetData& arr = ait->second;
+      const std::uint32_t maxLayers = arr.isArray ? std::max<std::uint32_t>(1U, arr.arrayLayers) : 1U;
+      const std::uint32_t nLayers =
+          std::clamp<std::uint32_t>(static_cast<std::uint32_t>(m.layerCount), 1U, std::min<std::uint32_t>(8U, maxLayers));
+      std::array<float, 8> w{};
+      if (const auto w0it = textures.find(m.textureAsset); w0it != textures.end()) {
+        const auto w0 = decodeRepresentativeTextureRgba(w0it->second, 0U);
+        for (std::uint32_t i = 0; i < 4U && i < nLayers; ++i) w[i] = std::max(0.0f, w0[i]);
+      }
+      if (nLayers > 4U && m.splatWeightMap1 != 0) {
+        if (const auto w1it = textures.find(m.splatWeightMap1); w1it != textures.end()) {
+          const auto w1 = decodeRepresentativeTextureRgba(w1it->second, 0U);
+          for (std::uint32_t i = 4U; i < nLayers; ++i) w[i] = std::max(0.0f, w1[i - 4U]);
+        }
+      }
+      float wSum = 0.0f;
+      for (std::uint32_t i = 0; i < nLayers; ++i) wSum += w[i];
+      if (wSum <= 1e-4f) {
+        const float eq = 1.0f / static_cast<float>(nLayers);
+        for (std::uint32_t i = 0; i < nLayers; ++i) w[i] = eq;
+      } else {
+        const float inv = 1.0f / wSum;
+        for (std::uint32_t i = 0; i < nLayers; ++i) w[i] *= inv;
+      }
+      baseC = {0.0f, 0.0f, 0.0f};
+      for (std::uint32_t i = 0; i < nLayers; ++i) {
+        if (w[i] <= 1e-4f) continue;
+        const auto lc = decodeRepresentativeTextureRgba(arr, i);
+        baseC[0] += w[i] * lc[0];
+        baseC[1] += w[i] * lc[1];
+        baseC[2] += w[i] * lc[2];
+      }
+    }
+    if (m.macroTintMap != 0) {
+      const float ms = std::clamp(m.macroStrength, 0.0f, 1.0f);
+      const auto mc = resolveTex(m.macroTintMap);
+      for (int c = 0; c < 3; ++c) {
+        baseC[c] *= (1.0f - ms) + ms * (mc[c] * 2.0f);
+      }
+    }
+    return {std::clamp(m.baseColorFactor[0] * baseC[0] * diffScale, 0.0f, 1.0f),
+            std::clamp(m.baseColorFactor[1] * baseC[1] * diffScale, 0.0f, 1.0f),
+            std::clamp(m.baseColorFactor[2] * baseC[2] * diffScale, 0.0f, 1.0f)};
+  }
+
+  const auto texC = resolveTex(m.textureAsset);
+  return {m.baseColorFactor[0] * texC[0] * diffScale, m.baseColorFactor[1] * texC[1] * diffScale,
+          m.baseColorFactor[2] * texC[2] * diffScale};
 }
 
 std::vector<RomaAxisGpu> generateBoxProjectedRomaAxes(std::uint32_t resolution, const std::array<float, 3>& center,
@@ -1324,13 +1419,10 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
           inst.blendTransparent = true;
           continue;
         }
-        const auto texC = resolveTexColor(m.textureAsset);
         const float metal = std::clamp(m.metallicFactor, 0.0f, 1.0f);
         inst.pureMetal = (metal > 0.95f);
         inst.doubleSided = (m.mirrorBackfaceNormal == atlantis::asset_system::MirrorBackfaceSwitch::On);
-        const float diffScale = 1.0f - metal;
-        inst.linearAlbedo = {m.baseColorFactor[0] * texC[0] * diffScale, m.baseColorFactor[1] * texC[1] * diffScale,
-                             m.baseColorFactor[2] * texC[2] * diffScale};
+        inst.linearAlbedo = resolveRepresentativeMaterialAlbedo(m, textures, texColorCache);
         const auto emissiveTexC = resolveTexColor(m.emissiveTexture);
         inst.linearEmissive = {m.emissiveFactor[0] * emissiveTexC[0], m.emissiveFactor[1] * emissiveTexC[1],
                                m.emissiveFactor[2] * emissiveTexC[2]};

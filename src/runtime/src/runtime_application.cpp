@@ -1879,14 +1879,11 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
           diffuseGiTexColorCache_.emplace(texId, c);
           return c;
         };
-        const auto texC = resolveTexColor(m.textureAsset);
         const auto emissiveTexC = resolveTexColor(m.emissiveTexture);
         const float metal = std::clamp(m.metallicFactor, 0.0f, 1.0f);
         inst.pureMetal = (metal > 0.95f);
         inst.doubleSided = (m.mirrorBackfaceNormal == asset_system::MirrorBackfaceSwitch::On);
-        const float diffScale = 1.0f - metal;
-        inst.linearAlbedo = {m.baseColorFactor[0] * texC[0] * diffScale, m.baseColorFactor[1] * texC[1] * diffScale,
-                             m.baseColorFactor[2] * texC[2] * diffScale};
+        inst.linearAlbedo = detail::resolveRepresentativeMaterialAlbedo(m, textureDataMap_, diffuseGiTexColorCache_);
         inst.linearEmissive = {m.emissiveFactor[0] * emissiveTexC[0], m.emissiveFactor[1] * emissiveTexC[1],
                                m.emissiveFactor[2] * emissiveTexC[2]};
       }

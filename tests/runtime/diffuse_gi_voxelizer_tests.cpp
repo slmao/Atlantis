@@ -1021,3 +1021,70 @@ TEST_CASE("Spec 0352 R1: buildFarFieldSkyGi dual-layer heights, horizon sky visi
   CHECK(ffMega1->boundsMinXZ[0] > ffMega0->boundsMinXZ[0] + 100.0f);
   CHECK(ffMega1->boundsMinXZ[1] < ffMega0->boundsMinXZ[1] - 80.0f);
 }
+
+TEST_CASE("GI representative albedo uses terrain splat layers and macro tint instead of splat weight maps",
+          "[runtime][diffuse_gi][voxelizer]") {
+  auto make1x1 = [](std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a, TextureColorSpace cs) {
+    TextureAssetData t{};
+    t.width = 1;
+    t.height = 1;
+    t.colorSpace = cs;
+    t.layout = TextureDataLayout::Rgba8;
+    t.mipCount = 1;
+    t.pixelBytes = {r, g, b, a};
+    return t;
+  };
+
+  // Splat weight map dominated by Layer 0 (R=255, G=0, B=0) would look bright red if misread as albedo.
+  std::unordered_map<AssetId, TextureAssetData> textures;
+  textures.emplace(100ULL, make1x1(255, 0, 0, 0, TextureColorSpace::Unorm));     // splatWeight0 (100% layer 0)
+  textures.emplace(101ULL, make1x1(0, 0, 0, 0, TextureColorSpace::Unorm));       // splatWeight1
+  textures.emplace(102ULL, make1x1(188, 188, 188, 255, TextureColorSpace::Srgb)); // macroTint (~0.5 linear = 1.0x)
+  textures.emplace(103ULL, make1x1(80, 140, 60, 255, TextureColorSpace::Srgb));  // 2D atlas green grass
+
+  // 2-layer Texture2DArray: layer 0 = meadow green (80,140,60), layer 1 = grey gravel (160,160,160).
+  TextureAssetData arrTex{};
+  arrTex.width = 1;
+  arrTex.height = 1;
+  arrTex.colorSpace = TextureColorSpace::Srgb;
+  arrTex.layout = TextureDataLayout::Rgba8;
+  arrTex.mipCount = 1;
+  arrTex.isArray = true;
+  arrTex.arrayLayers = 2;
+  arrTex.pixelBytes = {80, 140, 60, 255, 160, 160, 160, 255};
+  textures.emplace(104ULL, arrTex);
+
+  std::unordered_map<AssetId, std::array<float, 3>> cache;
+
+  // 1. PbrTerrainSplat uses layerAlbedoHeightAtlas, never red splatWeight0.
+  MaterialAssetData splatMat{};
+  splatMat.kind = MaterialKind::PbrTerrainSplat;
+  splatMat.metallicFactor = 0.0f;
+  splatMat.textureAsset = 100ULL;
+  splatMat.macroTintMap = 102ULL;
+  splatMat.layerAlbedoHeightAtlas = 103ULL;
+  splatMat.macroStrength = 1.0f;
+  const auto splatAlb = resolveRepresentativeMaterialAlbedo(splatMat, textures, cache);
+  CHECK(splatAlb[1] > splatAlb[0] * 2.0f);
+  CHECK(splatAlb[0] < 0.15f);
+
+  // 2. PbrTerrainSplatArray weights layer 0 (green) & layer 1 (grey) via splatWeight0 instead of red weight map.
+  MaterialAssetData arrMat{};
+  arrMat.kind = MaterialKind::PbrTerrainSplatArray;
+  arrMat.metallicFactor = 0.0f;
+  arrMat.textureAsset = 100ULL;
+  arrMat.splatWeightMap1 = 101ULL;
+  arrMat.macroTintMap = 102ULL;
+  arrMat.layerAlbedoHeightArray = 104ULL;
+  arrMat.layerCount = 2;
+  arrMat.macroStrength = 1.0f;
+  const auto arrAlb0 = resolveRepresentativeMaterialAlbedo(arrMat, textures, cache);
+  CHECK(arrAlb0[1] > arrAlb0[0] * 2.0f);
+  CHECK(arrAlb0[0] < 0.15f);
+
+  // Shifting weight 100% to layer 1 (G=255) moves representative albedo to neutral grey layer 1.
+  textures[100ULL] = make1x1(0, 255, 0, 0, TextureColorSpace::Unorm);
+  const auto arrAlb1 = resolveRepresentativeMaterialAlbedo(arrMat, textures, cache);
+  CHECK(arrAlb1[0] == Catch::Approx(arrAlb1[1]).margin(1e-3f));
+  CHECK(arrAlb1[0] > 0.30f);
+}
