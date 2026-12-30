@@ -32,6 +32,12 @@ struct VoxelMeshInstance {
 [[nodiscard]] std::array<float, 3> decodeRepresentativeTextureColor(
     const atlantis::asset_system::TextureAssetData& texture) noexcept;
 
+// Resolves representative linear diffuse albedo for GI voxelization, using terrain splat layers + macro tint instead of splat weights.
+[[nodiscard]] std::array<float, 3> resolveRepresentativeMaterialAlbedo(
+    const atlantis::asset_system::MaterialAssetData& material,
+    const std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::TextureAssetData>& textures,
+    std::unordered_map<atlantis::asset_system::AssetId, std::array<float, 3>>& texColorCache) noexcept;
+
 // Generates deterministic 16 stratified hemisphere axes with box-projected step sizes (du, dv, dw).
 [[nodiscard]] std::vector<atlantis::renderer::RomaAxisGpu> generateBoxProjectedRomaAxes(
     std::uint32_t resolution, const std::array<float, 3>& center,

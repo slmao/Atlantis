@@ -1033,37 +1033,68 @@ float3 evaluateFarFieldRayEscape(StructuredBuffer<WorldProbeParams> probeParamsB
     if ((hdr.gridDimsAndSlot.w & 1u) == 0u || dimX < 4u || dimZ < 4u) return skyRad;
 
     float2 uv = (rayOrigin.xz - hdr.boundsMinAndInvSpanXZ.xy) * hdr.boundsMinAndInvSpanXZ.zw;
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return skyRad;
-    int cx = clamp(int(floor(uv.x * float(dimX))), 0, int(dimX) - 1);
-    int cz = clamp(int(floor(uv.y * float(dimZ))), 0, int(dimZ) - 1);
-    uint4 cell = loadFarFieldCell(probeSlots, hdr.gridDimsAndSlot.z, uint(cz) * dimX + uint(cx));
-    if ((cell.y & (1u << 24u)) == 0u) return skyRad;
+    float2 edgeDist = min(uv, 1.0 - uv);
+    float domainFade = smoothstep(0.0, 0.04, min(edgeDist.x, edgeDist.y));
+    if (domainFade <= 1e-4) return skyRad;
 
-    float2 heights = unpackHalf2(cell.x);
-    float groundY = heights.x;
-    float roofTopY = heights.y;
-    float skyOpen = float(cell.y & 255u) * (1.0 / 255.0);
-    float roofCov = float((cell.y >> 16u) & 255u) * (1.0 / 255.0);
-    float3 albedo = unpackRgb8(cell.z);
+    // 2x2 bilinear interpolation matches evaluateFarFieldSkyGi and avoids blocky nearest-cell reflection tiles.
+    float2 gc = uv * float2(float(dimX), float(dimZ)) - 0.5;
+    int2 baseC = int2(floor(gc));
+    float2 fracC = saturate(gc - float2(baseC));
+    uint slotBase = hdr.gridDimsAndSlot.z;
+    bool hasHorizDir = dot(dir.xz, dir.xz) > 1e-4;
 
-    float occ = 0.0;
-    if (roofCov > 0.20 && (roofTopY - groundY) > 1.2 && rayOrigin.y < roofTopY - 0.30 && dir.y > 0.05) {
-        occ = roofCov;
-    }
-    if (dot(dir.xz, dir.xz) > 1e-4) {
-        float hSin = sampleFarFieldHorizonAzimuth(cell.w, dir.xz);
-        float elevAtten = 1.0 - saturate((rayOrigin.y - groundY - 0.5) / 24.0) * 0.5;
-        float effSin = saturate(hSin * elevAtten);
-        if (effSin > 0.02) {
-            occ = max(occ, smoothstep(effSin + 0.08, effSin - 0.08, dir.y));
+    float sumOcc = 0.0;
+    float sumSkyOpen = 0.0;
+    float3 sumAlbedo = float3(0.0);
+    float sumW = 0.0;
+
+    for (int dz = 0; dz <= 1; ++dz) {
+        int cz = clamp(baseC.y + dz, 0, int(dimZ) - 1);
+        float wz = (dz == 0) ? (1.0 - fracC.y) : fracC.y;
+        for (int dx = 0; dx <= 1; ++dx) {
+            int cx = clamp(baseC.x + dx, 0, int(dimX) - 1);
+            float bw = ((dx == 0) ? (1.0 - fracC.x) : fracC.x) * wz;
+            if (bw <= 1e-5) continue;
+            uint4 cell = loadFarFieldCell(probeSlots, slotBase, uint(cz) * dimX + uint(cx));
+            if ((cell.y & (1u << 24u)) == 0u) continue;
+
+            float2 heights = unpackHalf2(cell.x);
+            float groundY = heights.x;
+            float roofTopY = heights.y;
+            float skyOpen = float(cell.y & 255u) * (1.0 / 255.0);
+            float roofCov = float((cell.y >> 16u) & 255u) * (1.0 / 255.0);
+            float3 cellAlbedo = unpackRgb8(cell.z);
+
+            float cellOcc = 0.0;
+            if (roofCov > 0.20 && (roofTopY - groundY) > 1.2 && rayOrigin.y < roofTopY - 0.30 && dir.y > 0.05) {
+                cellOcc = roofCov;
+            }
+            if (hasHorizDir) {
+                float hSin = sampleFarFieldHorizonAzimuth(cell.w, dir.xz);
+                float elevAtten = 1.0 - saturate((rayOrigin.y - groundY - 0.5) / 24.0) * 0.5;
+                float effSin = saturate(hSin * elevAtten);
+                if (effSin > 0.02) {
+                    cellOcc = max(cellOcc, smoothstep(effSin + 0.08, effSin - 0.08, dir.y));
+                }
+            }
+            if (dir.y < -0.05 && rayOrigin.y >= groundY - 0.5) {
+                cellOcc = max(cellOcc, smoothstep(-0.05, -0.25, dir.y));
+            }
+
+            sumOcc += cellOcc * bw;
+            sumSkyOpen += skyOpen * bw;
+            sumAlbedo += cellAlbedo * bw;
+            sumW += bw;
         }
     }
-    if (dir.y < -0.05 && rayOrigin.y >= groundY - 0.5) {
-        occ = max(occ, smoothstep(-0.05, -0.25, dir.y));
-    }
-    occ = saturate(occ * saturate(hdr.skyIrrAndOccStrength.w));
+    if (sumW <= 1e-4) return skyRad;
+    float invW = 1.0 / sumW;
+    float occ = saturate((sumOcc * invW) * saturate(hdr.skyIrrAndOccStrength.w) * domainFade);
     if (occ <= 0.01) return skyRad;
 
+    float skyOpen = saturate(sumSkyOpen * invW);
+    float3 albedo = sumAlbedo * invW;
     bool hasSun = (hdr.gridDimsAndSlot.w & 2u) != 0u;
     float sunFactor = hasSun ? (hdr.sunDirAndIntensity.w * saturate(hdr.sunDirAndIntensity.y) * max(skyOpen, 0.15)) : 0.0;
     float3 sunMacroIrr = hdr.sunColorAndBounceScale.rgb * sunFactor;
