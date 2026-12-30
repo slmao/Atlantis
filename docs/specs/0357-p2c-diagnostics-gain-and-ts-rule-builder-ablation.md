@@ -40,26 +40,28 @@ P1-C added `diagnose` (pre-flight schedule occupancy + rebase diff) and P2-A add
 - **R2 — Controlled 3-Arm Ablation Adapters (`A0` vs `A1` vs `A2`):**
   - `Arm A0` (`atlantis_structured`): untouched P0-B 6-tool baseline.
   - `Arm A1` (`atlantis_diagnostics`, subclass of `AtlantisStructuredArm`): adds real `experiment_diagnose`, `experiment_playtest`, and `experiment_auto_repair` tool dispatch backed by `Atlantis.Experiment.Cli`.
-  - `Arm A2` (`atlantis_ts_builder`, subclass of `AtlantisDiagnosticsArm`): adds `experiment_compile_ts_rule` (compiles TS builder source via `compile_rule.ts` and optionally submits directly via `propose`) with full OpenAI-compatible tool schemas in `agent_adapter.py`.
+  - `Arm A2` (`atlantis_ts_builder`, subclass of `AtlantisDiagnosticsArm`): adds `experiment_compile_ts_rule` (compiles TS builder source via `compile_rule.ts` and forwards validated `wavePatch`/`scenePatch` verbatim — preserving `waveId` and `baseVersion` — through `Atlantis.Experiment.Cli`) with full OpenAI-compatible tool schemas in `agent_adapter.py`.
   - All three arms receive the exact same blind `build_model_visible_payload` (zero leakage of `task.kind`, `predicates`, or `expectedRefusal`).
 
 - **R3 — Pre-Registered ADR 0362 D5 Gate Evaluator (`ablation.py`) & Budget-Capped Runner (`run_ablation.py`):**
-  - Computes paired deltas (`A1 vs A0` diagnostics gain, `A2 vs A1` and `A2 vs A0` TS builder gain) over 1:1 `trajectoryId` inner joins: `costDeltaPercent` (wall seconds / verified task), `tokenDeltaPercent` (`(input + output) / verifiedSuccesses`), `toolTurnDelta`, `completionRateDelta`, and `landedProtectedRegressions`.
+  - Computes paired deltas (`A1 vs A0` diagnostics gain, `A2 vs A1` and `A2 vs A0` TS builder gain) over 1:1 `trajectoryId` inner joins: `costDeltaPercent` strictly on full-trajectory `Σ totalDeliveryWallSeconds / totalVerifiedSuccesses` (all rounds incl. failed attempts; `0` verified = `∞`; P0-C late-block cost reported separately with zero implicit fallback), `tokenDeltaPercent` on the same denominator (`(input + output) / totalVerifiedSuccesses`), `toolTurnDelta`, `completionRateDelta`, and `landedProtectedRegressions`.
   - Enforces exact pre-registered D5 verdicts:
     - `DRY_RUN_ONLY`: any mock or non-official run (never masquerades as live LLM proof).
     - `NO_GO_QUALITY_REGRESSION`: any `landedProtectedRegressions > 0` OR `comp_treatment < comp_control`.
+    - `INCONCLUSIVE_BUDGET_EXHAUSTED`: live hard token budget exhausted mid-run (halts immediately, preserves `tokensUsed`, never emits `ADOPT_*`).
+    - `INELIGIBLE_SAMPLE`: missing manifest provenance, duplicate/unpaired trajectories, or incomplete 30-round `R01..R30` trajectories.
     - `INCONCLUSIVE_EXPLORATORY`: live paired `N < 3`.
-    - `ADOPT_DIAGNOSTICS` / `ADOPT_TS_BUILDER`: live paired `N >= 3`, `landedProtectedRegressions == 0`, `comp_treatment >= comp_control`, AND `>= 15%` net reduction in delivery cost or token cost per verified task with non-negative wall-time gain.
+    - `ADOPT_DIAGNOSTICS` / `ADOPT_TS_BUILDER`: live paired `N >= 3`, `landedProtectedRegressions == 0`, `comp_treatment >= comp_control`, AND `>= 15%` net reduction in full-trajectory delivery cost or token cost per verified task with non-negative wall-time gain.
     - `DEFER_NO_NET_GAIN`: otherwise.
-  - `run_ablation.py` supports `--adapter mock` (zero-LLM smoke/CI) and `--adapter live --model <id> --max-tokens <N>` (strict token budget guard refusing execution cleanly if `OPENAI_API_KEY` is missing or budget is exceeded), writing `ablation_manifest.json`, `ablation_summary.json`, and `ablation_report.md`.
+  - `run_ablation.py` supports `--adapter mock` (zero-LLM smoke/CI) and `--adapter live --model <id> --max-tokens <N>` (requiring explicit non-mock `--model`, `OPENAI_API_KEY`, and positive `--max-tokens`; prints a `[PREFLIGHT]` banner before any request, reserves estimated prompt+tools input tokens and caps output `max_tokens` pre-flight before every HTTP POST, and halts the full run cleanly on budget exhaustion), writing `ablation_manifest.json`, `ablation_summary.json`, and `ablation_report.md`.
 
 - **R4 — Deterministic Ablation Verification Suite (`ablation_self_test.py`, `AB-01`–`AB-06`):**
   - `AB-01`: Static safety guard rejects hostile TS scripts (`node:fs`, `child_process`, `eval`, `Function`, `process`, `fetch`).
-  - `AB-02`: Real Node.js TS builder compiles valid wave + buoy patches byte-identically, passes `Atlantis.Experiment.Cli propose-combined` + `TidefrontOracle verify-round`, and hostile TS patches targeting locked `turret_0` or protected `wave_1` are refused by `ExperimentWorkspace`.
+  - `AB-02`: Real Node.js TS builder compiles valid wave + buoy patches byte-identically, passes `Atlantis.Experiment.Cli propose-combined` + `TidefrontOracle verify-round`, and hostile TS patches targeting locked `turret_0` or protected `wave_1` (both wave-only and combined `wave_1` + valid buoy) preserve exact `waveId` and are refused by `ExperimentWorkspace`.
   - `AB-03`: Arm A1 real CLI dispatch (`experiment_diagnose`, `experiment_playtest`, `experiment_auto_repair`) passes rebase-diff and closed-loop auto-repair checks on live Tidefront workspace.
   - `AB-04`: Paired 3-arm (`A0` vs `A1` vs `A2`) deterministic ablation run on `ci_smoke_6_rounds.json` produces exact deltas, `DRY_RUN_ONLY` verdicts, and preserves `official_30_rounds.json` SHA-256 seal.
-  - `AB-05`: Pre-registered ADR 0362 D5 gate matrix verifies all 5 verdict branches (`DRY_RUN_ONLY`, `NO_GO_QUALITY_REGRESSION`, `INCONCLUSIVE_EXPLORATORY`, `DEFER_NO_NET_GAIN`, `ADOPT_*`).
-  - `AB-06`: Blind payload isolation (`task.kind`/`predicates`/`expectedRefusal` absent), valid A0/A1/A2 tool schemas, and explicit live-mode refusal on missing API key or exceeded `--max-tokens`.
+  - `AB-05`: Pre-registered ADR 0362 D5 gate matrix verifies all verdict branches (`DRY_RUN_ONLY`, `NO_GO_QUALITY_REGRESSION`, `INCONCLUSIVE_BUDGET_EXHAUSTED`, `INELIGIBLE_SAMPLE`, `INCONCLUSIVE_EXPLORATORY`, `DEFER_NO_NET_GAIN`, `ADOPT_*`), full-trajectory cost inversion (`300s` vs `2050s` -> `DEFER_NO_NET_GAIN` across all 3 pairs), and zero late/full estimator mixing.
+  - `AB-06`: Blind payload isolation (`task.kind`/`predicates`/`expectedRefusal` absent), valid A0/A1/A2 tool schemas, live `--model`/`--max-tokens` guards + `[PREFLIGHT]` banner, and hard token budget enforcement (`max_tokens=1` zero-POST refusal, output cap + post-response overshoot, mid-tool-loop halt, missing usage rejection, and clean `run_ablation` stop).
 
 ### Non-functional
 

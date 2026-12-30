@@ -220,11 +220,14 @@ def evaluate_p1_gate(
     if med_a is not None and med_b is not None and med_b > 0 and med_b != float("inf"):
         cost_reduction_pct = -100.0 if med_a == float("inf") else ((med_b - med_a) / med_b * 100.0)
 
+    budget_exhausted = bool(manifest is not None and manifest.get("budgetExhausted"))
     exploratory = n_paired < 3
     if not is_formal_live:
         decision = "DRY_RUN_ONLY"
     elif landed_a > 0:
         decision = "NO_GO_PIVOT"
+    elif budget_exhausted:
+        decision = "INCONCLUSIVE_BUDGET_EXHAUSTED"
     elif duplicate_ids or has_unpaired_or_missing or not all_complete_30:
         decision = "INELIGIBLE_SAMPLE"
     elif exploratory:
@@ -240,7 +243,8 @@ def evaluate_p1_gate(
 
     return {
         "decision": decision,
-        "formalLiveEligible": is_formal_live and all_complete_30 and not duplicate_ids and not has_unpaired_or_missing,
+        "formalLiveEligible": is_formal_live and not budget_exhausted and all_complete_30 and not duplicate_ids and not has_unpaired_or_missing,
+        "budgetExhausted": budget_exhausted,
         "exploratory": exploratory,
         "pairedTrajectoryCount": n_paired,
         "pairedTrajectoryIds": paired_ids,

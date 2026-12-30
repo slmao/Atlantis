@@ -107,16 +107,38 @@ class AtlantisTsRuleBuilderArm(AtlantisDiagnosticsArm):
 
         wave_patch = patch.get("wavePatch")
         scene_patch = patch.get("scenePatch")
-        if wave_patch and wave_patch.get("waveId") != "wave_3" and not scene_patch:
-            wp_file = tmp / f"wave_{uuid.uuid4().hex[:8]}.json"
-            wp_file.write_text(json.dumps(wave_patch), encoding="utf-8")
-            rc_p, prop_res = self._cli("propose-wave", "--workspace", str(self.workspace_dir), "--patch", str(wp_file))
+        patch_bv = patch.get("baseVersion", bv)
+        req_id = uuid.uuid4().hex[:8]
+        req_file: Path | None = None
+        # Forward validated compiled patch verbatim so waveId and baseVersion are never rewritten on combined paths (M08).
+        if wave_patch and scene_patch:
+            req_file = tmp / f"combined_{req_id}.json"
+            req_file.write_text(json.dumps({
+                "baseVersion": patch_bv,
+                "wavePatch": wave_patch,
+                "scenePatch": scene_patch,
+            }), encoding="utf-8")
+            rc_p, prop_res = self._cli("propose-combined", "--workspace", str(self.workspace_dir), "--patch", str(req_file))
+            ok_p = rc_p == 0
+        elif wave_patch:
+            req_file = tmp / f"wave_{req_id}.json"
+            req_file.write_text(json.dumps(wave_patch), encoding="utf-8")
+            rc_p, prop_res = self._cli("propose-wave", "--workspace", str(self.workspace_dir), "--patch", str(req_file))
+            ok_p = rc_p == 0
+        elif scene_patch:
+            req_file = tmp / f"scene_{req_id}.json"
+            req_file.write_text(json.dumps(scene_patch), encoding="utf-8")
+            rc_p, prop_res = self._cli("propose-scene", "--workspace", str(self.workspace_dir), "--patch", str(req_file))
             ok_p = rc_p == 0
         else:
-            wave_moves = (wave_patch or {}).get("moves")
-            scene_edits = (scene_patch or {}).get("edits")
-            ok_p, prop_res = self.propose(wave_moves, scene_edits, base_version=bv)
-        return ok_p, {"ok": ok_p, "compiled": patch, "proposal": prop_res, "data": prop_res.get("data") if isinstance(prop_res, dict) else None}
+            ok_p, prop_res = False, {"ok": False, "code": "NO_EFFECTIVE_CHANGE"}
+        return ok_p, {
+            "ok": ok_p,
+            "compiled": patch,
+            "requestPath": str(req_file) if req_file is not None else None,
+            "proposal": prop_res,
+            "data": prop_res.get("data") if isinstance(prop_res, dict) else None,
+        }
 
     def execute_agent_tool(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         if tool_name == "experiment_compile_ts_rule":
