@@ -52,14 +52,28 @@ static const uint kMetaTileOverflowCount = 12u;
 static const uint kMetaFreeStackBase = 16u;
 static const uint kMetaUpdateQueueBase = 16u + kSurfelMaxCount;
 
-// SurfelGpu::geomAndState.y flag bits (bits[8..14] = samples 0..64, bit 15 = nearDynamic, bits[24..31] = bodySlot).
+// SurfelGpu::geomAndState.y flag bits:
+// [0..4]=flags (bit4=keepProbing), [5..7]=sticky, [8..14]=raw sample/phase (0..63 immature, 64..67 mature phase 0..3),
+// [15]=nearDynamic, [16..23]=sceneGenLow8, [24..31]=bodySlot.
 static const uint kSurfelFlagActive = 1u;
 static const uint kSurfelFlagDirty = 2u;
 static const uint kSurfelFlagVisible = 4u;
 static const uint kSurfelFlagHasValidIrr = 8u;
 static const uint kSurfelFlagCosineMode = 16u;
 static const uint kSurfelSampleMask = 0x7Fu;
+static const uint kSurfelSampleMaxAge = 64u;
 static const uint kSurfelFlagNearDynamic = 1u << 15u;
+
+uint decodeSurfelSampleRaw(uint state) { return (state >> 8u) & kSurfelSampleMask; }
+uint decodeSurfelSampleAge(uint state) { return min(decodeSurfelSampleRaw(state), kSurfelSampleMaxAge); }
+uint decodeSurfelSamplePhase(uint state) { return decodeSurfelSampleRaw(state) & 3u; }
+uint advanceSurfelSampleRaw(uint raw, bool reset) {
+    if (reset) return 1u;
+    return (raw < kSurfelSampleMaxAge) ? (raw + 1u) : (kSurfelSampleMaxAge + ((raw + 1u) & 3u));
+}
+uint packSurfelSampleRaw(uint state, uint raw) {
+    return (state & ~(kSurfelSampleMask << 8u)) | ((raw & kSurfelSampleMask) << 8u);
+}
 
 // Spec 0326 / ADR 0360: Dynamic rigid-body Surfel attachment constants & 128-byte table entry.
 static const uint kSurfelMaxDynamicBodies = 255u;

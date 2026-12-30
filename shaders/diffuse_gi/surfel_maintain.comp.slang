@@ -387,7 +387,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         uint maintPrioBudget = priorityBudget - spawnBudget;
         uint rotateBudget = maxUpdates - priorityBudget;
         uint stickyCd = (state >> 5u) & 7u;
-        uint samples = (state >> 8u) & kSurfelSampleMask;
+        uint samples = decodeSurfelSampleAge(state);
         uint ageSinceLit = (frameIdx >= s.geomAndState.w) ? (frameIdx - s.geomAndState.w) : 0u;
 
         bool isUrgent = (!hasValidIrr) || needsUpdate || queueUrgent;

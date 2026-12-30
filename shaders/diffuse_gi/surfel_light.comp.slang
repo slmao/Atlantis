@@ -23,7 +23,7 @@ groupshared float gRayTotalWeight[16];
 groupshared float4 gRayBentAndVis[16];     // xyz = dir * w * vis, w = w * vis (Spec 0342 / ADR 0376 D1)
 groupshared float4 gRomaIrrAndSuppFlag;    // rgb = ROMA currIrr, w = 1 if run world-seeded cosine BOM-DDA
 groupshared float4 gRomaBentAndAo;         // xyz = ROMA bentN, w = ROMA bentAo
-groupshared uint gStickyHighVarMeta;       // bits[0..2] = prevSticky, bit 8 = highVar, bit 9 = prevCosineMode
+groupshared uint gLightMeta;               // [0..2]=prevSticky, [8..14]=effRaw, b16=highVar, b17=prevKeep, b18=canRunSupp, b19=reset, b20=romaValid, b21=unsafeOrigin
 
 // World-space stable R2 stratified 4x4 cosine hemisphere sampler keyed by (surfelId, frameIdx).
 float3 sampleSurfelCosineDir(float3 n, uint stratumIdx, uint surfelId, uint frameIdx) {
@@ -207,17 +207,27 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         gRomaBentAndAo = float4(romaBentN, romaBentAo);
 
         uint state = gSurfel.geomAndState.y;
-        uint prevSticky = (state >> 5u) & 7u;
-        uint prevSamples = (state >> 8u) & kSurfelSampleMask;
-        bool prevCosine = (state & kSurfelFlagCosineMode) != 0u;
+        float safeOriginConf = unpackSurfelSafeOriginConf(gSurfel.irradianceAndStats.w);
+        bool unsafeOrigin = (constOverride < 0.0) && (safeOriginConf <= 0.01);
+        bool hasPrev = (state & kSurfelFlagHasValidIrr) != 0u;
+        bool litVersionChanged = (asuint(gSurfel.originAndPad.w) != sp.frameAndFlags.y);
+        bool resetHistory = (!hasPrev) || litVersionChanged || (constOverride >= 0.0);
+        // Mask stale age/sticky/keepProbing on reset before making the scheduling decision.
+        uint effRaw = resetHistory ? 0u : decodeSurfelSampleRaw(state);
+        uint prevSticky = resetHistory ? 0u : ((state >> 5u) & 7u);
+        bool prevKeep = resetHistory ? false : ((state & kSurfelFlagCosineMode) != 0u);
         bool enableCosine = (sp.frameAndFlags.w & 4u) != 0u;
+        bool canRunSupp = enableCosine && (wp.surfaceCacheInfo.z == 0u) && (constOverride < 0.0) && !unsafeOrigin;
         bool highVar = (nValid >= 4u) && (maxRayLum > max(q75Lum * 2.5, 0.75));
-        bool periodicProbe = (prevSamples & 3u) == 0u;
-        bool runSupp = enableCosine && (wp.surfaceCacheInfo.z == 0u) && (constOverride < 0.0) &&
-                       (highVar || (prevSticky > 0u) || prevCosine || periodicProbe);
+        bool periodicProbe = (effRaw & 3u) == 0u;
+        bool runSupp = canRunSupp && (highVar || (prevSticky > 0u) || prevKeep || periodicProbe);
+        bool romaValid = (constOverride >= 0.0) || (sumW > 1e-6);
 
         gRomaIrrAndSuppFlag = float4(romaIrr, runSupp ? 1.0 : 0.0);
-        gStickyHighVarMeta = prevSticky | (highVar ? 0x100u : 0u) | (prevCosine ? 0x200u : 0u);
+        gLightMeta = prevSticky | (effRaw << 8u) | (highVar ? (1u << 16u) : 0u) |
+                     (prevKeep ? (1u << 17u) : 0u) | (canRunSupp ? (1u << 18u) : 0u) |
+                     (resetHistory ? (1u << 19u) : 0u) | (romaValid ? (1u << 20u) : 0u) |
+                     (unsafeOrigin ? (1u << 21u) : 0u);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -228,48 +238,80 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                                               wp.romaInfo.x, wp.romaInfo.y, rayOrigin, cDir, 64u);
         float3 sRad = float3(0.0);
         float sW = 0.0;
+        float obsW = 0.0;
         float cVis = 1.0;
         if (hit.status == kTraceHit) {
             float4 s = lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
                                                hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, cDir);
-            sRad = s.rgb;
-            sW = saturate(s.a);
-            cVis = smoothstep(0.08 * contactR, contactR, hit.tWorld);
+            if (all(isfinite(s.rgb)) && isfinite(s.a) && s.a > 1e-6) {
+                sRad = max(s.rgb, float3(0.0));
+                sW = saturate(s.a);
+                obsW = sW;
+                cVis = smoothstep(0.08 * contactR, contactR, hit.tWorld);
+            }
         } else if (hit.status == kTraceEscape) {
             float3 skyRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(cDir, 0.0).rgb, float3(0.0))
                                                           : float3(0.0);
-            sRad = ((wp.surfaceCacheInfo.w & 4u) != 0u)
-                       ? evaluateNearToFarContinuationFast(prevWorldSlots, worldParamsBuf[1], wp.gridDimsAndTotal.w,
-                                                           rayOrigin, cDir, wp.volumeCenterAndHalf.xyz, halfExtents, skyRad)
-                       : skyRad;
-            sW = 1.0;
+            float3 escRad = ((wp.surfaceCacheInfo.w & 4u) != 0u)
+                                ? evaluateNearToFarContinuationFast(prevWorldSlots, worldParamsBuf[1], wp.gridDimsAndTotal.w,
+                                                                    rayOrigin, cDir, wp.volumeCenterAndHalf.xyz, halfExtents, skyRad)
+                                : skyRad;
+            if (all(isfinite(escRad))) {
+                sRad = max(escRad, float3(0.0));
+                sW = 1.0;
+                obsW = 1.0;
+            }
         } else if (hit.status == kTraceMaxSteps) {
+            // Retain ROMA energy backfill for partial-unknown mixes without counting as independent support or open AO.
             sRad = gRomaIrrAndSuppFlag.rgb / kRomaPi;
             sW = 1.0;
+            obsW = 0.0;
         }
         gRayRadAndWeight[tid] = float4(sRad, sW);
-        gRayBentAndVis[tid] = float4(cDir * cVis, cVis);
+        gRayTotalWeight[tid] = obsW;
+        gRayBentAndVis[tid] = (obsW > 1e-6) ? float4(cDir * (cVis * obsW), cVis * obsW) : float4(0.0);
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // 4. Thread 0 performs distribution-clean temporal integration and writes updated SurfelGpu.
+    // 4. Thread 0 separates actual estimator from persistent probing intent and writes updated SurfelGpu.
     if (tid == 0u) {
+        uint state = gSurfel.geomAndState.y;
+        uint prevBentPacked = gSurfel.irradianceAndStats.w;
+        float safeOriginConf = unpackSurfelSafeOriginConf(prevBentPacked);
+        uint prevSticky = gLightMeta & 7u;
+        uint effRaw = (gLightMeta >> 8u) & kSurfelSampleMask;
+        bool highVar = (gLightMeta & (1u << 16u)) != 0u;
+        bool prevKeep = (gLightMeta & (1u << 17u)) != 0u;
+        bool canRunSupp = (gLightMeta & (1u << 18u)) != 0u;
+        bool resetHistory = (gLightMeta & (1u << 19u)) != 0u;
+        bool romaValid = (gLightMeta & (1u << 20u)) != 0u;
+        bool unsafeOrigin = (gLightMeta & (1u << 21u)) != 0u;
+
+        // Preserve prior valid history (or defer brand-new surfel to WorldProbe) when origin is buried in lagging BOM.
+        if (unsafeOrigin) {
+            gSurfel.geomAndState.y = (state & ~kSurfelFlagDirty);
+            gSurfel.geomAndState.w = frameIdx;
+            surfelPool[gSurfelId] = gSurfel;
+            return;
+        }
+
         float3 currIrr = gRomaIrrAndSuppFlag.rgb;
         float coverage = romaCoverage;
         float3 currBentN = gRomaBentAndAo.xyz;
         float currBentAo = gRomaBentAndAo.w;
-        uint prevSticky = gStickyHighVarMeta & 7u;
-        bool highVar = (gStickyHighVarMeta & 0x100u) != 0u;
-        bool prevCosine = (gStickyHighVarMeta & 0x200u) != 0u;
-        bool useCosine = false;
-        uint stickyCooldown = prevSticky;
+        bool usedDda = false;
+        bool validMismatch = false;
+        bool hasValidCandidate = romaValid;
 
         if (gRomaIrrAndSuppFlag.w > 0.5) {
             float ddaLums[16];
             uint dValid = 0u;
             float dSumLum = 0.0;
+            float ddaIndepW = 0.0;
             for (uint r = 0u; r < 16u; ++r) {
-                if (gRayRadAndWeight[r].w > 1e-6) {
+                float obsW = gRayTotalWeight[r];
+                if (obsW > 1e-6) {
+                    ddaIndepW += obsW;
                     float l = dot(gRayRadAndWeight[r].rgb, float3(0.2126, 0.7152, 0.0722));
                     dSumLum += l;
                     uint j = dValid;
@@ -281,75 +323,85 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     ++dValid;
                 }
             }
-            float ddaKnee = (dValid >= 4u) ? max(ddaLums[(dValid * 3u) / 4u - 1u] * 5.0, 1.6) : 1e30;
-            if (dValid >= 1u && dSumLum > 1e-5) maxRayShare = saturate(ddaLums[dValid - 1u] / dSumLum);
+            if (ddaIndepW > 1e-6) {
+                float ddaKnee = (dValid >= 4u) ? max(ddaLums[(dValid * 3u) / 4u - 1u] * 5.0, 1.6) : 1e30;
+                if (dValid >= 1u && dSumLum > 1e-5) maxRayShare = saturate(ddaLums[dValid - 1u] / dSumLum);
 
-            float3 ddaSumRad = float3(0.0);
-            float ddaSumW = 0.0;
-            float3 ddaBentSum = float3(0.0);
-            float ddaVisSum = 0.0;
-            for (uint r = 0u; r < 16u; ++r) {
-                float3 rRad = gRayRadAndWeight[r].rgb;
-                float rW = gRayRadAndWeight[r].w;
-                if (rW > 1e-6 && ddaKnee < 1e20) {
-                    float rLum = dot(rRad, float3(0.2126, 0.7152, 0.0722));
-                    if (rLum > ddaKnee) {
-                        float excess = rLum - ddaKnee;
-                        float compLum = ddaKnee + excess / (1.0 + excess / max(ddaKnee, 1e-3));
-                        rRad *= (compLum / rLum);
+                float3 ddaSumRad = float3(0.0);
+                float ddaSumW = 0.0;
+                float3 ddaBentSum = float3(0.0);
+                float ddaVisSum = 0.0;
+                for (uint r = 0u; r < 16u; ++r) {
+                    float3 rRad = gRayRadAndWeight[r].rgb;
+                    float rW = gRayRadAndWeight[r].w;
+                    if (gRayTotalWeight[r] > 1e-6 && ddaKnee < 1e20) {
+                        float rLum = dot(rRad, float3(0.2126, 0.7152, 0.0722));
+                        if (rLum > ddaKnee) {
+                            float excess = rLum - ddaKnee;
+                            float compLum = ddaKnee + excess / (1.0 + excess / max(ddaKnee, 1e-3));
+                            rRad *= (compLum / rLum);
+                        }
+                    }
+                    ddaSumRad += rRad * rW;
+                    ddaSumW += rW;
+                    ddaBentSum += gRayBentAndVis[r].xyz;
+                    ddaVisSum += gRayBentAndVis[r].w;
+                }
+                if (ddaSumW > 1e-6) {
+                    float3 ddaIrr = kRomaPi * ddaSumRad / ddaSumW;
+                    if (all(isfinite(ddaIrr))) {
+                        ddaIrr = max(ddaIrr, float3(0.0));
+                        usedDda = true;
+                        hasValidCandidate = true;
+                        currIrr = ddaIrr;
+                        float indepFrac = saturate(ddaIndepW * (1.0 / 16.0));
+                        coverage = indepFrac;
+
+                        // Normalize Bent/AO strictly over independent observations and blend smoothly with ROMA on partial unknown.
+                        float ddaAo = saturate(ddaVisSum / ddaIndepW);
+                        float ddaBentLen2 = dot(ddaBentSum, ddaBentSum);
+                        float3 ddaBentN = (ddaBentLen2 > 1e-8) ? (ddaBentSum * rsqrt(ddaBentLen2)) : anchorN;
+                        if (dot(ddaBentN, anchorN) < 0.05) ddaBentN = normalize(lerp(anchorN, ddaBentN, 0.5));
+                        currBentAo = lerp(gRomaBentAndAo.w, ddaAo, indepFrac);
+                        float3 mixBent = lerp(gRomaBentAndAo.xyz * max(gRomaBentAndAo.w, 0.05),
+                                              ddaBentN * max(ddaAo, 0.05), indepFrac);
+                        float mixLen2 = dot(mixBent, mixBent);
+                        currBentN = (isfinite(mixLen2) && mixLen2 > 1e-8) ? (mixBent * rsqrt(mixLen2)) : anchorN;
+
+                        if (romaValid) {
+                            float romaLum = dot(gRomaIrrAndSuppFlag.rgb, float3(0.2126, 0.7152, 0.0722));
+                            float ddaLum = dot(ddaIrr, float3(0.2126, 0.7152, 0.0722));
+                            float3 diffRgb = abs(ddaIrr - gRomaIrrAndSuppFlag.rgb);
+                            float maxDiffC = max(diffRgb.r, max(diffRgb.g, diffRgb.b));
+                            float romaRef = max(romaLum, max(gRomaIrrAndSuppFlag.r,
+                                                             max(gRomaIrrAndSuppFlag.g, gRomaIrrAndSuppFlag.b)));
+                            validMismatch = (abs(ddaLum - romaLum) > max(0.25 * romaLum, 0.015)) ||
+                                            (maxDiffC > max(0.30 * romaRef, 0.02));
+                        }
                     }
                 }
-                ddaSumRad += rRad * rW;
-                ddaSumW += rW;
-                ddaBentSum += gRayBentAndVis[r].xyz;
-                ddaVisSum += gRayBentAndVis[r].w;
             }
-            float3 ddaIrr = (ddaSumW > 1e-6) ? (kRomaPi * ddaSumRad / ddaSumW) : float3(0.0);
-            if (!all(isfinite(ddaIrr))) ddaIrr = float3(0.0);
-            ddaIrr = max(ddaIrr, float3(0.0));
-            float ddaCov = saturate(ddaSumW * (1.0 / 16.0));
-            currBentAo = saturate(ddaVisSum * (1.0 / 16.0));
-            float ddaBentLen2 = dot(ddaBentSum, ddaBentSum);
-            currBentN = (ddaBentLen2 > 1e-8) ? (ddaBentSum * rsqrt(ddaBentLen2)) : anchorN;
-            if (dot(currBentN, anchorN) < 0.05) currBentN = normalize(lerp(anchorN, currBentN, 0.5));
-
-            float romaLum = dot(gRomaIrrAndSuppFlag.rgb, float3(0.2126, 0.7152, 0.0722));
-            float ddaLum = dot(ddaIrr, float3(0.2126, 0.7152, 0.0722));
-            float3 diffRgb = abs(ddaIrr - gRomaIrrAndSuppFlag.rgb);
-            float maxDiffC = max(diffRgb.r, max(diffRgb.g, diffRgb.b));
-            float romaRef = max(romaLum, max(gRomaIrrAndSuppFlag.r, max(gRomaIrrAndSuppFlag.g, gRomaIrrAndSuppFlag.b)));
-            bool mismatch = (abs(ddaLum - romaLum) > max(0.25 * romaLum, 0.015)) ||
-                            (maxDiffC > max(0.30 * romaRef, 0.02));
-            stickyCooldown = (highVar || mismatch) ? 7u : (prevSticky > 0u ? (prevSticky - 1u) : 0u);
-            useCosine = (stickyCooldown > 0u) || mismatch;
-            // Always commit computed cosine BOM-DDA irradiance (matching ScreenProbe) instead of discarding paid rays.
-            currIrr = ddaIrr;
-            coverage = ddaCov;
-        } else {
-            useCosine = false;
         }
 
-        uint state = gSurfel.geomAndState.y;
-        uint prevBentPacked = gSurfel.irradianceAndStats.w;
-        float safeOriginConf = unpackSurfelSafeOriginConf(prevBentPacked);
-        // Preserve prior valid history (or defer brand-new surfel to WorldProbe) when origin is buried in lagging BOM.
-        if (constOverride < 0.0 && safeOriginConf <= 0.01) {
+        // Do not advance phase, sticky, keepProbing, or history moments when neither estimator produced a valid result.
+        if (!hasValidCandidate) {
             gSurfel.geomAndState.y = (state & ~kSurfelFlagDirty);
             gSurfel.geomAndState.w = frameIdx;
             surfelPool[gSurfelId] = gSurfel;
             return;
         }
-        bool hasPrev = (state & kSurfelFlagHasValidIrr) != 0u;
-        bool litVersionChanged = (asuint(gSurfel.originAndPad.w) != sp.frameAndFlags.y);
+
         bool dirty = (state & kSurfelFlagDirty) != 0u;
         bool isDynamicBody = ((state >> 24u) & 0xFFu) != 0u;
         bool nearDynamic = (state & kSurfelFlagNearDynamic) != 0u;
-        bool modeChanged = (useCosine != prevCosine);
-        uint prevSamples = (state >> 8u) & kSurfelSampleMask;
+        bool rearm = canRunSupp && (highVar || validMismatch);
+        uint stickyCooldown = !canRunSupp ? 0u : (rearm ? 7u : (prevSticky > 0u ? (prevSticky - 1u) : 0u));
+        bool keepProbing = (stickyCooldown > 0u);
+        bool modeChanged = (!resetHistory) && (keepProbing != prevKeep);
 
-        // Preserve accumulated temporal history across ROMA <-> cosine transitions (blend smoothly instead of wiping to 1 sample).
-        bool resetHistory = (!hasPrev) || litVersionChanged || (constOverride >= 0.0);
-        uint newSamples = resetHistory ? 1u : min(prevSamples + 1u, 64u);
+        uint prevAge = min(effRaw, kSurfelSampleMaxAge);
+        uint newRaw = advanceSurfelSampleRaw(effRaw, resetHistory);
+        uint newAge = min(newRaw, kSurfelSampleMaxAge);
 
         float currLum = dot(currIrr, float3(0.2126, 0.7152, 0.0722));
         float3 finalIrr = currIrr;
@@ -362,27 +414,26 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             float4 prevIrrRel = unpackHalf4(surfelRawIrr[gSurfelId]);
             float2 prevLum = unpackHalf2(gSurfel.irradianceAndStats.z);
 
-            // Fast luminance-jump detector applies to dynamic lighting or deterministic ROMA; static, moving-body,
-            // and near-dynamic surfels keep symmetric variance clamping for smooth convergence without polka-dots.
+            // Temporal filter tracks actual committed estimator (usedDda), while modeChanged reflects persistent probing intent.
             bool dynamicLight = (sp.frameAndFlags.w & 8u) != 0u;
             float relJump = abs(currLum - prevLum.x) / max(max(currLum, prevLum.x), 0.15);
-            bool romaJump = (!useCosine) && (relJump > 0.65);
+            bool romaJump = (!usedDda) && (relJump > 0.65);
             float minAlpha =
                 dirty ? 0.45
                       : (dynamicLight ? ((relJump > 0.65) ? 0.45 : 0.25)
                                       : ((isDynamicBody || nearDynamic)
-                                             ? (useCosine ? (nearDynamic ? 0.22 : 0.14) : 0.25)
+                                             ? (usedDda ? (nearDynamic ? 0.22 : 0.14) : 0.25)
                                              : (romaJump ? 0.35
-                                                         : (modeChanged ? 0.22 : (useCosine ? 0.032 : 0.10)))));
-            float alpha = max(1.0 / float(newSamples), minAlpha);
+                                                         : (modeChanged ? 0.22 : (usedDda ? 0.032 : 0.10)))));
+            float alpha = max(1.0 / float(newAge), minAlpha);
 
-            if (useCosine && !dynamicLight && !dirty && prevSamples >= 4u && currLum > 1e-5) {
+            if (usedDda && !dynamicLight && !dirty && prevAge >= 4u && currLum > 1e-5) {
                 float sigma = sqrt(max(prevLum.y - prevLum.x * prevLum.x, 0.0));
                 float maxCurrLum = max(prevLum.x + 2.5 * sigma + 0.10, prevLum.x * 2.1 + 0.16);
                 if (currLum > maxCurrLum) {
                     currIrr *= (maxCurrLum / currLum);
                     currLum = maxCurrLum;
-                } else if (!nearDynamic && prevSamples >= 6u && prevLum.x > 0.02) {
+                } else if (!nearDynamic && prevAge >= 6u && prevLum.x > 0.02) {
                     float minCurrLum = max(prevLum.x - 2.5 * sigma - 0.04, prevLum.x * 0.45);
                     if (currLum < minCurrLum) {
                         float3 clamped = (currLum > 1e-5) ? (currIrr * (minCurrLum / currLum))
@@ -403,17 +454,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             finalBentN = (isfinite(bLen2) && bLen2 > 1e-8) ? (blendedBent * rsqrt(bLen2)) : anchorN;
         }
 
-        float sampleRamp = saturate(float(newSamples) * 0.35 + 0.30);
+        float sampleRamp = saturate(float(newAge) * 0.35 + 0.30);
         float reliability = saturate(coverage * safeOriginConf * sampleRamp);
         if (constOverride >= 0.0) reliability = 1.0;
 
-        uint sceneAndBodyBits = state & 0xFFFF0000u;
-        uint newState = (state & (kSurfelFlagActive | kSurfelFlagVisible | kSurfelFlagNearDynamic)) |
+        uint newState = (state & (kSurfelFlagActive | kSurfelFlagVisible | kSurfelFlagNearDynamic | 0xFFFF0000u)) |
                         kSurfelFlagHasValidIrr |
-                        (useCosine ? kSurfelFlagCosineMode : 0u) |
-                        ((stickyCooldown & 7u) << 5u) |
-                        ((newSamples & kSurfelSampleMask) << 8u) |
-                        sceneAndBodyBits;
+                        (keepProbing ? kSurfelFlagCosineMode : 0u) |
+                        ((stickyCooldown & 7u) << 5u);
+        newState = packSurfelSampleRaw(newState, newRaw);
 
         uint2 packedIrr = packHalf4(float4(max(finalIrr, float3(0.0)), reliability));
         gSurfel.geomAndState.y = newState;
@@ -422,7 +471,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             packedIrr,
             packHalf2(float2(meanLum, meanLumSq)),
             packSurfelBentAndConf(finalBentN, finalBentAo, safeOriginConf));
-        gSurfel.originAndPad.w = asfloat(sp.frameAndFlags.y);
+        gSurfel.originAndPad.w = asfloat((constOverride >= 0.0) ? 0xFFFFFFFFu : sp.frameAndFlags.y);
         surfelRawIrr[gSurfelId] = packedIrr;
         surfelPool[gSurfelId] = gSurfel;
     }

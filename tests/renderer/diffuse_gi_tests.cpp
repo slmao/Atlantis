@@ -548,3 +548,231 @@ TEST_CASE("Spec 0338 R1: GiQualityTier profiles and monotonic 1080p VRAM progres
   CHECK(((pFwd.surfaceCacheInfo[3] & kWorldProbeDebugMask) >> kWorldProbeDebugShift) == 6U);
   CHECK(unpackProbeScrollShift(pFwd.surfaceCacheInfo[3]) == std::array<std::int32_t, 3>{-3, 2, 5});
 }
+
+namespace {
+
+// Mirrors shaders/diffuse_gi/surfel_common.slang + surfel_light.comp.slang Wave 17A A1/A2 state machine.
+constexpr std::uint32_t kTestSurfelFlagActive = 1U;
+constexpr std::uint32_t kTestSurfelFlagDirty = 2U;
+constexpr std::uint32_t kTestSurfelFlagVisible = 4U;
+constexpr std::uint32_t kTestSurfelFlagHasValidIrr = 8U;
+constexpr std::uint32_t kTestSurfelFlagCosineMode = 16U;
+constexpr std::uint32_t kTestSurfelSampleMask = 0x7FU;
+constexpr std::uint32_t kTestSurfelSampleMaxAge = 64U;
+constexpr std::uint32_t kTestSurfelFlagNearDynamic = 1U << 15U;
+
+std::uint32_t decodeRaw(std::uint32_t state) noexcept { return (state >> 8U) & kTestSurfelSampleMask; }
+std::uint32_t decodeAge(std::uint32_t state) noexcept { return std::min(decodeRaw(state), kTestSurfelSampleMaxAge); }
+std::uint32_t decodePhase(std::uint32_t state) noexcept { return decodeRaw(state) & 3U; }
+std::uint32_t advanceRaw(std::uint32_t raw, bool reset) noexcept {
+  if (reset) return 1U;
+  return (raw < kTestSurfelSampleMaxAge) ? (raw + 1U) : (kTestSurfelSampleMaxAge + ((raw + 1U) & 3U));
+}
+std::uint32_t packRaw(std::uint32_t state, std::uint32_t raw) noexcept {
+  return (state & ~(kTestSurfelSampleMask << 8U)) | ((raw & kTestSurfelSampleMask) << 8U);
+}
+
+struct SurfelLightStepIn {
+  std::uint32_t state = 0U;
+  bool litVersionChanged = false;
+  bool constOverrideActive = false;
+  bool unsafeOrigin = false;
+  bool enableCosine = true;
+  bool romaValid = true;
+  bool highVar = false;
+  bool ddaHasIndepObs = true;
+  bool ddaMismatch = false;
+  bool dynamicLight = false;
+  float relJump = 0.0f;
+};
+
+struct SurfelLightStepOut {
+  bool runSupp = false;
+  bool periodicOnly = false;
+  bool usedDda = false;
+  bool committed = false;
+  bool keepProbing = false;
+  bool modeChanged = false;
+  bool romaJump = false;
+  bool varianceClampEnabled = false;
+  float alpha = 0.0f;
+  std::uint32_t nextState = 0U;
+};
+
+SurfelLightStepOut stepSurfelLightWave17A(const SurfelLightStepIn& in) noexcept {
+  SurfelLightStepOut out{};
+  const bool hasPrev = (in.state & kTestSurfelFlagHasValidIrr) != 0U;
+  const bool resetHistory = (!hasPrev) || in.litVersionChanged || in.constOverrideActive;
+  const std::uint32_t effRaw = resetHistory ? 0U : decodeRaw(in.state);
+  const std::uint32_t prevSticky = resetHistory ? 0U : ((in.state >> 5U) & 7U);
+  const bool prevKeep = resetHistory ? false : ((in.state & kTestSurfelFlagCosineMode) != 0U);
+  const bool canRunSupp = in.enableCosine && !in.constOverrideActive && !in.unsafeOrigin;
+  const bool periodic = (effRaw & 3U) == 0U;
+  out.runSupp = canRunSupp && (in.highVar || (prevSticky > 0U) || prevKeep || periodic);
+  out.periodicOnly = out.runSupp && periodic && !in.highVar && (prevSticky == 0U) && !prevKeep;
+
+  if (in.unsafeOrigin) {
+    out.nextState = in.state & ~kTestSurfelFlagDirty;
+    return out;
+  }
+
+  out.usedDda = out.runSupp && in.ddaHasIndepObs;
+  const bool hasValidCandidate = in.romaValid || out.usedDda;
+  if (!hasValidCandidate) {
+    out.nextState = in.state & ~kTestSurfelFlagDirty;
+    return out;
+  }
+
+  out.committed = true;
+  const bool validMismatch = out.usedDda && in.romaValid && in.ddaMismatch;
+  const bool rearm = canRunSupp && (in.highVar || validMismatch);
+  const std::uint32_t nextSticky = !canRunSupp ? 0U : (rearm ? 7U : (prevSticky > 0U ? (prevSticky - 1U) : 0U));
+  out.keepProbing = nextSticky > 0U;
+  out.modeChanged = (!resetHistory) && (out.keepProbing != prevKeep);
+
+  const std::uint32_t prevAge = std::min(effRaw, kTestSurfelSampleMaxAge);
+  const std::uint32_t newRaw = advanceRaw(effRaw, resetHistory);
+  const std::uint32_t newAge = std::min(newRaw, kTestSurfelSampleMaxAge);
+
+  const bool dirty = (in.state & kTestSurfelFlagDirty) != 0U;
+  const bool isDynBody = ((in.state >> 24U) & 0xFFU) != 0U;
+  const bool nearDyn = (in.state & kTestSurfelFlagNearDynamic) != 0U;
+  out.romaJump = (!out.usedDda) && (in.relJump > 0.65f);
+  const float minAlpha =
+      dirty ? 0.45f
+            : (in.dynamicLight ? ((in.relJump > 0.65f) ? 0.45f : 0.25f)
+                               : ((isDynBody || nearDyn)
+                                      ? (out.usedDda ? (nearDyn ? 0.22f : 0.14f) : 0.25f)
+                                      : (out.romaJump ? 0.35f
+                                                      : (out.modeChanged ? 0.22f : (out.usedDda ? 0.032f : 0.10f)))));
+  out.alpha = resetHistory ? 1.0f : std::max(1.0f / static_cast<float>(newAge), minAlpha);
+  out.varianceClampEnabled = (!resetHistory) && out.usedDda && !in.dynamicLight && !dirty && prevAge >= 4U;
+
+  std::uint32_t nextState =
+      (in.state & (kTestSurfelFlagActive | kTestSurfelFlagVisible | kTestSurfelFlagNearDynamic | 0xFFFF0000U)) |
+      kTestSurfelFlagHasValidIrr | (out.keepProbing ? kTestSurfelFlagCosineMode : 0U) | ((nextSticky & 7U) << 5U);
+  out.nextState = packRaw(nextState, newRaw);
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("Wave 17A A1/A2: Surfel phase cycle, bit preservation, estimator/intent split, and sticky cooldown",
+          "[renderer][diffuse_gi][surfel]") {
+  // A-01: 64 consecutive mature static commits from raw=64 trigger periodicOnly exactly 16 times at 0,4,...,60.
+  const std::uint32_t baseMeta =
+      kTestSurfelFlagActive | kTestSurfelFlagVisible | kTestSurfelFlagHasValidIrr | (0xA5U << 16U) | (0x1BU << 24U);
+  std::uint32_t st = packRaw(baseMeta, 64U);
+  std::uint32_t periodicCount = 0U;
+  for (std::uint32_t step = 0U; step < 64U; ++step) {
+    CHECK(decodeAge(st) == 64U);
+    CHECK(decodePhase(st) == (step & 3U));
+    const auto r = stepSurfelLightWave17A({.state = st, .relJump = 0.02f});
+    CHECK(r.committed);
+    CHECK(r.periodicOnly == ((step & 3U) == 0U));
+    if (r.periodicOnly) ++periodicCount;
+    st = r.nextState;
+    CHECK(decodeRaw(st) == 64U + ((step + 1U) & 3U));
+    CHECK(decodeAge(st) == 64U);
+    CHECK((st & 0xFFFF0000U) == (baseMeta & 0xFFFF0000U));
+  }
+  CHECK(periodicCount == 16U);
+
+  // A-02: 62->63->64->65->66->67->64 with interleaved non-committed attempts, abnormal raw normalization, & bit safety.
+  const std::uint32_t withNearDyn = baseMeta | kTestSurfelFlagNearDynamic;
+  std::uint32_t seqState = packRaw(withNearDyn, 62U);
+  const std::array<std::uint32_t, 6> expectedRaw{63U, 64U, 65U, 66U, 67U, 64U};
+  for (std::uint32_t want : expectedRaw) {
+    // Non-committed unsafe origin and no-valid-candidate attempts must not advance raw/phase.
+    const auto unsafeRes = stepSurfelLightWave17A({.state = seqState, .unsafeOrigin = true});
+    CHECK_FALSE(unsafeRes.committed);
+    CHECK_FALSE(unsafeRes.runSupp);
+    CHECK(decodeRaw(unsafeRes.nextState) == decodeRaw(seqState));
+
+    const auto noCandRes =
+        stepSurfelLightWave17A({.state = seqState, .romaValid = false, .ddaHasIndepObs = false});
+    CHECK_FALSE(noCandRes.committed);
+    CHECK(decodeRaw(noCandRes.nextState) == decodeRaw(seqState));
+
+    const auto okRes = stepSurfelLightWave17A({.state = seqState});
+    CHECK(okRes.committed);
+    seqState = okRes.nextState;
+    CHECK(decodeRaw(seqState) == want);
+    CHECK((seqState & kTestSurfelFlagNearDynamic) != 0U);
+    CHECK((seqState & 0xFFFF0000U) == (withNearDyn & 0xFFFF0000U));
+  }
+  // Abnormal raw > 67 clamps age to 64 and normalizes into 64..67 on next commit without clobbering bit 15..31.
+  const std::uint32_t abnormal = packRaw(withNearDyn, 99U);
+  CHECK(decodeAge(abnormal) == 64U);
+  CHECK(decodePhase(abnormal) == 3U);
+  const auto normRes = stepSurfelLightWave17A({.state = abnormal});
+  CHECK(decodeRaw(normRes.nextState) == 64U);
+  CHECK((normRes.nextState & kTestSurfelFlagNearDynamic) != 0U);
+  CHECK((normRes.nextState & 0xFFFF0000U) == (withNearDyn & 0xFFFF0000U));
+
+  // A-03: Mature calm static (bodySlot=0) periodic probe commits DDA -> alpha=0.032, variance clamp on, romaJump off,
+  // zero spurious modeChanged on both periodic DDA and subsequent ROMA (alpha=0.10). Dynamic body keeps 0.14 / 0.25.
+  const std::uint32_t staticMeta = baseMeta & 0x00FFFFFFU;
+  const auto pDda = stepSurfelLightWave17A({.state = packRaw(staticMeta, 64U), .relJump = 0.85f});
+  CHECK(pDda.runSupp);
+  CHECK(pDda.usedDda);
+  CHECK_FALSE(pDda.keepProbing);
+  CHECK_FALSE(pDda.modeChanged);
+  CHECK_FALSE(pDda.romaJump);
+  CHECK(pDda.varianceClampEnabled);
+  CHECK(pDda.alpha == Catch::Approx(0.032f).margin(1e-5f));
+
+  const auto pRoma = stepSurfelLightWave17A({.state = pDda.nextState, .relJump = 0.10f});
+  CHECK_FALSE(pRoma.runSupp);
+  CHECK_FALSE(pRoma.usedDda);
+  CHECK_FALSE(pRoma.keepProbing);
+  CHECK_FALSE(pRoma.modeChanged);
+  CHECK_FALSE(pRoma.varianceClampEnabled);
+  CHECK(pRoma.alpha == Catch::Approx(0.10f).margin(1e-5f));
+
+  const auto pDynDda = stepSurfelLightWave17A({.state = packRaw(baseMeta, 64U), .relJump = 0.10f});
+  CHECK(pDynDda.usedDda);
+  CHECK(pDynDda.alpha == Catch::Approx(0.14f).margin(1e-5f));
+  const auto pDynRoma = stepSurfelLightWave17A({.state = pDynDda.nextState, .relJump = 0.10f});
+  CHECK_FALSE(pDynRoma.usedDda);
+  CHECK(pDynRoma.alpha == Catch::Approx(0.25f).margin(1e-5f));
+
+  // A-04: Single mismatch sets sticky=7 & keepProbing=true; 7 calm commits decrement 7->0 and exit without periodic rearm.
+  auto sSticky = stepSurfelLightWave17A({.state = packRaw(baseMeta, 64U), .ddaMismatch = true});
+  CHECK(((sSticky.nextState >> 5U) & 7U) == 7U);
+  CHECK(sSticky.keepProbing);
+  CHECK(sSticky.modeChanged);
+  std::uint32_t cur = sSticky.nextState;
+  for (std::uint32_t rem = 6U; rem >= 1U; --rem) {
+    const auto nxt = stepSurfelLightWave17A({.state = cur});
+    CHECK(nxt.runSupp);
+    CHECK(((nxt.nextState >> 5U) & 7U) == rem);
+    CHECK(nxt.keepProbing);
+    CHECK_FALSE(nxt.modeChanged);
+    cur = nxt.nextState;
+  }
+  const auto exitStep = stepSurfelLightWave17A({.state = cur});
+  CHECK(exitStep.runSupp);
+  CHECK(((exitStep.nextState >> 5U) & 7U) == 0U);
+  CHECK_FALSE(exitStep.keepProbing);
+  CHECK(exitStep.modeChanged);
+
+  // A-05 & A-06: Reset masks stale sticky/keep; disabling cosine clears sticky/keep; all-unknown DDA falls back to ROMA.
+  const std::uint32_t staleHot = packRaw(baseMeta | kTestSurfelFlagCosineMode | (7U << 5U), 65U);
+  const auto litReset = stepSurfelLightWave17A({.state = staleHot, .litVersionChanged = true});
+  CHECK(decodeRaw(litReset.nextState) == 1U);
+  CHECK(((litReset.nextState >> 5U) & 7U) == 0U);
+  CHECK_FALSE(litReset.keepProbing);
+
+  const auto disabled = stepSurfelLightWave17A({.state = staleHot, .enableCosine = false});
+  CHECK_FALSE(disabled.runSupp);
+  CHECK(((disabled.nextState >> 5U) & 7U) == 0U);
+  CHECK_FALSE(disabled.keepProbing);
+
+  const auto allMaxSteps = stepSurfelLightWave17A(
+      {.state = packRaw(baseMeta, 64U), .romaValid = true, .ddaHasIndepObs = false, .ddaMismatch = true});
+  CHECK(allMaxSteps.runSupp);
+  CHECK_FALSE(allMaxSteps.usedDda);  // ROMA_FALLBACK: never adopts all-unknown DDA or rearms sticky from it.
+  CHECK(((allMaxSteps.nextState >> 5U) & 7U) == 0U);
+  CHECK_FALSE(allMaxSteps.keepProbing);
+}
