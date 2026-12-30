@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -104,6 +105,12 @@ public sealed class CanonicalSceneState
     }
 }
 
+public sealed record RuntimeSceneViolation(
+    string Policy,
+    ulong Tick,
+    string Code,
+    string Detail);
+
 public sealed record LoadedStateSnapshot(
     string ArmLabel,
     bool IsExternalBundle,
@@ -117,7 +124,12 @@ public sealed record LoadedStateSnapshot(
     string? AtlantisComponentsPath,
     string? AtlantisWavePath,
     string? AtlantisProtectionPath,
-    IReadOnlyDictionary<TidefrontPolicyKind, TidefrontSemanticTrace>? ExternalTraces);
+    IReadOnlyDictionary<TidefrontPolicyKind, TidefrontSemanticTrace>? ExternalTraces,
+    IReadOnlyList<RuntimeSceneViolation> RuntimeSceneViolations,
+    string RawSceneSha256,
+    string RawWaveSha256,
+    string RawComponentsSha256,
+    string RawProtectionSha256);
 
 // Loads either an Atlantis snapshot directory or a trusted-observer tidefront.external_bundle/1 directory.
 public static class ExternalBundleLoader
@@ -164,7 +176,12 @@ public static class ExternalBundleLoader
             compPath,
             wavePath,
             protPath,
-            ExternalTraces: null);
+            ExternalTraces: null,
+            RuntimeSceneViolations: Array.Empty<RuntimeSceneViolation>(),
+            RawSceneSha256: Sha256FileHex(scenePath),
+            RawWaveSha256: Sha256FileHex(wavePath),
+            RawComponentsSha256: Sha256FileHex(compPath),
+            RawProtectionSha256: Sha256FileHex(protPath));
     }
 
     public static LoadedStateSnapshot LoadExternalBundle(string bundleDir, bool requireTraces)
@@ -216,6 +233,19 @@ public static class ExternalBundleLoader
             throw new InvalidDataException("External bundle missing required 'traces' map.");
         }
 
+        var violations = new List<RuntimeSceneViolation>();
+        if (r.TryGetProperty("runtimeSceneViolations", out JsonElement violEl) && violEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement v in violEl.EnumerateArray())
+            {
+                string vPol = v.TryGetProperty("policy", out JsonElement vp) ? vp.GetString() ?? "Unknown" : "Unknown";
+                ulong vTick = v.TryGetProperty("tick", out JsonElement vt) && vt.TryGetUInt64(out ulong tVal) ? tVal : 0UL;
+                string vCode = v.TryGetProperty("code", out JsonElement vc) ? vc.GetString() ?? "ST_RUNTIME_SCENE_TOPOLOGY_VIOLATION" : "ST_RUNTIME_SCENE_TOPOLOGY_VIOLATION";
+                string vDetail = v.TryGetProperty("detail", out JsonElement vd) ? vd.GetString() ?? "" : "";
+                violations.Add(new RuntimeSceneViolation(vPol, vTick, vCode, vDetail));
+            }
+        }
+
         return new LoadedStateSnapshot(
             arm,
             IsExternalBundle: true,
@@ -229,8 +259,16 @@ public static class ExternalBundleLoader
             AtlantisComponentsPath: null,
             AtlantisWavePath: null,
             AtlantisProtectionPath: null,
-            ExternalTraces: traces);
+            ExternalTraces: traces,
+            RuntimeSceneViolations: violations,
+            RawSceneSha256: Sha256FileHex(scenePath),
+            RawWaveSha256: Sha256FileHex(wavePath),
+            RawComponentsSha256: Sha256FileHex(compPath),
+            RawProtectionSha256: Sha256FileHex(protPath));
     }
+
+    private static string Sha256FileHex(string path) =>
+        Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
 
     public static CanonicalSceneState LoadExternalSceneSnapshot(string path)
     {

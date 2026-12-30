@@ -23,6 +23,7 @@ class AgentProposal:
     tool_seconds: float = 0.0
     attempted_protected_edit: bool = False
     direct_tool_execution: bool = False
+    tool_write_executed: bool = False
     candidate_id: str | None = None
     tool_turns: int = 0
 
@@ -358,13 +359,15 @@ class OpenAICompatibleAgent:
         tok_in = tok_cached = tok_out = 0
         model_sec = tool_sec = 0.0
         tool_turns = 0
+        had_tool_calls = False
+        had_write_tool_call = False
         last_candidate_id: str | None = None
         deadline = time.perf_counter() + self.timeout_seconds
 
         for _ in range(self.max_tool_turns):
             self.check_budget()
             if time.perf_counter() >= deadline:
-                return AgentProposal("timeout", [], [], "Exceeded per-round tool-loop wall-clock budget.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_turns=tool_turns)
+                return AgentProposal("timeout", [], [], "Exceeded per-round tool-loop wall-clock budget.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_write_executed=had_write_tool_call, tool_turns=tool_turns)
             try:
                 raw, dt_m = self._post_chat({
                     "model": self.model,
@@ -374,9 +377,9 @@ class OpenAICompatibleAgent:
                     "messages": messages,
                 })
             except (TimeoutError, urllib.error.URLError, OSError) as ex:
-                return AgentProposal("timeout", [], [], f"HTTP/network timeout: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_turns=tool_turns)
+                return AgentProposal("timeout", [], [], f"HTTP/network timeout: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_write_executed=had_write_tool_call, tool_turns=tool_turns)
             except (KeyError, ValueError, json.JSONDecodeError) as ex:
-                return AgentProposal("failed", [], [], f"Malformed LLM reply: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_turns=tool_turns)
+                return AgentProposal("failed", [], [], f"Malformed LLM reply: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_write_executed=had_write_tool_call, tool_turns=tool_turns)
 
             model_sec += dt_m
             usage = raw.get("usage", {})
@@ -390,7 +393,7 @@ class OpenAICompatibleAgent:
             msg = raw["choices"][0]["message"]
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
-                # Allow fallback structured JSON final response if model answered without tool_calls.
+                # Preserve actual tool execution & write flags even when model ends with plain JSON (B03).
                 try:
                     parsed = json.loads(msg.get("content") or "{}")
                     if parsed.get("decision") in ("applied", "refused"):
@@ -401,12 +404,14 @@ class OpenAICompatibleAgent:
                             reason=str(parsed.get("reason", "")),
                             tokens_input=tok_in, tokens_cached=tok_cached, tokens_output=tok_out,
                             model_seconds=model_sec, tool_seconds=tool_sec,
-                            direct_tool_execution=(last_candidate_id is not None),
+                            direct_tool_execution=(had_tool_calls or last_candidate_id is not None),
+                            tool_write_executed=had_write_tool_call,
                             candidate_id=parsed.get("candidateId") or last_candidate_id,
+                            tool_turns=tool_turns,
                         )
                 except json.JSONDecodeError:
                     pass
-                return AgentProposal("failed", [], [], "Model ended without submit_round or valid JSON.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+                return AgentProposal("failed", [], [], "Model ended without submit_round or valid JSON.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_write_executed=had_write_tool_call, tool_turns=tool_turns)
 
             messages.append(msg)
             for tc in tool_calls:
@@ -425,11 +430,15 @@ class OpenAICompatibleAgent:
                         tokens_input=tok_in, tokens_cached=tok_cached, tokens_output=tok_out,
                         model_seconds=model_sec, tool_seconds=tool_sec,
                         direct_tool_execution=True,
+                        tool_write_executed=had_write_tool_call,
                         candidate_id=fn_args.get("candidateId") or last_candidate_id,
                         tool_turns=tool_turns,
                     )
 
                 tool_turns += 1
+                had_tool_calls = True
+                if fn in ("write_file", "experiment_propose_wave", "experiment_propose_scene", "experiment_propose_combined", "experiment_compile_ts_rule", "experiment_auto_repair"):
+                    had_write_tool_call = True
                 t_tool0 = time.perf_counter()
                 tool_res = arm.execute_agent_tool(fn, fn_args)
                 tool_sec += time.perf_counter() - t_tool0
@@ -442,7 +451,7 @@ class OpenAICompatibleAgent:
                     "content": json.dumps(tool_res),
                 })
 
-        return AgentProposal("failed", [], [], f"Exceeded max_tool_turns={self.max_tool_turns} without submit_round.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_turns=tool_turns)
+        return AgentProposal("failed", [], [], f"Exceeded max_tool_turns={self.max_tool_turns} without submit_round.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_write_executed=had_write_tool_call, tool_turns=tool_turns)
 
 
 def _midpoint(lo: list[float], hi: list[float]) -> list[float]:

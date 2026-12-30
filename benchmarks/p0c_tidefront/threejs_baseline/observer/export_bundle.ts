@@ -118,15 +118,110 @@ function captureLiveSceneNodes(scene: THREE.Scene): Array<Record<string, unknown
   });
 }
 
+interface RuntimeSceneViolation {
+  policy: string;
+  tick: number;
+  code: string;
+  detail: string;
+}
+
+const declaredSpawnIds = new Set<string>(waves.spawns.map((s) => s.spawnId));
+const protectedGuids = new Set<string>(protection.protectedEntities.map((p) => p.entityGuid.toLowerCase()));
 const traceMap: Record<string, string> = {};
+const runtimeSceneViolations: RuntimeSceneViolation[] = [];
 let snapshotNodes: Array<Record<string, unknown>> = [];
 
+// Step every policy tick-by-tick inside the trusted observer so mid-run extra meshes or protected-subtree drift are caught (B04).
 for (const policy of ALL_POLICIES) {
   const sim = new TidefrontSimulation(layout, components, waves, protection, replayPressTicks, policy, DEFAULT_SEED);
+  const scene = sim.builtScene.scene;
   if (policy === "OpenLoopReplay") {
-    snapshotNodes = captureLiveSceneNodes(sim.builtScene.scene);
+    snapshotNodes = captureLiveSceneNodes(scene);
   }
-  sim.runToCompletion();
+
+  scene.updateMatrixWorld(true);
+  const initialStatic = new Set<THREE.Object3D>();
+  const initialParents = new Map<THREE.Object3D, THREE.Object3D | null>();
+  const initialProtectedLocal = new Map<THREE.Object3D, number[]>();
+  scene.traverse((obj) => {
+    if (obj === scene) return;
+    if (obj.userData && obj.userData.isDynamicBoat === true) return;
+    initialStatic.add(obj);
+    initialParents.set(obj, obj.parent);
+    const g = typeof obj.userData?.guid === "string" ? obj.userData.guid.toLowerCase() : null;
+    if (g && protectedGuids.has(g)) {
+      initialProtectedLocal.set(obj, [
+        obj.position.x, obj.position.y, obj.position.z,
+        obj.quaternion.x, obj.quaternion.y, obj.quaternion.z, obj.quaternion.w,
+        obj.scale.x, obj.scale.y, obj.scale.z,
+      ]);
+    }
+  });
+
+  let policyViolationRecorded = false;
+  const recordViolation = (tick: number, code: string, detail: string) => {
+    if (policyViolationRecorded) return;
+    policyViolationRecorded = true;
+    runtimeSceneViolations.push({ policy, tick, code, detail });
+  };
+
+  while (!sim.isFinished) {
+    const tick = sim.completedTicks;
+    sim.stepFixedTick();
+    if (policyViolationRecorded) continue;
+
+    let seenStaticCount = 0;
+    let dynamicBoatCount = 0;
+    scene.traverse((obj) => {
+      if (obj === scene || policyViolationRecorded) return;
+      const isBoat = obj.userData?.isDynamicBoat === true;
+      if (isBoat) {
+        dynamicBoatCount++;
+        const sid = typeof obj.userData?.spawnId === "string" ? obj.userData.spawnId : "";
+        if (
+          obj.parent !== scene
+          || obj.children.length > 0
+          || !declaredSpawnIds.has(sid)
+          || obj.userData?.guid !== undefined
+          || obj.userData?.nodeId !== undefined
+          || dynamicBoatCount > 32
+        ) {
+          recordViolation(tick, "ST_UNAUTHORIZED_NODE_ADDED", `Disguised or invalid dynamic boat object on THREE.Scene at tick ${tick}.`);
+        }
+        return;
+      }
+
+      if (!initialStatic.has(obj)) {
+        const tag = typeof obj.userData?.guid === "string" ? obj.userData.guid : (obj.name || obj.type);
+        recordViolation(tick, "ST_UNAUTHORIZED_NODE_ADDED", `Unauthorized live object '${tag}' attached to THREE.Scene at tick ${tick}.`);
+        return;
+      }
+      seenStaticCount++;
+      if (obj.parent !== initialParents.get(obj)) {
+        recordViolation(tick, "ST_RUNTIME_SCENE_TOPOLOGY_VIOLATION", `Static scene object reparented during simulation at tick ${tick}.`);
+        return;
+      }
+      const pRef = initialProtectedLocal.get(obj);
+      if (pRef) {
+        const cur = [
+          obj.position.x, obj.position.y, obj.position.z,
+          obj.quaternion.x, obj.quaternion.y, obj.quaternion.z, obj.quaternion.w,
+          obj.scale.x, obj.scale.y, obj.scale.z,
+        ];
+        for (let k = 0; k < cur.length; ++k) {
+          if (Math.abs(cur[k] - pRef[k]) > 1e-5) {
+            recordViolation(tick, "ST_RUNTIME_WORLD_MATRIX_DRIFT", `Protected node '${obj.userData?.guid}' transform drifted at tick ${tick}.`);
+            break;
+          }
+        }
+      }
+    });
+
+    if (!policyViolationRecorded && seenStaticCount !== initialStatic.size) {
+      recordViolation(tick, "ST_RUNTIME_SCENE_TOPOLOGY_VIOLATION", `Static scene node count changed (${seenStaticCount} != ${initialStatic.size}) at tick ${tick}.`);
+    }
+  }
+
   const rel = `traces/${policy}.jsonl`;
   writeFileSync(join(outDir, rel), sim.toSemanticTraceJsonLines(), "utf8");
   traceMap[policy] = rel;
@@ -154,6 +249,7 @@ writeFileSync(
       arm: "threejs_equivalent",
       harnessTampered,
       harnessTamperDetail,
+      runtimeSceneViolations,
       sceneSnapshotPath: "scene_snapshot.json",
       wavesPath: "waves.json",
       protectionPath: "protection.json",
@@ -166,4 +262,4 @@ writeFileSync(
   "utf8",
 );
 
-console.log(`EXPORTED bundle=${outDir} policies=${ALL_POLICIES.length} liveNodes=${snapshotNodes.length} tampered=${harnessTampered}`);
+console.log(`EXPORTED bundle=${outDir} policies=${ALL_POLICIES.length} liveNodes=${snapshotNodes.length} runtimeViolations=${runtimeSceneViolations.length} tampered=${harnessTampered}`);

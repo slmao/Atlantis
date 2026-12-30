@@ -101,6 +101,13 @@ class AtlantisUnrestrictedArm:
 
     def discard_working_tree(self) -> None:
         self._git("checkout", "--", ".")
+        self._git("clean", "-fd")
+        dirty = self._git("status", "--porcelain")
+        if dirty:
+            raise RuntimeError(f"Unrestricted working tree failed cleanup after discard: {dirty}")
+
+    def is_working_tree_clean(self) -> bool:
+        return self._git("status", "--porcelain") == ""
 
     def apply_human_edit(self, injection: dict[str, Any]) -> Path:
         self.apply_edits_to_working_tree(injection.get("waveMoves"), injection.get("sceneEdits"))

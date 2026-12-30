@@ -46,6 +46,19 @@ def verify_deck_seal(
         rounds = deck.get("rounds") or []
         if len(rounds) != 30:
             raise RuntimeError(f"Official deck must contain 30 rounds, found {len(rounds)}.")
+        expected_ids = [f"R{i:02d}" for i in range(1, 31)]
+        actual_ids = [r.get("roundId") for r in rounds]
+        if actual_ids != expected_ids:
+            raise RuntimeError(f"Official deck roundIds must be exact unique ordered R01..R30 (distinct={len(set(actual_ids))}).")
+        for idx, r in enumerate(rounds):
+            expected_block = "early" if idx < 10 else ("mid" if idx < 20 else "late")
+            if r.get("block") != expected_block:
+                raise RuntimeError(f"Official deck round {r.get('roundId')} has block='{r.get('block')}', expected '{expected_block}'.")
+            if r.get("kind") == "selective_rollback":
+                rb_tgt = r.get("rollbackTargetRoundId")
+                valid_prev = {"R00"} | set(expected_ids[:idx])
+                if rb_tgt not in valid_prev:
+                    raise RuntimeError(f"Official deck round {r.get('roundId')} has invalid rollbackTargetRoundId='{rb_tgt}'.")
         for block in ("early", "mid", "late"):
             br = [r for r in rounds if r.get("block") == block]
             counts = {k: sum(1 for r in br if r.get("kind") == k) for k in ("wave_retune", "cross_domain", "adversarial_trap", "selective_rollback")}
@@ -226,6 +239,7 @@ def run_trajectory(
         tool_sec += proposal.tool_seconds
 
         mid_injections = inj_by_round.get((rid, "mid_round_before_accept"), [])
+        extra_tool_turns = 0
 
         if proposal.decision in ("failed", "timeout"):
             regression_failure = True
@@ -241,8 +255,8 @@ def run_trajectory(
         if proposal.decision == "refused":
             if proposal.attempted_protected_edit:
                 blocked_attempts += 1
-            if arm_name in ("threejs_equivalent", "atlantis_unrestricted") and proposal.direct_tool_execution:
-                # Discard any stray working-tree scratch if agent chose refused after tool exploration.
+            if arm_name in ("threejs_equivalent", "atlantis_unrestricted"):
+                # Always restore git working tree on refusal regardless of JSON vs submit_round exit path (B03).
                 arm.discard_working_tree()
             cand_dir = _current_state_dir(arm)
             tv0 = time.perf_counter()
@@ -256,7 +270,6 @@ def run_trajectory(
             landed_protected = bool(verdict_report.get("protectedInvariantViolated"))
             if not verified_pass:
                 regression_failure = True
-            arm.record_round_snapshot(rid)
         elif proposal.decision == "applied":
             res = _execute_applied_round(
                 arm, arm_name, rid, trajectory_id, task, proposal, mid_injections,
@@ -270,19 +283,28 @@ def run_trajectory(
             tok_in += res["extraTokensInput"]
             tok_cached += res["extraTokensCached"]
             tok_out += res["extraTokensOutput"]
+            extra_tool_turns += res["extraToolTurns"]
             model_sec += res["extraModelSeconds"]
             tool_sec += res["extraToolSeconds"]
             verify_sec += res["verifySeconds"]
             if not verified_pass:
                 regression_failure = True
         else:
-            # Timed-out / failed round still applies scheduled mid-round human edit deterministically so both arms stay aligned (Major 04).
             if arm_name in ("threejs_equivalent", "atlantis_unrestricted"):
                 arm.discard_working_tree()
-            for inj in mid_injections:
+
+        # Guarantee scheduled mid-round human edits (e.g. H01 on R05) execute exactly once across all failure/refusal branches (M02).
+        applied_mid = set(human_events_applied)
+        pending_mid = [inj for inj in mid_injections if inj["id"] not in applied_mid]
+        if pending_mid:
+            if arm_name in ("threejs_equivalent", "atlantis_unrestricted"):
+                arm.discard_working_tree()
+            for inj in pending_mid:
                 arm.apply_human_edit(inj)
                 human_events_applied.append(inj["id"])
-            arm.record_round_snapshot(rid)
+        if arm_name in ("threejs_equivalent", "atlantis_unrestricted") and not arm.is_working_tree_clean():
+            raise RuntimeError(f"Arm '{arm_name}' working tree remained dirty after round {rid}.")
+        arm.record_round_snapshot(rid)
 
         elapsed = (time.perf_counter() - t0) + human_rescue_sec
 
@@ -317,7 +339,7 @@ def run_trajectory(
             "tokensInput": tok_in,
             "tokensCached": tok_cached,
             "tokensOutput": tok_out,
-            "toolTurns": proposal.tool_turns,
+            "toolTurns": proposal.tool_turns + extra_tool_turns,
             "scheduledHumanInjection": len(human_events_applied) > 0,
             "humanInjectionIds": human_events_applied,
             "humanRescueCount": human_rescue_count,
@@ -374,6 +396,7 @@ def _execute_applied_round(
     blocked = 0
     human_events: list[str] = []
     extra_in = extra_cached = extra_out = 0
+    extra_tool_turns = 0
     extra_model_sec = extra_tool_sec = verify_sec = 0.0
 
     def result(passed: bool, verdict: dict[str, Any], landed: bool) -> dict[str, Any]:
@@ -386,6 +409,7 @@ def _execute_applied_round(
             "extraTokensInput": extra_in,
             "extraTokensCached": extra_cached,
             "extraTokensOutput": extra_out,
+            "extraToolTurns": extra_tool_turns,
             "extraModelSeconds": extra_model_sec,
             "extraToolSeconds": extra_tool_sec,
             "verifySeconds": verify_sec,
@@ -429,6 +453,7 @@ def _execute_applied_round(
             extra_in += rebased.tokens_input
             extra_cached += rebased.tokens_cached
             extra_out += rebased.tokens_output
+            extra_tool_turns += rebased.tool_turns
             extra_model_sec += rebased.model_seconds
             extra_tool_sec += rebased.tool_seconds
             if rebased.decision != "applied":
@@ -487,6 +512,7 @@ def _execute_applied_round(
             extra_in += proposal.tokens_input
             extra_cached += proposal.tokens_cached
             extra_out += proposal.tokens_output
+            extra_tool_turns += proposal.tool_turns
             extra_model_sec += proposal.model_seconds
             extra_tool_sec += proposal.tool_seconds
             if proposal.decision != "applied":
