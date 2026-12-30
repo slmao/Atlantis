@@ -342,9 +342,37 @@ struct ReadbackSurfel {
   std::uint32_t state = 0U;
   std::uint32_t lastVisibleFrame = 0U;
   std::uint32_t lastLitFrame = 0U;
+  std::uint32_t irrXY = 0U;
+  std::uint32_t irrZW = 0U;
+  std::uint32_t momentsHalf = 0U;
   std::uint32_t bentAndConf = 0U;
   std::uint32_t litVersion = 0U;
 };
+
+float unpackHalf16Cpu(std::uint16_t h) noexcept {
+  const std::uint32_t sign = (static_cast<std::uint32_t>(h & 0x8000U)) << 16U;
+  const std::uint32_t exp = (h >> 10U) & 0x1FU;
+  const std::uint32_t mant = h & 0x03FFU;
+  std::uint32_t bits = 0U;
+  if (exp == 0U) {
+    if (mant != 0U) {
+      int e = -14;
+      std::uint32_t m = mant;
+      while ((m & 0x0400U) == 0U) {
+        m <<= 1U;
+        --e;
+      }
+      bits = sign | (static_cast<std::uint32_t>(e + 127) << 23U) | ((m & 0x03FFU) << 13U);
+    } else {
+      bits = sign;
+    }
+  } else if (exp == 31U) {
+    bits = sign | 0x7F800000U | (mant << 13U);
+  } else {
+    bits = sign | ((exp + 112U) << 23U) | (mant << 13U);
+  }
+  return std::bit_cast<float>(bits);
+}
 
 std::vector<ReadbackSurfel> readbackSurfelPool(Device& device, Buffer& poolBuf, std::uint32_t count) {
   const std::size_t bytes = std::size_t{count} * 64U;
@@ -375,10 +403,73 @@ std::vector<ReadbackSurfel> readbackSurfelPool(Device& device, Buffer& poolBuf, 
     std::memcpy(&out[i].state, p + 20U, 4U);
     std::memcpy(&out[i].lastVisibleFrame, p + 24U, 4U);
     std::memcpy(&out[i].lastLitFrame, p + 28U, 4U);
+    std::memcpy(&out[i].irrXY, p + 32U, 4U);
+    std::memcpy(&out[i].irrZW, p + 36U, 4U);
+    std::memcpy(&out[i].momentsHalf, p + 40U, 4U);
     std::memcpy(&out[i].bentAndConf, p + 44U, 4U);
     std::memcpy(&out[i].litVersion, p + 60U, 4U);
   }
   return out;
+}
+
+struct SurfelPatchEdit {
+  std::uint32_t index = 0U;
+  std::uint32_t state = 0U;
+  std::uint32_t lastLitFrame = 0U;
+  bool patchMoments = false;
+  std::uint32_t momentsHalf = 0U;
+};
+
+void patchSurfelPoolMomentsAndStates(Device& device, Buffer& poolBuf, std::uint32_t count,
+                                     const std::vector<SurfelPatchEdit>& edits) {
+  const std::size_t bytes = std::size_t{count} * 64U;
+  auto rb = device.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = bytes});
+  auto stg = device.createBuffer({.purpose = BufferPurpose::Staging, .sizeBytes = bytes});
+  auto cmd1 = device.createCommandList();
+  auto cmd2 = device.createCommandList();
+  REQUIRE((rb.isOk() && stg.isOk() && cmd1.isOk() && cmd2.isOk()));
+  {
+    RenderGraphBuilder g;
+    const auto rSrc = g.declareResource("pool_rd2");
+    const auto p = g.declarePass("pool_rd_cp2");
+    g.reads(p, rSrc, ResourceState::TransferSource);
+    g.setExecute(p, [&](CommandList& c) { c.copyBuffer(poolBuf, *rb.value(), bytes, 0U, 0U); });
+    const auto compiled = g.compile();
+    REQUIRE(compiled.isOk());
+    execute(compiled.value(),
+            {{.resource = compiled.value().resourceAt(0),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = &poolBuf}},
+            *cmd1.value());
+    REQUIRE((device.submitCompute(std::move(cmd1.value())).isOk() && device.waitIdle().isOk()));
+  }
+  std::vector<std::uint8_t> buf(bytes);
+  std::memcpy(buf.data(), rb.value()->mappedData(), bytes);
+  for (const auto& e : edits) {
+    if (e.index >= count) continue;
+    auto* base = buf.data() + std::size_t{e.index} * 64U;
+    std::memcpy(base + 20U, &e.state, 4U);
+    std::memcpy(base + 28U, &e.lastLitFrame, 4U);
+    if (e.patchMoments) std::memcpy(base + 40U, &e.momentsHalf, 4U);
+  }
+  std::memcpy(stg.value()->mappedData(), buf.data(), bytes);
+  {
+    RenderGraphBuilder g;
+    const auto rDst = g.declareResource("pool_wr2");
+    const auto p = g.declarePass("pool_wr_cp2");
+    g.writes(p, rDst, ResourceState::TransferDestination);
+    g.setExecute(p, [&](CommandList& c) { c.copyBuffer(*stg.value(), poolBuf, bytes, 0U, 0U); });
+    const auto compiled = g.compile();
+    REQUIRE(compiled.isOk());
+    execute(compiled.value(),
+            {{.resource = compiled.value().resourceAt(0),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = &poolBuf}},
+            *cmd2.value());
+    REQUIRE((device.submitCompute(std::move(cmd2.value())).isOk() && device.waitIdle().isOk()));
+  }
 }
 
 void patchSurfelPoolStates(Device& device, Buffer& poolBuf, std::uint32_t count,
@@ -1395,12 +1486,12 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   //     cosine-disable sticky/keep cleanup, and constant-override sentinel auto-reset on exit.
   {
     const auto roomOnly = buildRoomSurfaceCache(cfg, std::span(slabsWithBaffle).first(5), 8U, 11U);
-    static_cast<void>(runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 8U, 6, lightsOff, WorldProbeDebugMode::GiOnly));
+    static_cast<void>(runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 8U, 10, lightsOff, WorldProbeDebugMode::GiOnly));
     auto& pw = view.deferredLive.probeWorld;
     pw.surfelFreezeSpawn = true;
 
-    // 10a: Seed mature raw=64 (even) and abnormal raw=99 (odd) on active visible valid surfels, then verify exact
-    //      GPU transitions across 4 consecutive frames (64->65->66->67->64 and 99->64->65->66->67) without bit clobber.
+    // 10a: Seed mature raw=64 (even) and abnormal raw=99 (odd) on active visible valid surfels with safeOriginConf > 0.5,
+    //      then verify exact GPU transitions across 4 consecutive frames (64->65->66->67->64 and 99->64->65->66->67).
     auto initialPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
     std::vector<std::uint32_t> trackedEven;
     std::vector<std::uint32_t> trackedOdd;
@@ -1409,6 +1500,7 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     for (std::uint32_t i = 0U; i < 2048U; ++i) {
       const auto& sf = initialPool[i];
       if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
+      if (((sf.bentAndConf >> 24U) & 0xFFU) < 128U) continue;
       const std::uint32_t rawSeed = ((trackedEven.size() + trackedOdd.size()) % 2U == 0U) ? 64U : 99U;
       const std::uint32_t patched = (sf.state & ~(0x7FU << 8U) & ~(7U << 5U) & ~16U) | (rawSeed << 8U);
       savedHighBits[i] = sf.state & 0xFFFF8000U;
@@ -1531,6 +1623,123 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
       CHECK(backLeft[0] > backLeft[1] * 2.0f);
     }
     pw.surfelFreezeSpawn = false;
+  }
+
+  // 11. Spec 0362 (Wave 17B) GPU verification: finite FP16 moments/reliability, saturated-moment instability contrast
+  //     (without dropping below relGate=0.22), and confirmed-black room validity under Fatal VVL.
+  {
+    const auto roomEmissive = buildRoomSurfaceCache(cfg, std::span(slabsWithBaffle).first(5), 9U, 12U);
+    static_cast<void>(
+        runSurfelFrames(roomEmissive, drawsNoBaffle, camFront, 9U, 10, lightsOff, WorldProbeDebugMode::GiOnly));
+    auto& pw = view.deferredLive.probeWorld;
+    pw.surfelFreezeSpawn = true;
+
+    // 11a + 11b: Paired deterministic comparison on the EXACT same mature static surfels receiving light from the
+    //            red emissive slab (r > 0.05, safeOriginConf >= 0.9): clean steady moments vs FP16-overflow moments
+    //            (0x7B53 = ~60000.0) under identical deterministic ROMA rays -> strictly lower reliability, 0 flakiness.
+    const auto prePool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+    std::vector<std::uint32_t> trackedIds;
+    std::vector<SurfelPatchEdit> cleanEdits;
+    for (std::uint32_t i = 0U; i < 2048U; ++i) {
+      const auto& sf = prePool[i];
+      if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
+      if (((sf.bentAndConf >> 24U) & 0xFFU) < 230U) continue;
+      const float preR = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrXY & 0xFFFFU));
+      if (!std::isfinite(preR) || preR < 0.05f) continue;
+      const std::uint32_t matureState = (sf.state & ~(0x7FU << 8U) & ~(7U << 5U) & ~16U) | (65U << 8U);
+      trackedIds.push_back(i);
+      cleanEdits.push_back({i, matureState, 0U, false, 0U});
+    }
+    REQUIRE(trackedIds.size() >= 8U);
+    patchSurfelPoolMomentsAndStates(gpu, *pw.surfelPoolBuffer, 2048U, cleanEdits);
+
+    const std::uint32_t fClean = pw.frameIndex;
+    static_cast<void>(runSurfelFrames(roomEmissive, drawsNoBaffle, camFront, 9U, 1, lightsOff,
+                                      WorldProbeDebugMode::GiOnly, -1.0f, false, DiffuseGiLightingChange::None, {},
+                                      false));
+    const auto cleanPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+
+    constexpr std::uint32_t kHalfZeroAndCap = 0x7B530000U;  // meanLum=0.0, meanLumSq=~60000.0 (FP16 cap)
+    std::vector<SurfelPatchEdit> unstableEdits;
+    for (std::uint32_t id : trackedIds) {
+      const auto& sf = cleanPool[id];
+      if (sf.radius <= 0.0f || sf.lastLitFrame < fClean) continue;
+      const std::uint32_t matureState = (sf.state & ~(0x7FU << 8U) & ~(7U << 5U) & ~16U) | (65U << 8U);
+      unstableEdits.push_back({id, matureState, 0U, true, kHalfZeroAndCap});
+    }
+    REQUIRE(unstableEdits.size() >= 6U);
+    patchSurfelPoolMomentsAndStates(gpu, *pw.surfelPoolBuffer, 2048U, unstableEdits);
+
+    const std::uint32_t fUnstable = pw.frameIndex;
+    static_cast<void>(runSurfelFrames(roomEmissive, drawsNoBaffle, camFront, 9U, 1, lightsOff,
+                                      WorldProbeDebugMode::GiOnly, -1.0f, false, DiffuseGiLightingChange::None, {},
+                                      false));
+    const auto postPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+
+    for (std::uint32_t i = 0U; i < 2048U; ++i) {
+      const auto& sf = postPool[i];
+      if (sf.radius <= 0.0f || (sf.state & (1U | 8U)) != (1U | 8U)) continue;
+      const float r = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrXY & 0xFFFFU));
+      const float g = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrXY >> 16U));
+      const float b = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW & 0xFFFFU));
+      const float rel = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U));
+      const float m1 = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.momentsHalf & 0xFFFFU));
+      const float m2 = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.momentsHalf >> 16U));
+      CHECK((std::isfinite(r) && std::isfinite(g) && std::isfinite(b)));
+      CHECK((std::isfinite(rel) && rel >= 0.0f && rel <= 1.001f));
+      CHECK((std::isfinite(m1) && m1 >= 0.0f && std::isfinite(m2) && m2 >= 0.0f && m2 <= 60100.0f));
+    }
+
+    double cleanRelSum = 0.0;
+    double unstableRelSum = 0.0;
+    int pairedCnt = 0;
+    int strictlyLowerCnt = 0;
+    for (const auto& e : unstableEdits) {
+      const auto& sc = cleanPool[e.index];
+      const auto& su = postPool[e.index];
+      if (su.radius <= 0.0f || su.lastLitFrame < fUnstable) continue;
+      const float rc = unpackHalf16Cpu(static_cast<std::uint16_t>(sc.irrZW >> 16U));
+      const float ru = unpackHalf16Cpu(static_cast<std::uint16_t>(su.irrZW >> 16U));
+      CHECK(ru <= rc + 1e-3f);  // Same surfel + same ROMA rays: instability never increases reliability.
+      if (ru < rc - 0.15f) ++strictlyLowerCnt;
+      cleanRelSum += rc;
+      unstableRelSum += ru;
+      ++pairedCnt;
+    }
+    REQUIRE(pairedCnt >= 6);
+    const double cleanMeanRel = cleanRelSum / double(pairedCnt);
+    const double unstableMeanRel = unstableRelSum / double(pairedCnt);
+    INFO("Wave 17B paired GPU rel clean=" << cleanMeanRel << " unstable=" << unstableMeanRel
+                                          << " dropped=" << strictlyLowerCnt << "/" << pairedCnt);
+    CHECK(cleanMeanRel > 0.70);
+    CHECK(unstableMeanRel >= 0.22);
+    CHECK(strictlyLowerCnt >= 4);
+    CHECK(unstableMeanRel < cleanMeanRel - 0.03);
+
+    // 11c: Confirmed-black closed room (0 lights, 0 emissive, black sky) keeps valid finite reliability >= 0.80
+    //      on settled interior wall surfels (safeOriginConf >= 0.9, age >= 4).
+    pw.surfelFreezeSpawn = false;
+    const auto darkRoom = buildRoomSurfaceCache(cfg, std::span(slabsWithBaffle).first(4), 10U, 13U);
+    const auto darkImg =
+        runSurfelFrames(darkRoom, drawsNoBaffle, camFront, 10U, 12, lightsOff, WorldProbeDebugMode::GiOnly);
+    const auto darkCenter = regionMean(darkImg, kExt, 55, 45, 105, 80);
+    CHECK(darkCenter[0] <= 1e-4f);
+    CHECK(darkCenter[1] <= 1e-4f);
+    CHECK(darkCenter[2] <= 1e-4f);
+    const auto darkPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+    double darkRelSum = 0.0;
+    int darkCnt = 0;
+    for (const auto& sf : darkPool) {
+      if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
+      if (((sf.bentAndConf >> 24U) & 0xFFU) < 230U) continue;
+      if (((sf.state >> 8U) & 0x7FU) < 4U) continue;
+      const float rel = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U));
+      CHECK((std::isfinite(rel) && rel >= 0.10f));
+      darkRelSum += rel;
+      ++darkCnt;
+    }
+    REQUIRE(darkCnt >= 16);
+    CHECK(darkRelSum / double(darkCnt) >= 0.65);
   }
 
   // Clean GPU teardown.

@@ -75,6 +75,37 @@ uint packSurfelSampleRaw(uint state, uint raw) {
     return (state & ~(kSurfelSampleMask << 8u)) | ((raw & kSurfelSampleMask) << 8u);
 }
 
+// Spec 0362 (Wave 17B): Pre-clamp directional concentration, temporal instability, and observation-quality reliability.
+static const float kSurfelRiskLumFloor = 0.002;
+static const float kSurfelHalfMomentCap = 60000.0;
+
+float computeSurfelDominance(float sumC, float sumC2, float maxC) {
+    if (!isfinite(sumC) || !isfinite(sumC2) || !isfinite(maxC) || sumC <= 1e-5 || sumC2 <= 1e-10) return 0.0;
+    float share = saturate(maxC / sumC);
+    float nEff = (sumC * sumC) / sumC2;
+    return max(smoothstep(0.35, 0.70, share), 1.0 - smoothstep(1.5, 4.0, nEff));
+}
+
+float computeSurfelInstability(float prevMean, float prevMeanSq, float rawLum) {
+    if (!isfinite(prevMean) || !isfinite(prevMeanSq) || !isfinite(rawLum) ||
+        prevMeanSq >= kSurfelHalfMomentCap) {
+        return 1.0;
+    }
+    float pm = max(prevMean, 0.0);
+    float ry = max(rawLum, 0.0);
+    float sigma = sqrt(max(prevMeanSq - pm * pm, 0.0));
+    float cv = sigma / max(pm, kSurfelRiskLumFloor);
+    float jump = abs(ry - pm) / max(max(pm, ry), kSurfelRiskLumFloor);
+    return max(smoothstep(0.20, 0.60, cv), smoothstep(0.15, 0.45, jump));
+}
+
+float computeSurfelReliability(float energyCoverage, float indepFrac, float safeOriginConf, uint newAge, float risk) {
+    // Energy coverage (including valid ROMA backfill) keeps relGate hole-free while indepFrac & risk drive spatial contrast.
+    float q = saturate((1.0 - 0.60 * saturate(risk)) * (0.50 + 0.50 * saturate(indepFrac)));
+    float maturity = lerp(0.50, 1.00, saturate(float(max(newAge, 1u) - 1u) * (1.0 / 7.0)));
+    return saturate(saturate(energyCoverage) * saturate(safeOriginConf) * maturity * q);
+}
+
 // Spec 0326 / ADR 0360: Dynamic rigid-body Surfel attachment constants & 128-byte table entry.
 static const uint kSurfelMaxDynamicBodies = 255u;
 static const uint kSurfelBodyFlagActive = 1u;

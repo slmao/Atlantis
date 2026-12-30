@@ -1,8 +1,10 @@
 #include <atlantis/renderer/diffuse_gi.h>
 #include <atlantis/renderer/scene_render_pipeline.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -775,4 +777,159 @@ TEST_CASE("Wave 17A A1/A2: Surfel phase cycle, bit preservation, estimator/inten
   CHECK_FALSE(allMaxSteps.usedDda);  // ROMA_FALLBACK: never adopts all-unknown DDA or rearms sticky from it.
   CHECK(((allMaxSteps.nextState >> 5U) & 7U) == 0U);
   CHECK_FALSE(allMaxSteps.keepProbing);
+}
+
+namespace {
+
+constexpr float kTestSurfelRiskLumFloor = 0.002f;
+constexpr float kTestSurfelHalfMomentCap = 60000.0f;
+
+float testSmoothstep(float e0, float e1, float x) noexcept {
+  const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+  return t * t * (3.0f - 2.0f * t);
+}
+
+float testSurfelDominance(float sumC, float sumC2, float maxC) noexcept {
+  if (!std::isfinite(sumC) || !std::isfinite(sumC2) || !std::isfinite(maxC) || sumC <= 1e-5f || sumC2 <= 1e-10f) {
+    return 0.0f;
+  }
+  const float share = std::clamp(maxC / sumC, 0.0f, 1.0f);
+  const float nEff = (sumC * sumC) / sumC2;
+  return std::max(testSmoothstep(0.35f, 0.70f, share), 1.0f - testSmoothstep(1.5f, 4.0f, nEff));
+}
+
+float testSurfelInstability(float prevMean, float prevMeanSq, float rawLum) noexcept {
+  if (!std::isfinite(prevMean) || !std::isfinite(prevMeanSq) || !std::isfinite(rawLum) ||
+      prevMeanSq >= kTestSurfelHalfMomentCap) {
+    return 1.0f;
+  }
+  const float pm = std::max(prevMean, 0.0f);
+  const float ry = std::max(rawLum, 0.0f);
+  const float sigma = std::sqrt(std::max(prevMeanSq - pm * pm, 0.0f));
+  const float cv = sigma / std::max(pm, kTestSurfelRiskLumFloor);
+  const float jump = std::abs(ry - pm) / std::max(std::max(pm, ry), kTestSurfelRiskLumFloor);
+  return std::max(testSmoothstep(0.20f, 0.60f, cv), testSmoothstep(0.15f, 0.45f, jump));
+}
+
+float testSurfelReliability(float energyCoverage, float indepFrac, float safeOriginConf, std::uint32_t newAge,
+                            float risk) noexcept {
+  const float q = std::clamp((1.0f - 0.60f * std::clamp(risk, 0.0f, 1.0f)) *
+                                 (0.50f + 0.50f * std::clamp(indepFrac, 0.0f, 1.0f)),
+                             0.0f, 1.0f);
+  const float ageF = static_cast<float>(std::max(newAge, 1U) - 1U);
+  const float maturity = 0.50f + 0.50f * std::clamp(ageF / 7.0f, 0.0f, 1.0f);
+  return std::clamp(std::clamp(energyCoverage, 0.0f, 1.0f) * std::clamp(safeOriginConf, 0.0f, 1.0f) * maturity * q,
+                    0.0f, 1.0f);
+}
+
+struct SurfelWave17BStep {
+  bool runSupp = false;
+  bool rearm = false;
+  std::uint32_t nextSticky = 0U;
+  std::uint32_t nextState = 0U;
+};
+
+SurfelWave17BStep stepMatureStaticWave17B(std::uint32_t state, float riskRoma, float ddaSupport, bool validMismatch,
+                                          bool allowRearm = true, bool highVar = false,
+                                          bool romaStaticJump = false) noexcept {
+  SurfelWave17BStep out{};
+  const std::uint32_t raw = decodeRaw(state);
+  const std::uint32_t phase = raw & 3U;
+  const std::uint32_t prevSticky = (state >> 5U) & 7U;
+  const bool prevKeep = (state & kTestSurfelFlagCosineMode) != 0U;
+  const bool periodic = (phase == 0U);
+  const bool extra = (riskRoma >= 0.35f && phase == 2U) || (riskRoma >= 0.65f && phase == 1U);
+  out.runSupp = periodic || prevKeep || (prevSticky > 0U) || highVar || extra || romaStaticJump;
+  out.rearm = allowRearm && out.runSupp && (ddaSupport >= 0.50f) && (riskRoma >= 0.65f || validMismatch);
+  out.nextSticky = out.rearm ? 7U : (prevSticky > 0U ? (prevSticky - 1U) : 0U);
+  const bool keep = out.nextSticky > 0U;
+  const std::uint32_t nextRaw = advanceRaw(raw, false);
+  const std::uint32_t s =
+      (state & (kTestSurfelFlagActive | kTestSurfelFlagVisible | kTestSurfelFlagNearDynamic | 0xFFFF0000U)) |
+      kTestSurfelFlagHasValidIrr | (keep ? kTestSurfelFlagCosineMode : 0U) | ((out.nextSticky & 7U) << 5U);
+  out.nextState = packRaw(s, nextRaw);
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0362 (Wave 17B) B-01..B-06: Surfel concentration, instability, reliability & adaptive probing",
+          "[renderer][diffuse_gi][surfel]") {
+  // B-01: Uniform 16-ray -> share=1/16, N_eff=16, dominance=0; single ray -> dominance=1; confirmed black -> safe 0.
+  CHECK(testSurfelDominance(16.0f, 16.0f, 1.0f) == Catch::Approx(0.0f).margin(1e-6f));
+  CHECK(testSurfelDominance(10.0f, 100.0f, 10.0f) == Catch::Approx(1.0f).margin(1e-6f));
+  CHECK(testSurfelDominance(0.0f, 0.0f, 0.0f) == 0.0f);
+  CHECK(testSurfelReliability(1.0f, 1.0f, 1.0f, 64U, 0.0f) == Catch::Approx(1.0f).margin(1e-6f));
+
+  // B-02: Partial MaxSteps (8/16 -> indepSupport=0.5, energyCoverage=1.0 via valid ROMA backfill) lowers reliability
+  //       cleanly while staying above relGate (0.22) even under worst-case low support + max risk.
+  const float partialRel = testSurfelReliability(1.0f, 0.5f, 1.0f, 64U, 0.0f);
+  CHECK(partialRel == Catch::Approx(0.75f).margin(1e-5f));
+  CHECK(partialRel > 0.22f);
+  const float partialRiskRel = testSurfelReliability(1.0f, 0.25f, 1.0f, 64U, 1.0f);
+  CHECK(partialRiskRel == Catch::Approx(0.25f).margin(1e-5f));
+  CHECK(partialRiskRel > 0.22f);  // Hole-free relGate while 4x down-weighted vs clean 1.0 neighbors.
+  // ROMA partial coverage (indepFrac=1.0, zero backfill) scales linearly with zero double-penalty.
+  CHECK(testSurfelReliability(0.80f, 1.0f, 1.0f, 64U, 0.0f) == Catch::Approx(0.80f).margin(1e-5f));
+
+  // B-03: Stable bright single-direction light (dominance=1, instability=0 -> risk=0, rel=1.0) vs blinking noise spike
+  //       (dominance=1, instability=1 -> risk=1, rel=0.40 > 0.22 relGate floor).
+  const float stableInstab = testSurfelInstability(2.0f, 4.0f, 2.0f);
+  CHECK(stableInstab == Catch::Approx(0.0f).margin(1e-6f));
+  CHECK(testSurfelReliability(1.0f, 1.0f, 1.0f, 64U, 1.0f * stableInstab) == Catch::Approx(1.0f).margin(1e-6f));
+
+  const float noisyInstab = testSurfelInstability(0.5f, 0.45f, 1.2f);
+  CHECK(noisyInstab == Catch::Approx(1.0f).margin(1e-6f));
+  const float noisyRel = testSurfelReliability(1.0f, 1.0f, 1.0f, 64U, 1.0f * noisyInstab);
+  CHECK(noisyRel == Catch::Approx(0.40f).margin(1e-5f));
+  CHECK(noisyRel > 0.22f);  // Clean 2.5x neighbor contrast without creating coverage holes.
+
+  // B-04: FP16 moment overflow (>= 60000) & NaN/Inf fail conservatively (instability=1), while near-black stays stable.
+  CHECK(testSurfelInstability(250.0f, 60000.0f, 250.0f) == 1.0f);
+  CHECK(testSurfelInstability(1.0f, std::numeric_limits<float>::infinity(), 1.0f) == 1.0f);
+  CHECK(testSurfelInstability(1.0f, std::numeric_limits<float>::quiet_NaN(), 1.0f) == 1.0f);
+  CHECK(testSurfelInstability(0.0001f, 0.0001f * 0.0001f, 0.0002f) == Catch::Approx(0.0f).margin(1e-6f));
+
+  // B-05/B-06: 64-step mature static micro-test under fixed low/med/high risk (no rearm) -> exact 16 / 32 / 48 probes.
+  const std::uint32_t matureStatic =
+      kTestSurfelFlagActive | kTestSurfelFlagVisible | kTestSurfelFlagHasValidIrr | (64U << 8U);
+  auto countProbes64 = [&](float fixedRisk) {
+    std::uint32_t s = matureStatic;
+    std::uint32_t probes = 0U;
+    for (int k = 0; k < 64; ++k) {
+      const auto r = stepMatureStaticWave17B(s, fixedRisk, 1.0f, false, false);
+      if (r.runSupp) ++probes;
+      s = r.nextState;
+    }
+    return probes;
+  };
+  CHECK(countProbes64(0.10f) == 16U);  // Low risk: phase 0 only (25%)
+  CHECK(countProbes64(0.50f) == 32U);  // Medium risk: phases 0, 2 (50%)
+  CHECK(countProbes64(0.80f) == 48U);  // High risk: phases 0, 1, 2 (75%; phase 3 unforced)
+
+  // Low independent DDA support (< 0.50) suppresses sticky rearm even on high risk + mismatch.
+  const auto lowSup = stepMatureStaticWave17B(matureStatic, 0.90f, 0.35f, true, true);
+  CHECK(lowSup.runSupp);
+  CHECK_FALSE(lowSup.rearm);
+  CHECK(lowSup.nextSticky == 0U);
+
+  // Sufficient support (>= 0.50) + high risk rearms sticky to 7 cleanly.
+  const auto highSup = stepMatureStaticWave17B(matureStatic, 0.90f, 0.75f, false, true);
+  CHECK(highSup.runSupp);
+  CHECK(highSup.rearm);
+  CHECK(highSup.nextSticky == 7U);
+
+  // Medium risk extra probe on phase=2 alone does NOT rearm sticky when validMismatch=false.
+  const auto medPhase2 = stepMatureStaticWave17B(packRaw(matureStatic, 66U), 0.50f, 1.0f, false, true);
+  CHECK(medPhase2.runSupp);
+  CHECK_FALSE(medPhase2.rearm);
+  CHECK(medPhase2.nextSticky == 0U);
+
+  // Thin-area-light anti-aliasing guard: highVar / romaStaticJump run cosine DDA on phase=3 without spurious rearm.
+  const auto hvPhase3 = stepMatureStaticWave17B(packRaw(matureStatic, 67U), 0.0f, 1.0f, false, true, true, false);
+  CHECK(hvPhase3.runSupp);
+  CHECK_FALSE(hvPhase3.rearm);
+  const auto jumpPhase3 = stepMatureStaticWave17B(packRaw(matureStatic, 67U), 0.0f, 1.0f, false, true, false, true);
+  CHECK(jumpPhase3.runSupp);
+  CHECK_FALSE(jumpPhase3.rearm);
 }
