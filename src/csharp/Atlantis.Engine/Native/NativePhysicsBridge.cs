@@ -27,6 +27,7 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
     internal bool SupportsP2 => _abiMinor >= NativePhysicsConstants.RequiredP2AbiMinor;
     internal bool SupportsP3 => _abiMinor >= NativePhysicsConstants.RequiredP3AbiMinor;
     internal bool SupportsP4A => _abiMinor >= NativePhysicsConstants.RequiredP4AAbiMinor;
+    internal bool SupportsP4B => _abiMinor >= NativePhysicsConstants.RequiredP4BAbiMinor;
     internal long BoundaryTicks => _boundaryTicks;
     internal long BoundaryCrossings => _boundaryCrossings;
 
@@ -179,6 +180,35 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         Check((int)Marshal.OffsetOf<HingeJoint3D>(nameof(HingeJoint3D.Flags)), 109, "HingeJoint3D.Flags");
         Check(Unsafe.SizeOf<DistanceJoint3D>(), 68, "DistanceJoint3D.Size");
         Check((int)Marshal.OffsetOf<DistanceJoint3D>(nameof(DistanceJoint3D.Flags)), 65, "DistanceJoint3D.Flags");
+
+        // C ABI v1.43 additive ragdoll & vehicle structs + VehicleChassis3D / VehicleWheel3D (Spec 0359 R1-R3)
+        Check(Unsafe.SizeOf<NativePhysicsRagdollHandle>(), 16, "NativePhysicsRagdollHandle.Size");
+        Check(Unsafe.SizeOf<NativePhysicsRagdollPartDesc>(), 176, "NativePhysicsRagdollPartDesc.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsRagdollPartDesc>(nameof(NativePhysicsRagdollPartDesc.EntityGeneration)), 8, "RagdollPart.EntityGen");
+        Check((int)Marshal.OffsetOf<NativePhysicsRagdollPartDesc>(nameof(NativePhysicsRagdollPartDesc.JointPosX)), 88, "RagdollPart.JointPosX");
+        Check(Unsafe.SizeOf<NativePhysicsRagdollPartPose>(), 32, "NativePhysicsRagdollPartPose.Size");
+        Check(Unsafe.SizeOf<NativePhysicsRagdollPartState>(), 112, "NativePhysicsRagdollPartState.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsRagdollPartState>(nameof(NativePhysicsRagdollPartState.LinVelX)), 80, "RagdollState.LinVelX");
+        Check(Unsafe.SizeOf<NativePhysicsVehicleHandle>(), 16, "NativePhysicsVehicleHandle.Size");
+        Check(Unsafe.SizeOf<NativePhysicsVehicleWheelDesc>(), 160, "NativePhysicsVehicleWheelDesc.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsVehicleWheelDesc>(nameof(NativePhysicsVehicleWheelDesc.Radius)), 124, "VehicleWheel.Radius");
+        Check(Unsafe.SizeOf<NativePhysicsVehicleDifferentialDesc>(), 24, "NativePhysicsVehicleDifferentialDesc.Size");
+        Check(Unsafe.SizeOf<NativePhysicsVehicleAntiRollBarDesc>(), 12, "NativePhysicsVehicleAntiRollBarDesc.Size");
+        Check(Unsafe.SizeOf<NativePhysicsVehicleControl>(), 48, "NativePhysicsVehicleControl.Size");
+        Check(Unsafe.SizeOf<NativePhysicsVehicleState>(), 96, "NativePhysicsVehicleState.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsVehicleState>(nameof(NativePhysicsVehicleState.SpeedMetersPerSecond)), 80, "VehicleState.Speed");
+        Check(Unsafe.SizeOf<NativePhysicsVehicleWheelState>(), 152, "NativePhysicsVehicleWheelState.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsVehicleWheelState>(nameof(NativePhysicsVehicleWheelState.WorldRotX)), 88, "VehicleWheelState.RotX");
+        if (sizeof(nint) == 8)
+        {
+            Check(Unsafe.SizeOf<NativePhysicsRagdollCreateDesc>(), 32, "NativePhysicsRagdollCreateDesc.Size");
+            Check(Unsafe.SizeOf<NativePhysicsRagdollControl>(), 48, "NativePhysicsRagdollControl.Size");
+            Check(Unsafe.SizeOf<NativePhysicsVehicleCreateDesc>(), 280, "NativePhysicsVehicleCreateDesc.Size");
+        }
+        Check(Unsafe.SizeOf<VehicleChassis3D>(), 84, "VehicleChassis3D.Size");
+        Check((int)Marshal.OffsetOf<VehicleChassis3D>(nameof(VehicleChassis3D.DriveMode)), 80, "VehicleChassis3D.DriveMode");
+        Check(Unsafe.SizeOf<VehicleWheel3D>(), 72, "VehicleWheel3D.Size");
+        Check((int)Marshal.OffsetOf<VehicleWheel3D>(nameof(VehicleWheel3D.Flags)), 70, "VehicleWheel3D.Flags");
         BuiltInComponents.VerifyAllLayouts();
     }
 
@@ -985,6 +1015,440 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
                 $"Physics3D P4-A feature '{feature}' requires atlantis_runtime_capi >= {NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP4AAbiMinor}.0 " +
                 $"(loaded 1.{_abiMinor}.x).");
         }
+    }
+
+    private void EnsureP4BAbi(string feature)
+    {
+        if (!SupportsP4B)
+        {
+            throw new NotSupportedException(
+                $"Physics3D P4-B feature '{feature}' requires atlantis_runtime_capi >= {NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP4BAbiMinor}.0 " +
+                $"(loaded 1.{_abiMinor}.x).");
+        }
+    }
+
+    internal NativePhysicsRagdollHandle CreateRagdoll(in Ragdoll3DCreateDesc desc)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP4BAbi("ragdoll_create");
+        if (desc.Parts is null || desc.Parts.Length == 0 || desc.Parts.Length > NativePhysicsConstants.RagdollMaxParts)
+            throw new ArgumentException("Ragdoll3DCreateDesc.Parts length must be in [1, 64].");
+
+        var nativeParts = new NativePhysicsRagdollPartDesc[desc.Parts.Length];
+        uint partStructSize = (uint)sizeof(NativePhysicsRagdollPartDesc);
+        for (int i = 0; i < desc.Parts.Length; ++i)
+        {
+            ref readonly Ragdoll3DPartDesc p = ref desc.Parts[i];
+            var rot = p.Rotation == default ? System.Numerics.Quaternion.Identity : p.Rotation;
+            nativeParts[i] = new NativePhysicsRagdollPartDesc
+            {
+                StructSize = partStructSize,
+                ParentIndex = p.ParentIndex,
+                EntityGeneration = p.Entity.Generation,
+                Entity = NativeGuid.FromEntity(p.Entity.Guid),
+                JointKind = (uint)p.JointKind,
+                ShapeKind = (uint)p.ShapeKind,
+                PosX = p.Position.X,
+                PosY = p.Position.Y,
+                PosZ = p.Position.Z,
+                Mass = p.Mass,
+                RotX = rot.X,
+                RotY = rot.Y,
+                RotZ = rot.Z,
+                RotW = rot.W,
+                ShapeParam0 = p.ShapeParams.X,
+                ShapeParam1 = p.ShapeParams.Y,
+                ShapeParam2 = p.ShapeParams.Z,
+                Friction = p.Friction,
+                JointPosX = p.JointPosition.X,
+                JointPosY = p.JointPosition.Y,
+                JointPosZ = p.JointPosition.Z,
+                Restitution = p.Restitution,
+                JointTwistAxisX = p.JointTwistAxis.X,
+                JointTwistAxisY = p.JointTwistAxis.Y,
+                JointTwistAxisZ = p.JointTwistAxis.Z,
+                LinearDamping = p.LinearDamping,
+                JointPlaneAxisX = p.JointPlaneAxis.X,
+                JointPlaneAxisY = p.JointPlaneAxis.Y,
+                JointPlaneAxisZ = p.JointPlaneAxis.Z,
+                AngularDamping = p.AngularDamping,
+                NormalHalfConeRadians = p.NormalHalfConeRadians,
+                PlaneHalfConeRadians = p.PlaneHalfConeRadians,
+                TwistMinRadians = p.TwistMinRadians,
+                TwistMaxRadians = p.TwistMaxRadians,
+                MotorFrequency = p.MotorFrequency,
+                MotorDamping = p.MotorDamping,
+                MotorMaxTorque = p.MotorMaxTorque,
+                LayerBits = p.LayerBits == 0u ? PhysicsLayers.World : p.LayerBits,
+                CollisionMask = p.CollisionMask == 0u ? PhysicsLayers.All : p.CollisionMask,
+                Reserved = 0u,
+            };
+        }
+
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        NativePhysicsRagdollHandle outRagdoll;
+        fixed (NativePhysicsRagdollPartDesc* partsPtr = nativeParts)
+        {
+            var nativeDesc = new NativePhysicsRagdollCreateDesc
+            {
+                StructSize = (uint)sizeof(NativePhysicsRagdollCreateDesc),
+                Flags = (uint)desc.Flags,
+                InitialMode = (uint)desc.InitialMode,
+                TagId = desc.TagId,
+                PartCount = (uint)nativeParts.Length,
+                Reserved = 0u,
+                Parts = partsPtr,
+            };
+            rc = NativePhysicsMethods.atlantis_physics_ragdoll_create(_handle, in nativeDesc, out outRagdoll);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D ragdoll_create failed (code {rc}): {detail}");
+        }
+        return outRagdoll;
+    }
+
+    internal void DestroyRagdoll(NativePhysicsRagdollHandle ragdoll)
+    {
+        if (_handle == nint.Zero || !SupportsP4B) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_ragdoll_destroy(_handle, ragdoll);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D ragdoll_destroy failed (code {rc}): {detail}");
+        }
+    }
+
+    internal void SetRagdollControl(
+        NativePhysicsRagdollHandle ragdoll,
+        in Ragdoll3DControl ctrl,
+        ref NativePhysicsRagdollPartPose[] poseScratch)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP4BAbi("ragdoll_set_control");
+        int poseCount = ctrl.TargetPoses?.Length ?? 0;
+        if (poseCount > poseScratch.Length)
+            poseScratch = new NativePhysicsRagdollPartPose[Math.Max(poseCount, 16)];
+        for (int i = 0; i < poseCount; ++i)
+        {
+            Ragdoll3DPartPose p = ctrl.TargetPoses![i];
+            var r = p.Rotation == default ? System.Numerics.Quaternion.Identity : p.Rotation;
+            poseScratch[i] = new NativePhysicsRagdollPartPose
+            {
+                PosX = p.Position.X,
+                PosY = p.Position.Y,
+                PosZ = p.Position.Z,
+                Reserved = 0u,
+                RotX = r.X,
+                RotY = r.Y,
+                RotZ = r.Z,
+                RotW = r.W,
+            };
+        }
+
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        fixed (NativePhysicsRagdollPartPose* posesPtr = poseScratch)
+        {
+            var nc = new NativePhysicsRagdollControl
+            {
+                StructSize = (uint)sizeof(NativePhysicsRagdollControl),
+                Flags = (uint)ctrl.Flags,
+                Ragdoll = ragdoll,
+                Mode = (uint)ctrl.Mode,
+                DriveDeltaTime = ctrl.DriveDeltaTime,
+                TargetPoseCount = (uint)poseCount,
+                Reserved = 0u,
+                TargetPoses = poseCount > 0 ? posesPtr : null,
+            };
+            rc = NativePhysicsMethods.atlantis_physics_ragdoll_set_control(_handle, in nc);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D ragdoll_set_control failed (code {rc}): {detail}");
+        }
+    }
+
+    internal void AddRagdollImpulse(NativePhysicsRagdollHandle ragdoll, int partIndex, System.Numerics.Vector3 impulse)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP4BAbi("ragdoll_add_impulse");
+        float* imp = stackalloc float[3];
+        imp[0] = impulse.X;
+        imp[1] = impulse.Y;
+        imp[2] = impulse.Z;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_ragdoll_add_impulse(_handle, ragdoll, partIndex, imp);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D ragdoll_add_impulse failed (code {rc}): {detail}");
+        }
+    }
+
+    internal int ReadRagdollPoses(
+        NativePhysicsRagdollHandle ragdoll,
+        Span<NativePhysicsRagdollPartState> outStates,
+        out int requiredParts)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        requiredParts = 0;
+        if (!SupportsP4B) return 0;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        uint count;
+        uint req;
+        fixed (NativePhysicsRagdollPartState* ptr = outStates)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_ragdoll_read_poses(
+                _handle, ragdoll, outStates.IsEmpty ? null : ptr, (uint)outStates.Length, out count, out req);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        requiredParts = (int)req;
+        if (rc == ResultOk) return (int)count;
+        if (rc == ResultRefused && req > (uint)outStates.Length) return -1;
+        string detail = NativeRuntimeBridge.LastError();
+        throw new InvalidOperationException($"Physics3D ragdoll_read_poses failed (code {rc}): {detail}");
+    }
+
+    internal NativePhysicsVehicleHandle CreateVehicle(
+        in Vehicle3DCreateDesc desc,
+        NativePhysicsBodyHandle nativeChassis)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP4BAbi("vehicle_create");
+        if (desc.Wheels is null || desc.Wheels.Length == 0 || desc.Wheels.Length > NativePhysicsConstants.VehicleMaxWheels)
+            throw new ArgumentException("Vehicle3DCreateDesc.Wheels length must be in [1, 16].");
+
+        var nativeWheels = new NativePhysicsVehicleWheelDesc[desc.Wheels.Length];
+        uint wheelStructSize = (uint)sizeof(NativePhysicsVehicleWheelDesc);
+        for (int i = 0; i < desc.Wheels.Length; ++i)
+        {
+            ref readonly Vehicle3DWheelDesc w = ref desc.Wheels[i];
+            var suspDir = w.SuspensionDirection == default ? -System.Numerics.Vector3.UnitY : w.SuspensionDirection;
+            var steerAx = w.SteeringAxis == default ? System.Numerics.Vector3.UnitY : w.SteeringAxis;
+            var wheelUp = w.WheelUp == default ? System.Numerics.Vector3.UnitY : w.WheelUp;
+            var wheelFwd = w.WheelForward == default ? System.Numerics.Vector3.UnitZ : w.WheelForward;
+            nativeWheels[i] = new NativePhysicsVehicleWheelDesc
+            {
+                StructSize = wheelStructSize,
+                Flags = 0u,
+                VisualEntityGeneration = w.VisualEntity.Generation,
+                VisualEntity = NativeGuid.FromEntity(w.VisualEntity.Guid),
+                PosX = w.Position.X,
+                PosY = w.Position.Y,
+                PosZ = w.Position.Z,
+                SuspensionMinLength = w.SuspensionMinLength,
+                ForcePtX = w.SuspensionForcePoint.X,
+                ForcePtY = w.SuspensionForcePoint.Y,
+                ForcePtZ = w.SuspensionForcePoint.Z,
+                SuspensionMaxLength = w.SuspensionMaxLength,
+                SuspDirX = suspDir.X,
+                SuspDirY = suspDir.Y,
+                SuspDirZ = suspDir.Z,
+                SuspensionPreloadLength = w.SuspensionPreloadLength,
+                SteerAxisX = steerAx.X,
+                SteerAxisY = steerAx.Y,
+                SteerAxisZ = steerAx.Z,
+                SuspensionFrequency = w.SuspensionFrequency,
+                WheelUpX = wheelUp.X,
+                WheelUpY = wheelUp.Y,
+                WheelUpZ = wheelUp.Z,
+                SuspensionDamping = w.SuspensionDamping,
+                WheelFwdX = wheelFwd.X,
+                WheelFwdY = wheelFwd.Y,
+                WheelFwdZ = wheelFwd.Z,
+                Radius = w.Radius,
+                Width = w.Width,
+                Inertia = w.Inertia > 0.0f ? w.Inertia : 0.9f,
+                AngularDamping = w.AngularDamping,
+                MaxSteerAngleRadians = w.MaxSteerAngleRadians,
+                MaxBrakeTorque = w.MaxBrakeTorque,
+                MaxHandBrakeTorque = w.MaxHandBrakeTorque,
+                LongitudinalFrictionScale = w.LongitudinalFrictionScale > 0.0f ? w.LongitudinalFrictionScale : 1.0f,
+                LateralFrictionScale = w.LateralFrictionScale > 0.0f ? w.LateralFrictionScale : 1.0f,
+            };
+        }
+
+        var up = desc.Up == default ? System.Numerics.Vector3.UnitY : desc.Up;
+        var fwd = desc.Forward == default ? System.Numerics.Vector3.UnitZ : desc.Forward;
+        int diffCount = Math.Min(desc.Differentials?.Length ?? 0, (int)NativePhysicsConstants.VehicleMaxDifferentials);
+        int arbCount = Math.Min(desc.AntiRollBars?.Length ?? 0, (int)NativePhysicsConstants.VehicleMaxAntiRollBars);
+
+        static NativePhysicsVehicleDifferentialDesc PackDiff(Vehicle3DDifferentialDesc d) => new()
+        {
+            LeftWheel = d.LeftWheel,
+            RightWheel = d.RightWheel,
+            DifferentialRatio = d.DifferentialRatio,
+            LeftRightSplit = d.LeftRightSplit,
+            LimitedSlipRatio = d.LimitedSlipRatio,
+            EngineTorqueRatio = d.EngineTorqueRatio,
+        };
+        static NativePhysicsVehicleAntiRollBarDesc PackArb(Vehicle3DAntiRollBarDesc b) => new()
+        {
+            LeftWheel = b.LeftWheel,
+            RightWheel = b.RightWheel,
+            Stiffness = b.Stiffness,
+        };
+
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        NativePhysicsVehicleHandle outVeh;
+        fixed (NativePhysicsVehicleWheelDesc* wheelsPtr = nativeWheels)
+        {
+            var nv = new NativePhysicsVehicleCreateDesc
+            {
+                StructSize = (uint)sizeof(NativePhysicsVehicleCreateDesc),
+                Flags = (uint)desc.Flags,
+                ChassisBody = nativeChassis,
+                TagId = desc.TagId,
+                CollisionTesterKind = (uint)desc.CollisionTesterKind,
+                WheelCollisionMask = desc.WheelCollisionMask == 0u ? PhysicsLayers.World : desc.WheelCollisionMask,
+                TransmissionMode = (uint)desc.TransmissionMode,
+                UpX = up.X,
+                UpY = up.Y,
+                UpZ = up.Z,
+                MaxPitchRollAngleRadians = desc.MaxPitchRollAngleRadians > 0.0f ? desc.MaxPitchRollAngleRadians : (MathF.PI / 3.0f),
+                FwdX = fwd.X,
+                FwdY = fwd.Y,
+                FwdZ = fwd.Z,
+                CollisionTesterRadius = desc.CollisionTesterRadius > 0.0f ? desc.CollisionTesterRadius : 0.25f,
+                EngineMaxTorque = desc.EngineMaxTorque > 0.0f ? desc.EngineMaxTorque : 500.0f,
+                EngineMinRpm = desc.EngineMinRpm > 0.0f ? desc.EngineMinRpm : 1000.0f,
+                EngineMaxRpm = desc.EngineMaxRpm > 0.0f ? desc.EngineMaxRpm : 6000.0f,
+                EngineInertia = desc.EngineInertia > 0.0f ? desc.EngineInertia : 0.5f,
+                EngineAngularDamping = desc.EngineAngularDamping,
+                ShiftUpRpm = desc.ShiftUpRpm > 0.0f ? desc.ShiftUpRpm : 4000.0f,
+                ShiftDownRpm = desc.ShiftDownRpm > 0.0f ? desc.ShiftDownRpm : 2000.0f,
+                ClutchStrength = desc.ClutchStrength > 0.0f ? desc.ClutchStrength : 10.0f,
+                SwitchTime = desc.SwitchTime > 0.0f ? desc.SwitchTime : 0.2f,
+                DifferentialLimitedSlipRatio = desc.DifferentialLimitedSlipRatio > 1.0f ? desc.DifferentialLimitedSlipRatio : 1.4f,
+                DifferentialCount = (uint)diffCount,
+                AntiRollBarCount = (uint)arbCount,
+                Diff0 = diffCount > 0 ? PackDiff(desc.Differentials![0]) : default,
+                Diff1 = diffCount > 1 ? PackDiff(desc.Differentials![1]) : default,
+                Diff2 = diffCount > 2 ? PackDiff(desc.Differentials![2]) : default,
+                Diff3 = diffCount > 3 ? PackDiff(desc.Differentials![3]) : default,
+                AntiRoll0 = arbCount > 0 ? PackArb(desc.AntiRollBars![0]) : default,
+                AntiRoll1 = arbCount > 1 ? PackArb(desc.AntiRollBars![1]) : default,
+                AntiRoll2 = arbCount > 2 ? PackArb(desc.AntiRollBars![2]) : default,
+                AntiRoll3 = arbCount > 3 ? PackArb(desc.AntiRollBars![3]) : default,
+                WheelCount = (uint)nativeWheels.Length,
+                Reserved = 0u,
+                Wheels = wheelsPtr,
+            };
+            rc = NativePhysicsMethods.atlantis_physics_vehicle_create(_handle, in nv, out outVeh);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D vehicle_create failed (code {rc}): {detail}");
+        }
+        return outVeh;
+    }
+
+    internal void DestroyVehicle(NativePhysicsVehicleHandle vehicle)
+    {
+        if (_handle == nint.Zero || !SupportsP4B) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_vehicle_destroy(_handle, vehicle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D vehicle_destroy failed (code {rc}): {detail}");
+        }
+    }
+
+    internal void SetVehicleControls(ReadOnlySpan<NativePhysicsVehicleControl> controls)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        if (controls.IsEmpty) return;
+        EnsureP4BAbi("vehicle_set_controls");
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        uint failedIndex;
+        fixed (NativePhysicsVehicleControl* ptr = controls)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_vehicle_set_controls(_handle, ptr, (uint)controls.Length, out failedIndex);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D vehicle_set_controls failed at index {failedIndex} (code {rc}): {detail}");
+        }
+    }
+
+    internal int ReadVehicleStates(ref NativePhysicsVehicleState[] buffer)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        if (!SupportsP4B) return 0;
+        while (true)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            int rc;
+            uint count;
+            uint required;
+            fixed (NativePhysicsVehicleState* ptr = buffer)
+            {
+                rc = NativePhysicsMethods.atlantis_physics_vehicle_read_states(
+                    _handle, buffer.Length == 0 ? null : ptr, (uint)buffer.Length, out count, out required);
+            }
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+            if (rc == ResultOk) return (int)count;
+            if (rc == ResultRefused && required > (uint)buffer.Length)
+            {
+                buffer = new NativePhysicsVehicleState[Math.Max((int)required, buffer.Length == 0 ? 8 : buffer.Length * 2)];
+                continue;
+            }
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D vehicle_read_states failed (code {rc}): {detail}");
+        }
+    }
+
+    internal int ReadVehicleWheelStates(
+        NativePhysicsVehicleHandle vehicle,
+        Span<NativePhysicsVehicleWheelState> outWheels,
+        out int requiredWheels)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        requiredWheels = 0;
+        if (!SupportsP4B) return 0;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        uint count;
+        uint req;
+        fixed (NativePhysicsVehicleWheelState* ptr = outWheels)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_vehicle_read_wheel_states(
+                _handle, vehicle, outWheels.IsEmpty ? null : ptr, (uint)outWheels.Length, out count, out req);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        requiredWheels = (int)req;
+        if (rc == ResultOk) return (int)count;
+        if (rc == ResultRefused && req > (uint)outWheels.Length) return -1;
+        string detail = NativeRuntimeBridge.LastError();
+        throw new InvalidOperationException($"Physics3D vehicle_read_wheel_states failed (code {rc}): {detail}");
     }
 
     public void Dispose()

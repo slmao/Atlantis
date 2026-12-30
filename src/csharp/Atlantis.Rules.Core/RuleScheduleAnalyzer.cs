@@ -27,11 +27,12 @@ public static class RuleScheduleAnalyzer
         {
             ulong dwell = item.MaxDwellTicks > 0 ? item.MaxDwellTicks : 1UL;
             ulong iStart = item.AtTick;
-            ulong iEnd = item.AtTick + dwell;
-            if (iEnd <= start || iStart >= end) continue;
+            // Overflow-safe interval overlap check against [start, end) without wrapping iStart + dwell.
+            if (iStart >= end) continue;
+            if (iStart < start && dwell <= start - iStart) continue;
 
             ulong clampedStart = Math.Max(iStart, start);
-            ulong clampedEnd = Math.Min(iEnd, end);
+            ulong clampedEnd = dwell >= end - iStart ? end : iStart + dwell;
             deltas[clampedStart] = deltas.GetValueOrDefault(clampedStart) + 1;
             deltas[clampedEnd] = deltas.GetValueOrDefault(clampedEnd) - 1;
 

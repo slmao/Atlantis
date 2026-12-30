@@ -264,10 +264,36 @@ internal static class GltfBundleWriter
                 int? occTex = GetOrAddTexture(mat.OcclusionTextureGuid, mat.Filter, mat.AddressMode);
                 if (occTex.HasValue) gm["occlusionTexture"] = new Dictionary<string, int> { ["index"] = occTex.Value };
 
+                var matExts = new Dictionary<string, object>();
+                var usedForMat = new List<string>();
+
                 int? emTex = GetOrAddTexture(mat.EmissiveTextureGuid, mat.Filter, mat.AddressMode);
-                bool hasEmissive = emTex.HasValue || mat.EmissiveFactor.Any(static v => v > 0f);
+                float[] rawEm = mat.EmissiveFactor.Select(static v => float.IsFinite(v) && v > 0f ? v : 0f).ToArray();
+                float maxEm = MathF.Max(rawEm[0], MathF.Max(rawEm[1], rawEm[2]));
+                bool hasEmissive = emTex.HasValue || maxEm > 0f;
                 if (hasEmissive)
-                    gm["emissiveFactor"] = mat.EmissiveFactor.Select(GltfTransformMath.CleanZero).ToArray();
+                {
+                    if (maxEm > 1f)
+                    {
+                        // Normalize HDR emissive into [0,1] and carry scalar multiplier via KHR_materials_emissive_strength (M10).
+                        gm["emissiveFactor"] = new[]
+                        {
+                            GltfTransformMath.CleanZero(Math.Clamp(rawEm[0] / maxEm, 0f, 1f)),
+                            GltfTransformMath.CleanZero(Math.Clamp(rawEm[1] / maxEm, 0f, 1f)),
+                            GltfTransformMath.CleanZero(Math.Clamp(rawEm[2] / maxEm, 0f, 1f)),
+                        };
+                        matExts["KHR_materials_emissive_strength"] = new Dictionary<string, object>
+                        {
+                            ["emissiveStrength"] = GltfTransformMath.CleanZero(maxEm),
+                        };
+                        extensionsUsed.Add("KHR_materials_emissive_strength");
+                        usedForMat.Add("KHR_materials_emissive_strength");
+                    }
+                    else
+                    {
+                        gm["emissiveFactor"] = rawEm.Select(GltfTransformMath.CleanZero).ToArray();
+                    }
+                }
                 if (emTex.HasValue)
                     gm["emissiveTexture"] = new Dictionary<string, int> { ["index"] = emTex.Value };
 
@@ -282,8 +308,6 @@ internal static class GltfBundleWriter
                 }
                 if (mat.DoubleSided) gm["doubleSided"] = true;
 
-                var matExts = new Dictionary<string, object>();
-                var usedForMat = new List<string>();
                 if (mat.ShadingKind == "pbr_clearcoat" && mat.ClearcoatFactor.HasValue)
                 {
                     matExts["KHR_materials_clearcoat"] = new Dictionary<string, object>

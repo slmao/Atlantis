@@ -366,11 +366,29 @@ public static class Program
 
             var emRes = WebExporter.ExportFromProjectDir(repoRoot, new WebExportOptions(Path.Combine(tempRoot, "emissive"), SceneRelativePath: "assets/scenes/emissive_demo.scene.txt"));
             Check(emRes.Ok, $"WE-11 emissive_demo export ok ({emRes.Message})");
-            using (JsonDocument d = JsonDocument.Parse(File.ReadAllText(emRes.Data!.GltfPath)))
+            Check(emRes.Data!.ExtensionsUsed is not null && emRes.Data.ExtensionsUsed.Contains("KHR_materials_emissive_strength"),
+                "WE-11 M10 emissive_demo declares KHR_materials_emissive_strength in extensionsUsed");
+            using (JsonDocument d = JsonDocument.Parse(File.ReadAllText(emRes.Data.GltfPath)))
             {
-                Check(d.RootElement.GetProperty("materials").EnumerateArray().Any(static m =>
+                JsonElement mats = d.RootElement.GetProperty("materials");
+                Check(mats.EnumerateArray().Any(static m =>
                     m.TryGetProperty("emissiveFactor", out _) && m.TryGetProperty("normalTexture", out _)),
                     "WE-11 emissive_demo emits emissiveFactor and normalTexture");
+                // M10: Every emissiveFactor component must be in [0,1] and reconstruct exact HDR emissive via KHR_materials_emissive_strength.
+                foreach (JsonElement m in mats.EnumerateArray())
+                {
+                    if (!m.TryGetProperty("emissiveFactor", out JsonElement ef)) continue;
+                    float[] f = ReadFloats(ef);
+                    Check(f.All(static v => v >= 0f && v <= 1f), $"WE-11 M10 emissiveFactor in [0,1] for {m.GetProperty("name").GetString()}");
+                    float str = m.TryGetProperty("extensions", out JsonElement ex) && ex.TryGetProperty("KHR_materials_emissive_strength", out JsonElement es)
+                        ? es.GetProperty("emissiveStrength").GetSingle()
+                        : 1f;
+                    string mn = m.GetProperty("name").GetString() ?? "";
+                    if (mn == "emissive_demo_blue")
+                        Check(MaxDiff(new[] { f[0] * str, f[1] * str, f[2] * str }, new[] { 0.2f, 0.3f, 2.5f }) < 1e-4f, "WE-11 M10 blue HDR emissive reconstructed");
+                    if (mn == "emissive_demo_orange")
+                        Check(MaxDiff(new[] { f[0] * str, f[1] * str, f[2] * str }, new[] { 4.0f, 0.5f, 0.0f }) < 1e-4f, "WE-11 M10 orange HDR emissive reconstructed");
+                }
             }
 
             var unlitRes = WebExporter.ExportFromProjectDir(repoRoot, new WebExportOptions(Path.Combine(tempRoot, "unlit"), SceneRelativePath: "assets/scenes/material_demo.scene.txt"));
@@ -438,8 +456,60 @@ public static class Program
             string viewerHtml = File.ReadAllText(ruA.Data.ViewerIndexPath);
             string viewerJs = File.ReadAllText(Path.Combine(ruinsOutA, "viewer", "viewer.js"));
             Check(viewerHtml.Contains("toggleMaterialMode", StringComparison.Ordinal) && viewerHtml.Contains("animClipSelect", StringComparison.Ordinal)
-                && viewerJs.Contains("AnimationMixer", StringComparison.Ordinal) && viewerJs.Contains("showProtectionColors", StringComparison.Ordinal),
-                "WE-14 viewer shell includes PBR/Protection toggle and THREE.AnimationMixer clip controls");
+                && viewerJs.Contains("AnimationMixer", StringComparison.Ordinal) && viewerJs.Contains("showProtectionColors", StringComparison.Ordinal)
+                && viewerJs.Contains("targetContentDigest === objectMap?.provenance?.contentDigest", StringComparison.Ordinal),
+                "WE-14 viewer shell includes PBR/Protection toggle, AnimationMixer controls, and M09 diff digest validation");
+
+            // M09: Reusing an output directory without comparison base removes stale tool-owned diff_overlay.json.
+            string reuseWsDir = Path.Combine(tempRoot, "m09_ws");
+            string reuseOutDir = Path.Combine(tempRoot, "m09_out");
+            Check(ExperimentWorkspace.Init(sampleDir, reuseWsDir).Ok, "M09 init workspace");
+            var reuseWs = new ExperimentWorkspace(reuseWsDir);
+            var reuseProp = reuseWs.ProposeScenePatch(new ScenePatchRequest(1, new[] { new SceneEntityEdit("32800000-0000-4000-8000-000000000301", Position: new[] { 3.5f, 0.4f, -2.5f }) }));
+            Check(reuseProp.Ok, "M09 propose candidate");
+            var reuseCandExp = WebExporter.ExportFromWorkspace(reuseWs, new WebExportOptions(reuseOutDir, CandidateId: reuseProp.Data!.CandidateId));
+            Check(reuseCandExp.Ok && File.Exists(Path.Combine(reuseOutDir, "diff_overlay.json")), "M09 candidate export creates diff_overlay.json");
+            var reuseV1Exp = WebExporter.ExportFromWorkspace(reuseWs, new WebExportOptions(reuseOutDir, Version: 1));
+            Check(reuseV1Exp.Ok && reuseV1Exp.Data!.DiffOverlayPath is null && !File.Exists(Path.Combine(reuseOutDir, "diff_overlay.json")),
+                "M09 re-exporting v1 to same directory removes stale diff_overlay.json");
+
+            // M11: Equivalent glTF joint node column-major matrix produces identical joint TRS as translation/rotation/scale; shear rejected.
+            string ruinsMatCopy = Path.Combine(tempRoot, "ruins_m11");
+            CopyDirFiltered(ruinsDir, ruinsMatCopy);
+            string heroGltfPath = Path.Combine(ruinsMatCopy, "content", "ruins_hero", "ruins_hero.gltf");
+            using (JsonDocument hDoc = JsonDocument.Parse(File.ReadAllText(heroGltfPath)))
+            {
+                var nodeDict = JsonSerializer.Deserialize<System.Text.Json.Nodes.JsonObject>(hDoc.RootElement.GetRawText())!;
+                var headNode = nodeDict["nodes"]![3]!.AsObject();
+                var origT = headNode["translation"]!.AsArray().Select(static x => x!.GetValue<float>()).ToArray();
+                headNode.Remove("translation");
+                headNode["matrix"] = new System.Text.Json.Nodes.JsonArray(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, origT[0], origT[1], origT[2], 1);
+                File.WriteAllText(heroGltfPath, nodeDict.ToJsonString());
+            }
+            var ruMat = WebExporter.ExportFromProjectDir(ruinsMatCopy, new WebExportOptions(Path.Combine(tempRoot, "ruins_m11_out"), SceneRelativePath: "assets/scenes/ruins_level.scene.txt"));
+            Check(ruMat.Ok, $"M11 RuinsAdventure equivalent matrix export ok ({ruMat.Message})");
+            using (JsonDocument refDoc = JsonDocument.Parse(File.ReadAllText(ruA.Data.GltfPath)))
+            using (JsonDocument matDoc = JsonDocument.Parse(File.ReadAllText(ruMat.Data!.GltfPath)))
+            {
+                float[][] refHeads = refDoc.RootElement.GetProperty("nodes").EnumerateArray()
+                    .Where(static n => n.TryGetProperty("name", out var nm) && (nm.GetString() ?? "").Contains("head", StringComparison.OrdinalIgnoreCase))
+                    .Select(static n => ReadFloats(n.GetProperty("translation"))).ToArray();
+                float[][] matHeads = matDoc.RootElement.GetProperty("nodes").EnumerateArray()
+                    .Where(static n => n.TryGetProperty("name", out var nm) && (nm.GetString() ?? "").Contains("head", StringComparison.OrdinalIgnoreCase))
+                    .Select(static n => ReadFloats(n.GetProperty("translation"))).ToArray();
+                Check(refHeads.Length == matHeads.Length && refHeads.Length == 2
+                    && MaxDiff(refHeads[0], matHeads[0]) < 1e-5f && MaxDiff(refHeads[1], matHeads[1]) < 1e-5f,
+                    "M11 equivalent matrix joint produces identical Head translation vectors");
+            }
+            using (JsonDocument hDoc2 = JsonDocument.Parse(File.ReadAllText(heroGltfPath)))
+            {
+                var nodeDict = JsonSerializer.Deserialize<System.Text.Json.Nodes.JsonObject>(hDoc2.RootElement.GetRawText())!;
+                var headNode = nodeDict["nodes"]![3]!.AsObject();
+                headNode["matrix"] = new System.Text.Json.Nodes.JsonArray(1, 0.5f, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.38f, 0, 1);
+                File.WriteAllText(heroGltfPath, nodeDict.ToJsonString());
+            }
+            var ruShear = WebExporter.ExportFromProjectDir(ruinsMatCopy, new WebExportOptions(Path.Combine(tempRoot, "ruins_m11_shear"), SceneRelativePath: "assets/scenes/ruins_level.scene.txt"));
+            Check(!ruShear.Ok, "M11 unsupported shear matrix on joint node is explicitly rejected");
 
             if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
             {
@@ -464,6 +534,19 @@ public static class Program
         finally
         {
             try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    private static void CopyDirFiltered(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string f in Directory.EnumerateFiles(src))
+            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), overwrite: true);
+        foreach (string d in Directory.EnumerateDirectories(src))
+        {
+            string name = Path.GetFileName(d);
+            if (name is "bin" or "obj" or ".atlantis" or "dist") continue;
+            CopyDirFiltered(d, Path.Combine(dst, name));
         }
     }
 

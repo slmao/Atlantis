@@ -58,7 +58,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsPbrDecals => _abiMinor >= 38u;
     internal bool SupportsSkyAtmosphere => _abiMinor >= 40u;
     internal bool SupportsGiDebugViews => _abiMinor >= 41u;
-    internal bool SupportsSurfaceRealism => _abiMinor >= 43u;
+    internal bool SupportsSurfaceRealism => _abiMinor >= 44u;
 
     internal static nint ActiveHandle
     {

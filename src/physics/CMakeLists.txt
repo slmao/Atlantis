@@ -4,6 +4,7 @@ add_library(atlantis_physics STATIC
   src/joint_constraints.cpp
   src/jolt_runtime.cpp
   src/physics_world.cpp
+  src/ragdoll_and_vehicle.cpp
   src/shape_cooking.cpp
 )
 add_library(Atlantis::Physics ALIAS atlantis_physics)

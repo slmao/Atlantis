@@ -4219,7 +4219,219 @@ TEST_CASE("Standalone C ABI v1.42 3D physics joints lifecycle, motor controls, b
   atlantis_physics_world_destroy(world);
 }
 
-TEST_CASE("Spec 0360 C ABI v1.43 surface realism validation and live headless Deferred round-trip",
+TEST_CASE("Standalone C ABI v1.43 3D physics ragdoll & wheeled vehicle lifecycle, controls, debug lines work zero-GPU",
+          "[runtime_capi][physics3d]") {
+  REQUIRE(atlantis_physics_is_available() == 1u);
+
+  uint32_t major = 0u, minor = 0u, patch = 0u;
+  atlantis_rt_abi_version(&major, &minor, &patch);
+  CHECK(major == 1u);
+  CHECK(minor >= 43u);
+
+  AtlantisPhysicsWorldConfigV1 cfg{};
+  cfg.struct_size = sizeof(AtlantisPhysicsWorldConfigV1);
+  cfg.gravity[1] = -9.81f;
+  cfg.max_bodies = 64u;
+  cfg.max_body_pairs = 512u;
+  cfg.max_contact_constraints = 512u;
+  cfg.temp_allocator_bytes = 512u * 1024u;
+
+  AtlantisPhysicsWorld* world = nullptr;
+  REQUIRE(atlantis_physics_world_create(&cfg, &world) == ATLANTIS_RESULT_OK);
+
+  // Create static floor and dynamic vehicle chassis.
+  AtlantisPhysicsCommandV3 cmds[2]{};
+  for (int i = 0; i < 2; ++i) {
+    cmds[i].struct_size = sizeof(AtlantisPhysicsCommandV3);
+    cmds[i].kind = ATLANTIS_PHYSICS_CMD_CREATE_BODY;
+    cmds[i].entity_guid.bytes[0] = 0x43u;
+    cmds[i].entity_guid.bytes[15] = static_cast<uint8_t>(i + 1);
+    cmds[i].entity_generation = 7u;
+    cmds[i].shape_kind = ATLANTIS_PHYSICS_SHAPE_BOX;
+    cmds[i].flags = ATLANTIS_PHYSICS_CMD_V2_FLAG_ENABLED;
+    cmds[i].layer_bits = (i == 0) ? 1u : 2u;
+    cmds[i].collision_mask = 0xFFFFFFFFu;
+    cmds[i].gravity_factor = 1.0f;
+    cmds[i].friction = 0.85f;
+    cmds[i].rotation[3] = 1.0f;
+    cmds[i].scale[0] = 1.0f;
+    cmds[i].scale[1] = 1.0f;
+    cmds[i].scale[2] = 1.0f;
+  }
+  cmds[0].motion_type = ATLANTIS_PHYSICS_MOTION_STATIC;
+  cmds[0].position[1] = -0.5f;
+  cmds[0].shape_params[0] = 100.0f;
+  cmds[0].shape_params[1] = 0.5f;
+  cmds[0].shape_params[2] = 100.0f;
+  cmds[1].motion_type = ATLANTIS_PHYSICS_MOTION_DYNAMIC;
+  cmds[1].position[1] = 0.95f;
+  cmds[1].local_center[1] = -0.35f;
+  cmds[1].shape_params[0] = 0.95f;
+  cmds[1].shape_params[1] = 0.35f;
+  cmds[1].shape_params[2] = 2.15f;
+  cmds[1].mass = 1350.0f;
+  AtlantisPhysicsBodyHandle bodies[2]{};
+  REQUIRE(atlantis_physics_apply_commands_v3(world, cmds, 2u, bodies, nullptr) == ATLANTIS_RESULT_OK);
+
+  // Create 3-part articulated ragdoll.
+  AtlantisPhysicsRagdollPartDescV1 parts[3]{};
+  for (int i = 0; i < 3; ++i) {
+    parts[i].struct_size = sizeof(AtlantisPhysicsRagdollPartDescV1);
+    parts[i].entity.bytes[0] = 0x44u;
+    parts[i].entity.bytes[15] = static_cast<uint8_t>(i + 1);
+    parts[i].entity_generation = 3u;
+    parts[i].parent_index = i - 1;
+    parts[i].joint_kind = (i == 0) ? ATLANTIS_PHYSICS_RAGDOLL_JOINT_NONE : ATLANTIS_PHYSICS_RAGDOLL_JOINT_SWING_TWIST;
+    parts[i].shape_kind = ATLANTIS_PHYSICS_SHAPE_BOX;
+    parts[i].position[0] = 8.0f;
+    parts[i].position[1] = 1.0f + 0.35f * static_cast<float>(i);
+    parts[i].rotation[3] = 1.0f;
+    parts[i].shape_params[0] = 0.16f;
+    parts[i].shape_params[1] = 0.15f;
+    parts[i].shape_params[2] = 0.12f;
+    parts[i].mass = 8.0f;
+    parts[i].friction = 0.5f;
+    parts[i].joint_position[0] = 8.0f;
+    parts[i].joint_position[1] = 0.85f + 0.35f * static_cast<float>(i);
+    parts[i].joint_twist_axis[1] = 1.0f;
+    parts[i].joint_plane_axis[0] = 1.0f;
+    parts[i].normal_half_cone_radians = 0.5f;
+    parts[i].plane_half_cone_radians = 0.5f;
+    parts[i].twist_min_radians = -0.4f;
+    parts[i].twist_max_radians = 0.4f;
+    parts[i].motor_frequency = 8.0f;
+    parts[i].motor_damping = 1.0f;
+    parts[i].motor_max_torque = 120.0f;
+    parts[i].layer_bits = 4u;
+    parts[i].collision_mask = 0xFFFFFFFFu;
+  }
+  AtlantisPhysicsRagdollCreateDescV1 rDesc{};
+  rDesc.struct_size = sizeof(AtlantisPhysicsRagdollCreateDescV1);
+  rDesc.flags = ATLANTIS_PHYSICS_RAGDOLL_CREATE_FLAG_DISABLE_PARENT_CHILD_COLLISION |
+                ATLANTIS_PHYSICS_RAGDOLL_CREATE_FLAG_STABILIZE;
+  rDesc.initial_mode = ATLANTIS_PHYSICS_RAGDOLL_MODE_DYNAMIC;
+  rDesc.tag_id = 801u;
+  rDesc.part_count = 3u;
+  rDesc.parts = parts;
+  AtlantisPhysicsRagdollHandle rH{};
+  REQUIRE(atlantis_physics_ragdoll_create(world, &rDesc, &rH) == ATLANTIS_RESULT_OK);
+
+  const float imp[3] = {45.0f, 5.0f, 0.0f};
+  REQUIRE(atlantis_physics_ragdoll_add_impulse(world, rH, 2, imp) == ATLANTIS_RESULT_OK);
+
+  // Create 4-wheel vehicle on chassis bodies[1].
+  AtlantisPhysicsVehicleWheelDescV1 wheels[4]{};
+  const float wx[4] = {-0.95f, 0.95f, -0.95f, 0.95f};
+  const float wz[4] = {1.45f, 1.45f, -1.45f, -1.45f};
+  for (int i = 0; i < 4; ++i) {
+    wheels[i].struct_size = sizeof(AtlantisPhysicsVehicleWheelDescV1);
+    wheels[i].visual_entity.bytes[0] = 0x45u;
+    wheels[i].visual_entity.bytes[15] = static_cast<uint8_t>(i + 1);
+    wheels[i].visual_entity_generation = 9u;
+    wheels[i].position[0] = wx[i];
+    wheels[i].position[1] = -0.15f;
+    wheels[i].position[2] = wz[i];
+    wheels[i].suspension_force_point[0] = wx[i];
+    wheels[i].suspension_force_point[1] = -0.15f;
+    wheels[i].suspension_force_point[2] = wz[i];
+    wheels[i].suspension_direction[1] = -1.0f;
+    wheels[i].steering_axis[1] = 1.0f;
+    wheels[i].wheel_up[1] = 1.0f;
+    wheels[i].wheel_forward[2] = 1.0f;
+    wheels[i].suspension_min_length = 0.15f;
+    wheels[i].suspension_max_length = 0.55f;
+    wheels[i].suspension_preload_length = 0.05f;
+    wheels[i].suspension_frequency = 1.8f;
+    wheels[i].suspension_damping = 0.65f;
+    wheels[i].radius = 0.36f;
+    wheels[i].width = 0.24f;
+    wheels[i].inertia = 0.9f;
+    wheels[i].angular_damping = 0.2f;
+    wheels[i].max_steer_angle_radians = (i < 2) ? 0.5f : 0.0f;
+    wheels[i].max_brake_torque = 1800.0f;
+    wheels[i].max_hand_brake_torque = (i >= 2) ? 3500.0f : 0.0f;
+    wheels[i].longitudinal_friction_scale = 1.2f;
+    wheels[i].lateral_friction_scale = 1.3f;
+  }
+  AtlantisPhysicsVehicleCreateDescV1 vDesc{};
+  vDesc.struct_size = sizeof(AtlantisPhysicsVehicleCreateDescV1);
+  vDesc.flags = ATLANTIS_PHYSICS_VEHICLE_CREATE_FLAG_ENABLED;
+  vDesc.chassis_body = bodies[1];
+  vDesc.tag_id = 802u;
+  vDesc.collision_tester_kind = ATLANTIS_PHYSICS_VEHICLE_TESTER_CAST_CYLINDER;
+  vDesc.wheel_collision_mask = 1u;
+  vDesc.transmission_mode = ATLANTIS_PHYSICS_VEHICLE_TRANSMISSION_AUTO;
+  vDesc.up[1] = 1.0f;
+  vDesc.forward[2] = 1.0f;
+  vDesc.max_pitch_roll_angle_radians = 1.0472f;
+  vDesc.collision_tester_radius = 0.28f;
+  vDesc.engine_max_torque = 550.0f;
+  vDesc.engine_min_rpm = 1000.0f;
+  vDesc.engine_max_rpm = 6500.0f;
+  vDesc.engine_inertia = 0.5f;
+  vDesc.engine_angular_damping = 0.2f;
+  vDesc.shift_up_rpm = 4200.0f;
+  vDesc.shift_down_rpm = 2000.0f;
+  vDesc.clutch_strength = 10.0f;
+  vDesc.switch_time = 0.2f;
+  vDesc.differential_limited_slip_ratio = 1.4f;
+  vDesc.differential_count = 1u;
+  vDesc.differentials[0] = {2, 3, 3.42f, 0.5f, 1.4f, 1.0f};
+  vDesc.anti_roll_bar_count = 2u;
+  vDesc.anti_roll_bars[0] = {0, 1, 1200.0f};
+  vDesc.anti_roll_bars[1] = {2, 3, 1200.0f};
+  vDesc.wheel_count = 4u;
+  vDesc.wheels = wheels;
+  AtlantisPhysicsVehicleHandle vH{};
+  REQUIRE(atlantis_physics_vehicle_create(world, &vDesc, &vH) == ATLANTIS_RESULT_OK);
+
+  for (uint64_t tick = 1u; tick <= 90u; ++tick) {
+    AtlantisPhysicsVehicleControlV1 vc{};
+    vc.struct_size = sizeof(AtlantisPhysicsVehicleControlV1);
+    vc.flags = ATLANTIS_PHYSICS_VEHICLE_CTRL_FLAG_SET_DRIVER_INPUT | ATLANTIS_PHYSICS_VEHICLE_CTRL_FLAG_WAKE_BODY;
+    vc.vehicle = vH;
+    vc.forward = (tick > 20u) ? 1.0f : 0.0f;
+    uint32_t failed = 0u;
+    REQUIRE(atlantis_physics_vehicle_set_controls(world, &vc, 1u, &failed) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_physics_step(world, 1.0f / 60.0f, tick) == ATLANTIS_RESULT_OK);
+  }
+
+  AtlantisPhysicsRagdollPartStateV1 rStates[3]{};
+  uint32_t rCount = 0u, rReq = 0u;
+  REQUIRE(atlantis_physics_ragdoll_read_poses(world, rH, rStates, 3u, &rCount, &rReq) == ATLANTIS_RESULT_OK);
+  REQUIRE(rCount == 3u);
+  CHECK(rStates[2].position[0] > 8.1f);
+
+  AtlantisPhysicsVehicleStateV1 vStates[2]{};
+  uint32_t vCount = 0u, vReq = 0u;
+  REQUIRE(atlantis_physics_vehicle_read_states(world, vStates, 2u, &vCount, &vReq) == ATLANTIS_RESULT_OK);
+  REQUIRE(vCount == 1u);
+  CHECK(vStates[0].grounded_wheel_count == 4u);
+  CHECK(vStates[0].forward_speed_meters_per_second > 3.0f);
+
+  AtlantisPhysicsVehicleWheelStateV1 wStates[4]{};
+  uint32_t wCount = 0u, wReq = 0u;
+  REQUIRE(atlantis_physics_vehicle_read_wheel_states(world, vH, wStates, 4u, &wCount, &wReq) == ATLANTIS_RESULT_OK);
+  REQUIRE(wCount == 4u);
+  CHECK((wStates[0].flags & ATLANTIS_PHYSICS_WHEEL_STATE_FLAG_HAS_CONTACT) != 0u);
+
+  AtlantisPhysicsDebugDrawOptionsV1 dbgOpt{sizeof(AtlantisPhysicsDebugDrawOptionsV1),
+                                           ATLANTIS_PHYSICS_DEBUG_FLAG_VEHICLES, 4096u, 0u};
+  std::vector<AtlantisDebugLineV1> dbgLines(2048u);
+  uint32_t dbgCount = 0u, dbgReq = 0u;
+  REQUIRE(atlantis_physics_extract_debug_lines(world, &dbgOpt, dbgLines.data(),
+                                               static_cast<uint32_t>(dbgLines.size()), &dbgCount, &dbgReq) ==
+          ATLANTIS_RESULT_OK);
+  CHECK(dbgCount >= 64u);
+
+  REQUIRE(atlantis_physics_vehicle_destroy(world, vH) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_physics_vehicle_destroy(world, vH) == ATLANTIS_RESULT_NOT_FOUND);
+  REQUIRE(atlantis_physics_ragdoll_destroy(world, rH) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_physics_ragdoll_destroy(world, rH) == ATLANTIS_RESULT_NOT_FOUND);
+  atlantis_physics_world_destroy(world);
+}
+
+TEST_CASE("Spec 0360 C ABI v1.44 surface realism validation and live headless Deferred round-trip",
           "[runtime_capi][gpu][headless][spec0360]") {
   AtlantisSurfaceRealismV1 valid{};
   valid.struct_size = sizeof(AtlantisSurfaceRealismV1);
@@ -4234,7 +4446,7 @@ TEST_CASE("Spec 0360 C ABI v1.43 surface realism validation and live headless De
 
   AtlantisRuntimeConfig cfg{};
   cfg.struct_size = sizeof(AtlantisRuntimeConfig);
-  cfg.application_name = "CAPI Surface Realism v1.43";
+  cfg.application_name = "CAPI Surface Realism v1.44";
   cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
   cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
   cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;

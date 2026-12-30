@@ -165,4 +165,71 @@ internal static unsafe partial class NativePhysicsMethods
         uint capacity,
         out uint outCount,
         out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_ragdoll_create(
+        nint world,
+        in NativePhysicsRagdollCreateDesc desc,
+        out NativePhysicsRagdollHandle outRagdoll);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_ragdoll_destroy(
+        nint world,
+        NativePhysicsRagdollHandle ragdoll);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_ragdoll_set_control(
+        nint world,
+        in NativePhysicsRagdollControl control);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_ragdoll_add_impulse(
+        nint world,
+        NativePhysicsRagdollHandle ragdoll,
+        int partIndex,
+        float* impulse);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_ragdoll_read_poses(
+        nint world,
+        NativePhysicsRagdollHandle ragdoll,
+        NativePhysicsRagdollPartState* outStates,
+        uint capacity,
+        out uint outCount,
+        out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_vehicle_create(
+        nint world,
+        in NativePhysicsVehicleCreateDesc desc,
+        out NativePhysicsVehicleHandle outVehicle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_vehicle_destroy(
+        nint world,
+        NativePhysicsVehicleHandle vehicle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_vehicle_set_controls(
+        nint world,
+        NativePhysicsVehicleControl* controls,
+        uint count,
+        out uint outFailedIndex);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_vehicle_read_states(
+        nint world,
+        NativePhysicsVehicleState* outStates,
+        uint capacity,
+        out uint outCount,
+        out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_vehicle_read_wheel_states(
+        nint world,
+        NativePhysicsVehicleHandle vehicle,
+        NativePhysicsVehicleWheelState* outWheels,
+        uint capacity,
+        out uint outCount,
+        out uint outRequired);
 }

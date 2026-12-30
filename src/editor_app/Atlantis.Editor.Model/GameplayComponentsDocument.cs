@@ -224,6 +224,30 @@ public static class GameplayComponentsCodec
             choices = [(0, "FrequencyAndDamping"), (1, "StiffnessAndDamping"), (2, "MassNormalizedStiffnessAndDamping")];
             return true;
         }
+        else if (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, StringComparison.Ordinal))
+        {
+            if (fieldName == "DriveMode")
+            {
+                choices = [(0, "FrontWheelDrive"), (1, "RearWheelDrive"), (2, "AllWheelDrive")];
+                return true;
+            }
+            if (fieldName == "CollisionTesterKind")
+            {
+                choices = [(0, "Ray"), (1, "CastSphere"), (2, "CastCylinder")];
+                return true;
+            }
+            if (fieldName == "TransmissionMode")
+            {
+                choices = [(0, "Auto"), (1, "Manual")];
+                return true;
+            }
+        }
+        else if (string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInVehicleWheel3DTypeName, StringComparison.Ordinal) &&
+                 fieldName == "WheelSide")
+        {
+            choices = [(0, "Left"), (1, "Right")];
+            return true;
+        }
         choices = Array.Empty<(byte, string)>();
         return false;
     }
@@ -251,6 +275,8 @@ public static class GameplayComponentsCodec
         bool isFixedJoint3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName, StringComparison.Ordinal);
         bool isHingeJoint3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName, StringComparison.Ordinal);
         bool isDistanceJoint3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName, StringComparison.Ordinal);
+        bool isVehicleChassis3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, StringComparison.Ordinal);
+        bool isVehicleWheel3D = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInVehicleWheel3DTypeName, StringComparison.Ordinal);
 
         foreach (GameplayFieldSchema f in schema.Fields)
         {
@@ -330,6 +356,41 @@ public static class GameplayComponentsCodec
                 if (f.Name == "ConnectedEntity") { fields[f.Name] = GameplayFieldValue.FromEntityGuid(default); continue; }
                 if (f.Name is "MinDistance" or "MaxDistance") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, -1.0); continue; }
                 if (f.Name == "Flags") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 0x07UL); continue; }
+            }
+            else if (isVehicleChassis3D)
+            {
+                if (f.Name == "EngineMaxTorque") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 550.0); continue; }
+                if (f.Name == "EngineMinRpm") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1000.0); continue; }
+                if (f.Name == "EngineMaxRpm") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 6500.0); continue; }
+                if (f.Name == "EngineInertia") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.5); continue; }
+                if (f.Name == "ShiftUpRpm") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 4500.0); continue; }
+                if (f.Name == "ShiftDownRpm") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 2000.0); continue; }
+                if (f.Name == "ClutchStrength") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 10.0); continue; }
+                if (f.Name == "DifferentialLimitedSlipRatio") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.4); continue; }
+                if (f.Name is "AntiRollStiffnessFront" or "AntiRollStiffnessRear") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1400.0); continue; }
+                if (f.Name == "MaxPitchRollDegrees") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 60.0); continue; }
+                if (f.Name == "LocalUp") { fields[f.Name] = GameplayFieldValue.FromVector(GameplayFieldKind.Vector3, new Vector4(0.0f, 1.0f, 0.0f, 0.0f)); continue; }
+                if (f.Name == "LocalForward") { fields[f.Name] = GameplayFieldValue.FromVector(GameplayFieldKind.Vector3, new Vector4(0.0f, 0.0f, 1.0f, 0.0f)); continue; }
+                if (f.Name == "WheelCollisionMask") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 1UL); continue; }
+                if (f.Name == "Flags") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt32, 1UL); continue; }
+                if (f.Name == "DriveMode") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 2UL); continue; }
+                if (f.Name == "CollisionTesterKind") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 2UL); continue; }
+            }
+            else if (isVehicleWheel3D)
+            {
+                if (f.Name == "SuspensionDirection") { fields[f.Name] = GameplayFieldValue.FromVector(GameplayFieldKind.Vector3, new Vector4(0.0f, -1.0f, 0.0f, 0.0f)); continue; }
+                if (f.Name == "SuspensionMinLength") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.15); continue; }
+                if (f.Name == "SuspensionMaxLength") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.55); continue; }
+                if (f.Name == "SuspensionFrequency") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.8); continue; }
+                if (f.Name == "SuspensionDamping") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.65); continue; }
+                if (f.Name == "Radius") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.36); continue; }
+                if (f.Name == "Width") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.24); continue; }
+                if (f.Name == "MaxSteerDegrees") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 30.0); continue; }
+                if (f.Name == "MaxBrakeTorque") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1800.0); continue; }
+                if (f.Name == "MaxHandBrakeTorque") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 0.0); continue; }
+                if (f.Name == "LongitudinalFriction") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.25); continue; }
+                if (f.Name == "LateralFriction") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.35); continue; }
+                if (f.Name == "Flags") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 0x17UL); continue; }
             }
 
             fields[f.Name] = kind switch
@@ -929,6 +990,73 @@ public static class GameplayComponentsCodec
                 diags.Add(new("GSC005", entStr, comp.TypeName, "SpringMode", $"{cPtr}/fields/SpringMode", "SpringMode must be 0, 1, or 2."));
             if (comp.Fields.TryGetValue("Flags", out GameplayFieldValue fv) && (fv.UIntValue & ~0x0FUL) != 0UL)
                 diags.Add(new("GSC005", entStr, comp.TypeName, "Flags", $"{cPtr}/fields/Flags", "Flags contains unsupported bitflags (valid mask 0x0F)."));
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, StringComparison.Ordinal))
+        {
+            CheckPos("EngineMaxTorque");
+            CheckPos("EngineMinRpm");
+            CheckPos("EngineMaxRpm");
+            CheckPos("EngineInertia");
+            CheckPos("ClutchStrength");
+            CheckNonNeg("AntiRollStiffnessFront");
+            CheckNonNeg("AntiRollStiffnessRear");
+            if (comp.Fields.TryGetValue("EngineMinRpm", out GameplayFieldValue emin) &&
+                comp.Fields.TryGetValue("EngineMaxRpm", out GameplayFieldValue emax) &&
+                emax.FloatValue <= emin.FloatValue)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "EngineMaxRpm", $"{cPtr}/fields/EngineMaxRpm", "EngineMaxRpm must be strictly greater than EngineMinRpm."));
+            if (comp.Fields.TryGetValue("ShiftDownRpm", out GameplayFieldValue sd) &&
+                comp.Fields.TryGetValue("ShiftUpRpm", out GameplayFieldValue su) &&
+                su.FloatValue <= sd.FloatValue)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "ShiftUpRpm", $"{cPtr}/fields/ShiftUpRpm", "ShiftUpRpm must be strictly greater than ShiftDownRpm."));
+            if (comp.Fields.TryGetValue("DifferentialLimitedSlipRatio", out GameplayFieldValue lsd) &&
+                (!double.IsFinite(lsd.FloatValue) || lsd.FloatValue <= 1.0))
+                diags.Add(new("GSC005", entStr, comp.TypeName, "DifferentialLimitedSlipRatio", $"{cPtr}/fields/DifferentialLimitedSlipRatio", "DifferentialLimitedSlipRatio must be > 1.0."));
+            if (comp.Fields.TryGetValue("MaxPitchRollDegrees", out GameplayFieldValue mpr) &&
+                (!double.IsFinite(mpr.FloatValue) || mpr.FloatValue <= 0.0 || mpr.FloatValue > 180.0))
+                diags.Add(new("GSC005", entStr, comp.TypeName, "MaxPitchRollDegrees", $"{cPtr}/fields/MaxPitchRollDegrees", "MaxPitchRollDegrees must be in (0, 180]."));
+            if (comp.Fields.TryGetValue("LocalUp", out GameplayFieldValue lu) &&
+                comp.Fields.TryGetValue("LocalForward", out GameplayFieldValue lf))
+            {
+                var upV = new Vector3(lu.VectorValue.X, lu.VectorValue.Y, lu.VectorValue.Z);
+                var fwdV = new Vector3(lf.VectorValue.X, lf.VectorValue.Y, lf.VectorValue.Z);
+                if (upV.LengthSquared() <= 1e-10f || fwdV.LengthSquared() <= 1e-10f ||
+                    Vector3.Cross(Vector3.Normalize(upV), Vector3.Normalize(fwdV)).LengthSquared() <= 1e-6f)
+                    diags.Add(new("GSC005", entStr, comp.TypeName, "LocalForward", $"{cPtr}/fields/LocalForward", "LocalUp and LocalForward must be non-zero and non-collinear."));
+            }
+            if (comp.Fields.TryGetValue("DriveMode", out GameplayFieldValue dm) && dm.UIntValue > 2UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "DriveMode", $"{cPtr}/fields/DriveMode", "DriveMode must be 0, 1, or 2."));
+            if (comp.Fields.TryGetValue("CollisionTesterKind", out GameplayFieldValue ct) && ct.UIntValue > 2UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "CollisionTesterKind", $"{cPtr}/fields/CollisionTesterKind", "CollisionTesterKind must be 0, 1, or 2."));
+            if (comp.Fields.TryGetValue("TransmissionMode", out GameplayFieldValue tm) && tm.UIntValue > 1UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "TransmissionMode", $"{cPtr}/fields/TransmissionMode", "TransmissionMode must be 0 or 1."));
+            if (comp.Fields.TryGetValue("Flags", out GameplayFieldValue fv) && (fv.UIntValue & ~0x03UL) != 0UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "Flags", $"{cPtr}/fields/Flags", "Flags contains unsupported bitflags (valid mask 0x03)."));
+        }
+        else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInVehicleWheel3DTypeName, StringComparison.Ordinal))
+        {
+            CheckNonNeg("SuspensionMinLength");
+            CheckPos("SuspensionFrequency");
+            CheckNonNeg("SuspensionDamping");
+            CheckPos("Radius");
+            CheckPos("Width");
+            CheckNonNeg("MaxBrakeTorque");
+            CheckNonNeg("MaxHandBrakeTorque");
+            CheckPos("LongitudinalFriction");
+            CheckPos("LateralFriction");
+            if (comp.Fields.TryGetValue("SuspensionDirection", out GameplayFieldValue sdir) &&
+                new Vector3(sdir.VectorValue.X, sdir.VectorValue.Y, sdir.VectorValue.Z).LengthSquared() <= 1e-10f)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "SuspensionDirection", $"{cPtr}/fields/SuspensionDirection", "SuspensionDirection must be non-zero."));
+            if (comp.Fields.TryGetValue("SuspensionMinLength", out GameplayFieldValue smin) &&
+                comp.Fields.TryGetValue("SuspensionMaxLength", out GameplayFieldValue smax) &&
+                smax.FloatValue < smin.FloatValue)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "SuspensionMaxLength", $"{cPtr}/fields/SuspensionMaxLength", "SuspensionMaxLength must be >= SuspensionMinLength."));
+            if (comp.Fields.TryGetValue("MaxSteerDegrees", out GameplayFieldValue ms) &&
+                (!double.IsFinite(ms.FloatValue) || ms.FloatValue < 0.0 || ms.FloatValue > 85.0))
+                diags.Add(new("GSC005", entStr, comp.TypeName, "MaxSteerDegrees", $"{cPtr}/fields/MaxSteerDegrees", "MaxSteerDegrees must be in [0, 85]."));
+            if (comp.Fields.TryGetValue("WheelSide", out GameplayFieldValue ws) && ws.UIntValue > 1UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "WheelSide", $"{cPtr}/fields/WheelSide", "WheelSide must be 0 (Left) or 1 (Right)."));
+            if (comp.Fields.TryGetValue("Flags", out GameplayFieldValue fv) && (fv.UIntValue & ~0x1FUL) != 0UL)
+                diags.Add(new("GSC005", entStr, comp.TypeName, "Flags", $"{cPtr}/fields/Flags", "Flags contains unsupported bitflags (valid mask 0x1F)."));
         }
     }
 

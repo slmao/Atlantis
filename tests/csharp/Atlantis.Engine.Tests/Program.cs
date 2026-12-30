@@ -287,6 +287,12 @@ internal static class Program
                 case "physics3d-p4a-playground-live":
                     Physics3DP4ATests.TestPlaygroundLive(opts);
                     break;
+                case "physics3d-p4b-ragdoll-vehicle-and-sync":
+                    Physics3DP4BTests.TestRagdollVehicleAndSync(opts);
+                    break;
+                case "physics3d-p4b-timed-racing-live":
+                    Physics3DP4BTests.TestTimedRacingLive(opts);
+                    break;
                 case "generate-ruins-replays":
                     GenerateRuinsAdventureReplays(opts);
                     break;
@@ -3496,8 +3502,8 @@ internal static class Program
 
         int expectedBuiltIns = BuiltInComponents.SchemaDocument.Components.Count;
         GameplaySchemaDocument builtInOnly = BuiltInComponents.MergeIntoSchema(null);
-        Assert(expectedBuiltIns == 14 && builtInOnly.Components.Count == expectedBuiltIns,
-            $"expected {expectedBuiltIns} built-in layouts (3 legacy/VFX + 7 P2 + 1 P3 + 3 P4-A 3D physics), got {builtInOnly.Components.Count}");
+        Assert(expectedBuiltIns == 16 && builtInOnly.Components.Count == expectedBuiltIns,
+            $"expected {expectedBuiltIns} built-in layouts (3 legacy/VFX + 7 P2 + 1 P3 + 3 P4-A + 2 P4-B 3D physics), got {builtInOnly.Components.Count}");
         GameplaySchemaDocument idempotent = BuiltInComponents.MergeIntoSchema(builtInOnly);
         Assert(idempotent.Components.Count == expectedBuiltIns, "MergeIntoSchema must be idempotent");
 

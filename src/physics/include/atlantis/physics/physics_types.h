@@ -73,6 +73,28 @@ struct JointHandle {
   bool operator==(const JointHandle&) const = default;
 };
 
+// World- and generation-validated opaque handle to an articulated JPH::Ragdoll owned by a PhysicsWorld (Spec 0359 R1).
+struct RagdollHandle {
+  std::uint32_t worldId = 0u;
+  std::uint32_t slot = 0u;
+  std::uint32_t generation = 0u;
+
+  [[nodiscard]] bool isValid() const noexcept { return worldId != 0u && generation != 0u; }
+
+  bool operator==(const RagdollHandle&) const = default;
+};
+
+// World- and generation-validated opaque handle to a JPH::VehicleConstraint owned by a PhysicsWorld (Spec 0359 R2).
+struct VehicleHandle {
+  std::uint32_t worldId = 0u;
+  std::uint32_t slot = 0u;
+  std::uint32_t generation = 0u;
+
+  [[nodiscard]] bool isValid() const noexcept { return worldId != 0u && generation != 0u; }
+
+  bool operator==(const VehicleHandle&) const = default;
+};
+
 enum class CharacterGroundState : std::uint32_t {
   OnGround = 0u,
   OnSteepGround = 1u,
@@ -406,6 +428,7 @@ enum class DebugDrawFlags : std::uint32_t {
   Sleeping = 1u << 2,
   CenterOfMass = 1u << 3,
   Joints = 1u << 4,
+  Vehicles = 1u << 5,
   Default = (1u << 0) | (1u << 1) | (1u << 2),
 };
 
@@ -673,6 +696,281 @@ struct JointState {
   float currentDistance = 0.0f;
   float appliedForce = 0.0f;
   float appliedTorque = 0.0f;
+};
+
+// P4-B Ragdoll types (Spec 0359 R1 / ADR 0393 D1).
+inline constexpr std::uint32_t kMaxRagdollParts = 64u;
+inline constexpr std::uint32_t kMaxVehicleWheels = 16u;
+inline constexpr std::uint32_t kMaxVehicleDifferentials = 4u;
+inline constexpr std::uint32_t kMaxVehicleAntiRollBars = 4u;
+
+enum class RagdollJointKind : std::uint32_t {
+  None = 0u,
+  Fixed = 1u,
+  Hinge = 2u,
+  SwingTwist = 3u,
+};
+
+enum class RagdollMode : std::uint32_t {
+  Disabled = 0u,
+  Kinematic = 1u,
+  Powered = 2u,
+  Dynamic = 3u,
+};
+
+enum class RagdollCreateFlags : std::uint32_t {
+  None = 0u,
+  Stabilize = 1u << 0,
+  DisableParentChildCollision = 1u << 1,
+  DisableAllSelfCollision = 1u << 2,
+  StartActive = 1u << 3,
+  Default = Stabilize | DisableParentChildCollision | StartActive,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(RagdollCreateFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class RagdollControlFlags : std::uint32_t {
+  None = 0u,
+  SetMode = 1u << 0,
+  SetPose = 1u << 1,
+  ResetWarmStart = 1u << 2,
+  DriveKinematics = 1u << 3,
+  DriveMotors = 1u << 4,
+  WakeBodies = 1u << 5,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(RagdollControlFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+struct RagdollPartDesc {
+  std::int32_t parentIndex = -1;
+  ShapeKind shapeKind = ShapeKind::Capsule;
+  RagdollJointKind jointKind = RagdollJointKind::SwingTwist;
+  EntityRef entity{};
+  std::uint32_t layerBits = 2u;
+  std::uint32_t collisionMask = 0xFFFFFFFFu;
+  std::uint32_t tagId = 0u;
+  std::uint32_t colliderId = 0u;
+  // Box: halfExtents; Sphere: {radius, 0, 0}; Capsule: {radius, halfHeight, 0}.
+  std::array<float, 3> shapeParams{0.12f, 0.20f, 0.12f};
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  // World-space bind-pose parent joint pivot, primary twist/hinge axis & perpendicular plane axis.
+  std::array<float, 3> jointPosition{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> jointTwistAxis{0.0f, 1.0f, 0.0f};
+  std::array<float, 3> jointPlaneAxis{1.0f, 0.0f, 0.0f};
+  float mass = 5.0f;
+  float friction = 0.5f;
+  float restitution = 0.05f;
+  float linearDamping = 0.08f;
+  float angularDamping = 0.12f;
+  // SwingTwist: twistMin <= 0 <= twistMax, normalHalfCone >= 0, planeHalfCone >= 0; Hinge: twistMin <= 0 <= twistMax.
+  float twistMinRadians = -0.5235988f;
+  float twistMaxRadians = 0.5235988f;
+  float normalHalfConeRadians = 0.7853982f;
+  float planeHalfConeRadians = 0.7853982f;
+  float motorFrequency = 8.0f;
+  float motorDamping = 1.0f;
+  float motorMaxTorque = 150.0f;
+};
+
+struct RagdollCreateDesc {
+  RagdollMode initialMode = RagdollMode::Dynamic;
+  std::uint32_t flags = toMask(RagdollCreateFlags::Default);
+  std::uint32_t tagId = 0u;
+  std::span<const RagdollPartDesc> parts{};
+};
+
+struct RagdollPartPose {
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+};
+
+struct RagdollControlInput {
+  RagdollHandle ragdoll{};
+  RagdollMode mode = RagdollMode::Dynamic;
+  std::uint32_t flags = 0u;
+  float driveDeltaTime = 1.0f / 60.0f;
+  std::span<const RagdollPartPose> targetPoses{};
+};
+
+struct RagdollPartState {
+  RagdollHandle ragdoll{};
+  std::uint32_t partIndex = 0u;
+  std::uint32_t flags = 0u;  // bit 0 = active, bit 1 = inBroadPhase
+  EntityRef entity{};
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> linearVelocity{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> angularVelocity{0.0f, 0.0f, 0.0f};
+};
+
+// P4-B Wheeled Vehicle types (Spec 0359 R2 / ADR 0393 D2).
+enum class VehicleCollisionTesterKind : std::uint32_t {
+  Ray = 0u,
+  CastSphere = 1u,
+  CastCylinder = 2u,
+};
+
+enum class VehicleTransmissionMode : std::uint32_t {
+  Auto = 0u,
+  Manual = 1u,
+};
+
+enum class VehicleCreateFlags : std::uint32_t {
+  None = 0u,
+  Enabled = 1u << 0,
+  EnableSuspensionForcePoint = 1u << 1,
+  Default = Enabled,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(VehicleCreateFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class VehicleControlFlags : std::uint32_t {
+  None = 0u,
+  SetDriverInput = 1u << 0,
+  SetManualGear = 1u << 1,
+  WakeBody = 1u << 2,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(VehicleControlFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class VehicleStateFlags : std::uint32_t {
+  None = 0u,
+  Active = 1u << 0,
+  AnyWheelGrounded = 1u << 1,
+  AllWheelsGrounded = 1u << 2,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(VehicleStateFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class VehicleWheelStateFlags : std::uint32_t {
+  None = 0u,
+  HasContact = 1u << 0,
+  HitHardPoint = 1u << 1,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(VehicleWheelStateFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+struct VehicleWheelDesc {
+  EntityRef visualEntity{};
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> suspensionForcePoint{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> suspensionDirection{0.0f, -1.0f, 0.0f};
+  std::array<float, 3> steeringAxis{0.0f, 1.0f, 0.0f};
+  std::array<float, 3> wheelUp{0.0f, 1.0f, 0.0f};
+  std::array<float, 3> wheelForward{0.0f, 0.0f, 1.0f};
+  float suspensionMinLength = 0.25f;
+  float suspensionMaxLength = 0.50f;
+  float suspensionPreloadLength = 0.0f;
+  float suspensionFrequency = 2.0f;
+  float suspensionDamping = 0.5f;
+  float radius = 0.35f;
+  float width = 0.24f;
+  float inertia = 0.9f;
+  float angularDamping = 0.2f;
+  float maxSteerAngleRadians = 0.5235988f;
+  float maxBrakeTorque = 1500.0f;
+  float maxHandBrakeTorque = 0.0f;
+  float longitudinalFrictionScale = 1.0f;
+  float lateralFrictionScale = 1.0f;
+};
+
+struct VehicleDifferentialDesc {
+  std::int32_t leftWheel = -1;
+  std::int32_t rightWheel = -1;
+  float differentialRatio = 3.42f;
+  float leftRightSplit = 0.5f;
+  float limitedSlipRatio = 1.4f;
+  float engineTorqueRatio = 1.0f;
+};
+
+struct VehicleAntiRollBarDesc {
+  std::int32_t leftWheel = 0;
+  std::int32_t rightWheel = 1;
+  float stiffness = 1000.0f;
+};
+
+struct VehicleCreateDesc {
+  BodyHandle chassisBody{};
+  std::uint32_t flags = toMask(VehicleCreateFlags::Default);
+  VehicleCollisionTesterKind collisionTesterKind = VehicleCollisionTesterKind::CastCylinder;
+  std::uint32_t wheelCollisionMask = 0xFFFFFFFFu;
+  std::uint32_t tagId = 0u;
+  std::array<float, 3> up{0.0f, 1.0f, 0.0f};
+  std::array<float, 3> forward{0.0f, 0.0f, 1.0f};
+  float maxPitchRollAngleRadians = 1.0471976f;  // 60 deg
+  float collisionTesterRadius = 0.35f;          // used by CastSphere
+  float engineMaxTorque = 500.0f;
+  float engineMinRpm = 1000.0f;
+  float engineMaxRpm = 6000.0f;
+  float engineInertia = 0.5f;
+  float engineAngularDamping = 0.2f;
+  VehicleTransmissionMode transmissionMode = VehicleTransmissionMode::Auto;
+  float shiftUpRpm = 4200.0f;
+  float shiftDownRpm = 2000.0f;
+  float clutchStrength = 10.0f;
+  float switchTime = 0.25f;
+  float differentialLimitedSlipRatio = 1.4f;
+  std::uint32_t differentialCount = 0u;
+  std::array<VehicleDifferentialDesc, kMaxVehicleDifferentials> differentials{};
+  std::uint32_t antiRollBarCount = 0u;
+  std::array<VehicleAntiRollBarDesc, kMaxVehicleAntiRollBars> antiRollBars{};
+  std::span<const VehicleWheelDesc> wheels{};
+};
+
+struct VehicleControlInput {
+  VehicleHandle vehicle{};
+  std::uint32_t flags = toMask(VehicleControlFlags::SetDriverInput) | toMask(VehicleControlFlags::WakeBody);
+  float forward = 0.0f;     // [-1, 1]
+  float right = 0.0f;       // [-1, 1]
+  float brake = 0.0f;       // [0, 1]
+  float handBrake = 0.0f;   // [0, 1]
+  std::int32_t manualGear = 1;
+  float clutchFriction = 1.0f;
+};
+
+struct VehicleState {
+  VehicleHandle vehicle{};
+  BodyHandle chassisBody{};
+  EntityRef chassisEntity{};
+  std::uint32_t flags = 0u;
+  std::uint32_t tagId = 0u;
+  std::uint32_t wheelCount = 0u;
+  std::uint32_t groundedWheelCount = 0u;
+  std::int32_t currentGear = 0;
+  float engineRpm = 0.0f;
+  float speedMetersPerSecond = 0.0f;
+  float forwardSpeedMetersPerSecond = 0.0f;
+};
+
+struct VehicleWheelState {
+  VehicleHandle vehicle{};
+  std::uint32_t wheelIndex = 0u;
+  std::uint32_t flags = 0u;
+  EntityRef visualEntity{};
+  EntityRef contactEntity{};
+  std::array<float, 3> worldPosition{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> worldRotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> contactPoint{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> contactNormal{0.0f, 1.0f, 0.0f};
+  float suspensionLength = 0.0f;
+  float steerAngleRadians = 0.0f;
+  float rotationAngleRadians = 0.0f;
+  float angularVelocity = 0.0f;
+  float longitudinalSlip = 0.0f;
+  float lateralSlip = 0.0f;
 };
 
 }  // namespace atlantis::physics

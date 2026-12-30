@@ -83,8 +83,17 @@ public sealed class ExperimentWorkspace
         if (!File.Exists(Path.Combine(src, waveRel)))
             return WorkspaceResult<WorkspaceStatus>.Fail("EX_INVALID_SOURCE", $"Schedule/wave data '{waveRel}' not found in '{src}'.");
 
-        WaveDocument waves = WavePatchValidator.LoadWaves(Path.Combine(src, waveRel));
-        ProtectionDocument prot = WavePatchValidator.LoadProtection(Path.Combine(src, protRel));
+        WaveDocument waves;
+        ProtectionDocument prot;
+        try
+        {
+            waves = WavePatchValidator.LoadWaves(Path.Combine(src, waveRel));
+            prot = WavePatchValidator.LoadProtection(Path.Combine(src, protRel));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or JsonException or FormatException)
+        {
+            return WorkspaceResult<WorkspaceStatus>.Fail("EX_INVALID_RULES_DOC", ex.Message);
+        }
 
         string compRel = $"gameplay/scenes/{prot.SceneGuid}.components.json";
         if (!File.Exists(Path.Combine(src, compRel)))
@@ -292,15 +301,25 @@ public sealed class ExperimentWorkspace
                 $"Cannot auto-repair stale candidate '{sourceCandidateId}' (base v{ctx.BaseVersion} != active v{active.ActiveVersion}).{hint}", "baseVersion");
         }
 
+        // Never overwrite source candidate's cached playtest_triage.json during auto-repair; honor cached runtime failures (M06).
+        PlaytestTriageReport? cachedSource = LoadCachedPlaytestTriage(sourceCandidateId);
+        bool hasUnresolvedRuntimeFailure = cachedSource is not null
+            && string.Equals(cachedSource.ContentDigest, ctx.ContentDigest, StringComparison.Ordinal)
+            && cachedSource.Anomalies.Any(static a => a.Category == "runtime_trace" && a.Severity == "error");
+
         IReadOnlyDictionary<string, System.Numerics.Vector3>? expectedLocked = BuildExpectedLockedWorldPositions(ctx, active);
         var eval = PlaytestTriageEngine.Evaluate(ctx, active.ActiveVersion, active.ContentDigest, spec, expectedLockedWorldPos: expectedLocked);
         if (!eval.Ok)
             return WorkspaceResult<CandidateManifest>.Fail(eval.Code, eval.Message, eval.FieldPath);
 
         PlaytestTriageReport report = eval.Data!;
-        WorkspaceIO.WriteJsonAtomic(Path.Combine(_root, "candidates", sourceCandidateId, "playtest_triage.json"), report);
         if (report.Verdict == "PASS")
+        {
+            if (hasUnresolvedRuntimeFailure)
+                return WorkspaceResult<CandidateManifest>.Fail("EX_REPAIR_INFEASIBLE",
+                    $"Candidate '{sourceCandidateId}' has an unresolved runtime trace failure that cannot be auto-repaired without a new passing trace.");
             return WorkspaceResult<CandidateManifest>.Fail("NO_EFFECTIVE_CHANGE", $"Candidate '{sourceCandidateId}' already passes playtest spec.");
+        }
 
         ProtectionDocument prot = WavePatchValidator.LoadProtection(Path.Combine(ctx.SnapshotDir, ctx.Manifest.ProtectionRelativePath));
         WaveDocument waves = WavePatchValidator.LoadWaves(Path.Combine(ctx.SnapshotDir, ctx.Manifest.WaveRelativePath));
@@ -311,7 +330,7 @@ public sealed class ExperimentWorkspace
         if (!synth.Ok)
             return WorkspaceResult<CandidateManifest>.Fail(synth.Code, synth.Message, synth.FieldPath, synth.ConflictTick, synth.ConflictEntity);
 
-        // Merge any non-anomalous edits already present on sourceCandidateId so repair fixes anomalies without losing other valid edits.
+        // Merge any non-anomalous edits already present on sourceCandidateId field-by-field so repair preserves untouched TRS fields (M07).
         string activeDir = ResolveActiveDir(active);
         WaveDocument activeWaves = WavePatchValidator.LoadWaves(Path.Combine(activeDir, ctx.Manifest.WaveRelativePath));
         SceneSourceDocument activeScene = SceneSourceDocument.Load(Path.Combine(activeDir, ctx.Manifest.SceneRelativePath));
@@ -337,24 +356,34 @@ public sealed class ExperimentWorkspace
         foreach (SceneNodeView cn in scene.Nodes)
         {
             if (!activeScene.TryGetByGuid(cn.Guid, out SceneNodeView? an) || an is null) continue;
-            if (!SceneSourceDocument.VecEqual(an.Position, cn.Position)
-                || !SceneSourceDocument.VecEqual(an.Rotation, cn.Rotation)
-                || !SceneSourceDocument.VecEqual(an.Scale, cn.Scale))
+            float[]? dPos = SceneSourceDocument.VecEqual(an.Position, cn.Position) ? null : cn.Position;
+            float[]? dRot = SceneSourceDocument.VecEqual(an.Rotation, cn.Rotation) ? null : cn.Rotation;
+            float[]? dScl = SceneSourceDocument.VecEqual(an.Scale, cn.Scale) ? null : cn.Scale;
+            if (dPos is not null || dRot is not null || dScl is not null)
             {
                 string g = cn.Guid.ToString().ToLowerInvariant();
-                finalEditsByGuid[g] = new SceneEntityEdit(g, cn.Position, cn.Rotation, cn.Scale);
+                finalEditsByGuid[g] = new SceneEntityEdit(g, dPos, dRot, dScl);
             }
         }
         foreach (SceneEntityEdit ed in synth.Data.SceneEdits)
         {
             string g = ed.EntityGuid.ToLowerInvariant();
-            if (activeScene.TryGetByGuid(Atlantis.Gameplay.EntityGuid.Parse(g), out SceneNodeView? an) && an is not null
-                && (ed.Position is null || SceneSourceDocument.VecEqual(an.Position, ed.Position))
-                && (ed.Rotation is null || SceneSourceDocument.VecEqual(an.Rotation, ed.Rotation))
-                && (ed.Scale is null || SceneSourceDocument.VecEqual(an.Scale, ed.Scale)))
+            if (!activeScene.TryGetByGuid(Atlantis.Gameplay.EntityGuid.Parse(g), out SceneNodeView? an) || an is null)
+            {
+                finalEditsByGuid[g] = ed;
+                continue;
+            }
+            finalEditsByGuid.TryGetValue(g, out SceneEntityEdit? priorEdit);
+            float[] mergedPos = ed.Position ?? priorEdit?.Position ?? an.Position;
+            float[] mergedRot = ed.Rotation ?? priorEdit?.Rotation ?? an.Rotation;
+            float[] mergedScl = ed.Scale ?? priorEdit?.Scale ?? an.Scale;
+            float[]? dPos = SceneSourceDocument.VecEqual(an.Position, mergedPos) ? null : mergedPos;
+            float[]? dRot = SceneSourceDocument.VecEqual(an.Rotation, mergedRot) ? null : mergedRot;
+            float[]? dScl = SceneSourceDocument.VecEqual(an.Scale, mergedScl) ? null : mergedScl;
+            if (dPos is null && dRot is null && dScl is null)
                 finalEditsByGuid.Remove(g);
             else
-                finalEditsByGuid[g] = ed;
+                finalEditsByGuid[g] = new SceneEntityEdit(g, dPos, dRot, dScl);
         }
 
         WavePatchRequest? waveReq = finalMovesById.Count > 0

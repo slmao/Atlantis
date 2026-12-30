@@ -176,7 +176,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 float spW = exp(-0.65 * tang2 / max(filterR * filterR, 1e-6));
                 float nW = smoothstep(0.86, 0.97, nDot);
                 float pW = smoothstep(planeTol, 0.25 * planeTol, planeErr);
-                float nSamp = float((nGs.y >> 8u) & kSurfelSampleMask);
+                float nSamp = float(decodeSurfelSampleAge(nGs.y));
                 float confW = nRel * (0.35 + 0.65 * saturate(nSamp * 0.08));
                 float w = spW * nW * pW * confW;
                 if (w <= 1e-5) continue;
@@ -195,7 +195,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         float3 nbMean = nbSumIrr / nbSumW;
         float selfLum = dot(selfIrr, float3(0.2126, 0.7152, 0.0722));
         float nbLum = dot(nbMean, float3(0.2126, 0.7152, 0.0722));
-        float selfSamp = float((gs.y >> 8u) & kSurfelSampleMask);
+        float selfSamp = float(decodeSurfelSampleAge(gs.y));
         float selfW = max(selfRel, 0.15) * (0.18 + 0.55 * saturate(selfSamp * 0.08));
         float3 clampedSelf = selfIrr;
         // Damp isolated bright fireflies or dark Monte Carlo misses on coplanar flat surfaces.

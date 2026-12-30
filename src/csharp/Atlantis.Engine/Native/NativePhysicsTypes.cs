@@ -11,6 +11,7 @@ internal static class NativePhysicsConstants
     internal const uint RequiredP2AbiMinor = 37u;
     internal const uint RequiredP3AbiMinor = 39u;
     internal const uint RequiredP4AAbiMinor = 42u;
+    internal const uint RequiredP4BAbiMinor = 43u;
 
     internal const uint CmdCreateBoxBody = 1u;
     internal const uint CmdDestroyBody = 2u;
@@ -51,6 +52,7 @@ internal static class NativePhysicsConstants
     internal const uint DebugFlagSleeping = 1u << 2;
     internal const uint DebugFlagCenterOfMass = 1u << 3;
     internal const uint DebugFlagJoints = 1u << 4;
+    internal const uint DebugFlagVehicles = 1u << 5;
 
     internal const uint CharCreateFlagEnableInnerBody = 1u << 0;
     internal const uint CharCreateFlagEnhancedInternalEdge = 1u << 1;
@@ -95,6 +97,11 @@ internal static class NativePhysicsConstants
     internal const uint JointStateFlagMotorActive = 1u << 3;
     internal const uint JointStateFlagAtMinLimit = 1u << 4;
     internal const uint JointStateFlagAtMaxLimit = 1u << 5;
+
+    internal const uint RagdollMaxParts = 64u;
+    internal const uint VehicleMaxWheels = 16u;
+    internal const uint VehicleMaxDifferentials = 4u;
+    internal const uint VehicleMaxAntiRollBars = 4u;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -710,4 +717,313 @@ internal struct NativePhysicsJointState
     public float CurrentDistance;
     public float AppliedForce;
     public float AppliedTorque;
+}
+
+// 16-byte sequential layout matching AtlantisPhysicsRagdollHandle in atlantis_runtime_capi.h (Spec 0359 R1).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsRagdollHandle
+{
+    public uint WorldId;
+    public uint Slot;
+    public uint Generation;
+    public uint Reserved;
+}
+
+// 176-byte sequential layout matching AtlantisPhysicsRagdollPartDescV1 in atlantis_runtime_capi.h (Spec 0359 R1).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsRagdollPartDesc
+{
+    public uint StructSize;
+    public int ParentIndex;
+    public ulong EntityGeneration;
+    public NativeGuid Entity;
+    public uint JointKind;
+    public uint ShapeKind;
+    public float PosX;
+    public float PosY;
+    public float PosZ;
+    public float Mass;
+    public float RotX;
+    public float RotY;
+    public float RotZ;
+    public float RotW;
+    public float ShapeParam0;
+    public float ShapeParam1;
+    public float ShapeParam2;
+    public float Friction;
+    public float JointPosX;
+    public float JointPosY;
+    public float JointPosZ;
+    public float Restitution;
+    public float JointTwistAxisX;
+    public float JointTwistAxisY;
+    public float JointTwistAxisZ;
+    public float LinearDamping;
+    public float JointPlaneAxisX;
+    public float JointPlaneAxisY;
+    public float JointPlaneAxisZ;
+    public float AngularDamping;
+    public float NormalHalfConeRadians;
+    public float PlaneHalfConeRadians;
+    public float TwistMinRadians;
+    public float TwistMaxRadians;
+    public float MotorFrequency;
+    public float MotorDamping;
+    public float MotorMaxTorque;
+    public uint LayerBits;
+    public uint CollisionMask;
+    public uint Reserved;
+}
+
+// 32-byte (64-bit) sequential layout matching AtlantisPhysicsRagdollCreateDescV1 in atlantis_runtime_capi.h (Spec 0359 R1).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativePhysicsRagdollCreateDesc
+{
+    public uint StructSize;
+    public uint Flags;
+    public uint InitialMode;
+    public uint TagId;
+    public uint PartCount;
+    public uint Reserved;
+    public NativePhysicsRagdollPartDesc* Parts;
+}
+
+// 32-byte sequential layout matching AtlantisPhysicsRagdollPartPoseV1 in atlantis_runtime_capi.h (Spec 0359 R1).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsRagdollPartPose
+{
+    public float PosX;
+    public float PosY;
+    public float PosZ;
+    public uint Reserved;
+    public float RotX;
+    public float RotY;
+    public float RotZ;
+    public float RotW;
+}
+
+// 48-byte (64-bit) sequential layout matching AtlantisPhysicsRagdollControlV1 in atlantis_runtime_capi.h (Spec 0359 R1).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativePhysicsRagdollControl
+{
+    public uint StructSize;
+    public uint Flags;
+    public NativePhysicsRagdollHandle Ragdoll;
+    public uint Mode;
+    public float DriveDeltaTime;
+    public uint TargetPoseCount;
+    public uint Reserved;
+    public NativePhysicsRagdollPartPose* TargetPoses;
+}
+
+// 112-byte sequential layout matching AtlantisPhysicsRagdollPartStateV1 in atlantis_runtime_capi.h (Spec 0359 R1).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsRagdollPartState
+{
+    public uint StructSize;
+    public uint PartIndex;
+    public ulong EntityGeneration;
+    public NativePhysicsRagdollHandle Ragdoll;
+    public NativeGuid Entity;
+    public float PosX;
+    public float PosY;
+    public float PosZ;
+    public uint Flags;
+    public float RotX;
+    public float RotY;
+    public float RotZ;
+    public float RotW;
+    public float LinVelX;
+    public float LinVelY;
+    public float LinVelZ;
+    public uint Reserved0;
+    public float AngVelX;
+    public float AngVelY;
+    public float AngVelZ;
+    public uint Reserved1;
+}
+
+// 16-byte sequential layout matching AtlantisPhysicsVehicleHandle in atlantis_runtime_capi.h (Spec 0359 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsVehicleHandle
+{
+    public uint WorldId;
+    public uint Slot;
+    public uint Generation;
+    public uint Reserved;
+}
+
+// 160-byte sequential layout matching AtlantisPhysicsVehicleWheelDescV1 in atlantis_runtime_capi.h (Spec 0359 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsVehicleWheelDesc
+{
+    public uint StructSize;
+    public uint Flags;
+    public ulong VisualEntityGeneration;
+    public NativeGuid VisualEntity;
+    public float PosX;
+    public float PosY;
+    public float PosZ;
+    public float SuspensionMinLength;
+    public float ForcePtX;
+    public float ForcePtY;
+    public float ForcePtZ;
+    public float SuspensionMaxLength;
+    public float SuspDirX;
+    public float SuspDirY;
+    public float SuspDirZ;
+    public float SuspensionPreloadLength;
+    public float SteerAxisX;
+    public float SteerAxisY;
+    public float SteerAxisZ;
+    public float SuspensionFrequency;
+    public float WheelUpX;
+    public float WheelUpY;
+    public float WheelUpZ;
+    public float SuspensionDamping;
+    public float WheelFwdX;
+    public float WheelFwdY;
+    public float WheelFwdZ;
+    public float Radius;
+    public float Width;
+    public float Inertia;
+    public float AngularDamping;
+    public float MaxSteerAngleRadians;
+    public float MaxBrakeTorque;
+    public float MaxHandBrakeTorque;
+    public float LongitudinalFrictionScale;
+    public float LateralFrictionScale;
+}
+
+// 24-byte sequential layout matching AtlantisPhysicsVehicleDifferentialDescV1 in atlantis_runtime_capi.h (Spec 0359 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsVehicleDifferentialDesc
+{
+    public int LeftWheel;
+    public int RightWheel;
+    public float DifferentialRatio;
+    public float LeftRightSplit;
+    public float LimitedSlipRatio;
+    public float EngineTorqueRatio;
+}
+
+// 12-byte sequential layout matching AtlantisPhysicsVehicleAntiRollBarDescV1 in atlantis_runtime_capi.h (Spec 0359 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsVehicleAntiRollBarDesc
+{
+    public int LeftWheel;
+    public int RightWheel;
+    public float Stiffness;
+}
+
+// 280-byte (64-bit) sequential layout matching AtlantisPhysicsVehicleCreateDescV1 in atlantis_runtime_capi.h (Spec 0359 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativePhysicsVehicleCreateDesc
+{
+    public uint StructSize;
+    public uint Flags;
+    public NativePhysicsBodyHandle ChassisBody;
+    public uint TagId;
+    public uint CollisionTesterKind;
+    public uint WheelCollisionMask;
+    public uint TransmissionMode;
+    public float UpX;
+    public float UpY;
+    public float UpZ;
+    public float MaxPitchRollAngleRadians;
+    public float FwdX;
+    public float FwdY;
+    public float FwdZ;
+    public float CollisionTesterRadius;
+    public float EngineMaxTorque;
+    public float EngineMinRpm;
+    public float EngineMaxRpm;
+    public float EngineInertia;
+    public float EngineAngularDamping;
+    public float ShiftUpRpm;
+    public float ShiftDownRpm;
+    public float ClutchStrength;
+    public float SwitchTime;
+    public float DifferentialLimitedSlipRatio;
+    public uint DifferentialCount;
+    public uint AntiRollBarCount;
+    public NativePhysicsVehicleDifferentialDesc Diff0;
+    public NativePhysicsVehicleDifferentialDesc Diff1;
+    public NativePhysicsVehicleDifferentialDesc Diff2;
+    public NativePhysicsVehicleDifferentialDesc Diff3;
+    public NativePhysicsVehicleAntiRollBarDesc AntiRoll0;
+    public NativePhysicsVehicleAntiRollBarDesc AntiRoll1;
+    public NativePhysicsVehicleAntiRollBarDesc AntiRoll2;
+    public NativePhysicsVehicleAntiRollBarDesc AntiRoll3;
+    public uint WheelCount;
+    public uint Reserved;
+    public NativePhysicsVehicleWheelDesc* Wheels;
+}
+
+// 48-byte sequential layout matching AtlantisPhysicsVehicleControlV1 in atlantis_runtime_capi.h (Spec 0359 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsVehicleControl
+{
+    public uint StructSize;
+    public uint Flags;
+    public NativePhysicsVehicleHandle Vehicle;
+    public float Forward;
+    public float Right;
+    public float Brake;
+    public float HandBrake;
+    public int ManualGear;
+    public float ClutchFriction;
+}
+
+// 96-byte sequential layout matching AtlantisPhysicsVehicleStateV1 in atlantis_runtime_capi.h (Spec 0359 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsVehicleState
+{
+    public uint StructSize;
+    public uint Flags;
+    public ulong ChassisEntityGeneration;
+    public NativePhysicsVehicleHandle Vehicle;
+    public NativePhysicsBodyHandle ChassisBody;
+    public NativeGuid ChassisEntity;
+    public uint TagId;
+    public uint WheelCount;
+    public uint GroundedWheelCount;
+    public int CurrentGear;
+    public float SpeedMetersPerSecond;
+    public float ForwardSpeedMetersPerSecond;
+    public float EngineRpm;
+    public uint Reserved;
+}
+
+// 152-byte sequential layout matching AtlantisPhysicsVehicleWheelStateV1 in atlantis_runtime_capi.h (Spec 0359 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePhysicsVehicleWheelState
+{
+    public uint StructSize;
+    public uint WheelIndex;
+    public ulong VisualEntityGeneration;
+    public ulong ContactEntityGeneration;
+    public NativePhysicsVehicleHandle Vehicle;
+    public NativeGuid VisualEntity;
+    public NativeGuid ContactEntity;
+    public float WorldPosX;
+    public float WorldPosY;
+    public float WorldPosZ;
+    public uint Flags;
+    public float WorldRotX;
+    public float WorldRotY;
+    public float WorldRotZ;
+    public float WorldRotW;
+    public float ContactPtX;
+    public float ContactPtY;
+    public float ContactPtZ;
+    public float SuspensionLength;
+    public float ContactNormX;
+    public float ContactNormY;
+    public float ContactNormZ;
+    public float SteerAngleRadians;
+    public float RotationAngleRadians;
+    public float AngularVelocity;
+    public float LongitudinalSlip;
+    public float LateralSlip;
 }

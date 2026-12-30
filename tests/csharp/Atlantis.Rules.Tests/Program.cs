@@ -75,6 +75,30 @@ public static class Program
             catch (InvalidDataException) { dupCaught = true; }
             Check(dupCaught, "RC-01 strict parser rejects duplicate root keys");
 
+            // M05: Strict protection/schedule rejection (dup policyVersion, unknown nested field, trailing JSON, conflicting aliases, overflow dwell).
+            string soProtRaw = File.ReadAllText(soProtPath);
+            string soSchedRaw = File.ReadAllText(soSchedPath);
+            void ExpectInvalid(Action act, string label)
+            {
+                bool caught = false;
+                try { act(); } catch (Exception ex) when (ex is InvalidDataException or JsonException) { caught = true; }
+                Check(caught, label);
+            }
+            ExpectInvalid(() => RuleDocumentCodec.ParseProtection(Encoding.UTF8.GetBytes(soProtRaw.Replace("\"policyVersion\": 1", "\"policyVersion\": 2, \"policyVersion\": 1", StringComparison.Ordinal))),
+                "M05 rejects duplicate policyVersion in protection");
+            ExpectInvalid(() => RuleDocumentCodec.ParseProtection(Encoding.UTF8.GetBytes(soProtRaw.Replace("\"label\": \"beacon_core\"", "\"unexpected\": 11, \"label\": \"beacon_core\"", StringComparison.Ordinal))),
+                "M05 rejects unknown nested property in protectedEntities");
+            ExpectInvalid(() => RuleDocumentCodec.ParseSchedule(Encoding.UTF8.GetBytes(soSchedRaw + "{}")),
+                "M05 rejects trailing JSON token after schedule root");
+            ExpectInvalid(() => RuleDocumentCodec.ParseSchedule(Encoding.UTF8.GetBytes(soSchedRaw.Replace("\"phaseId\": \"phase_2\"", "\"phaseId\": \"phase_2\", \"waveId\": \"phase_1\"", StringComparison.Ordinal))),
+                "M05 rejects conflicting phaseId + waveId aliases on same schedule item");
+            ExpectInvalid(() => RuleDocumentCodec.ParseSchedule(Encoding.UTF8.GetBytes(soSchedRaw.Replace("\"maxDwellTicks\": 180", "\"maxDwellTicks\": 18446744073709551615", StringComparison.Ordinal))),
+                "M05 rejects out-of-range ulong.MaxValue maxDwellTicks");
+            var hugeDwellItems = soSched.Items.Select(static s => s with { MaxDwellTicks = ulong.MaxValue }).ToList();
+            RuleScheduleAnalysis hugeAn = RuleScheduleAnalyzer.Analyze(soSched with { Items = hugeDwellItems }, soProt.EditableWindow);
+            Check(hugeAn.PeakConcurrentActive >= 4 && hugeAn.WindowItemCount == 8,
+                $"M05 RuleScheduleAnalyzer stays overflow-safe for ulong.MaxValue dwell (peak={hugeAn.PeakConcurrentActive})");
+
             // RC-02: RuleScheduleAnalyzer computes exact pulses, carryover peak concurrency, and interior breathers on both games.
             RuleScheduleAnalysis tfAn = RuleScheduleAnalyzer.Analyze(tfSched, tfProt.EditableWindow);
             Check(tfAn.GroupId == "wave_3" && tfAn.WindowItemCount == 12 && tfAn.PulseCount > 0 && tfAn.PeakConcurrentActive >= 2,

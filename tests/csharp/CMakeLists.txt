@@ -80,6 +80,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsPlayground/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventurePhysics3D/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsJointsPlayground/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/TimedRacingPhysics3D/src/GameLogic"
     DEPENDS atlantis_csharp_engine atlantis_csharp_engine_generators)
   add_dependencies(atlantis_csharp_engine_tests atlantis_csharp_tests)
 
@@ -354,6 +355,25 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine physics3d-p4a-playground-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    # Spec 0359 R1-R4: P4-B T11c Ragdoll & Wheeled Vehicle scene sync, PHYS501-PHYS502, 0 B/tick steady-state alloc,
+    # and standalone TimedRacingPhysics3D Live Vulkan (Fatal VVL, DebugDrawFlags.Vehicles) vs zero-GPU parity.
+    add_test(NAME "csharp: engine physics3d-p4b-ragdoll-vehicle-and-sync"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p4b-ragdoll-vehicle-and-sync
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/TimedRacingPhysics3D"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --components-cli "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}")
+    set_tests_properties("csharp: engine physics3d-p4b-ragdoll-vehicle-and-sync" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 240)
+
+    add_test(NAME "csharp: engine physics3d-p4b-timed-racing-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-p4b-timed-racing-live
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/TimedRacingPhysics3D"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --components-cli "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine physics3d-p4b-timed-racing-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 
   # Spec 0328 (P0-A): Tidefront vertical slice verification oracle (Static, Tier A, FI-01..FI-10, Tier B1/B2).

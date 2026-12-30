@@ -1,10 +1,10 @@
-# Plan 0360: Variable-Penumbra PCSS Soft Shadows, Foliage Backlit SSS & Water Rain Ripples (C ABI v1.43)
+# Plan 0360: Variable-Penumbra PCSS Soft Shadows, Foliage Backlit SSS & Water Rain Ripples (C ABI v1.44)
 
 - **Spec:** [Spec 0360](../specs/0360-pcss-soft-shadows-foliage-sss-and-water-rain-ripples.md) | **Status:** Approved | **Author:** slmao
 
 ## Objective
 
-Implement Spec 0360 (metric PCSS soft directional shadows + two-sided backlit foliage SSS + analytical water raindrop ripples) with `+0` passes, `+0` shaders, `+0 B` UBO/VRAM growth, C ABI `v1.43`, C# `ILightView.SetSurfaceRealism`, Fatal-VVL GPU verification, and live Tidefront V0.10h integration (followed by Tidefront scene polish & final V0.10 HTML deliverable).
+Implement Spec 0360 (metric PCSS soft directional shadows + two-sided backlit foliage SSS + analytical water raindrop ripples) with `+0` passes, `+0` shaders, `+0 B` UBO/VRAM growth, C ABI `v1.44`, C# `ILightView.SetSurfaceRealism`, Fatal-VVL GPU verification, and live Tidefront V0.10h integration (followed by Tidefront scene polish & final V0.10 HTML deliverable).
 
 ## Milestones
 
@@ -16,10 +16,10 @@ Implement Spec 0360 (metric PCSS soft directional shadows + two-sided backlit fo
    - `src/runtime/{include/atlantis/runtime,src}/light_host.{h,cpp}`: add `SurfaceRealismSettings`, `validateSurfaceRealism`, `setSurfaceRealism`/`clearSurfaceRealism`, clear on `clearAll()`, and unit tests in `tests/runtime/light_host_tests.cpp`.
    - `src/runtime/{include/atlantis/runtime,src}/water_host.{h,cpp}`: accept optional `float rainRippleIntensity = 0.0f` in `buildPreparedBatches` / `prepareForFrame` and write `planarAndCausticsParams[3]`; add unit test in `tests/runtime/water_host_tests.cpp`.
    - `src/runtime/{include/atlantis/runtime/runtime_application.h,src/{runtime_application,frame_capture}.cpp}`: inject `shadowSoftnessTan`/`shadowMaxPenumbraTexels` into `cascadeData.params[2..3]`, `foliageTranslucency` into `skyAtmosphereData.cloudParams1[3]`, `waterRainIntensity` into `waterHost_.prepareForFrame(...)`, and mix active realism fields into `temporalContent(...)`.
-3. **C ABI `v1.43`, C# `Atlantis.Engine` & Full Verification (R3):**
-   - Bump `ATLANTIS_CAPI_VERSION_MINOR = 42u`, add `AtlantisSurfaceRealismV1` (`24 B`) and `atlantis_rt_{set,clear}_surface_realism` (`atlantis_runtime_capi.h`, `runtime_capi.cpp`, `capi_header_c11_test.c`, `runtime_capi_tests.cpp`, `project_model_tests.cpp` `1.43.`).
-   - Add C# `SurfaceRealismSettings` (`.Off`, `.ClearDay`, `.GoldenDusk`, `.StormRain`), `ILightView`, `EmptyLightView`, `HeadlessLightView`, `GameHost`, `Native*` (`SupportsSurfaceRealism => _abiMinor >= 43u`, `0 B` alloc), and `Atlantis.Engine.Tests` `surface-realism`.
-   - Add Fatal-VVL GPU test `tests/vulkan_backend/surface_realism_gpu_tests.cpp` (off-identity, PCSS contact-hardening vs elevated-occluder penumbra softening, backlit foliage SSS vs non-foliage invariance, animated water rain ripples across time, clean clear); verify `169/169` image regressions bit-identical and stage `v1.43.0` Windows SDK.
+3. **C ABI `v1.44`, C# `Atlantis.Engine` & Full Verification (R3):**
+   - Bump `ATLANTIS_CAPI_VERSION_MINOR = 44u`, add `AtlantisSurfaceRealismV1` (`24 B`) and `atlantis_rt_{set,clear}_surface_realism` (`atlantis_runtime_capi.h`, `runtime_capi.cpp`, `capi_header_c11_test.c`, `runtime_capi_tests.cpp`, `project_model_tests.cpp` `1.44.`).
+   - Add C# `SurfaceRealismSettings` (`.Off`, `.ClearDay`, `.GoldenDusk`, `.StormRain`), `ILightView`, `EmptyLightView`, `HeadlessLightView`, `GameHost`, `Native*` (`SupportsSurfaceRealism => _abiMinor >= 44u`, `0 B` alloc), and `Atlantis.Engine.Tests` `surface-realism`.
+   - Add Fatal-VVL GPU test `tests/vulkan_backend/surface_realism_gpu_tests.cpp` (off-identity, PCSS contact-hardening vs elevated-occluder penumbra softening, backlit foliage SSS vs non-foliage invariance, animated water rain ripples across time, clean clear); verify `169/169` image regressions bit-identical and stage `v1.44.0` Windows SDK.
 4. **Tidefront V0.10h Integration, Scene Polish & PR:**
    - Wire `CreateSurfaceRealismSettings(AtmospherePreset)` into `D:\Tidefront\EstuaryModule.cs` + self-test #34 (`0 B` alloc), verify Dusk/Storm/Noon screenshots under Fatal VVL, and open PR on `slmao/Atlantis`. (After PR merge, execute Tidefront scene art polish + final 12-shot / 240s tide HTML review deliverable.)
 
@@ -33,12 +33,12 @@ Implement Spec 0360 (metric PCSS soft directional shadows + two-sided backlit fo
 
 ## Sequencing & Dependencies
 
-M1 → M2 → M3 → M4 (Shaders → Runtime `DynamicLightHost`/`WaterHost` wiring → C ABI `v1.43` + C# + Fatal-VVL GPU/golden verification → Tidefront V0.10h visual verification & PR).
+M1 → M2 → M3 → M4 (Shaders → Runtime `DynamicLightHost`/`WaterHost` wiring → C ABI `v1.44` + C# + Fatal-VVL GPU/golden verification → Tidefront V0.10h visual verification & PR).
 
 ## Verification Checklist
 
 - [ ] `spirv-val --target-env vulkan1.0` & `atlantis_shader_system_tests` pass (`+0` shaders, Android `89/3` unchanged).
-- [ ] Unit tests pass: `light_host_tests`, `water_host_tests`, C11 `v1.43`, `project_model` `1.43.`, C# `surface-realism` (`0 B` alloc) & `csharp: rules`.
+- [ ] Unit tests pass: `light_host_tests`, `water_host_tests`, C11 `v1.44`, `project_model` `1.44.`, C# `surface-realism` (`0 B` alloc) & `csharp: rules`.
 - [ ] Fatal-VVL GPU tests (`surface_realism_gpu_tests.cpp`): off-identity, PCSS near-vs-far penumbra gradient, backlit foliage SSS boost & non-foliage invariance, animated water rain ripples, and exact clear (`0` VVL errors).
 - [ ] All `169/169` `atlantis_image_regression_gpu_tests` bit-identical; `git diff --check` and docs relative links clean.
 - [ ] Live Tidefront V0.10h Dusk/Storm/Noon screenshots (PCSS soft shadows, backlit canopies/grass, Storm rain ripples) verified under Fatal VVL (`0` errors) and 34/34 self-tests (`0 B` alloc).

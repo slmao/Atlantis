@@ -326,11 +326,17 @@ public static class WebExporter
             string mapSha = Sha256Text(mapJson);
 
             string? diffPath = null;
+            string staleDiffPath = Path.Combine(absOut, "diff_overlay.json");
             if (compareCtx is not null)
             {
                 WebDiffOverlayDocument diffDoc = BuildDiffOverlay(compareCtx, scene, orderedNodes, prot, waves, nodeMetaByGuid, contentDigest);
-                diffPath = Path.Combine(absOut, "diff_overlay.json");
+                diffPath = staleDiffPath;
                 WriteTextUtf8Lf(diffPath, SerializeCanonical(diffDoc));
+            }
+            else if (File.Exists(staleDiffPath) && IsOwnedDiffOverlayFile(staleDiffPath))
+            {
+                // Remove stale tool-owned diff_overlay.json when re-exporting without comparison base (M09).
+                File.Delete(staleDiffPath);
             }
 
             WriteTextUtf8Lf(viewerIndexPath, WebViewerEmitter.BuildIndexHtml(options.ThreeModuleBase));
@@ -543,6 +549,21 @@ public static class WebExporter
         if (!Directory.Exists(full)) return null;
         string? first = Directory.EnumerateFiles(full, pattern).OrderBy(static p => p, StringComparer.Ordinal).FirstOrDefault();
         return first is null ? null : Path.GetRelativePath(root, first).Replace('\\', '/');
+    }
+
+    private static bool IsOwnedDiffOverlayFile(string path)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("schema", out JsonElement sEl)
+                && string.Equals(sEl.GetString(), WebDiffOverlayDocument.SchemaId, StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string TrimTrailingSep(string p) => p.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

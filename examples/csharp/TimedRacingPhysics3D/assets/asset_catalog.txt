@@ -1,0 +1,5 @@
+atlantis_asset_catalog_source_version: 1
+entry_count: 3
+asset: guid=35900000-0000-4000-8000-000000000002 type=mesh root=assets path=meshes/unit_box.mesh.txt
+asset: guid=35900000-0000-4000-8000-000000000003 type=mesh root=assets path=meshes/wheel_box.mesh.txt
+asset: guid=35900000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/circuit_p4b.scene.txt

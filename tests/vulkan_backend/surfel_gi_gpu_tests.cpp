@@ -343,6 +343,7 @@ struct ReadbackSurfel {
   std::uint32_t lastVisibleFrame = 0U;
   std::uint32_t lastLitFrame = 0U;
   std::uint32_t bentAndConf = 0U;
+  std::uint32_t litVersion = 0U;
 };
 
 std::vector<ReadbackSurfel> readbackSurfelPool(Device& device, Buffer& poolBuf, std::uint32_t count) {
@@ -375,8 +376,59 @@ std::vector<ReadbackSurfel> readbackSurfelPool(Device& device, Buffer& poolBuf, 
     std::memcpy(&out[i].lastVisibleFrame, p + 24U, 4U);
     std::memcpy(&out[i].lastLitFrame, p + 28U, 4U);
     std::memcpy(&out[i].bentAndConf, p + 44U, 4U);
+    std::memcpy(&out[i].litVersion, p + 60U, 4U);
   }
   return out;
+}
+
+void patchSurfelPoolStates(Device& device, Buffer& poolBuf, std::uint32_t count,
+                           const std::vector<std::pair<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>>>& edits) {
+  const std::size_t bytes = std::size_t{count} * 64U;
+  auto rb = device.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = bytes});
+  auto stg = device.createBuffer({.purpose = BufferPurpose::Staging, .sizeBytes = bytes});
+  auto cmd1 = device.createCommandList();
+  auto cmd2 = device.createCommandList();
+  REQUIRE((rb.isOk() && stg.isOk() && cmd1.isOk() && cmd2.isOk()));
+  {
+    RenderGraphBuilder g;
+    const auto rSrc = g.declareResource("pool_rd");
+    const auto p = g.declarePass("pool_rd_cp");
+    g.reads(p, rSrc, ResourceState::TransferSource);
+    g.setExecute(p, [&](CommandList& c) { c.copyBuffer(poolBuf, *rb.value(), bytes, 0U, 0U); });
+    const auto compiled = g.compile();
+    REQUIRE(compiled.isOk());
+    execute(compiled.value(),
+            {{.resource = compiled.value().resourceAt(0),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = &poolBuf}},
+            *cmd1.value());
+    REQUIRE((device.submitCompute(std::move(cmd1.value())).isOk() && device.waitIdle().isOk()));
+  }
+  std::vector<std::uint8_t> buf(bytes);
+  std::memcpy(buf.data(), rb.value()->mappedData(), bytes);
+  for (const auto& [idx, stateAndLit] : edits) {
+    if (idx >= count) continue;
+    std::memcpy(buf.data() + std::size_t{idx} * 64U + 20U, &stateAndLit.first, 4U);
+    std::memcpy(buf.data() + std::size_t{idx} * 64U + 28U, &stateAndLit.second, 4U);
+  }
+  std::memcpy(stg.value()->mappedData(), buf.data(), bytes);
+  {
+    RenderGraphBuilder g;
+    const auto rDst = g.declareResource("pool_wr");
+    const auto p = g.declarePass("pool_wr_cp");
+    g.writes(p, rDst, ResourceState::TransferDestination);
+    g.setExecute(p, [&](CommandList& c) { c.copyBuffer(*stg.value(), poolBuf, bytes, 0U, 0U); });
+    const auto compiled = g.compile();
+    REQUIRE(compiled.isOk());
+    execute(compiled.value(),
+            {{.resource = compiled.value().resourceAt(0),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = &poolBuf}},
+            *cmd2.value());
+    REQUIRE((device.submitCompute(std::move(cmd2.value())).isOk() && device.waitIdle().isOk()));
+  }
 }
 
 std::unique_ptr<SampledTexture> uploadSolid2d(Device& device, std::array<std::uint8_t, 4> px,
@@ -736,7 +788,8 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
                              WorldProbeDebugMode debugMode, float constOverride = -1.0f,
                              bool bumpLightVersion = false,
                              DiffuseGiLightingChange lightingChange = DiffuseGiLightingChange::None,
-                             std::span<const AreaLightGpu> areaLights = {}) {
+                             std::span<const AreaLightGpu> areaLights = {},
+                             bool enableCosine = true) {
     const auto viewM = cam.viewMatrix();
     const auto projM = cam.projectionMatrix(aspect);
     const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, cam.eye),
@@ -771,6 +824,7 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
       if (f == 0 && bumpLightVersion) ++pw.lightingVersion;
       pw.staggeredStride = 1U;
       pw.multiBounceBeta = 0.0f;
+      pw.surfelCosineSupplement = enableCosine;
       pw.writeParams(pw.makeSceneParams(false, constOverride >= 0.0f ? 0.0f : 0.5f, constOverride));
       pw.writeSurfelParams(pw.makeSurfelParams(viewM, projM, camState.worldPosition, sceneGen, constOverride, 1.0f));
       prep.probeWorldDebugMode = debugMode;
@@ -1335,6 +1389,148 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     INFO("Surfel BentAO meanOpen=" << meanOpenAo << " meanCorner=" << meanCornerAo);
     CHECK(meanOpenAo > 0.72);
     CHECK(meanCornerAo < meanOpenAo - 0.08);
+  }
+
+  // 10. Wave 17A GPU verification: mature 64..67 phase cycling, abnormal raw normalization,
+  //     cosine-disable sticky/keep cleanup, and constant-override sentinel auto-reset on exit.
+  {
+    const auto roomOnly = buildRoomSurfaceCache(cfg, std::span(slabsWithBaffle).first(5), 8U, 11U);
+    static_cast<void>(runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 8U, 6, lightsOff, WorldProbeDebugMode::GiOnly));
+    auto& pw = view.deferredLive.probeWorld;
+    pw.surfelFreezeSpawn = true;
+
+    // 10a: Seed mature raw=64 (even) and abnormal raw=99 (odd) on active visible valid surfels, then verify exact
+    //      GPU transitions across 4 consecutive frames (64->65->66->67->64 and 99->64->65->66->67) without bit clobber.
+    auto initialPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+    std::vector<std::uint32_t> trackedEven;
+    std::vector<std::uint32_t> trackedOdd;
+    std::vector<std::uint32_t> savedHighBits(2048U, 0U);
+    std::vector<std::pair<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>>> seedEdits;
+    for (std::uint32_t i = 0U; i < 2048U; ++i) {
+      const auto& sf = initialPool[i];
+      if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
+      const std::uint32_t rawSeed = ((trackedEven.size() + trackedOdd.size()) % 2U == 0U) ? 64U : 99U;
+      const std::uint32_t patched = (sf.state & ~(0x7FU << 8U) & ~(7U << 5U) & ~16U) | (rawSeed << 8U);
+      savedHighBits[i] = sf.state & 0xFFFF8000U;
+      seedEdits.push_back({i, {patched, 0U}});
+      if (rawSeed == 64U) trackedEven.push_back(i);
+      else trackedOdd.push_back(i);
+    }
+    REQUIRE(trackedEven.size() >= 8U);
+    REQUIRE(trackedOdd.size() >= 8U);
+    patchSurfelPoolStates(gpu, *pw.surfelPoolBuffer, 2048U, seedEdits);
+
+    std::vector<std::uint32_t> expectedRaw(2048U, 0U);
+    for (std::uint32_t idx : trackedEven) expectedRaw[idx] = 64U;
+    for (std::uint32_t idx : trackedOdd) expectedRaw[idx] = 99U;
+
+    std::uint32_t sawPhase65 = 0U, sawPhase66 = 0U, sawPhase67 = 0U, sawWrap64 = 0U, sawNorm99To64 = 0U;
+    for (int step = 0; step < 4; ++step) {
+      const std::uint32_t frameBefore = pw.frameIndex;
+      static_cast<void>(runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 8U, 1, lightsOff, WorldProbeDebugMode::GiOnly));
+      const auto after = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+      std::vector<std::pair<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>>> forceQueueEdits;
+      for (std::uint32_t idx : trackedEven) {
+        const auto& sf = after[idx];
+        if (sf.radius <= 0.0f || (sf.state & 1U) == 0U) continue;
+        CHECK((sf.state & 0xFFFF8000U) == savedHighBits[idx]);
+        const std::uint32_t rawNow = (sf.state >> 8U) & 0x7FU;
+        CHECK(rawNow <= 67U);
+        if (sf.lastLitFrame >= frameBefore) {
+          const std::uint32_t want = 64U + ((expectedRaw[idx] + 1U) & 3U);
+          CHECK(rawNow == want);
+          if (want == 65U) ++sawPhase65;
+          if (want == 66U) ++sawPhase66;
+          if (want == 67U) ++sawPhase67;
+          if (want == 64U && expectedRaw[idx] == 67U) ++sawWrap64;
+          expectedRaw[idx] = rawNow;
+          forceQueueEdits.push_back({idx, {sf.state, 0U}});
+        }
+      }
+      for (std::uint32_t idx : trackedOdd) {
+        const auto& sf = after[idx];
+        if (sf.radius <= 0.0f || (sf.state & 1U) == 0U) continue;
+        CHECK((sf.state & 0xFFFF8000U) == savedHighBits[idx]);
+        const std::uint32_t rawNow = (sf.state >> 8U) & 0x7FU;
+        if (sf.lastLitFrame >= frameBefore) {
+          const std::uint32_t want = 64U + ((expectedRaw[idx] + 1U) & 3U);
+          CHECK(rawNow == want);
+          if (expectedRaw[idx] == 99U && rawNow == 64U) ++sawNorm99To64;
+          expectedRaw[idx] = rawNow;
+          forceQueueEdits.push_back({idx, {sf.state, 0U}});
+        }
+      }
+      if (!forceQueueEdits.empty() && step < 3) {
+        patchSurfelPoolStates(gpu, *pw.surfelPoolBuffer, 2048U, forceQueueEdits);
+      }
+    }
+    CHECK(sawPhase65 >= 4U);
+    CHECK(sawPhase66 >= 4U);
+    CHECK(sawPhase67 >= 4U);
+    CHECK(sawWrap64 >= 4U);
+    CHECK(sawNorm99To64 >= 4U);
+
+    // 10b: Disabling surfelCosineSupplement clears persistent sticky & keepProbing on GPU.
+    {
+      const auto curPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+      std::vector<std::pair<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>>> hotEdits;
+      for (std::uint32_t idx : trackedEven) {
+        const auto& sf = curPool[idx];
+        if (sf.radius <= 0.0f || (sf.state & 1U) == 0U) continue;
+        const std::uint32_t hot = (sf.state & ~(7U << 5U)) | (5U << 5U) | 16U;
+        hotEdits.push_back({idx, {hot, 0U}});
+      }
+      patchSurfelPoolStates(gpu, *pw.surfelPoolBuffer, 2048U, hotEdits);
+      const std::uint32_t frameBefore = pw.frameIndex;
+      static_cast<void>(runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 8U, 1, lightsOff,
+                                        WorldProbeDebugMode::GiOnly, -1.0f, false, DiffuseGiLightingChange::None, {},
+                                        false));
+      const auto afterDis = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+      std::uint32_t cleared = 0U;
+      for (std::uint32_t idx : trackedEven) {
+        const auto& sf = afterDis[idx];
+        if (sf.radius > 0.0f && sf.lastLitFrame >= frameBefore) {
+          CHECK(((sf.state >> 5U) & 7U) == 0U);
+          CHECK((sf.state & 16U) == 0U);
+          ++cleared;
+        }
+      }
+      CHECK(cleared >= 4U);
+    }
+
+    // 10c: Constant override writes sentinel litVersion (0xFFFFFFFF) & age=1, and exiting restores real GI cleanly.
+    {
+      const auto curPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+      std::vector<std::pair<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>>> forceEdits;
+      for (std::uint32_t idx : trackedEven) {
+        const auto& sf = curPool[idx];
+        if (sf.radius > 0.0f && (sf.state & 1U) != 0U) forceEdits.push_back({idx, {sf.state, 0U}});
+      }
+      patchSurfelPoolStates(gpu, *pw.surfelPoolBuffer, 2048U, forceEdits);
+      const std::uint32_t frameBefore = pw.frameIndex;
+      static_cast<void>(
+          runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 8U, 1, lightsOff, WorldProbeDebugMode::GiOnly, 0.5f));
+      const auto afterConst = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+      std::uint32_t sentinelHits = 0U;
+      for (std::uint32_t idx : trackedEven) {
+        const auto& sf = afterConst[idx];
+        if (sf.radius > 0.0f && sf.lastLitFrame >= frameBefore) {
+          CHECK(((sf.state >> 8U) & 0x7FU) == 1U);
+          CHECK(((sf.state >> 5U) & 7U) == 0U);
+          CHECK((sf.state & 16U) == 0U);
+          CHECK(sf.litVersion == 0xFFFFFFFFU);
+          ++sentinelHits;
+        }
+      }
+      CHECK(sentinelHits >= 4U);
+
+      // Exit constant override: sentinel triggers litVersionChanged -> real GI recovers red wall bounce cleanly.
+      const auto recovered =
+          runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 8U, 10, lightsOff, WorldProbeDebugMode::GiOnly, -1.0f);
+      const auto backLeft = regionMean(recovered, kExt, 30, 45, 70, 85);
+      CHECK(backLeft[0] > backLeft[1] * 2.0f);
+    }
+    pw.surfelFreezeSpawn = false;
   }
 
   // Clean GPU teardown.

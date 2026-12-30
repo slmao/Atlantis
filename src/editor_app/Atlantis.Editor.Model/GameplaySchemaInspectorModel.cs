@@ -87,6 +87,8 @@ public static class GameplaySchemaInspectorModel
     public const string BuiltInFixedJoint3DTypeName = "Atlantis.Engine.FixedJoint3D";
     public const string BuiltInHingeJoint3DTypeName = "Atlantis.Engine.HingeJoint3D";
     public const string BuiltInDistanceJoint3DTypeName = "Atlantis.Engine.DistanceJoint3D";
+    public const string BuiltInVehicleChassis3DTypeName = "Atlantis.Engine.VehicleChassis3D";
+    public const string BuiltInVehicleWheel3DTypeName = "Atlantis.Engine.VehicleWheel3D";
     public const string BuiltInMeshCollider3DTypeName = "Atlantis.Engine.MeshCollider3D";
     public const string BuiltInHeightFieldCollider3DTypeName = "Atlantis.Engine.HeightFieldCollider3D";
 
@@ -356,6 +358,58 @@ public static class GameplaySchemaInspectorModel
             new("Flags", "UInt8", 65, 1, 1),
         });
 
+    // Contract-matched built-in P4-B wheeled vehicle component layouts (Spec 0359 R3 / ADR 0393 D3).
+    public static GameplayComponentSchema BuiltInVehicleChassis3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInVehicleChassis3DTypeName,
+        sizeBytes: 84,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("EngineMaxTorque", "Float32", 0, 4, 4),
+            new("EngineMinRpm", "Float32", 4, 4, 4),
+            new("EngineMaxRpm", "Float32", 8, 4, 4),
+            new("EngineInertia", "Float32", 12, 4, 4),
+            new("ShiftUpRpm", "Float32", 16, 4, 4),
+            new("ShiftDownRpm", "Float32", 20, 4, 4),
+            new("ClutchStrength", "Float32", 24, 4, 4),
+            new("DifferentialLimitedSlipRatio", "Float32", 28, 4, 4),
+            new("AntiRollStiffnessFront", "Float32", 32, 4, 4),
+            new("AntiRollStiffnessRear", "Float32", 36, 4, 4),
+            new("MaxPitchRollDegrees", "Float32", 40, 4, 4),
+            new("LocalUp", "Vector3", 44, 12, 4),
+            new("LocalForward", "Vector3", 56, 12, 4),
+            new("WheelCollisionMask", "UInt32", 68, 4, 4),
+            new("TagId", "UInt32", 72, 4, 4),
+            new("Flags", "UInt32", 76, 4, 4),
+            new("DriveMode", "UInt8", 80, 1, 1),
+            new("CollisionTesterKind", "UInt8", 81, 1, 1),
+            new("TransmissionMode", "UInt8", 82, 1, 1),
+        });
+
+    public static GameplayComponentSchema BuiltInVehicleWheel3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInVehicleWheel3DTypeName,
+        sizeBytes: 72,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("LocalPosition", "Vector3", 0, 12, 4),
+            new("SuspensionDirection", "Vector3", 12, 12, 4),
+            new("SuspensionMinLength", "Float32", 24, 4, 4),
+            new("SuspensionMaxLength", "Float32", 28, 4, 4),
+            new("SuspensionFrequency", "Float32", 32, 4, 4),
+            new("SuspensionDamping", "Float32", 36, 4, 4),
+            new("Radius", "Float32", 40, 4, 4),
+            new("Width", "Float32", 44, 4, 4),
+            new("MaxSteerDegrees", "Float32", 48, 4, 4),
+            new("MaxBrakeTorque", "Float32", 52, 4, 4),
+            new("MaxHandBrakeTorque", "Float32", 56, 4, 4),
+            new("LongitudinalFriction", "Float32", 60, 4, 4),
+            new("LateralFriction", "Float32", 64, 4, 4),
+            new("AxleIndex", "UInt8", 68, 1, 1),
+            new("WheelSide", "UInt8", 69, 1, 1),
+            new("Flags", "UInt8", 70, 1, 1),
+        });
+
     public static IReadOnlyList<GameplayComponentSchema> BuiltInComponents { get; } =
         new[]
         {
@@ -372,6 +426,8 @@ public static class GameplaySchemaInspectorModel
             BuiltInRigidbody3DSchema,
             BuiltInSphereCollider3DSchema,
             BuiltInTriggerBoxSchema,
+            BuiltInVehicleChassis3DSchema,
+            BuiltInVehicleWheel3DSchema,
             BuiltInVfxEmitterSchema,
         };
 

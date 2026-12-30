@@ -360,6 +360,77 @@ public static partial class Program
                   badJointOverlay.Group.Segments.All(s => s.Color == PhysicsColliderOverlay.InvalidColor),
                 "physics3d p4a editor: self-linked joint highlights in InvalidColor red");
 
+            // 3d. P4-B T11d: Zero-DLL VehicleChassis3D & VehicleWheel3D Add/Edit/Undo/Redo/Save/Reload & vehicle overlay wireframes.
+            EntityGuid eCar = EntityGuid.Parse("35900000-0000-4000-8000-000000000101");
+            EntityGuid eWheelFL = EntityGuid.Parse("35900000-0000-4000-8000-000000000102");
+            var vehLiveEntities = new HashSet<EntityGuid> { eCar, eWheelFL };
+            string vehSidecar = Path.Combine(tmpDir, "vehicle_p4b.components.json");
+            var vehSession = GameplayComponentsSession.Load(sceneGuid, vehSidecar, noDllSnapshot);
+
+            Check(vehSession.TryAddComponent(eCar, GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName, out _) &&
+                  vehSession.TryAddComponent(eCar, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, out _) &&
+                  vehSession.TryAddComponent(eWheelFL, GameplaySchemaInspectorModel.BuiltInVehicleWheel3DTypeName, out _),
+                "physics3d p4b editor: zero-DLL Add VehicleChassis3D & VehicleWheel3D succeeds");
+
+            Check(GameplayComponentsCodec.TryGetBuiltInPhysics3DEnumChoices(
+                      GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, "DriveMode", out var dmChoices) && dmChoices.Length == 3 &&
+                  GameplayComponentsCodec.TryGetBuiltInPhysics3DEnumChoices(
+                      GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, "CollisionTesterKind", out var ctChoices) && ctChoices.Length == 3 &&
+                  GameplayComponentsCodec.TryGetBuiltInPhysics3DEnumChoices(
+                      GameplaySchemaInspectorModel.BuiltInVehicleWheel3DTypeName, "WheelSide", out var wsChoices) && wsChoices.Length == 2,
+                "physics3d p4b editor: enum choices registered for DriveMode, CollisionTesterKind, WheelSide");
+
+            // Undo/Redo field edit round-trip.
+            Check(vehSession.TrySetField(eCar, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, "EngineMaxTorque",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 720.0), out _),
+                "physics3d p4b editor: edit EngineMaxTorque to 720");
+            Check(vehSession.Undo(out _) && vehSession.Redo(out _), "physics3d p4b editor: Undo/Redo on VehicleChassis3D succeeds");
+
+            // Invalid EngineMaxRpm <= EngineMinRpm & invalid negative wheel radius refuse Save.
+            Check(vehSession.TrySetField(eCar, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, "EngineMaxRpm",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 800.0), out _),
+                "physics3d p4b editor: stage invalid EngineMaxRpm < EngineMinRpm");
+            Check(!vehSession.TrySave(vehLiveEntities, out var badVehDiags, out _) &&
+                  badVehDiags.Any(d => d.Field == "EngineMaxRpm"),
+                "physics3d p4b editor: EngineMaxRpm <= EngineMinRpm refuses Save");
+            Check(vehSession.TrySetField(eCar, GameplaySchemaInspectorModel.BuiltInVehicleChassis3DTypeName, "EngineMaxRpm",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 6500.0), out _),
+                "physics3d p4b editor: restore valid EngineMaxRpm");
+
+            Check(vehSession.TrySave(vehLiveEntities, out var okVehDiags, out string? vehIoErr) &&
+                  okVehDiags.Count == 0 && vehIoErr is null,
+                "physics3d p4b editor: atomic Save succeeds for VehicleChassis3D & VehicleWheel3D");
+            string savedVehJson = File.ReadAllText(vehSidecar);
+            var vehReloaded = GameplayComponentsSession.Load(sceneGuid, vehSidecar, noDllSnapshot);
+            Check(!vehReloaded.ReadOnlyError && vehReloaded.Validate(vehLiveEntities).Count == 0 &&
+                  GameplayComponentsCodec.WriteCanonicalJson(vehReloaded.CurrentDocument) == savedVehJson,
+                "physics3d p4b editor: Reload matches saved vehicle canonical JSON byte-for-byte");
+
+            PhysicsColliderOverlayBuildResult vehOverlay = PhysicsColliderOverlay.Build(
+                new (PhysicsColliderOverlayEntity, float[])[]
+                {
+                    (new(eCar, vehReloaded.GetComponents(eCar), Selected: true), IdentityAt(0f, 1f, 0f)),
+                    (new(eWheelFL, vehReloaded.GetComponents(eWheelFL), Selected: false), IdentityAt(-0.95f, 0.85f, 1.45f)),
+                });
+            Check(vehOverlay.Group is not null && vehOverlay.ColliderCount == 2 && vehOverlay.InvalidTransformCount == 0 &&
+                  vehOverlay.Group.Segments.Any(s => s.Color == PhysicsColliderOverlay.VehicleColor) &&
+                  vehOverlay.Group.Segments.Any(s => s.Color == PhysicsColliderOverlay.VehicleStrutColor) &&
+                  vehOverlay.SegmentCount > 45,
+                "physics3d p4b editor: PhysicsColliderOverlay renders chassis heading & wheel suspension/tire wireframes");
+
+            // Invalid negative wheel radius highlights in InvalidColor red.
+            Check(vehSession.TrySetField(eWheelFL, GameplaySchemaInspectorModel.BuiltInVehicleWheel3DTypeName, "Radius",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, -0.2f), out _),
+                "physics3d p4b editor: set negative wheel Radius");
+            PhysicsColliderOverlayBuildResult badVehOverlay = PhysicsColliderOverlay.Build(
+                new (PhysicsColliderOverlayEntity, float[])[]
+                {
+                    (new(eWheelFL, vehSession.GetComponents(eWheelFL), Selected: false), IdentityAt(-0.95f, 0.85f, 1.45f)),
+                });
+            Check(badVehOverlay.InvalidTransformCount == 1 && badVehOverlay.Group is not null &&
+                  badVehOverlay.Group.Segments.All(s => s.Color == PhysicsColliderOverlay.InvalidColor),
+                "physics3d p4b editor: invalid wheel highlights in InvalidColor red");
+
             // 4. Zero-Jolt isolation scan on Editor assemblies & source directories.
             Assembly modelAsm = typeof(PhysicsColliderOverlay).Assembly;
             bool hasJoltRef = modelAsm.GetReferencedAssemblies().Any(a =>

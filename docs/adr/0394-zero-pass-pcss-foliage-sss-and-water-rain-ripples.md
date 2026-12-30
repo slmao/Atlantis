@@ -1,4 +1,4 @@
-# ADR 0394: Zero-Pass PCSS Soft Shadows, Foliage SSS & Water Rain Ripples via Reserved Uniform Slots (C ABI v1.43)
+# ADR 0394: Zero-Pass PCSS Soft Shadows, Foliage SSS & Water Rain Ripples via Reserved Uniform Slots (C ABI v1.44)
 
 - **Status:** Accepted | **Date:** 2026-12-30 | **Author:** slmao | **Spec:** [Spec 0360](../specs/0360-pcss-soft-shadows-foliage-sss-and-water-rain-ripples.md)
 
@@ -11,7 +11,7 @@ With 8-layer terrain, GPU foliage scatter, filmic color grading, PBR decals, vol
 1. **Repurpose Existing Reserved Slots (`+0 B` UBO / `+0 B` Water Record):** Pack `pcssLightRadiusTan` / `pcssMaxPenumbraTexels` into `shadowCascadeParams.zw`, `foliageTranslucency` into `skyAtmosphere.cloudParams1.w`, and `waterRainIntensity` into `WaterSurfaceGpuRecord::planarAndCausticsParams.w` (following the Spec 0342 / `FogData::sunInscatter` zero-growth precedent). `CameraUniform` remains `14,816 B`, `WaterSurfaceGpuRecord` remains `240 B`, and zero new descriptor bindings, passes, or shader variants are added.
 2. **Metric Ortho-Linear PCSS in `directional_shadow.slang`:** Because directional CSM depth is orthographic-linear across `depthSpan`, convert `(receiverDepth - avgBlocker) * depthSpan * lightTan / texelWorldSize` directly into cascade-consistent texel penumbra radius, with an 8-tap rotated Vogel blocker search (early-out `1.0` when `blockerCount == 0`) followed by a 16-tap IGN-rotated Vogel PCF with per-tap geometric RPB. Exact legacy 5×5 Tent PCF runs untouched when `shadowSoftnessTan <= 0`.
 3. **Reuse Existing G-Buffer Foliage Class (`isDeferredFoliageClass`) for Backlit SSS:** Evaluate thin-leaf backlit transmission + wrapped translucency in `resolve.slang` (and Forward `foliage_scatter.slang`) whenever `isDeferredFoliageClass(payload.a)` is true and `foliageTranslucency > 0`, deriving chlorophyll-warmed transmission tint directly from `surface.baseColor` so green leaves, olive bushes, and golden wheat all react naturally without extra G-Buffer channels.
-4. **Analytical 2-Layer Distance-Faded Voronoi Water Rain Ripples & Unified C ABI `v1.43`:** Evaluate expanding concentric raindrop rings analytically in `water_surface.slang` (distance-faded cleanly by 95 m to prevent aerial aliasing), driven globally alongside PCSS and Foliage SSS through one `24 B` C11 struct `AtlantisSurfaceRealismV1` (`atlantis_rt_{set,clear}_surface_realism`) on `DynamicLightHost` and `ILightView`.
+4. **Analytical 2-Layer Distance-Faded Voronoi Water Rain Ripples & Unified C ABI `v1.44`:** Evaluate expanding concentric raindrop rings analytically in `water_surface.slang` (distance-faded cleanly by 95 m to prevent aerial aliasing), driven globally alongside PCSS and Foliage SSS through one `24 B` C11 struct `AtlantisSurfaceRealismV1` (`atlantis_rt_{set,clear}_surface_realism`) on `DynamicLightHost` and `ILightView`.
 
 ## Consequences
 

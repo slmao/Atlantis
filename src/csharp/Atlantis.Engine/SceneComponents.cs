@@ -202,6 +202,8 @@ public static class BuiltInComponents
     public const string FixedJoint3DTypeName = "Atlantis.Engine.FixedJoint3D";
     public const string HingeJoint3DTypeName = "Atlantis.Engine.HingeJoint3D";
     public const string DistanceJoint3DTypeName = "Atlantis.Engine.DistanceJoint3D";
+    public const string VehicleChassis3DTypeName = "Atlantis.Engine.VehicleChassis3D";
+    public const string VehicleWheel3DTypeName = "Atlantis.Engine.VehicleWheel3D";
 
     public static ComponentLayoutDescriptor BoxColliderLayout { get; } = ComponentLayout.ComputeC11Layout(
         BoxColliderTypeName,
@@ -423,6 +425,53 @@ public static class BuiltInComponents
             new("Flags", ComponentFieldKind.UInt8, 1, 1),
         });
 
+    public static ComponentLayoutDescriptor VehicleChassis3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        VehicleChassis3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("EngineMaxTorque", ComponentFieldKind.Float32, 4, 4),
+            new("EngineMinRpm", ComponentFieldKind.Float32, 4, 4),
+            new("EngineMaxRpm", ComponentFieldKind.Float32, 4, 4),
+            new("EngineInertia", ComponentFieldKind.Float32, 4, 4),
+            new("ShiftUpRpm", ComponentFieldKind.Float32, 4, 4),
+            new("ShiftDownRpm", ComponentFieldKind.Float32, 4, 4),
+            new("ClutchStrength", ComponentFieldKind.Float32, 4, 4),
+            new("DifferentialLimitedSlipRatio", ComponentFieldKind.Float32, 4, 4),
+            new("AntiRollStiffnessFront", ComponentFieldKind.Float32, 4, 4),
+            new("AntiRollStiffnessRear", ComponentFieldKind.Float32, 4, 4),
+            new("MaxPitchRollDegrees", ComponentFieldKind.Float32, 4, 4),
+            new("LocalUp", ComponentFieldKind.Vector3, 12, 4),
+            new("LocalForward", ComponentFieldKind.Vector3, 12, 4),
+            new("WheelCollisionMask", ComponentFieldKind.UInt32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("Flags", ComponentFieldKind.UInt32, 4, 4),
+            new("DriveMode", ComponentFieldKind.UInt8, 1, 1),
+            new("CollisionTesterKind", ComponentFieldKind.UInt8, 1, 1),
+            new("TransmissionMode", ComponentFieldKind.UInt8, 1, 1),
+        });
+
+    public static ComponentLayoutDescriptor VehicleWheel3DLayout { get; } = ComponentLayout.ComputeC11Layout(
+        VehicleWheel3DTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("LocalPosition", ComponentFieldKind.Vector3, 12, 4),
+            new("SuspensionDirection", ComponentFieldKind.Vector3, 12, 4),
+            new("SuspensionMinLength", ComponentFieldKind.Float32, 4, 4),
+            new("SuspensionMaxLength", ComponentFieldKind.Float32, 4, 4),
+            new("SuspensionFrequency", ComponentFieldKind.Float32, 4, 4),
+            new("SuspensionDamping", ComponentFieldKind.Float32, 4, 4),
+            new("Radius", ComponentFieldKind.Float32, 4, 4),
+            new("Width", ComponentFieldKind.Float32, 4, 4),
+            new("MaxSteerDegrees", ComponentFieldKind.Float32, 4, 4),
+            new("MaxBrakeTorque", ComponentFieldKind.Float32, 4, 4),
+            new("MaxHandBrakeTorque", ComponentFieldKind.Float32, 4, 4),
+            new("LongitudinalFriction", ComponentFieldKind.Float32, 4, 4),
+            new("LateralFriction", ComponentFieldKind.Float32, 4, 4),
+            new("AxleIndex", ComponentFieldKind.UInt8, 1, 1),
+            new("WheelSide", ComponentFieldKind.UInt8, 1, 1),
+            new("Flags", ComponentFieldKind.UInt8, 1, 1),
+        });
+
     public static IReadOnlyList<ComponentLayoutDescriptor> Layouts { get; } =
         new[]
         {
@@ -439,6 +488,8 @@ public static class BuiltInComponents
             Rigidbody3DLayout,
             SphereCollider3DLayout,
             TriggerBoxLayout,
+            VehicleChassis3DLayout,
+            VehicleWheel3DLayout,
             VfxEmitterLayout,
         };
 
@@ -461,6 +512,8 @@ public static class BuiltInComponents
         ComponentLayout.VerifyLayout<FixedJoint3D>(FixedJoint3DLayout);
         ComponentLayout.VerifyLayout<HingeJoint3D>(HingeJoint3DLayout);
         ComponentLayout.VerifyLayout<DistanceJoint3D>(DistanceJoint3DLayout);
+        ComponentLayout.VerifyLayout<VehicleChassis3D>(VehicleChassis3DLayout);
+        ComponentLayout.VerifyLayout<VehicleWheel3D>(VehicleWheel3DLayout);
     }
 
     public static void RegisterAll(SceneComponentBinderRegistry registry)
@@ -494,6 +547,10 @@ public static class BuiltInComponents
             registry.Register(HingeJoint3DLayout, BindHingeJoint3D);
         if (!registry.TryGet(DistanceJoint3DTypeName, out _, out _))
             registry.Register(DistanceJoint3DLayout, BindDistanceJoint3D);
+        if (!registry.TryGet(VehicleChassis3DTypeName, out _, out _))
+            registry.Register(VehicleChassis3DLayout, BindVehicleChassis3D);
+        if (!registry.TryGet(VehicleWheel3DTypeName, out _, out _))
+            registry.Register(VehicleWheel3DLayout, BindVehicleWheel3D);
     }
 
     public static SceneComponentBinderRegistry CreateDefaultRegistry()
@@ -792,6 +849,57 @@ public static class BuiltInComponents
             BreakForce = fields.ReadFloat32("BreakForce"),
             TagId = fields.ReadUInt32("TagId"),
             SpringMode = fields.ReadUInt8("SpringMode"),
+            Flags = fields.ReadUInt8("Flags"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindVehicleChassis3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new VehicleChassis3D
+        {
+            EngineMaxTorque = fields.ReadFloat32("EngineMaxTorque"),
+            EngineMinRpm = fields.ReadFloat32("EngineMinRpm"),
+            EngineMaxRpm = fields.ReadFloat32("EngineMaxRpm"),
+            EngineInertia = fields.ReadFloat32("EngineInertia"),
+            ShiftUpRpm = fields.ReadFloat32("ShiftUpRpm"),
+            ShiftDownRpm = fields.ReadFloat32("ShiftDownRpm"),
+            ClutchStrength = fields.ReadFloat32("ClutchStrength"),
+            DifferentialLimitedSlipRatio = fields.ReadFloat32("DifferentialLimitedSlipRatio"),
+            AntiRollStiffnessFront = fields.ReadFloat32("AntiRollStiffnessFront"),
+            AntiRollStiffnessRear = fields.ReadFloat32("AntiRollStiffnessRear"),
+            MaxPitchRollDegrees = fields.ReadFloat32("MaxPitchRollDegrees"),
+            LocalUp = fields.ReadVector3("LocalUp"),
+            LocalForward = fields.ReadVector3("LocalForward"),
+            WheelCollisionMask = fields.ReadUInt32("WheelCollisionMask"),
+            TagId = fields.ReadUInt32("TagId"),
+            Flags = fields.ReadUInt32("Flags"),
+            DriveMode = fields.ReadUInt8("DriveMode"),
+            CollisionTesterKind = fields.ReadUInt8("CollisionTesterKind"),
+            TransmissionMode = fields.ReadUInt8("TransmissionMode"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindVehicleWheel3D(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new VehicleWheel3D
+        {
+            LocalPosition = fields.ReadVector3("LocalPosition"),
+            SuspensionDirection = fields.ReadVector3("SuspensionDirection"),
+            SuspensionMinLength = fields.ReadFloat32("SuspensionMinLength"),
+            SuspensionMaxLength = fields.ReadFloat32("SuspensionMaxLength"),
+            SuspensionFrequency = fields.ReadFloat32("SuspensionFrequency"),
+            SuspensionDamping = fields.ReadFloat32("SuspensionDamping"),
+            Radius = fields.ReadFloat32("Radius"),
+            Width = fields.ReadFloat32("Width"),
+            MaxSteerDegrees = fields.ReadFloat32("MaxSteerDegrees"),
+            MaxBrakeTorque = fields.ReadFloat32("MaxBrakeTorque"),
+            MaxHandBrakeTorque = fields.ReadFloat32("MaxHandBrakeTorque"),
+            LongitudinalFriction = fields.ReadFloat32("LongitudinalFriction"),
+            LateralFriction = fields.ReadFloat32("LateralFriction"),
+            AxleIndex = fields.ReadUInt8("AxleIndex"),
+            WheelSide = fields.ReadUInt8("WheelSide"),
             Flags = fields.ReadUInt8("Flags"),
         };
         target.Set(entity, in value);
@@ -2601,6 +2709,73 @@ public static class SceneComponents
                 AddErr("SpringMode", "Field 'SpringMode' must be 0, 1, or 2.");
             if (TryReadSeen("Flags", out var fv) && fv.Kind == ComponentFieldKind.UInt8 && (fv.UIntValue & ~0x0FUL) != 0UL)
                 AddErr("Flags", "Field 'Flags' contains unsupported bitflags (valid mask 0x0F).");
+        }
+        else if (plan.TypeName == BuiltInComponents.VehicleChassis3DTypeName)
+        {
+            CheckPositiveFloat("EngineMaxTorque");
+            CheckPositiveFloat("EngineMinRpm");
+            CheckPositiveFloat("EngineMaxRpm");
+            CheckPositiveFloat("EngineInertia");
+            CheckPositiveFloat("ClutchStrength");
+            CheckNonNegativeFloat("AntiRollStiffnessFront");
+            CheckNonNegativeFloat("AntiRollStiffnessRear");
+            if (TryReadSeen("EngineMinRpm", out var emin) && TryReadSeen("EngineMaxRpm", out var emax) &&
+                emin.Kind == ComponentFieldKind.Float32 && emax.Kind == ComponentFieldKind.Float32 &&
+                emax.FloatValue <= emin.FloatValue)
+                AddErr("EngineMaxRpm", "Field 'EngineMaxRpm' must be strictly greater than 'EngineMinRpm'.");
+            if (TryReadSeen("ShiftDownRpm", out var sd) && TryReadSeen("ShiftUpRpm", out var su) &&
+                sd.Kind == ComponentFieldKind.Float32 && su.Kind == ComponentFieldKind.Float32 &&
+                su.FloatValue <= sd.FloatValue)
+                AddErr("ShiftUpRpm", "Field 'ShiftUpRpm' must be strictly greater than 'ShiftDownRpm'.");
+            if (TryReadSeen("DifferentialLimitedSlipRatio", out var lsd) && lsd.Kind == ComponentFieldKind.Float32 &&
+                (!double.IsFinite(lsd.FloatValue) || lsd.FloatValue <= 1.0))
+                AddErr("DifferentialLimitedSlipRatio", "Field 'DifferentialLimitedSlipRatio' must be > 1.0.");
+            if (TryReadSeen("MaxPitchRollDegrees", out var mpr) && mpr.Kind == ComponentFieldKind.Float32 &&
+                (!double.IsFinite(mpr.FloatValue) || mpr.FloatValue <= 0.0 || mpr.FloatValue > 180.0))
+                AddErr("MaxPitchRollDegrees", "Field 'MaxPitchRollDegrees' must be in (0, 180].");
+            if (TryReadSeen("LocalUp", out var lu) && TryReadSeen("LocalForward", out var lf) &&
+                lu.Kind == ComponentFieldKind.Vector3 && lf.Kind == ComponentFieldKind.Vector3)
+            {
+                var upV = new Vector3(lu.VectorValue.X, lu.VectorValue.Y, lu.VectorValue.Z);
+                var fwdV = new Vector3(lf.VectorValue.X, lf.VectorValue.Y, lf.VectorValue.Z);
+                if (upV.LengthSquared() <= 1e-10f || fwdV.LengthSquared() <= 1e-10f ||
+                    Vector3.Cross(Vector3.Normalize(upV), Vector3.Normalize(fwdV)).LengthSquared() <= 1e-6f)
+                    AddErr("LocalForward", "Fields 'LocalUp' and 'LocalForward' must be non-zero and non-collinear.");
+            }
+            if (TryReadSeen("DriveMode", out var dm) && dm.Kind == ComponentFieldKind.UInt8 && dm.UIntValue > 2UL)
+                AddErr("DriveMode", "Field 'DriveMode' must be 0 (FWD), 1 (RWD), or 2 (AWD).");
+            if (TryReadSeen("CollisionTesterKind", out var ct) && ct.Kind == ComponentFieldKind.UInt8 && ct.UIntValue > 2UL)
+                AddErr("CollisionTesterKind", "Field 'CollisionTesterKind' must be 0 (Ray), 1 (CastSphere), or 2 (CastCylinder).");
+            if (TryReadSeen("TransmissionMode", out var tm) && tm.Kind == ComponentFieldKind.UInt8 && tm.UIntValue > 1UL)
+                AddErr("TransmissionMode", "Field 'TransmissionMode' must be 0 (Auto) or 1 (Manual).");
+            if (TryReadSeen("Flags", out var fv) && fv.Kind == ComponentFieldKind.UInt32 && (fv.UIntValue & ~0x03UL) != 0UL)
+                AddErr("Flags", "Field 'Flags' contains unsupported bitflags (valid mask 0x03).");
+        }
+        else if (plan.TypeName == BuiltInComponents.VehicleWheel3DTypeName)
+        {
+            CheckNonNegativeFloat("SuspensionMinLength");
+            CheckPositiveFloat("SuspensionFrequency");
+            CheckNonNegativeFloat("SuspensionDamping");
+            CheckPositiveFloat("Radius");
+            CheckPositiveFloat("Width");
+            CheckNonNegativeFloat("MaxBrakeTorque");
+            CheckNonNegativeFloat("MaxHandBrakeTorque");
+            CheckPositiveFloat("LongitudinalFriction");
+            CheckPositiveFloat("LateralFriction");
+            if (TryReadSeen("SuspensionDirection", out var sdir) && sdir.Kind == ComponentFieldKind.Vector3 &&
+                new Vector3(sdir.VectorValue.X, sdir.VectorValue.Y, sdir.VectorValue.Z).LengthSquared() <= 1e-10f)
+                AddErr("SuspensionDirection", "Field 'SuspensionDirection' must be non-zero.");
+            if (TryReadSeen("SuspensionMinLength", out var smin) && TryReadSeen("SuspensionMaxLength", out var smax) &&
+                smin.Kind == ComponentFieldKind.Float32 && smax.Kind == ComponentFieldKind.Float32 &&
+                smax.FloatValue < smin.FloatValue)
+                AddErr("SuspensionMaxLength", "Field 'SuspensionMaxLength' must be >= 'SuspensionMinLength'.");
+            if (TryReadSeen("MaxSteerDegrees", out var ms) && ms.Kind == ComponentFieldKind.Float32 &&
+                (!double.IsFinite(ms.FloatValue) || ms.FloatValue < 0.0 || ms.FloatValue > 85.0))
+                AddErr("MaxSteerDegrees", "Field 'MaxSteerDegrees' must be in [0, 85].");
+            if (TryReadSeen("WheelSide", out var ws) && ws.Kind == ComponentFieldKind.UInt8 && ws.UIntValue > 1UL)
+                AddErr("WheelSide", "Field 'WheelSide' must be 0 (Left) or 1 (Right).");
+            if (TryReadSeen("Flags", out var fv) && fv.Kind == ComponentFieldKind.UInt8 && (fv.UIntValue & ~0x1FUL) != 0UL)
+                AddErr("Flags", "Field 'Flags' contains unsupported bitflags (valid mask 0x1F).");
         }
         entityStr = localEntityStr;
     }
