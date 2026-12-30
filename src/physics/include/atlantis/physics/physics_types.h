@@ -62,6 +62,17 @@ struct CharacterHandle {
   bool operator==(const CharacterHandle&) const = default;
 };
 
+// World- and generation-validated opaque handle to a TwoBodyConstraint owned by a PhysicsWorld (Spec 0356 R1).
+struct JointHandle {
+  std::uint32_t worldId = 0u;
+  std::uint32_t slot = 0u;
+  std::uint32_t generation = 0u;
+
+  [[nodiscard]] bool isValid() const noexcept { return worldId != 0u && generation != 0u; }
+
+  bool operator==(const JointHandle&) const = default;
+};
+
 enum class CharacterGroundState : std::uint32_t {
   OnGround = 0u,
   OnSteepGround = 1u,
@@ -394,6 +405,7 @@ enum class DebugDrawFlags : std::uint32_t {
   Triggers = 1u << 1,
   Sleeping = 1u << 2,
   CenterOfMass = 1u << 3,
+  Joints = 1u << 4,
   Default = (1u << 0) | (1u << 1) | (1u << 2),
 };
 
@@ -523,6 +535,144 @@ enum class PhysicsErrorCode : std::uint32_t {
 struct PhysicsError {
   PhysicsErrorCode code = PhysicsErrorCode::InvalidArgument;
   std::string message;
+};
+
+// P4-A two-body joint & constraint types (Spec 0356 R1 / ADR 0390 D1-D2).
+enum class JointKind : std::uint32_t {
+  Fixed = 1u,
+  Hinge = 2u,
+  Distance = 3u,
+  SixDOF = 4u,
+};
+
+enum class JointSpace : std::uint32_t {
+  LocalToEntity = 0u,
+  WorldSpace = 1u,
+};
+
+enum class JointSpringMode : std::uint32_t {
+  FrequencyAndDamping = 0u,
+  StiffnessAndDamping = 1u,
+  MassNormalizedStiffnessAndDamping = 2u,
+};
+
+enum class JointMotorState : std::uint8_t {
+  Off = 0u,
+  Velocity = 1u,
+  Position = 2u,
+  PositionAndVelocity = 3u,
+};
+
+enum class JointCreateFlags : std::uint32_t {
+  None = 0u,
+  Enabled = 1u << 0,
+  DisableConnectedCollision = 1u << 1,
+  AutoDetectAnchor = 1u << 2,
+  SwingPyramid = 1u << 3,
+  Default = Enabled | DisableConnectedCollision,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(JointCreateFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class JointControlFlags : std::uint32_t {
+  None = 0u,
+  SetEnabled = 1u << 0,
+  EnabledValue = 1u << 1,
+  SetMotor = 1u << 2,
+  SetLimits = 1u << 3,
+  SetSpring = 1u << 4,
+  SetFriction = 1u << 5,
+  WakeBodies = 1u << 6,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(JointControlFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+enum class JointStateFlags : std::uint32_t {
+  None = 0u,
+  Enabled = 1u << 0,
+  Broken = 1u << 1,
+  JustBroke = 1u << 2,
+  MotorActive = 1u << 3,
+  AtMinLimit = 1u << 4,
+  AtMaxLimit = 1u << 5,
+};
+
+[[nodiscard]] constexpr std::uint32_t toMask(JointStateFlags f) noexcept {
+  return static_cast<std::uint32_t>(f);
+}
+
+struct JointCreateDesc {
+  JointKind kind = JointKind::Fixed;
+  JointSpace space = JointSpace::LocalToEntity;
+  std::uint32_t flags = toMask(JointCreateFlags::Default);
+  // Zero handle attaches bodyB to JPH::Body::sFixedToWorld (ADR 0390 D1).
+  BodyHandle bodyA{};
+  BodyHandle bodyB{};
+  std::array<float, 3> anchorA{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> anchorB{0.0f, 0.0f, 0.0f};
+  // Primary axis (Hinge axis or SixDOF/Fixed AxisX) and optional perpendicular normal (AxisY for SixDOF/Fixed).
+  std::array<float, 3> axisA{0.0f, 1.0f, 0.0f};
+  std::array<float, 3> normalA{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> axisB{0.0f, 1.0f, 0.0f};
+  std::array<float, 3> normalB{0.0f, 0.0f, 0.0f};
+  // Hinge uses [0] (rad); Distance uses [0] (m, <0 auto-detects); SixDOF uses [0..5] (TX,TY,TZ,RX,RY,RZ).
+  std::array<float, 6> limitsMin{-3.14159265f, -3.14159265f, -3.14159265f, -3.14159265f, -3.14159265f, -3.14159265f};
+  std::array<float, 6> limitsMax{3.14159265f, 3.14159265f, 3.14159265f, 3.14159265f, 3.14159265f, 3.14159265f};
+  JointSpringMode springMode = JointSpringMode::FrequencyAndDamping;
+  std::array<float, 3> springFrequency{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> springDamping{0.0f, 0.0f, 0.0f};
+  std::array<float, 6> maxFriction{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  float motorFrequency = 2.0f;
+  float motorDamping = 1.0f;
+  float motorMaxForce = 0.0f;   // 0 = unbounded
+  float motorMaxTorque = 0.0f;  // 0 = unbounded
+  float breakForce = 0.0f;      // 0 = unbreakable
+  float breakTorque = 0.0f;     // 0 = unbreakable
+  std::uint32_t tagId = 0u;
+  std::uint8_t velocityStepsOverride = 0u;
+  std::uint8_t positionStepsOverride = 0u;
+};
+
+struct JointControlInput {
+  JointHandle joint{};
+  std::uint32_t flags = toMask(JointControlFlags::WakeBodies);
+  // Hinge uses [0]; SixDOF uses [0..5] (TX,TY,TZ,RX,RY,RZ).
+  std::array<JointMotorState, 6> motorStates{JointMotorState::Off, JointMotorState::Off, JointMotorState::Off,
+                                             JointMotorState::Off, JointMotorState::Off, JointMotorState::Off};
+  JointSpringMode springMode = JointSpringMode::FrequencyAndDamping;
+  std::array<float, 3> targetLinearVelocity{0.0f, 0.0f, 0.0f};
+  // Hinge target angle (rad) or target angular velocity (rad/s when Velocity-only).
+  float targetAngularScalar = 0.0f;
+  std::array<float, 3> targetPosition{0.0f, 0.0f, 0.0f};
+  float maxFrictionScalar = 0.0f;
+  // SixDOF target angular velocity (Body2 CS); also used as Hinge target angular velocity when PositionAndVelocity.
+  std::array<float, 3> targetAngularVelocity{0.0f, 0.0f, 0.0f};
+  float springFrequency = 0.0f;
+  // SixDOF target orientation unit quaternion (x, y, z, w) in Body1 CS.
+  std::array<float, 4> targetOrientation{0.0f, 0.0f, 0.0f, 1.0f};
+  float limitMin = 0.0f;
+  float limitMax = 0.0f;
+  float springDamping = 0.0f;
+  float motorMaxTorqueOrForce = 0.0f;  // >0 overrides symmetric motor force/torque limit
+};
+
+struct JointState {
+  JointHandle joint{};
+  JointKind kind = JointKind::Fixed;
+  std::uint32_t flags = 0u;
+  std::uint32_t tagId = 0u;
+  BodyHandle bodyA{};
+  BodyHandle bodyB{};
+  EntityRef entityA{};
+  EntityRef entityB{};
+  float currentAngle = 0.0f;
+  float currentDistance = 0.0f;
+  float appliedForce = 0.0f;
+  float appliedTorque = 0.0f;
 };
 
 }  // namespace atlantis::physics

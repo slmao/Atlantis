@@ -1,9 +1,9 @@
 # Plan 0356: 3D Physics Joints & Constraints — Fixed, Hinge, Distance/Spring & 6DOF (P4-A)
 
 - **Spec:** [Spec 0356](../specs/0356-physics3d-p4a-joints-and-constraints.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
-- **Joint Human Review:** Pending — requesting joint Spec 0356 + ADR 0390 + Plan 0356 approval to authorize M1–M6 implementation
+- **Joint Human Review:** Approved in [PR #789](https://github.com/slmao/Atlantis/pull/789) (2026-12-30); M1–M6 implemented & verified (additive C ABI realized as `v1.42` after PR #791/#792 claimed `v1.40`/`v1.41`)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Link [Spec 0356](../specs/0356-physics3d-p4a-joints-and-constraints.md) requirements and [ADR 0390](../adr/0390-physics3d-p4a-twobody-constraints-local-entity-space-and-break-events.md) decisions rather than restating them.
@@ -50,12 +50,12 @@ Implement P4-A of Atlantis's Jolt 3D physics stack: native `Fixed`, `Hinge`, `Di
 
 ## Verification Checklist
 
-- [ ] **T10a — Native constraints (`tests/physics/`):** `Fixed` rigidity & breakable `BreakForce`/`BreakTorque` + `JustBroke`, `Hinge` limits/soft-spring/friction/Velocity & Position motors + world-anchored door, `Distance` rigid & damped spring oscillation, `SixDOF` per-axis Fixed/Limited/Free + Cone/Pyramid swing + motors, `DisableConnectedCollision` ref-count & post-break collision restoration, body-destroy auto-detachment, `LocalCenter != 0` `LocalToEntity` pivot accuracy, `DebugFlagJoints` segments, and `module_boundary_tests.cpp` clean.
-- [ ] **T10b — C ABI `v1.40` (`tests/runtime/capi/`, `tests/tools/`):** Strict C11 layout/compile checks for `v1.40` structs & 24 `atlantis_physics_*` exports; frozen `v1.34`–`v1.39` pass; standalone zero-GPU `v1.40` joint lifecycle/motor/break/reread test; `project_model` `1.40.` ABI probe.
-- [ ] **T10c — Managed binding, events & `PhysicsJointsPlayground` parity (`tests/csharp/`):** `FixedJoint3D`/`HingeJoint3D`/`DistanceJoint3D` `atlantis.scene_components/1` (14 built-ins) + `Atlantis.ComponentsCli` + two-pass `SyncFromScene` (`PHYS401`/`PHYS402` + rollback), `PhysicsJointBrokenEvent` on `IEventBus`, `0 B/tick` steady-state managed allocation, 3× zero-GPU `ReplayRunner` vs Live Vulkan (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`) 0-divergence parity (hinged door push/motor close, breakable latch event, spring pendulum, 6DOF gate), and zero-SDK `atlantis_project publish` parity.
-- [ ] **T10d — Zero-Jolt Editor (`src/editor_app/tests/`):** Zero-DLL Inspector add/edit/Undo/Redo/Save/Reload for all 3 joint components, joint anchor/axis/limit wireframe generation in `PhysicsColliderOverlay`, and zero-Jolt verification.
-- [ ] **T9 — P0–P3 & legacy preservation:** P0 T1–T5, P1 T6, P2 T7, P3 T8 (`RuinsAdventurePhysics3D`), `csharp: rules`, and untouched legacy samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, `Tidefront` headless) remain green with untouched baselines.
-- [ ] **Multi-platform, packaging & gate:** Windows Release (+ Debug where unblocked) + relocated SDK (`v1.40.0`) + zero-SDK `PhysicsJointsPlayground` publish, Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local + CI), Android `arm64-v8a` P4-A targets & 24 `atlantis_physics_*` exports (on-device execution pending hardware), performance gate & docs hygiene verified.
+- [x] **T10a — Native constraints (`tests/physics/`):** `Fixed` rigidity & breakable `BreakForce`/`BreakTorque` + `JustBroke`, `Hinge` limits/soft-spring/friction/Velocity & Position motors + world-anchored door, `Distance` rigid & damped spring oscillation, `SixDOF` per-axis Fixed/Limited/Free + Cone/Pyramid swing + motors, `DisableConnectedCollision` ref-count & post-break collision restoration, body-destroy auto-detachment, `LocalCenter != 0` `LocalToEntity` pivot accuracy, `DebugFlagJoints` segments, and `module_boundary_tests.cpp` clean (`physics:*` 21/21 PASS on Windows Release/Debug & Linux GCC 13).
+- [x] **T10b — C ABI `v1.42` (`tests/runtime/capi/`, `tests/tools/`):** Strict C11 layout/compile checks (`v1.42`, checks `366..381`) & 24 `atlantis_physics_*` exports; frozen `v1.34`–`v1.41` pass; standalone zero-GPU `v1.42` joint lifecycle/motor/break/reread test (246 assertions in 5 `[physics3d]` cases PASS on Windows & Linux); `project_model` `1.42.` ABI probe PASS.
+- [x] **T10c — Managed binding, events & `PhysicsJointsPlayground` parity (`tests/csharp/`):** `FixedJoint3D`/`HingeJoint3D`/`DistanceJoint3D` `atlantis.scene_components/1` (14 built-ins) + `Atlantis.ComponentsCli` + two-pass `SyncFromScene` (`PHYS401`/`PHYS402` + rollback), `PhysicsJointBrokenEvent` on `IEventBus`, `0 B/tick` steady-state managed allocation, 3× zero-GPU `ReplayRunner` vs Live Vulkan (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`, `DebugDrawFlags.Joints`) 0-divergence parity (hinged door push/motor close, breakable latch event, spring pendulum, 6DOF gate), and zero-SDK `atlantis_project publish` parity.
+- [x] **T10d — Zero-Jolt Editor (`src/editor_app/tests/`):** Zero-DLL Inspector add/edit/Undo/Redo/Save/Reload for all 3 joint components (incl. nil world-anchor `ConnectedEntity`), joint anchor/axis/limit/coil wireframe generation & self-link red highlight in `PhysicsColliderOverlay`, and zero-Jolt verification (`editor_app` 5/5 non-bistro PASS).
+- [x] **T9 — P0–P3 & legacy preservation:** P0 T1–T5, P1 T6, P2 T7, P3 T8 (`RuinsAdventurePhysics3D`), `csharp: rules`, and untouched legacy samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, `Tidefront` headless) green with 0 diff on baseline samples.
+- [x] **Multi-platform, packaging & gate:** Windows Release (58/58) + Debug native `physics:*` (21/21) + relocated SDK (`v1.42.0`) + zero-SDK `PhysicsJointsPlayground.exe` (`ATLANTIS_VVL_FATAL=1`), Linux x64 GCC 13 + `lavapipe` Fatal-VVL (48/48 + 246 CAPI assertions), Android `arm64-v8a` Clang 21 `-Werror` (`atlantis_physics` + `physics_capi.cpp.o`, 24/24 `atlantis_physics_*` exports; on-device execution pending hardware), performance gate applicability & docs hygiene verified.
 
 ## Rollback Plan
 

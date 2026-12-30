@@ -137,8 +137,8 @@ public sealed class ExperimentReviewWindow : Window
         Content = root;
 
         _mapPanel.EntitySelected += guid => _model.SelectEntity(guid);
-        _inspectorPanel.ProposeEditRequested += (g, p, r, s) => _model.ProposeWritableEntityEdit(g, p, r, s);
-        _inspectorPanel.HumanCommitRequested += (g, p, r, s) => _model.CommitHumanTransformEdit(g, p, r, s);
+        _inspectorPanel.ProposeEditRequested += (g, p, r, s, v, d) => _model.ProposeWritableEntityEdit(g, p, r, s, v, d);
+        _inspectorPanel.HumanCommitRequested += (g, p, r, s, v, d) => _model.CommitHumanTransformEdit(g, p, r, s, expectedSourceVersion: v, expectedSourceDigest: d);
         _inspectorPanel.ExportWebRequested += () => _ = ExportWebBundleAsync();
         _inspectorPanel.ImportWebIntentRequested += asHuman => _ = ImportWebIntentAsync(asHuman);
 

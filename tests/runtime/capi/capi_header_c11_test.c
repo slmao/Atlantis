@@ -392,16 +392,33 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_rt_set_gi_debug_view, 363);
   CAPI_REQUIRE_FN(atlantis_rt_get_gi_debug_view, 364);
   CAPI_REQUIRE_FN(atlantis_rt_get_gi_stats, 365);
+  /* Spec 0356 R2 / C ABI v1.42 3D physics P4-A joint & constraint layout & linkage check. */
+  if (sizeof(AtlantisPhysicsJointHandle) != 16u) return 366;
+  if (sizeof(AtlantisPhysicsJointCreateDescV1) != 256u) return 367;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, body_a) != 16u) return 368;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, anchor_a) != 48u) return 369;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, limits_min) != 144u) return 370;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, break_force) != 204u) return 371;
+  if (offsetof(AtlantisPhysicsJointCreateDescV1, max_friction) != 224u) return 372;
+  if (sizeof(AtlantisPhysicsJointControlV1) != 112u) return 373;
+  if (offsetof(AtlantisPhysicsJointControlV1, target_linear_velocity) != 32u) return 374;
+  if (offsetof(AtlantisPhysicsJointControlV1, target_orientation) != 80u) return 375;
+  if (sizeof(AtlantisPhysicsJointStateV1) != 128u) return 376;
+  if (offsetof(AtlantisPhysicsJointStateV1, entity_a_generation) != 96u) return 377;
+  CAPI_REQUIRE_FN(atlantis_physics_joint_create, 378);
+  CAPI_REQUIRE_FN(atlantis_physics_joint_destroy, 379);
+  CAPI_REQUIRE_FN(atlantis_physics_joint_set_controls, 380);
+  CAPI_REQUIRE_FN(atlantis_physics_joint_read_states, 381);
   /* Spec 0360 R3 / C ABI v1.43 Zero-pass surface realism controls layout & linkage check. */
-  if (sizeof(AtlantisSurfaceRealismV1) != 24u) return 366;
-  if (offsetof(AtlantisSurfaceRealismV1, struct_size) != 0u) return 367;
-  if (offsetof(AtlantisSurfaceRealismV1, flags) != 4u) return 368;
-  if (offsetof(AtlantisSurfaceRealismV1, shadow_softness_tan) != 8u) return 369;
-  if (offsetof(AtlantisSurfaceRealismV1, shadow_max_penumbra_texels) != 12u) return 370;
-  if (offsetof(AtlantisSurfaceRealismV1, foliage_translucency) != 16u) return 371;
-  if (offsetof(AtlantisSurfaceRealismV1, water_rain_intensity) != 20u) return 372;
-  CAPI_REQUIRE_FN(atlantis_rt_set_surface_realism, 373);
-  CAPI_REQUIRE_FN(atlantis_rt_clear_surface_realism, 374);
+  if (sizeof(AtlantisSurfaceRealismV1) != 24u) return 382;
+  if (offsetof(AtlantisSurfaceRealismV1, struct_size) != 0u) return 383;
+  if (offsetof(AtlantisSurfaceRealismV1, flags) != 4u) return 384;
+  if (offsetof(AtlantisSurfaceRealismV1, shadow_softness_tan) != 8u) return 385;
+  if (offsetof(AtlantisSurfaceRealismV1, shadow_max_penumbra_texels) != 12u) return 386;
+  if (offsetof(AtlantisSurfaceRealismV1, foliage_translucency) != 16u) return 387;
+  if (offsetof(AtlantisSurfaceRealismV1, water_rain_intensity) != 20u) return 388;
+  CAPI_REQUIRE_FN(atlantis_rt_set_surface_realism, 389);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_surface_realism, 390);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

@@ -84,6 +84,9 @@ public static class GameplaySchemaInspectorModel
     public const string BuiltInSphereCollider3DTypeName = "Atlantis.Engine.SphereCollider3D";
     public const string BuiltInCapsuleCollider3DTypeName = "Atlantis.Engine.CapsuleCollider3D";
     public const string BuiltInCharacterController3DTypeName = "Atlantis.Engine.CharacterController3D";
+    public const string BuiltInFixedJoint3DTypeName = "Atlantis.Engine.FixedJoint3D";
+    public const string BuiltInHingeJoint3DTypeName = "Atlantis.Engine.HingeJoint3D";
+    public const string BuiltInDistanceJoint3DTypeName = "Atlantis.Engine.DistanceJoint3D";
     public const string BuiltInMeshCollider3DTypeName = "Atlantis.Engine.MeshCollider3D";
     public const string BuiltInHeightFieldCollider3DTypeName = "Atlantis.Engine.HeightFieldCollider3D";
 
@@ -292,6 +295,67 @@ public static class GameplaySchemaInspectorModel
             new("Flags", "UInt32", 68, 4, 4),
         });
 
+    // Contract-matched built-in P4-A 3D joint component layouts (Spec 0356 R3 / ADR 0390 D4).
+    public static GameplayComponentSchema BuiltInFixedJoint3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInFixedJoint3DTypeName,
+        sizeBytes: 56,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("ConnectedEntity", "EntityGuid", 0, 16, 4),
+            new("LocalAnchor", "Vector3", 16, 12, 4),
+            new("ConnectedLocalAnchor", "Vector3", 28, 12, 4),
+            new("BreakForce", "Float32", 40, 4, 4),
+            new("BreakTorque", "Float32", 44, 4, 4),
+            new("TagId", "UInt32", 48, 4, 4),
+            new("Flags", "UInt32", 52, 4, 4),
+        });
+
+    public static GameplayComponentSchema BuiltInHingeJoint3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInHingeJoint3DTypeName,
+        sizeBytes: 112,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("ConnectedEntity", "EntityGuid", 0, 16, 4),
+            new("LocalAnchor", "Vector3", 16, 12, 4),
+            new("LocalAxis", "Vector3", 28, 12, 4),
+            new("ConnectedLocalAnchor", "Vector3", 40, 12, 4),
+            new("ConnectedLocalAxis", "Vector3", 52, 12, 4),
+            new("LimitsMinDegrees", "Float32", 64, 4, 4),
+            new("LimitsMaxDegrees", "Float32", 68, 4, 4),
+            new("LimitSpringFrequency", "Float32", 72, 4, 4),
+            new("LimitSpringDamping", "Float32", 76, 4, 4),
+            new("MaxFrictionTorque", "Float32", 80, 4, 4),
+            new("MotorTargetVelocity", "Float32", 84, 4, 4),
+            new("MotorTargetAngleDegrees", "Float32", 88, 4, 4),
+            new("MotorMaxTorque", "Float32", 92, 4, 4),
+            new("BreakForce", "Float32", 96, 4, 4),
+            new("BreakTorque", "Float32", 100, 4, 4),
+            new("TagId", "UInt32", 104, 4, 4),
+            new("MotorMode", "UInt8", 108, 1, 1),
+            new("Flags", "UInt8", 109, 1, 1),
+        });
+
+    public static GameplayComponentSchema BuiltInDistanceJoint3DSchema { get; } = CreateBuiltInSchema(
+        BuiltInDistanceJoint3DTypeName,
+        sizeBytes: 68,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("ConnectedEntity", "EntityGuid", 0, 16, 4),
+            new("LocalAnchor", "Vector3", 16, 12, 4),
+            new("ConnectedLocalAnchor", "Vector3", 28, 12, 4),
+            new("MinDistance", "Float32", 40, 4, 4),
+            new("MaxDistance", "Float32", 44, 4, 4),
+            new("SpringFrequency", "Float32", 48, 4, 4),
+            new("SpringDamping", "Float32", 52, 4, 4),
+            new("BreakForce", "Float32", 56, 4, 4),
+            new("TagId", "UInt32", 60, 4, 4),
+            new("SpringMode", "UInt8", 64, 1, 1),
+            new("Flags", "UInt8", 65, 1, 1),
+        });
+
     public static IReadOnlyList<GameplayComponentSchema> BuiltInComponents { get; } =
         new[]
         {
@@ -299,7 +363,10 @@ public static class GameplaySchemaInspectorModel
             BuiltInBoxCollider3DSchema,
             BuiltInCapsuleCollider3DSchema,
             BuiltInCharacterController3DSchema,
+            BuiltInDistanceJoint3DSchema,
+            BuiltInFixedJoint3DSchema,
             BuiltInHeightFieldCollider3DSchema,
+            BuiltInHingeJoint3DSchema,
             BuiltInMeshCollider3DSchema,
             BuiltInPhysicsMaterial3DSchema,
             BuiltInRigidbody3DSchema,

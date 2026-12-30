@@ -1,9 +1,9 @@
 # ADR 0390: Physics3D P4-A Two-Body Constraints, Entity-Local Space, Pair Suppression & Break Events
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
 - **Deciders:** slmao
-- **Acceptance:** Pending human review
+- **Acceptance:** Accepted and merged in [PR #789](https://github.com/slmao/Atlantis/pull/789) (2026-12-30); D3 additive C ABI minor realized as `v1.42` after PR #791/#792 claimed `v1.40`/`v1.41`
 - **Related Spec:** [Spec 0356](../specs/0356-physics3d-p4a-joints-and-constraints.md)
 - **Related Plan:** [Plan 0356](../plans/0356-physics3d-p4a-joints-and-constraints.md)
 - **Builds On:** [ADR 0378](0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0382](0382-physics3d-p1-filtering-queries-and-deterministic-events.md), [ADR 0384](0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md), [ADR 0388](0388-physics3d-p3-character-virtual-proxy-step-order-and-root-motion.md)

@@ -1771,6 +1771,138 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_set_gi_debug_view(AtlantisRuntime* rt, uin
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_debug_view(const AtlantisRuntime* rt, uint32_t* out_debug_view);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_stats(const AtlantisRuntime* rt, AtlantisGiStatsV1* out_stats);
 
+/* Additive 3D Physics P4-A Two-Body Joint & Constraint C ABI (v1.42, Spec 0356 R2 / ADR 0390 D3). */
+#define ATLANTIS_PHYSICS_DEBUG_FLAG_JOINTS (1u << 4)
+
+#define ATLANTIS_PHYSICS_JOINT_KIND_FIXED 1u
+#define ATLANTIS_PHYSICS_JOINT_KIND_HINGE 2u
+#define ATLANTIS_PHYSICS_JOINT_KIND_DISTANCE 3u
+#define ATLANTIS_PHYSICS_JOINT_KIND_SIX_DOF 4u
+
+#define ATLANTIS_PHYSICS_JOINT_SPACE_LOCAL_TO_ENTITY 0u
+#define ATLANTIS_PHYSICS_JOINT_SPACE_WORLD 1u
+
+#define ATLANTIS_PHYSICS_SPRING_MODE_FREQUENCY_DAMPING 0u
+#define ATLANTIS_PHYSICS_SPRING_MODE_STIFFNESS_DAMPING 1u
+#define ATLANTIS_PHYSICS_SPRING_MODE_MASS_NORMALIZED 2u
+
+#define ATLANTIS_PHYSICS_MOTOR_OFF 0u
+#define ATLANTIS_PHYSICS_MOTOR_VELOCITY 1u
+#define ATLANTIS_PHYSICS_MOTOR_POSITION 2u
+#define ATLANTIS_PHYSICS_MOTOR_POSITION_AND_VELOCITY 3u
+
+#define ATLANTIS_PHYSICS_JOINT_CREATE_FLAG_ENABLED (1u << 0)
+#define ATLANTIS_PHYSICS_JOINT_CREATE_FLAG_DISABLE_CONNECTED_COLLISION (1u << 1)
+#define ATLANTIS_PHYSICS_JOINT_CREATE_FLAG_AUTO_DETECT_ANCHOR (1u << 2)
+#define ATLANTIS_PHYSICS_JOINT_CREATE_FLAG_SWING_PYRAMID (1u << 3)
+
+#define ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_SET_ENABLED (1u << 0)
+#define ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_ENABLED_VALUE (1u << 1)
+#define ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_SET_MOTOR (1u << 2)
+#define ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_SET_LIMITS (1u << 3)
+#define ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_SET_SPRING (1u << 4)
+#define ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_SET_FRICTION (1u << 5)
+#define ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_WAKE_BODIES (1u << 6)
+
+#define ATLANTIS_PHYSICS_JOINT_STATE_FLAG_ENABLED (1u << 0)
+#define ATLANTIS_PHYSICS_JOINT_STATE_FLAG_BROKEN (1u << 1)
+#define ATLANTIS_PHYSICS_JOINT_STATE_FLAG_JUST_BROKE (1u << 2)
+#define ATLANTIS_PHYSICS_JOINT_STATE_FLAG_MOTOR_ACTIVE (1u << 3)
+#define ATLANTIS_PHYSICS_JOINT_STATE_FLAG_AT_MIN_LIMIT (1u << 4)
+#define ATLANTIS_PHYSICS_JOINT_STATE_FLAG_AT_MAX_LIMIT (1u << 5)
+
+typedef struct AtlantisPhysicsJointHandle {
+  uint32_t world_id;
+  uint32_t slot;
+  uint32_t generation;
+  uint32_t reserved;
+} AtlantisPhysicsJointHandle;
+
+typedef struct AtlantisPhysicsJointCreateDescV1 {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint32_t space;
+  uint32_t flags;
+  AtlantisPhysicsBodyHandle body_a;
+  AtlantisPhysicsBodyHandle body_b;
+  float anchor_a[3];
+  uint32_t tag_id;
+  float anchor_b[3];
+  uint32_t spring_mode;
+  float axis_a[3];
+  float motor_frequency;
+  float normal_a[3];
+  float motor_damping;
+  float axis_b[3];
+  float motor_max_force;
+  float normal_b[3];
+  float motor_max_torque;
+  float limits_min[6];
+  float limits_max[6];
+  float spring_frequency[3];
+  float break_force;
+  float spring_damping[3];
+  float break_torque;
+  float max_friction[6];
+  uint8_t velocity_steps_override;
+  uint8_t position_steps_override;
+  uint8_t reserved[2];
+  uint32_t reserved2;
+} AtlantisPhysicsJointCreateDescV1;
+
+typedef struct AtlantisPhysicsJointControlV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  AtlantisPhysicsJointHandle joint;
+  uint8_t motor_states[6];
+  uint8_t spring_mode;
+  uint8_t reserved0;
+  float target_linear_velocity[3];
+  float target_angular_scalar;
+  float target_position[3];
+  float max_friction_scalar;
+  float target_angular_velocity[3];
+  float spring_frequency;
+  float target_orientation[4];
+  float limit_min;
+  float limit_max;
+  float spring_damping;
+  float motor_max_torque_or_force;
+} AtlantisPhysicsJointControlV1;
+
+typedef struct AtlantisPhysicsJointStateV1 {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint32_t flags;
+  uint32_t tag_id;
+  AtlantisPhysicsJointHandle joint;
+  AtlantisPhysicsBodyHandle body_a;
+  AtlantisPhysicsBodyHandle body_b;
+  AtlantisGuid entity_a;
+  AtlantisGuid entity_b;
+  uint64_t entity_a_generation;
+  uint64_t entity_b_generation;
+  float current_angle;
+  float current_distance;
+  float applied_force;
+  float applied_torque;
+} AtlantisPhysicsJointStateV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_physics_joint_create(AtlantisPhysicsWorld* world,
+                                                        const AtlantisPhysicsJointCreateDescV1* desc,
+                                                        AtlantisPhysicsJointHandle* out_joint);
+ATLANTIS_CAPI_API int32_t atlantis_physics_joint_destroy(AtlantisPhysicsWorld* world,
+                                                         AtlantisPhysicsJointHandle joint);
+ATLANTIS_CAPI_API int32_t atlantis_physics_joint_set_controls(AtlantisPhysicsWorld* world,
+                                                              const AtlantisPhysicsJointControlV1* controls,
+                                                              uint32_t count,
+                                                              uint32_t* out_failed_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_joint_read_states(const AtlantisPhysicsWorld* world,
+                                                             AtlantisPhysicsJointStateV1* out_states,
+                                                             uint32_t capacity,
+                                                             uint32_t* out_count,
+                                                             uint32_t* out_required);
+
 /* Zero-pass surface realism controls: metric PCSS, backlit foliage SSS & water rain ripples (v1.43, Spec 0360 / ADR 0394). */
 typedef struct AtlantisSurfaceRealismV1 {
   uint32_t struct_size;
