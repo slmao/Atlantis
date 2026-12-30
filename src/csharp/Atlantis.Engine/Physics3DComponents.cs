@@ -405,3 +405,198 @@ public struct CharacterController3D
         Flags = (uint)flags,
     };
 }
+
+// Joint spring parameter mode (Spec 0356 R1/R3 / ADR 0390 D1).
+public enum Physics3DSpringMode : byte
+{
+    FrequencyAndDamping = 0,
+    StiffnessAndDamping = 1,
+    MassNormalizedStiffnessAndDamping = 2,
+}
+
+// Joint motor mode (Spec 0356 R1/R3 / ADR 0390 D1).
+public enum Physics3DMotorMode : byte
+{
+    Off = 0,
+    Velocity = 1,
+    Position = 2,
+    PositionAndVelocity = 3,
+}
+
+// Bitflags for FixedJoint3D scene component (Spec 0356 R3 / ADR 0390 D4).
+[Flags]
+public enum FixedJoint3DFlags : uint
+{
+    None = 0u,
+    Enabled = 1u << 0,
+    DisableConnectedCollision = 1u << 1,
+    AutoDetectAnchor = 1u << 2,
+    WorldSpaceAnchors = 1u << 3,
+    Default = Enabled | DisableConnectedCollision | AutoDetectAnchor,
+}
+
+// 56-byte sequential C11-blittable Fixed joint scene component (Spec 0356 R3 / ADR 0390 D4).
+[StructLayout(LayoutKind.Sequential)]
+public struct FixedJoint3D
+{
+    public EntityGuid ConnectedEntity;
+    public Vector3 LocalAnchor;
+    public Vector3 ConnectedLocalAnchor;
+    public float BreakForce;
+    public float BreakTorque;
+    public uint TagId;
+    public uint Flags;
+
+    public static FixedJoint3D Create(
+        EntityGuid connectedEntity = default,
+        Vector3 localAnchor = default,
+        Vector3 connectedLocalAnchor = default,
+        float breakForce = 0.0f,
+        float breakTorque = 0.0f,
+        uint tagId = 0u,
+        FixedJoint3DFlags flags = FixedJoint3DFlags.Default) => new()
+    {
+        ConnectedEntity = connectedEntity,
+        LocalAnchor = localAnchor,
+        ConnectedLocalAnchor = connectedLocalAnchor,
+        BreakForce = breakForce,
+        BreakTorque = breakTorque,
+        TagId = tagId,
+        Flags = (uint)flags,
+    };
+}
+
+// Bitflags for HingeJoint3D scene component (Spec 0356 R3 / ADR 0390 D4).
+[Flags]
+public enum HingeJoint3DFlags : byte
+{
+    None = 0,
+    Enabled = 1 << 0,
+    DisableConnectedCollision = 1 << 1,
+    UseLimits = 1 << 2,
+    WorldSpaceAnchors = 1 << 3,
+    Default = Enabled | DisableConnectedCollision | UseLimits,
+}
+
+// 112-byte sequential C11-blittable Hinge joint scene component (Spec 0356 R3 / ADR 0390 D4).
+[StructLayout(LayoutKind.Sequential)]
+public struct HingeJoint3D
+{
+    public EntityGuid ConnectedEntity;
+    public Vector3 LocalAnchor;
+    public Vector3 LocalAxis;
+    public Vector3 ConnectedLocalAnchor;
+    public Vector3 ConnectedLocalAxis;
+    public float LimitsMinDegrees;
+    public float LimitsMaxDegrees;
+    public float LimitSpringFrequency;
+    public float LimitSpringDamping;
+    public float MaxFrictionTorque;
+    public float MotorTargetVelocity;
+    public float MotorTargetAngleDegrees;
+    public float MotorMaxTorque;
+    public float BreakForce;
+    public float BreakTorque;
+    public uint TagId;
+    public byte MotorMode;
+    public byte Flags;
+    public byte Reserved0;
+    public byte Reserved1;
+
+    public static HingeJoint3D Create(
+        EntityGuid connectedEntity = default,
+        Vector3 localAnchor = default,
+        Vector3? localAxis = null,
+        Vector3 connectedLocalAnchor = default,
+        Vector3? connectedLocalAxis = null,
+        float limitsMinDegrees = -90.0f,
+        float limitsMaxDegrees = 90.0f,
+        float limitSpringFrequency = 0.0f,
+        float limitSpringDamping = 0.0f,
+        float maxFrictionTorque = 0.0f,
+        Physics3DMotorMode motorMode = Physics3DMotorMode.Off,
+        float motorTargetVelocity = 0.0f,
+        float motorTargetAngleDegrees = 0.0f,
+        float motorMaxTorque = 0.0f,
+        float breakForce = 0.0f,
+        float breakTorque = 0.0f,
+        uint tagId = 0u,
+        HingeJoint3DFlags flags = HingeJoint3DFlags.Default) => new()
+    {
+        ConnectedEntity = connectedEntity,
+        LocalAnchor = localAnchor,
+        LocalAxis = localAxis ?? Vector3.UnitY,
+        ConnectedLocalAnchor = connectedLocalAnchor,
+        ConnectedLocalAxis = connectedLocalAxis ?? (localAxis ?? Vector3.UnitY),
+        LimitsMinDegrees = limitsMinDegrees,
+        LimitsMaxDegrees = limitsMaxDegrees,
+        LimitSpringFrequency = limitSpringFrequency,
+        LimitSpringDamping = limitSpringDamping,
+        MaxFrictionTorque = maxFrictionTorque,
+        MotorTargetVelocity = motorTargetVelocity,
+        MotorTargetAngleDegrees = motorTargetAngleDegrees,
+        MotorMaxTorque = motorMaxTorque,
+        BreakForce = breakForce,
+        BreakTorque = breakTorque,
+        TagId = tagId,
+        MotorMode = (byte)motorMode,
+        Flags = (byte)flags,
+    };
+}
+
+// Bitflags for DistanceJoint3D scene component (Spec 0356 R3 / ADR 0390 D4).
+[Flags]
+public enum DistanceJoint3DFlags : byte
+{
+    None = 0,
+    Enabled = 1 << 0,
+    DisableConnectedCollision = 1 << 1,
+    AutoDetectDistance = 1 << 2,
+    WorldSpaceAnchors = 1 << 3,
+    Default = Enabled | DisableConnectedCollision,
+}
+
+// 68-byte sequential C11-blittable Distance/Spring joint scene component (Spec 0356 R3 / ADR 0390 D4).
+[StructLayout(LayoutKind.Sequential)]
+public struct DistanceJoint3D
+{
+    public EntityGuid ConnectedEntity;
+    public Vector3 LocalAnchor;
+    public Vector3 ConnectedLocalAnchor;
+    public float MinDistance;
+    public float MaxDistance;
+    public float SpringFrequency;
+    public float SpringDamping;
+    public float BreakForce;
+    public uint TagId;
+    public byte SpringMode;
+    public byte Flags;
+    public byte Reserved0;
+    public byte Reserved1;
+
+    public static DistanceJoint3D Create(
+        EntityGuid connectedEntity = default,
+        Vector3 localAnchor = default,
+        Vector3 connectedLocalAnchor = default,
+        float minDistance = -1.0f,
+        float maxDistance = -1.0f,
+        float springFrequency = 0.0f,
+        float springDamping = 0.0f,
+        float breakForce = 0.0f,
+        uint tagId = 0u,
+        Physics3DSpringMode springMode = Physics3DSpringMode.FrequencyAndDamping,
+        DistanceJoint3DFlags flags = DistanceJoint3DFlags.Default) => new()
+    {
+        ConnectedEntity = connectedEntity,
+        LocalAnchor = localAnchor,
+        ConnectedLocalAnchor = connectedLocalAnchor,
+        MinDistance = minDistance,
+        MaxDistance = maxDistance,
+        SpringFrequency = springFrequency,
+        SpringDamping = springDamping,
+        BreakForce = breakForce,
+        TagId = tagId,
+        SpringMode = (byte)springMode,
+        Flags = (byte)flags,
+    };
+}

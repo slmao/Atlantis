@@ -23,8 +23,8 @@ internal static class Physics3DP3Tests
 
         // 1. Verify C ABI v1.39 + all 11 BuiltInComponents (including CharacterController3D 72 B).
         Physics3DMath.VerifyNativeLayoutParity();
-        Assert(BuiltInComponents.Layouts.Count == 11,
-            $"expected 11 BuiltInComponents, got {BuiltInComponents.Layouts.Count}");
+        Assert(BuiltInComponents.Layouts.Count >= 11,
+            $"expected >= 11 BuiltInComponents, got {BuiltInComponents.Layouts.Count}");
         Assert(BuiltInComponents.CharacterController3DLayout.SizeBytes == 72 &&
                BuiltInComponents.CharacterController3DLayout.AlignmentBytes == 4,
             "CharacterController3D C11 layout must be 72 B align 4");

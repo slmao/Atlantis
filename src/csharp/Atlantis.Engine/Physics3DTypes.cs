@@ -81,6 +81,437 @@ public readonly record struct Physics3DCharacterHandle(uint WorldId, uint Slot, 
     public bool IsValid => WorldId != 0u && Generation != 0u;
 }
 
+public readonly record struct Physics3DJointHandle(uint WorldId, uint Slot, uint Generation)
+{
+    public bool IsValid => WorldId != 0u && Generation != 0u;
+}
+
+public enum Physics3DJointKind : uint
+{
+    Fixed = 1u,
+    Hinge = 2u,
+    Distance = 3u,
+    SixDof = 4u,
+}
+
+public enum Physics3DJointSpace : uint
+{
+    LocalToEntity = 0u,
+    WorldSpace = 1u,
+}
+
+[Flags]
+public enum Physics3DJointCreateFlags : uint
+{
+    None = 0u,
+    Enabled = 1u << 0,
+    DisableConnectedCollision = 1u << 1,
+    AutoDetectAnchor = 1u << 2,
+    SwingPyramid = 1u << 3,
+    Default = Enabled | DisableConnectedCollision,
+}
+
+[Flags]
+public enum Physics3DJointControlFlags : uint
+{
+    None = 0u,
+    SetEnabled = 1u << 0,
+    EnabledValue = 1u << 1,
+    SetMotor = 1u << 2,
+    SetLimits = 1u << 3,
+    SetSpring = 1u << 4,
+    SetFriction = 1u << 5,
+    WakeBodies = 1u << 6,
+}
+
+[Flags]
+public enum Physics3DJointStateFlags : uint
+{
+    None = 0u,
+    Enabled = 1u << 0,
+    Broken = 1u << 1,
+    JustBroke = 1u << 2,
+    MotorActive = 1u << 3,
+    AtMinLimit = 1u << 4,
+    AtMaxLimit = 1u << 5,
+}
+
+// Pure-managed creation descriptor for Fixed, Hinge, Distance/Spring, and SixDOF two-body constraints (Spec 0356 R1/R3 / ADR 0390 D1).
+public struct Joint3DCreateDesc
+{
+    public Physics3DJointKind Kind;
+    public Physics3DJointSpace Space;
+    public Physics3DJointCreateFlags Flags;
+    // Zero handle anchors BodyB to static world (JPH::Body::sFixedToWorld).
+    public Physics3DBodyHandle BodyA;
+    public Physics3DBodyHandle BodyB;
+    public Vector3 AnchorA;
+    public Vector3 AnchorB;
+    public Vector3 AxisA;
+    public Vector3 NormalA;
+    public Vector3 AxisB;
+    public Vector3 NormalB;
+    // Distance uses LimitsMinTranslation.X / LimitsMaxTranslation.X; SixDOF uses X/Y/Z (min > max fixes axis).
+    public Vector3 LimitsMinTranslation;
+    public Vector3 LimitsMaxTranslation;
+    // Hinge uses LimitsMinRotation.X / LimitsMaxRotation.X (rad); SixDOF uses X/Y/Z (rad, min > max fixes axis).
+    public Vector3 LimitsMinRotation;
+    public Vector3 LimitsMaxRotation;
+    public Physics3DSpringMode SpringMode;
+    public Vector3 SpringFrequency;
+    public Vector3 SpringDamping;
+    public Vector3 MaxFrictionTranslation;
+    public Vector3 MaxFrictionRotation;
+    public float MotorFrequency;
+    public float MotorDamping;
+    public float MotorMaxForce;
+    public float MotorMaxTorque;
+    public float BreakForce;
+    public float BreakTorque;
+    public uint TagId;
+    public byte VelocityStepsOverride;
+    public byte PositionStepsOverride;
+
+    public static Joint3DCreateDesc CreateFixed(
+        Physics3DBodyHandle bodyA,
+        Physics3DBodyHandle bodyB,
+        Vector3 anchorA = default,
+        Vector3 anchorB = default,
+        Physics3DJointSpace space = Physics3DJointSpace.LocalToEntity,
+        bool autoDetectAnchor = true,
+        float breakForce = 0.0f,
+        float breakTorque = 0.0f,
+        uint tagId = 0u,
+        bool disableConnectedCollision = true,
+        bool enabled = true) => new()
+    {
+        Kind = Physics3DJointKind.Fixed,
+        Space = space,
+        Flags = (enabled ? Physics3DJointCreateFlags.Enabled : Physics3DJointCreateFlags.None)
+                | (disableConnectedCollision ? Physics3DJointCreateFlags.DisableConnectedCollision : Physics3DJointCreateFlags.None)
+                | (autoDetectAnchor ? Physics3DJointCreateFlags.AutoDetectAnchor : Physics3DJointCreateFlags.None),
+        BodyA = bodyA,
+        BodyB = bodyB,
+        AnchorA = anchorA,
+        AnchorB = anchorB,
+        AxisA = Vector3.UnitX,
+        NormalA = Vector3.UnitY,
+        AxisB = Vector3.UnitX,
+        NormalB = Vector3.UnitY,
+        MotorFrequency = 2.0f,
+        MotorDamping = 1.0f,
+        BreakForce = breakForce,
+        BreakTorque = breakTorque,
+        TagId = tagId,
+    };
+
+    public static Joint3DCreateDesc CreateHinge(
+        Physics3DBodyHandle bodyA,
+        Physics3DBodyHandle bodyB,
+        Vector3 anchorA,
+        Vector3 anchorB,
+        Vector3? axisA = null,
+        Vector3? axisB = null,
+        Vector3? normalA = null,
+        Vector3? normalB = null,
+        Physics3DJointSpace space = Physics3DJointSpace.LocalToEntity,
+        float limitsMinRadians = -MathF.PI,
+        float limitsMaxRadians = MathF.PI,
+        float limitSpringFrequency = 0.0f,
+        float limitSpringDamping = 0.0f,
+        float maxFrictionTorque = 0.0f,
+        float motorFrequency = 6.0f,
+        float motorDamping = 1.0f,
+        float motorMaxTorque = 0.0f,
+        float breakForce = 0.0f,
+        float breakTorque = 0.0f,
+        uint tagId = 0u,
+        bool disableConnectedCollision = true,
+        bool enabled = true) => new()
+    {
+        Kind = Physics3DJointKind.Hinge,
+        Space = space,
+        Flags = (enabled ? Physics3DJointCreateFlags.Enabled : Physics3DJointCreateFlags.None)
+                | (disableConnectedCollision ? Physics3DJointCreateFlags.DisableConnectedCollision : Physics3DJointCreateFlags.None),
+        BodyA = bodyA,
+        BodyB = bodyB,
+        AnchorA = anchorA,
+        AnchorB = anchorB,
+        AxisA = axisA ?? Vector3.UnitY,
+        NormalA = normalA ?? Vector3.Zero,
+        AxisB = axisB ?? (axisA ?? Vector3.UnitY),
+        NormalB = normalB ?? Vector3.Zero,
+        LimitsMinRotation = new Vector3(limitsMinRadians, 0.0f, 0.0f),
+        LimitsMaxRotation = new Vector3(limitsMaxRadians, 0.0f, 0.0f),
+        SpringFrequency = new Vector3(limitSpringFrequency, 0.0f, 0.0f),
+        SpringDamping = new Vector3(limitSpringDamping, 0.0f, 0.0f),
+        MaxFrictionRotation = new Vector3(maxFrictionTorque, 0.0f, 0.0f),
+        MotorFrequency = motorFrequency,
+        MotorDamping = motorDamping,
+        MotorMaxTorque = motorMaxTorque,
+        BreakForce = breakForce,
+        BreakTorque = breakTorque,
+        TagId = tagId,
+    };
+
+    public static Joint3DCreateDesc CreateDistance(
+        Physics3DBodyHandle bodyA,
+        Physics3DBodyHandle bodyB,
+        Vector3 anchorA = default,
+        Vector3 anchorB = default,
+        Physics3DJointSpace space = Physics3DJointSpace.LocalToEntity,
+        float minDistance = -1.0f,
+        float maxDistance = -1.0f,
+        Physics3DSpringMode springMode = Physics3DSpringMode.FrequencyAndDamping,
+        float springFrequency = 0.0f,
+        float springDamping = 0.0f,
+        float breakForce = 0.0f,
+        uint tagId = 0u,
+        bool disableConnectedCollision = true,
+        bool enabled = true) => new()
+    {
+        Kind = Physics3DJointKind.Distance,
+        Space = space,
+        Flags = (enabled ? Physics3DJointCreateFlags.Enabled : Physics3DJointCreateFlags.None)
+                | (disableConnectedCollision ? Physics3DJointCreateFlags.DisableConnectedCollision : Physics3DJointCreateFlags.None),
+        BodyA = bodyA,
+        BodyB = bodyB,
+        AnchorA = anchorA,
+        AnchorB = anchorB,
+        LimitsMinTranslation = new Vector3(minDistance, 0.0f, 0.0f),
+        LimitsMaxTranslation = new Vector3(maxDistance, 0.0f, 0.0f),
+        SpringMode = springMode,
+        SpringFrequency = new Vector3(springFrequency, 0.0f, 0.0f),
+        SpringDamping = new Vector3(springDamping, 0.0f, 0.0f),
+        MotorFrequency = 2.0f,
+        MotorDamping = 1.0f,
+        BreakForce = breakForce,
+        TagId = tagId,
+    };
+
+    // Note: Per Jolt SixDOFConstraint, translation motors operate in Body1 constraint space, angular velocity motors in Body2 CS, and target orientation in Body1 CS.
+    public static Joint3DCreateDesc CreateSixDof(
+        Physics3DBodyHandle bodyA,
+        Physics3DBodyHandle bodyB,
+        Vector3 anchorA,
+        Vector3 anchorB,
+        Vector3 limitsMinTranslation,
+        Vector3 limitsMaxTranslation,
+        Vector3 limitsMinRotation,
+        Vector3 limitsMaxRotation,
+        Vector3? axisA = null,
+        Vector3? normalA = null,
+        Vector3? axisB = null,
+        Vector3? normalB = null,
+        Physics3DJointSpace space = Physics3DJointSpace.WorldSpace,
+        bool swingPyramid = false,
+        Physics3DSpringMode springMode = Physics3DSpringMode.FrequencyAndDamping,
+        Vector3 springFrequency = default,
+        Vector3 springDamping = default,
+        Vector3 maxFrictionTranslation = default,
+        Vector3 maxFrictionRotation = default,
+        float motorFrequency = 5.0f,
+        float motorDamping = 1.0f,
+        float motorMaxForce = 0.0f,
+        float motorMaxTorque = 0.0f,
+        float breakForce = 0.0f,
+        float breakTorque = 0.0f,
+        uint tagId = 0u,
+        bool disableConnectedCollision = true,
+        bool enabled = true) => new()
+    {
+        Kind = Physics3DJointKind.SixDof,
+        Space = space,
+        Flags = (enabled ? Physics3DJointCreateFlags.Enabled : Physics3DJointCreateFlags.None)
+                | (disableConnectedCollision ? Physics3DJointCreateFlags.DisableConnectedCollision : Physics3DJointCreateFlags.None)
+                | (swingPyramid ? Physics3DJointCreateFlags.SwingPyramid : Physics3DJointCreateFlags.None),
+        BodyA = bodyA,
+        BodyB = bodyB,
+        AnchorA = anchorA,
+        AnchorB = anchorB,
+        AxisA = axisA ?? Vector3.UnitX,
+        NormalA = normalA ?? Vector3.UnitY,
+        AxisB = axisB ?? (axisA ?? Vector3.UnitX),
+        NormalB = normalB ?? (normalA ?? Vector3.UnitY),
+        LimitsMinTranslation = limitsMinTranslation,
+        LimitsMaxTranslation = limitsMaxTranslation,
+        LimitsMinRotation = limitsMinRotation,
+        LimitsMaxRotation = limitsMaxRotation,
+        SpringMode = springMode,
+        SpringFrequency = springFrequency,
+        SpringDamping = springDamping,
+        MaxFrictionTranslation = maxFrictionTranslation,
+        MaxFrictionRotation = maxFrictionRotation,
+        MotorFrequency = motorFrequency,
+        MotorDamping = motorDamping,
+        MotorMaxForce = motorMaxForce,
+        MotorMaxTorque = motorMaxTorque,
+        BreakForce = breakForce,
+        BreakTorque = breakTorque,
+        TagId = tagId,
+    };
+}
+
+// Per-tick runtime joint control (enable/disable, Hinge/SixDOF motors, limits, spring, friction; Spec 0356 R1/R3).
+public struct Joint3DControl
+{
+    public Physics3DJointControlFlags Flags;
+    public Physics3DMotorMode MotorTX;
+    public Physics3DMotorMode MotorTY;
+    public Physics3DMotorMode MotorTZ;
+    public Physics3DMotorMode MotorRX;
+    public Physics3DMotorMode MotorRY;
+    public Physics3DMotorMode MotorRZ;
+    public Physics3DSpringMode SpringMode;
+    public Vector3 TargetLinearVelocity;
+    public float TargetAngularScalar;
+    public Vector3 TargetPosition;
+    public float MaxFrictionScalar;
+    public Vector3 TargetAngularVelocity;
+    public float SpringFrequency;
+    public Quaternion TargetOrientation;
+    public float LimitMin;
+    public float LimitMax;
+    public float SpringDamping;
+    public float MotorMaxTorqueOrForce;
+
+    public static Joint3DControl SetEnabled(bool enabled) => new()
+    {
+        Flags = Physics3DJointControlFlags.SetEnabled
+                | (enabled ? Physics3DJointControlFlags.EnabledValue : Physics3DJointControlFlags.None)
+                | Physics3DJointControlFlags.WakeBodies,
+        TargetOrientation = Quaternion.Identity,
+    };
+
+    public static Joint3DControl SetHingeVelocityMotor(float targetRadPerSec, float maxTorque = 0.0f) => new()
+    {
+        Flags = Physics3DJointControlFlags.SetMotor | Physics3DJointControlFlags.WakeBodies,
+        MotorTX = Physics3DMotorMode.Velocity,
+        TargetAngularScalar = targetRadPerSec,
+        MotorMaxTorqueOrForce = maxTorque,
+        TargetOrientation = Quaternion.Identity,
+    };
+
+    public static Joint3DControl SetHingePositionMotor(float targetAngleRadians, float maxTorque = 0.0f) => new()
+    {
+        Flags = Physics3DJointControlFlags.SetMotor | Physics3DJointControlFlags.WakeBodies,
+        MotorTX = Physics3DMotorMode.Position,
+        TargetAngularScalar = targetAngleRadians,
+        MotorMaxTorqueOrForce = maxTorque,
+        TargetOrientation = Quaternion.Identity,
+    };
+
+    public static Joint3DControl SetHingeMotorOff() => new()
+    {
+        Flags = Physics3DJointControlFlags.SetMotor | Physics3DJointControlFlags.WakeBodies,
+        MotorTX = Physics3DMotorMode.Off,
+        TargetOrientation = Quaternion.Identity,
+    };
+
+    public static Joint3DControl SetHingeLimits(float minRadians, float maxRadians) => new()
+    {
+        Flags = Physics3DJointControlFlags.SetLimits | Physics3DJointControlFlags.WakeBodies,
+        LimitMin = minRadians,
+        LimitMax = maxRadians,
+        TargetOrientation = Quaternion.Identity,
+    };
+
+    public static Joint3DControl SetDistanceRange(
+        float minDistance,
+        float maxDistance,
+        float? springFrequency = null,
+        float? springDamping = null,
+        Physics3DSpringMode springMode = Physics3DSpringMode.FrequencyAndDamping) => new()
+    {
+        Flags = Physics3DJointControlFlags.SetLimits
+                | Physics3DJointControlFlags.WakeBodies
+                | ((springFrequency.HasValue || springDamping.HasValue) ? Physics3DJointControlFlags.SetSpring : Physics3DJointControlFlags.None),
+        LimitMin = minDistance,
+        LimitMax = maxDistance,
+        SpringMode = springMode,
+        SpringFrequency = springFrequency ?? 0.0f,
+        SpringDamping = springDamping ?? 0.0f,
+        TargetOrientation = Quaternion.Identity,
+    };
+
+    public static Joint3DControl SetSixDofMotors(
+        Physics3DMotorMode motorTX = Physics3DMotorMode.Off,
+        Physics3DMotorMode motorTY = Physics3DMotorMode.Off,
+        Physics3DMotorMode motorTZ = Physics3DMotorMode.Off,
+        Physics3DMotorMode motorRX = Physics3DMotorMode.Off,
+        Physics3DMotorMode motorRY = Physics3DMotorMode.Off,
+        Physics3DMotorMode motorRZ = Physics3DMotorMode.Off,
+        Vector3 targetLinearVelocity = default,
+        Vector3 targetPosition = default,
+        Vector3 targetAngularVelocity = default,
+        Quaternion? targetOrientation = null,
+        float maxTorqueOrForce = 0.0f) => new()
+    {
+        Flags = Physics3DJointControlFlags.SetMotor | Physics3DJointControlFlags.WakeBodies,
+        MotorTX = motorTX,
+        MotorTY = motorTY,
+        MotorTZ = motorTZ,
+        MotorRX = motorRX,
+        MotorRY = motorRY,
+        MotorRZ = motorRZ,
+        TargetLinearVelocity = targetLinearVelocity,
+        TargetPosition = targetPosition,
+        TargetAngularVelocity = targetAngularVelocity,
+        TargetOrientation = targetOrientation ?? Quaternion.Identity,
+        MotorMaxTorqueOrForce = maxTorqueOrForce,
+    };
+}
+
+// Authoritative post-step state snapshot for a TwoBodyConstraint (Spec 0356 R1/R3).
+public readonly record struct Physics3DJointState(
+    Physics3DJointHandle Joint,
+    Physics3DJointKind Kind,
+    Physics3DJointStateFlags Flags,
+    uint TagId,
+    Physics3DBodyHandle BodyA,
+    Physics3DBodyHandle BodyB,
+    EntityRef EntityA,
+    EntityRef EntityB,
+    float CurrentAngle,
+    float CurrentDistance,
+    float AppliedForce,
+    float AppliedTorque)
+{
+    public bool IsEnabled => (Flags & Physics3DJointStateFlags.Enabled) != 0;
+    public bool IsBroken => (Flags & Physics3DJointStateFlags.Broken) != 0;
+    public bool JustBroke => (Flags & Physics3DJointStateFlags.JustBroke) != 0;
+}
+
+// Pure-unmanaged IEventBus event published when a breakable joint snaps (0 B/tick; Spec 0356 R3 / ADR 0390 D2-D3).
+public readonly struct PhysicsJointBrokenEvent
+{
+    public Physics3DJointHandle Joint { get; }
+    public Physics3DJointKind Kind { get; }
+    public EntityRef EntityA { get; }
+    public EntityRef EntityB { get; }
+    public uint TagId { get; }
+    public float AppliedForce { get; }
+    public float AppliedTorque { get; }
+
+    public PhysicsJointBrokenEvent(
+        Physics3DJointHandle joint,
+        Physics3DJointKind kind,
+        EntityRef entityA,
+        EntityRef entityB,
+        uint tagId,
+        float appliedForce,
+        float appliedTorque)
+    {
+        Joint = joint;
+        Kind = kind;
+        EntityA = entityA;
+        EntityB = entityB;
+        TagId = tagId;
+        AppliedForce = appliedForce;
+        AppliedTorque = appliedTorque;
+    }
+}
+
 public enum Physics3DCharacterGroundState : uint
 {
     OnGround = 0u,
@@ -394,7 +825,8 @@ public enum Physics3DDebugDrawFlags : uint
     Triggers = 1u << 1,
     Sleeping = 1u << 2,
     CenterOfMass = 1u << 3,
-    All = SolidBodies | Triggers | Sleeping | CenterOfMass,
+    Joints = 1u << 4,
+    All = SolidBodies | Triggers | Sleeping | CenterOfMass | Joints,
 }
 
 public readonly record struct Physics3DDebugLine(Vector3 A, Vector3 B, Vector4 Color);
@@ -425,7 +857,9 @@ public sealed class Physics3DSceneSyncResult
         int loadedShapes,
         System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DBodyHandle>? entityBodies = null,
         int createdCharacters = 0,
-        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DCharacterHandle>? entityCharacters = null)
+        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DCharacterHandle>? entityCharacters = null,
+        int createdJoints = 0,
+        System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DJointHandle>? entityJoints = null)
     {
         IsOk = isOk;
         Diagnostics = diagnostics;
@@ -434,10 +868,13 @@ public sealed class Physics3DSceneSyncResult
         EntityBodies = entityBodies ?? s_emptyBodies;
         CreatedCharacters = createdCharacters;
         EntityCharacters = entityCharacters ?? s_emptyCharacters;
+        CreatedJoints = createdJoints;
+        EntityJoints = entityJoints ?? s_emptyJoints;
     }
 
     private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DBodyHandle> s_emptyBodies = new();
     private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DCharacterHandle> s_emptyCharacters = new();
+    private static readonly System.Collections.Generic.Dictionary<EntityGuid, Physics3DJointHandle> s_emptyJoints = new();
 
     public bool IsOk { get; }
     public System.Collections.Generic.IReadOnlyList<Physics3DSceneDiagnostic> Diagnostics { get; }
@@ -446,6 +883,8 @@ public sealed class Physics3DSceneSyncResult
     public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DBodyHandle> EntityBodies { get; }
     public int CreatedCharacters { get; }
     public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DCharacterHandle> EntityCharacters { get; }
+    public int CreatedJoints { get; }
+    public System.Collections.Generic.IReadOnlyDictionary<EntityGuid, Physics3DJointHandle> EntityJoints { get; }
 }
 
 public sealed class Physics3DWorldConfig
@@ -1029,6 +1468,14 @@ public interface IPhysics3DView
         Physics3DCharacterHandle handle,
         float fixedDeltaTime,
         out CharacterLocomotionFeedback feedback);
+
+    // P4-A Two-Body Joints & Constraints (Fixed, Hinge, Distance/Spring, SixDOF; Spec 0356 R1-R3 / ADR 0390)
+    Physics3DJointHandle CreateJoint(in Joint3DCreateDesc desc);
+    void DestroyJoint(Physics3DJointHandle handle);
+    void SetJointControl(Physics3DJointHandle handle, in Joint3DControl control);
+    ReadOnlySpan<Physics3DJointState> LastJointStates { get; }
+    ReadOnlySpan<PhysicsJointBrokenEvent> LastJointBrokenEvents { get; }
+    bool TryGetJointState(Physics3DJointHandle handle, out Physics3DJointState state);
 }
 
 // Opt-in module contract activating Jolt 3D physics identically in Live and ReplayRunner (Spec 0344 R4 / ADR 0378 D4).
@@ -1109,6 +1556,8 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
     public ReadOnlySpan<PhysicsContactEvent> LastContactEvents => ReadOnlySpan<PhysicsContactEvent>.Empty;
     public ReadOnlySpan<PhysicsTriggerEvent> LastTriggerEvents => ReadOnlySpan<PhysicsTriggerEvent>.Empty;
     public ReadOnlySpan<Physics3DCharacterState> LastCharacterStates => ReadOnlySpan<Physics3DCharacterState>.Empty;
+    public ReadOnlySpan<Physics3DJointState> LastJointStates => ReadOnlySpan<Physics3DJointState>.Empty;
+    public ReadOnlySpan<PhysicsJointBrokenEvent> LastJointBrokenEvents => ReadOnlySpan<PhysicsJointBrokenEvent>.Empty;
 
     public Physics3DBodyHandle CreateBox(in BoxBodyCreateDesc desc) => throw NotEnabled();
     public Physics3DBodyHandle CreateBody(in Body3DCreateDesc desc) => throw NotEnabled();
@@ -1165,6 +1614,15 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
         out CharacterLocomotionFeedback feedback)
     {
         feedback = default;
+        return false;
+    }
+
+    public Physics3DJointHandle CreateJoint(in Joint3DCreateDesc desc) => throw NotEnabled();
+    public void DestroyJoint(Physics3DJointHandle handle) => throw NotEnabled();
+    public void SetJointControl(Physics3DJointHandle handle, in Joint3DControl control) => throw NotEnabled();
+    public bool TryGetJointState(Physics3DJointHandle handle, out Physics3DJointState state)
+    {
+        state = default;
         return false;
     }
 

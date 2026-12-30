@@ -547,7 +547,10 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
             if (_readOnlyUi) return;
             string txt = box.Text ?? "";
             if (txt == baseline) { errLine.IsVisible = false; return; }
-            if (GameplayComponentsCodec.TryParseScalarInput(value.Kind, txt, out GameplayFieldValue parsed, out string? err))
+            if (GameplayComponentsCodec.TryParseScalarInput(
+                    value.Kind, txt,
+                    GameplayComponentsCodec.IsOptionalWorldJointEntityField(typeName, fieldName),
+                    out GameplayFieldValue parsed, out string? err))
             {
                 errLine.IsVisible = false;
                 if (!parsed.Equals(value)) _onSetField(typeName, fieldName, parsed);

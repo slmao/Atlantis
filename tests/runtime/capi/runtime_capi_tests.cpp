@@ -4084,3 +4084,137 @@ TEST_CASE("Spec 0358 C ABI v1.41 GI visual debug views & telemetry (Forward Low 
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
 }
+
+TEST_CASE("Standalone C ABI v1.42 3D physics joints lifecycle, motor controls, break detection & reread work zero-GPU",
+          "[runtime_capi][physics3d]") {
+  REQUIRE(atlantis_physics_is_available() == 1u);
+
+  uint32_t major = 0u, minor = 0u, patch = 0u;
+  atlantis_rt_abi_version(&major, &minor, &patch);
+  CHECK(major == 1u);
+  CHECK(minor >= 42u);
+
+  AtlantisPhysicsWorldConfigV1 cfg{};
+  cfg.struct_size = sizeof(AtlantisPhysicsWorldConfigV1);
+  cfg.gravity[1] = -9.81f;
+  cfg.max_bodies = 32u;
+  cfg.max_body_pairs = 256u;
+  cfg.max_contact_constraints = 256u;
+  cfg.temp_allocator_bytes = 256u * 1024u;
+
+  AtlantisPhysicsWorld* world = nullptr;
+  REQUIRE(atlantis_physics_world_create(&cfg, &world) == ATLANTIS_RESULT_OK);
+
+  // Create two dynamic bodies: [0] hinged door anchored to world, [1] breakable hanging block.
+  AtlantisPhysicsCommandV3 cmds[2]{};
+  for (int i = 0; i < 2; ++i) {
+    cmds[i].struct_size = sizeof(AtlantisPhysicsCommandV3);
+    cmds[i].kind = ATLANTIS_PHYSICS_CMD_CREATE_BODY;
+    cmds[i].entity_guid.bytes[0] = 0x40u;
+    cmds[i].entity_guid.bytes[15] = static_cast<uint8_t>(i + 1);
+    cmds[i].entity_generation = 5u;
+    cmds[i].motion_type = ATLANTIS_PHYSICS_MOTION_DYNAMIC;
+    cmds[i].shape_kind = ATLANTIS_PHYSICS_SHAPE_BOX;
+    cmds[i].flags = ATLANTIS_PHYSICS_CMD_V2_FLAG_ENABLED;
+    cmds[i].layer_bits = 1u;
+    cmds[i].collision_mask = 0xFFFFFFFFu;
+    cmds[i].mass = 4.0f;
+    cmds[i].gravity_factor = (i == 0) ? 0.0f : 1.0f;
+    cmds[i].rotation[3] = 1.0f;
+    cmds[i].shape_params[0] = 0.5f;
+    cmds[i].shape_params[1] = 0.5f;
+    cmds[i].shape_params[2] = 0.1f;
+    cmds[i].scale[0] = 1.0f;
+    cmds[i].scale[1] = 1.0f;
+    cmds[i].scale[2] = 1.0f;
+  }
+  cmds[0].position[0] = 0.0f;
+  cmds[0].position[1] = 1.0f;
+  cmds[0].local_center[0] = 0.5f;
+  cmds[1].position[0] = 4.0f;
+  cmds[1].position[1] = 3.0f;
+  AtlantisPhysicsBodyHandle bodies[2]{};
+  REQUIRE(atlantis_physics_apply_commands_v3(world, cmds, 2u, bodies, nullptr) == ATLANTIS_RESULT_OK);
+
+  // Bad struct_size refused cleanly.
+  AtlantisPhysicsJointCreateDescV1 badDesc{};
+  badDesc.struct_size = 16u;
+  AtlantisPhysicsJointHandle badJ{};
+  CHECK(atlantis_physics_joint_create(world, &badDesc, &badJ) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  // World-anchored Hinge joint on door [0].
+  AtlantisPhysicsJointCreateDescV1 hinge{};
+  hinge.struct_size = sizeof(AtlantisPhysicsJointCreateDescV1);
+  hinge.kind = ATLANTIS_PHYSICS_JOINT_KIND_HINGE;
+  hinge.space = ATLANTIS_PHYSICS_JOINT_SPACE_LOCAL_TO_ENTITY;
+  hinge.flags = ATLANTIS_PHYSICS_JOINT_CREATE_FLAG_ENABLED |
+                ATLANTIS_PHYSICS_JOINT_CREATE_FLAG_DISABLE_CONNECTED_COLLISION;
+  hinge.body_b = bodies[0];
+  hinge.anchor_a[1] = 1.0f;
+  hinge.axis_a[1] = 1.0f;
+  hinge.normal_a[0] = 1.0f;
+  hinge.axis_b[1] = 1.0f;
+  hinge.normal_b[0] = 1.0f;
+  hinge.limits_min[0] = -0.1f;
+  hinge.limits_max[0] = 1.5707963f;
+  hinge.motor_frequency = 6.0f;
+  hinge.motor_damping = 1.0f;
+  hinge.motor_max_torque = 120.0f;
+  hinge.tag_id = 701u;
+  AtlantisPhysicsJointHandle hingeH{};
+  REQUIRE(atlantis_physics_joint_create(world, &hinge, &hingeH) == ATLANTIS_RESULT_OK);
+
+  // Breakable Fixed joint holding block [1] against gravity (weight ~39.2 N, break_force = 20 N -> snaps immediately!).
+  AtlantisPhysicsJointCreateDescV1 fixed{};
+  fixed.struct_size = sizeof(AtlantisPhysicsJointCreateDescV1);
+  fixed.kind = ATLANTIS_PHYSICS_JOINT_KIND_FIXED;
+  fixed.space = ATLANTIS_PHYSICS_JOINT_SPACE_WORLD;
+  fixed.flags = ATLANTIS_PHYSICS_JOINT_CREATE_FLAG_ENABLED | ATLANTIS_PHYSICS_JOINT_CREATE_FLAG_AUTO_DETECT_ANCHOR;
+  fixed.body_b = bodies[1];
+  fixed.break_force = 20.0f;
+  fixed.tag_id = 702u;
+  AtlantisPhysicsJointHandle fixedH{};
+  REQUIRE(atlantis_physics_joint_create(world, &fixed, &fixedH) == ATLANTIS_RESULT_OK);
+
+  // Atomic batch validation on set_controls: index 1 stale handle fails with zero partial mutation.
+  AtlantisPhysicsJointControlV1 badCtrls[2]{};
+  badCtrls[0].struct_size = sizeof(AtlantisPhysicsJointControlV1);
+  badCtrls[0].flags = ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_SET_MOTOR | ATLANTIS_PHYSICS_JOINT_CTRL_FLAG_WAKE_BODIES;
+  badCtrls[0].joint = hingeH;
+  badCtrls[0].motor_states[0] = ATLANTIS_PHYSICS_MOTOR_VELOCITY;
+  badCtrls[0].target_angular_scalar = 2.5f;
+  badCtrls[1] = badCtrls[0];
+  badCtrls[1].joint.slot = 999u;
+  uint32_t failedIdx = 99u;
+  CHECK(atlantis_physics_joint_set_controls(world, badCtrls, 2u, &failedIdx) == ATLANTIS_RESULT_NOT_FOUND);
+  CHECK(failedIdx == 1u);
+
+  // Apply valid motor control and step 30 ticks.
+  REQUIRE(atlantis_physics_joint_set_controls(world, &badCtrls[0], 1u, &failedIdx) == ATLANTIS_RESULT_OK);
+  bool sawBreak = false;
+  AtlantisPhysicsJointStateV1 states[2]{};
+  uint32_t stCount = 0u, stReq = 0u;
+  for (uint64_t tick = 1u; tick <= 30u; ++tick) {
+    REQUIRE(atlantis_physics_step(world, 1.0f / 60.0f, tick) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_physics_joint_read_states(world, states, 2u, &stCount, &stReq) == ATLANTIS_RESULT_OK);
+    REQUIRE(stCount == 2u);
+    if ((states[1].flags & ATLANTIS_PHYSICS_JOINT_STATE_FLAG_JUST_BROKE) != 0u) {
+      sawBreak = true;
+      CHECK(states[1].tag_id == 702u);
+      CHECK(states[1].entity_b.bytes[15] == 2u);
+      CHECK(states[1].entity_b_generation == 5u);
+    }
+  }
+  CHECK(sawBreak);
+  CHECK(states[0].current_angle > 0.5f);
+
+  // Buffer-too-small reread safety.
+  CHECK(atlantis_physics_joint_read_states(world, nullptr, 0u, &stCount, &stReq) == ATLANTIS_RESULT_REFUSED);
+  CHECK(stCount == 0u);
+  CHECK(stReq == 2u);
+
+  REQUIRE(atlantis_physics_joint_destroy(world, hingeH) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_physics_joint_destroy(world, hingeH) == ATLANTIS_RESULT_NOT_FOUND);
+  REQUIRE(atlantis_physics_joint_destroy(world, fixedH) == ATLANTIS_RESULT_OK);
+  atlantis_physics_world_destroy(world);
+}

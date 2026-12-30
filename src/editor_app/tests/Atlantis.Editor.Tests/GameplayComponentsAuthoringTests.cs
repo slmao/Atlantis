@@ -44,8 +44,11 @@ public static partial class Program
                   mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName) &&
                   mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInRigidbody3DTypeName) &&
                   mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInMeshCollider3DTypeName) &&
-                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName),
-                "0222/0314/0350 R1: MergeWithBuiltIns exposes all built-in components when PE has zero user components");
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInHeightFieldCollider3DTypeName) &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInFixedJoint3DTypeName) &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInHingeJoint3DTypeName) &&
+                  mergedNames.Contains(GameplaySchemaInspectorModel.BuiltInDistanceJoint3DTypeName),
+                "0222/0314/0350/0356 R1: MergeWithBuiltIns exposes all 14 built-in components when PE has zero user components");
             GameplaySchemaSnapshot mergedTwice = GameplaySchemaInspectorModel.MergeWithBuiltIns(mergedEmpty);
             Check(mergedTwice.Status == GameplaySchemaStatus.Loaded && mergedTwice.Components.Count == expectedBuiltInCount,
                 "0222/0314/0350 R1: MergeWithBuiltIns is idempotent");
@@ -77,8 +80,15 @@ public static partial class Program
                     object? engTrig = builtInType.GetProperty("TriggerBoxLayout")?.GetValue(null);
                     object? engVfx = builtInType.GetProperty("VfxEmitterLayout")?.GetValue(null);
                     object? engChar = builtInType.GetProperty("CharacterController3DLayout")?.GetValue(null);
+                    object? engFix = builtInType.GetProperty("FixedJoint3DLayout")?.GetValue(null);
+                    object? engHinge = builtInType.GetProperty("HingeJoint3DLayout")?.GetValue(null);
+                    object? engDist = builtInType.GetProperty("DistanceJoint3DLayout")?.GetValue(null);
                     GameplayComponentSchema charSchema = GameplaySchemaInspectorModel.BuiltInCharacterController3DSchema;
+                    GameplayComponentSchema fixSchema = GameplaySchemaInspectorModel.BuiltInFixedJoint3DSchema;
+                    GameplayComponentSchema hingeSchema = GameplaySchemaInspectorModel.BuiltInHingeJoint3DSchema;
+                    GameplayComponentSchema distSchema = GameplaySchemaInspectorModel.BuiltInDistanceJoint3DSchema;
                     Check(engBox is not null && engTrig is not null && engVfx is not null && engChar is not null &&
+                          engFix is not null && engHinge is not null && engDist is not null &&
                           (ulong)engBox.GetType().GetProperty("TypeId")!.GetValue(engBox)! == boxSchema.TypeId &&
                           (int)engBox.GetType().GetProperty("SizeBytes")!.GetValue(engBox)! == boxSchema.SizeBytes &&
                           (ulong)engTrig.GetType().GetProperty("TypeId")!.GetValue(engTrig)! == trigSchema.TypeId &&
@@ -86,8 +96,14 @@ public static partial class Program
                           (ulong)engVfx.GetType().GetProperty("TypeId")!.GetValue(engVfx)! == vfxSchema.TypeId &&
                           (int)engVfx.GetType().GetProperty("SizeBytes")!.GetValue(engVfx)! == vfxSchema.SizeBytes &&
                           (ulong)engChar.GetType().GetProperty("TypeId")!.GetValue(engChar)! == charSchema.TypeId &&
-                          (int)engChar.GetType().GetProperty("SizeBytes")!.GetValue(engChar)! == charSchema.SizeBytes,
-                        "0222/0314/0354 R1: cross-assembly TypeId & SizeBytes match Atlantis.Engine.BuiltInComponents exactly (incl. VfxEmitter & CharacterController3D)");
+                          (int)engChar.GetType().GetProperty("SizeBytes")!.GetValue(engChar)! == charSchema.SizeBytes &&
+                          (ulong)engFix.GetType().GetProperty("TypeId")!.GetValue(engFix)! == fixSchema.TypeId &&
+                          (int)engFix.GetType().GetProperty("SizeBytes")!.GetValue(engFix)! == fixSchema.SizeBytes &&
+                          (ulong)engHinge.GetType().GetProperty("TypeId")!.GetValue(engHinge)! == hingeSchema.TypeId &&
+                          (int)engHinge.GetType().GetProperty("SizeBytes")!.GetValue(engHinge)! == hingeSchema.SizeBytes &&
+                          (ulong)engDist.GetType().GetProperty("TypeId")!.GetValue(engDist)! == distSchema.TypeId &&
+                          (int)engDist.GetType().GetProperty("SizeBytes")!.GetValue(engDist)! == distSchema.SizeBytes,
+                        "0222/0314/0354/0356 R1: cross-assembly TypeId & SizeBytes match Atlantis.Engine.BuiltInComponents exactly (incl. Fixed/Hinge/DistanceJoint3D)");
                 }
             }
 

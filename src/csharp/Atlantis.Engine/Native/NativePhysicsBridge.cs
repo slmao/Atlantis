@@ -26,6 +26,7 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
     internal bool SupportsP1 => _abiMinor >= NativePhysicsConstants.RequiredP1AbiMinor;
     internal bool SupportsP2 => _abiMinor >= NativePhysicsConstants.RequiredP2AbiMinor;
     internal bool SupportsP3 => _abiMinor >= NativePhysicsConstants.RequiredP3AbiMinor;
+    internal bool SupportsP4A => _abiMinor >= NativePhysicsConstants.RequiredP4AAbiMinor;
     internal long BoundaryTicks => _boundaryTicks;
     internal long BoundaryCrossings => _boundaryCrossings;
 
@@ -160,6 +161,24 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         Check((int)Marshal.OffsetOf<NativePhysicsCharacterState>(nameof(NativePhysicsCharacterState.GroundVelX)), 200, "CharState.GroundVelX");
         Check(Unsafe.SizeOf<CharacterController3D>(), 72, "CharacterController3D.Size");
         Check((int)Marshal.OffsetOf<CharacterController3D>(nameof(CharacterController3D.Flags)), 68, "CharacterController3D.Flags");
+
+        // C ABI v1.40 additive joint structs & FixedJoint3D/HingeJoint3D/DistanceJoint3D (Spec 0356 R2-R3)
+        Check(Unsafe.SizeOf<NativePhysicsJointHandle>(), 16, "NativePhysicsJointHandle.Size");
+        Check(Unsafe.SizeOf<NativePhysicsJointCreateDesc>(), 256, "NativePhysicsJointCreateDesc.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsJointCreateDesc>(nameof(NativePhysicsJointCreateDesc.BodyA)), 16, "JointCreate.BodyA");
+        Check((int)Marshal.OffsetOf<NativePhysicsJointCreateDesc>(nameof(NativePhysicsJointCreateDesc.AnchorAX)), 48, "JointCreate.AnchorAX");
+        Check((int)Marshal.OffsetOf<NativePhysicsJointCreateDesc>(nameof(NativePhysicsJointCreateDesc.BreakForce)), 204, "JointCreate.BreakForce");
+        Check(Unsafe.SizeOf<NativePhysicsJointControl>(), 112, "NativePhysicsJointControl.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsJointControl>(nameof(NativePhysicsJointControl.TargetLinVelX)), 32, "JointCtrl.TargetLinVelX");
+        Check((int)Marshal.OffsetOf<NativePhysicsJointControl>(nameof(NativePhysicsJointControl.TargetOrientX)), 80, "JointCtrl.TargetOrientX");
+        Check(Unsafe.SizeOf<NativePhysicsJointState>(), 128, "NativePhysicsJointState.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsJointState>(nameof(NativePhysicsJointState.EntityAGeneration)), 96, "JointState.EntityAGeneration");
+        Check(Unsafe.SizeOf<FixedJoint3D>(), 56, "FixedJoint3D.Size");
+        Check((int)Marshal.OffsetOf<FixedJoint3D>(nameof(FixedJoint3D.Flags)), 52, "FixedJoint3D.Flags");
+        Check(Unsafe.SizeOf<HingeJoint3D>(), 112, "HingeJoint3D.Size");
+        Check((int)Marshal.OffsetOf<HingeJoint3D>(nameof(HingeJoint3D.Flags)), 109, "HingeJoint3D.Flags");
+        Check(Unsafe.SizeOf<DistanceJoint3D>(), 68, "DistanceJoint3D.Size");
+        Check((int)Marshal.OffsetOf<DistanceJoint3D>(nameof(DistanceJoint3D.Flags)), 65, "DistanceJoint3D.Flags");
         BuiltInComponents.VerifyAllLayouts();
     }
 
@@ -747,6 +766,223 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         {
             throw new NotSupportedException(
                 $"Physics3D P3 feature '{feature}' requires atlantis_runtime_capi >= {NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP3AbiMinor}.0 " +
+                $"(loaded 1.{_abiMinor}.x).");
+        }
+    }
+
+    internal NativePhysicsJointHandle CreateJoint(in NativePhysicsJointCreateDesc desc)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP4AAbi("joint_create");
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_joint_create(_handle, in desc, out NativePhysicsJointHandle outJoint);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D joint_create failed (code {rc}): {detail}");
+        }
+        return outJoint;
+    }
+
+    internal static NativePhysicsJointCreateDesc PackJointCreateDesc(
+        in Joint3DCreateDesc desc,
+        NativePhysicsBodyHandle bodyA,
+        NativePhysicsBodyHandle bodyB)
+    {
+        var d = new NativePhysicsJointCreateDesc
+        {
+            StructSize = 256u,
+            Kind = (uint)desc.Kind,
+            Space = (uint)desc.Space,
+            Flags = (uint)desc.Flags,
+            BodyA = bodyA,
+            BodyB = bodyB,
+            AnchorAX = desc.AnchorA.X,
+            AnchorAY = desc.AnchorA.Y,
+            AnchorAZ = desc.AnchorA.Z,
+            TagId = desc.TagId,
+            AnchorBX = desc.AnchorB.X,
+            AnchorBY = desc.AnchorB.Y,
+            AnchorBZ = desc.AnchorB.Z,
+            SpringMode = (uint)desc.SpringMode,
+            AxisAX = desc.AxisA.X,
+            AxisAY = desc.AxisA.Y,
+            AxisAZ = desc.AxisA.Z,
+            MotorFrequency = desc.MotorFrequency,
+            NormalAX = desc.NormalA.X,
+            NormalAY = desc.NormalA.Y,
+            NormalAZ = desc.NormalA.Z,
+            MotorDamping = desc.MotorDamping,
+            AxisBX = desc.AxisB.X,
+            AxisBY = desc.AxisB.Y,
+            AxisBZ = desc.AxisB.Z,
+            MotorMaxForce = desc.MotorMaxForce,
+            NormalBX = desc.NormalB.X,
+            NormalBY = desc.NormalB.Y,
+            NormalBZ = desc.NormalB.Z,
+            MotorMaxTorque = desc.MotorMaxTorque,
+            BreakForce = desc.BreakForce,
+            BreakTorque = desc.BreakTorque,
+            VelocityStepsOverride = desc.VelocityStepsOverride,
+            PositionStepsOverride = desc.PositionStepsOverride,
+        };
+        if (desc.Kind == Physics3DJointKind.Hinge)
+        {
+            d.LimitsMin[0] = desc.LimitsMinRotation.X;
+            d.LimitsMax[0] = desc.LimitsMaxRotation.X;
+            d.MaxFriction[0] = desc.MaxFrictionRotation.X;
+        }
+        else if (desc.Kind == Physics3DJointKind.Distance)
+        {
+            d.LimitsMin[0] = desc.LimitsMinTranslation.X;
+            d.LimitsMax[0] = desc.LimitsMaxTranslation.X;
+        }
+        else
+        {
+            d.LimitsMin[0] = desc.LimitsMinTranslation.X;
+            d.LimitsMin[1] = desc.LimitsMinTranslation.Y;
+            d.LimitsMin[2] = desc.LimitsMinTranslation.Z;
+            d.LimitsMin[3] = desc.LimitsMinRotation.X;
+            d.LimitsMin[4] = desc.LimitsMinRotation.Y;
+            d.LimitsMin[5] = desc.LimitsMinRotation.Z;
+            d.LimitsMax[0] = desc.LimitsMaxTranslation.X;
+            d.LimitsMax[1] = desc.LimitsMaxTranslation.Y;
+            d.LimitsMax[2] = desc.LimitsMaxTranslation.Z;
+            d.LimitsMax[3] = desc.LimitsMaxRotation.X;
+            d.LimitsMax[4] = desc.LimitsMaxRotation.Y;
+            d.LimitsMax[5] = desc.LimitsMaxRotation.Z;
+            d.MaxFriction[0] = desc.MaxFrictionTranslation.X;
+            d.MaxFriction[1] = desc.MaxFrictionTranslation.Y;
+            d.MaxFriction[2] = desc.MaxFrictionTranslation.Z;
+            d.MaxFriction[3] = desc.MaxFrictionRotation.X;
+            d.MaxFriction[4] = desc.MaxFrictionRotation.Y;
+            d.MaxFriction[5] = desc.MaxFrictionRotation.Z;
+        }
+        d.SpringFrequency[0] = desc.SpringFrequency.X;
+        d.SpringFrequency[1] = desc.SpringFrequency.Y;
+        d.SpringFrequency[2] = desc.SpringFrequency.Z;
+        d.SpringDamping[0] = desc.SpringDamping.X;
+        d.SpringDamping[1] = desc.SpringDamping.Y;
+        d.SpringDamping[2] = desc.SpringDamping.Z;
+        return d;
+    }
+
+    internal static NativePhysicsJointControl PackJointControl(
+        NativePhysicsJointHandle joint,
+        in Joint3DControl ctrl)
+    {
+        var orient = ctrl.TargetOrientation == default ? System.Numerics.Quaternion.Identity : ctrl.TargetOrientation;
+        var c = new NativePhysicsJointControl
+        {
+            StructSize = 112u,
+            Flags = (uint)ctrl.Flags,
+            Joint = joint,
+            SpringMode = (byte)ctrl.SpringMode,
+            Reserved0 = 0,
+            TargetLinVelX = ctrl.TargetLinearVelocity.X,
+            TargetLinVelY = ctrl.TargetLinearVelocity.Y,
+            TargetLinVelZ = ctrl.TargetLinearVelocity.Z,
+            TargetAngularScalar = ctrl.TargetAngularScalar,
+            TargetPosX = ctrl.TargetPosition.X,
+            TargetPosY = ctrl.TargetPosition.Y,
+            TargetPosZ = ctrl.TargetPosition.Z,
+            MaxFrictionScalar = ctrl.MaxFrictionScalar,
+            TargetAngVelX = ctrl.TargetAngularVelocity.X,
+            TargetAngVelY = ctrl.TargetAngularVelocity.Y,
+            TargetAngVelZ = ctrl.TargetAngularVelocity.Z,
+            SpringFrequency = ctrl.SpringFrequency,
+            TargetOrientX = orient.X,
+            TargetOrientY = orient.Y,
+            TargetOrientZ = orient.Z,
+            TargetOrientW = orient.W,
+            LimitMin = ctrl.LimitMin,
+            LimitMax = ctrl.LimitMax,
+            SpringDamping = ctrl.SpringDamping,
+            MotorMaxTorqueOrForce = ctrl.MotorMaxTorqueOrForce,
+        };
+        c.MotorStates[0] = (byte)ctrl.MotorTX;
+        c.MotorStates[1] = (byte)ctrl.MotorTY;
+        c.MotorStates[2] = (byte)ctrl.MotorTZ;
+        c.MotorStates[3] = (byte)ctrl.MotorRX;
+        c.MotorStates[4] = (byte)ctrl.MotorRY;
+        c.MotorStates[5] = (byte)ctrl.MotorRZ;
+        return c;
+    }
+
+    internal void DestroyJoint(NativePhysicsJointHandle joint)
+    {
+        if (_handle == nint.Zero || !SupportsP4A) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_joint_destroy(_handle, joint);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D joint_destroy failed (code {rc}): {detail}");
+        }
+    }
+
+    internal void SetJointControls(ReadOnlySpan<NativePhysicsJointControl> controls)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        if (controls.IsEmpty) return;
+        EnsureP4AAbi("joint_set_controls");
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        uint failedIndex;
+        fixed (NativePhysicsJointControl* ptr = controls)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_joint_set_controls(_handle, ptr, (uint)controls.Length, out failedIndex);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D joint_set_controls failed at index {failedIndex} (code {rc}): {detail}");
+        }
+    }
+
+    internal int ReadJointStates(ref NativePhysicsJointState[] buffer)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        if (!SupportsP4A) return 0;
+        while (true)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            int rc;
+            uint count;
+            uint required;
+            fixed (NativePhysicsJointState* ptr = buffer)
+            {
+                rc = NativePhysicsMethods.atlantis_physics_joint_read_states(
+                    _handle, buffer.Length == 0 ? null : ptr, (uint)buffer.Length, out count, out required);
+            }
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+
+            if (rc == ResultOk) return (int)count;
+            if (rc == ResultRefused && required > (uint)buffer.Length)
+            {
+                int nextCap = Math.Max((int)required, buffer.Length == 0 ? 16 : buffer.Length * 2);
+                buffer = new NativePhysicsJointState[nextCap];
+                continue;
+            }
+
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D joint_read_states failed (code {rc}): {detail}");
+        }
+    }
+
+    private void EnsureP4AAbi(string feature)
+    {
+        if (!SupportsP4A)
+        {
+            throw new NotSupportedException(
+                $"Physics3D P4-A feature '{feature}' requires atlantis_runtime_capi >= {NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP4AAbiMinor}.0 " +
                 $"(loaded 1.{_abiMinor}.x).");
         }
     }

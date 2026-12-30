@@ -1,0 +1,289 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "35600000-0000-4000-8000-000000000001",
+  "entities": [
+    {
+      "entity": "35600000-0000-4000-8000-000000000101",
+      "components": [
+        {
+          "type": "Atlantis.Engine.CharacterController3D",
+          "fields": {
+            "AirControl": 0.4,
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "CoyoteTime": 0.14,
+            "Flags": 61,
+            "GravityFactor": 1,
+            "Height": 1.8,
+            "JumpBufferTime": 0.14,
+            "JumpSpeed": 8,
+            "LayerBits": 2,
+            "Mass": 70,
+            "MaxSlopeDegrees": 45,
+            "MaxStepHeight": 0.4,
+            "MaxStrength": 220,
+            "MoveSpeed": 5,
+            "Radius": 0.35,
+            "StickToFloorStepDown": 0.5,
+            "TagId": 100
+          }
+        }
+      ]
+    },
+    {
+      "entity": "35600000-0000-4000-8000-000000000102",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider3D",
+          "fields": {
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "Enabled": 1,
+            "HalfExtents": [0.5, 0.5, 0.5],
+            "IsTrigger": 0,
+            "LayerBits": 1,
+            "LocalCenter": [0, 0, 0],
+            "TagId": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "35600000-0000-4000-8000-000000000103",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider3D",
+          "fields": {
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "Enabled": 1,
+            "HalfExtents": [0.5, 0.5, 0.5],
+            "IsTrigger": 0,
+            "LayerBits": 1,
+            "LocalCenter": [0, 0, 0],
+            "TagId": 2
+          }
+        }
+      ]
+    },
+    {
+      "entity": "35600000-0000-4000-8000-000000000104",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider3D",
+          "fields": {
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "Enabled": 1,
+            "HalfExtents": [0.5, 0.5, 0.5],
+            "IsTrigger": 0,
+            "LayerBits": 1,
+            "LocalCenter": [0, 0, 0],
+            "TagId": 401
+          }
+        },
+        {
+          "type": "Atlantis.Engine.HingeJoint3D",
+          "fields": {
+            "BreakForce": 0,
+            "BreakTorque": 0,
+            "ConnectedEntity": "00000000-0000-0000-0000-000000000000",
+            "ConnectedLocalAnchor": [-0.8, 1.1, -1.2],
+            "ConnectedLocalAxis": [0, 1, 0],
+            "Flags": 7,
+            "LimitSpringDamping": 0,
+            "LimitSpringFrequency": 0,
+            "LimitsMaxDegrees": 95,
+            "LimitsMinDegrees": -5,
+            "LocalAnchor": [0, 0, -1.2],
+            "LocalAxis": [0, 1, 0],
+            "MaxFrictionTorque": 0.4,
+            "MotorMaxTorque": 0,
+            "MotorMode": 0,
+            "MotorTargetAngleDegrees": 0,
+            "MotorTargetVelocity": 0,
+            "TagId": 401
+          }
+        },
+        {
+          "type": "Atlantis.Engine.Rigidbody3D",
+          "fields": {
+            "AllowSleep": 0,
+            "AngularDamping": 0.15,
+            "Friction": 0.3,
+            "GravityFactor": 1,
+            "LinearDamping": 0.05,
+            "Mass": 8,
+            "MotionQuality": 0,
+            "MotionType": 1,
+            "Restitution": 0,
+            "SyncTransformToWorld": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "35600000-0000-4000-8000-000000000105",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider3D",
+          "fields": {
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "Enabled": 1,
+            "HalfExtents": [0.5, 0.5, 0.5],
+            "IsTrigger": 0,
+            "LayerBits": 1,
+            "LocalCenter": [0, 0, 0],
+            "TagId": 402
+          }
+        },
+        {
+          "type": "Atlantis.Engine.FixedJoint3D",
+          "fields": {
+            "BreakForce": 80,
+            "BreakTorque": 0,
+            "ConnectedEntity": "00000000-0000-0000-0000-000000000000",
+            "ConnectedLocalAnchor": [2.5, 3.45, -2.5],
+            "Flags": 7,
+            "LocalAnchor": [0, 0.45, 0],
+            "TagId": 402
+          }
+        },
+        {
+          "type": "Atlantis.Engine.Rigidbody3D",
+          "fields": {
+            "AllowSleep": 0,
+            "AngularDamping": 0.05,
+            "Friction": 0.5,
+            "GravityFactor": 1,
+            "LinearDamping": 0.05,
+            "Mass": 5,
+            "MotionQuality": 0,
+            "MotionType": 1,
+            "Restitution": 0,
+            "SyncTransformToWorld": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "35600000-0000-4000-8000-000000000106",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider3D",
+          "fields": {
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "Enabled": 1,
+            "HalfExtents": [0.5, 0.5, 0.5],
+            "IsTrigger": 0,
+            "LayerBits": 1,
+            "LocalCenter": [0, 0, 0],
+            "TagId": 3
+          }
+        }
+      ]
+    },
+    {
+      "entity": "35600000-0000-4000-8000-000000000107",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider3D",
+          "fields": {
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "Enabled": 1,
+            "HalfExtents": [0.5, 0.5, 0.5],
+            "IsTrigger": 0,
+            "LayerBits": 1,
+            "LocalCenter": [0, 0, 0],
+            "TagId": 403
+          }
+        },
+        {
+          "type": "Atlantis.Engine.DistanceJoint3D",
+          "fields": {
+            "BreakForce": 0,
+            "ConnectedEntity": "35600000-0000-4000-8000-000000000106",
+            "ConnectedLocalAnchor": [0, 0, 0],
+            "Flags": 3,
+            "LocalAnchor": [0, 0, 0],
+            "MaxDistance": 1.4,
+            "MinDistance": 0.5,
+            "SpringDamping": 0.3,
+            "SpringFrequency": 2.5,
+            "SpringMode": 0,
+            "TagId": 403
+          }
+        },
+        {
+          "type": "Atlantis.Engine.Rigidbody3D",
+          "fields": {
+            "AllowSleep": 0,
+            "AngularDamping": 0.05,
+            "Friction": 0.5,
+            "GravityFactor": 1,
+            "LinearDamping": 0.02,
+            "Mass": 4,
+            "MotionQuality": 0,
+            "MotionType": 1,
+            "Restitution": 0,
+            "SyncTransformToWorld": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "35600000-0000-4000-8000-000000000108",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider3D",
+          "fields": {
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "Enabled": 1,
+            "HalfExtents": [0.5, 0.5, 0.5],
+            "IsTrigger": 0,
+            "LayerBits": 1,
+            "LocalCenter": [0, 0, 0],
+            "TagId": 4
+          }
+        }
+      ]
+    },
+    {
+      "entity": "35600000-0000-4000-8000-000000000109",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider3D",
+          "fields": {
+            "ColliderId": 1,
+            "CollisionMask": 4294967295,
+            "Enabled": 1,
+            "HalfExtents": [0.5, 0.5, 0.5],
+            "IsTrigger": 0,
+            "LayerBits": 1,
+            "LocalCenter": [0, 0, 0],
+            "TagId": 404
+          }
+        },
+        {
+          "type": "Atlantis.Engine.Rigidbody3D",
+          "fields": {
+            "AllowSleep": 0,
+            "AngularDamping": 0.1,
+            "Friction": 0.3,
+            "GravityFactor": 0,
+            "LinearDamping": 0.1,
+            "Mass": 10,
+            "MotionQuality": 0,
+            "MotionType": 1,
+            "Restitution": 0,
+            "SyncTransformToWorld": 1
+          }
+        }
+      ]
+    }
+  ]
+}
