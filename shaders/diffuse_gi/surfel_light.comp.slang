@@ -146,18 +146,24 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     gRayBentAndVis[tid] = (ndw > 0.0) ? float4(dir * (ndw * localVis), ndw * localVis) : float4(0.0);
     GroupMemoryBarrierWithGroupSync();
 
-    // 2. Thread 0 reduces ROMA estimate and decides workgroup-uniform world-seeded cosine BOM-DDA supplement.
+    // 2. Thread 0 reduces ROMA estimate, computes pre-knee riskRoma, and decides workgroup-uniform cosine BOM-DDA.
     float romaCoverage = 0.0;
-    float maxRayShare = 0.0;
+    float riskRoma = 0.0;
     if (tid == 0u) {
         float lums[16];
         uint nValid = 0u;
-        float sumLum = 0.0;
+        float romaSumC = 0.0;
+        float romaSumC2 = 0.0;
+        float romaMaxC = 0.0;
         if (constOverride < 0.0) {
             for (uint r = 0u; r < 16u; ++r) {
-                if (gRayRadAndWeight[r].w > 1e-6) {
-                    float l = dot(gRayRadAndWeight[r].rgb, float3(0.2126, 0.7152, 0.0722));
-                    sumLum += l;
+                float rW = gRayRadAndWeight[r].w;
+                if (rW > 1e-6) {
+                    float l = max(dot(gRayRadAndWeight[r].rgb, float3(0.2126, 0.7152, 0.0722)), 0.0);
+                    float c = rW * l;
+                    romaSumC += c;
+                    romaSumC2 += c * c;
+                    romaMaxC = max(romaMaxC, c);
                     uint j = nValid;
                     while (j > 0u && lums[j - 1u] > l) {
                         lums[j] = lums[j - 1u];
@@ -171,7 +177,6 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float q75Lum = (nValid >= 4u) ? lums[(nValid * 3u) / 4u - 1u] : 0.0;
         float maxRayLum = (nValid >= 1u) ? lums[nValid - 1u] : 0.0;
         float rayKnee = (nValid >= 4u) ? max(q75Lum * 3.5, 0.75) : 1e30;
-        maxRayShare = (sumLum > 1e-5) ? saturate(maxRayLum / sumLum) : 0.0;
 
         float3 sumRad = float3(0.0);
         float sumW = 0.0;
@@ -200,6 +205,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         if (!all(isfinite(romaIrr))) romaIrr = float3(0.0);
         romaIrr = max(romaIrr, float3(0.0));
         romaCoverage = (sumTotalW > 1e-6) ? saturate(sumW / sumTotalW) : 0.0;
+        float romaRawIrrLum = (sumW > 1e-6) ? (kRomaPi * romaSumC / sumW) : 0.0;
         float romaBentAo = (constOverride >= 0.0) ? 1.0 : ((sumTotalW > 1e-6) ? saturate(romaVisSum / sumTotalW) : 1.0);
         float romaBentLen2 = dot(romaBentSum, romaBentSum);
         float3 romaBentN = (constOverride >= 0.0 || romaBentLen2 <= 1e-8) ? anchorN : (romaBentSum * rsqrt(romaBentLen2));
@@ -214,13 +220,35 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         bool resetHistory = (!hasPrev) || litVersionChanged || (constOverride >= 0.0);
         // Mask stale age/sticky/keepProbing on reset before making the scheduling decision.
         uint effRaw = resetHistory ? 0u : decodeSurfelSampleRaw(state);
+        uint prevAge = min(effRaw, kSurfelSampleMaxAge);
         uint prevSticky = resetHistory ? 0u : ((state >> 5u) & 7u);
         bool prevKeep = resetHistory ? false : ((state & kSurfelFlagCosineMode) != 0u);
         bool enableCosine = (sp.frameAndFlags.w & 4u) != 0u;
         bool canRunSupp = enableCosine && (wp.surfaceCacheInfo.z == 0u) && (constOverride < 0.0) && !unsafeOrigin;
+        bool dirty = (state & kSurfelFlagDirty) != 0u;
+        bool dynamicLight = (sp.frameAndFlags.w & 8u) != 0u;
+        bool isDynamicBody = ((state >> 24u) & 0xFFu) != 0u;
+        bool nearDynamic = (state & kSurfelFlagNearDynamic) != 0u;
+        bool matureStatic = (!resetHistory) && (prevAge >= 8u) && !dirty && !dynamicLight &&
+                            !isDynamicBody && !nearDynamic;
         bool highVar = (nValid >= 4u) && (maxRayLum > max(q75Lum * 2.5, 0.75));
-        bool periodicProbe = (effRaw & 3u) == 0u;
-        bool runSupp = canRunSupp && (highVar || (prevSticky > 0u) || prevKeep || periodicProbe);
+        uint phase = effRaw & 3u;
+        bool periodicProbe = (phase == 0u);
+        bool runSupp = false;
+        if (matureStatic) {
+            float2 prevLum = unpackHalf2(gSurfel.irradianceAndStats.z);
+            float romaDom = computeSurfelDominance(romaSumC, romaSumC2, romaMaxC);
+            float romaInstab = computeSurfelInstability(prevLum.x, prevLum.y, romaRawIrrLum);
+            riskRoma = romaDom * romaInstab;
+            bool extra = (riskRoma >= 0.35 && phase == 2u) || (riskRoma >= 0.65 && phase == 1u);
+            // Guard against 16-axis fixed-ROMA spatial aliasing on thin area/emissive lights:
+            // keep highVar and strong ROMA-vs-history discrepancies on unbiased cosine BOM-DDA.
+            bool romaStaticJump = (romaInstab >= 0.80) &&
+                                  (abs(romaRawIrrLum - prevLum.x) > max(0.35 * max(romaRawIrrLum, prevLum.x), 0.04));
+            runSupp = canRunSupp && (periodicProbe || prevKeep || (prevSticky > 0u) || highVar || extra || romaStaticJump);
+        } else {
+            runSupp = canRunSupp && (highVar || (prevSticky > 0u) || prevKeep || periodicProbe);
+        }
         bool romaValid = (constOverride >= 0.0) || (sumW > 1e-6);
 
         gRomaIrrAndSuppFlag = float4(romaIrr, runSupp ? 1.0 : 0.0);
@@ -262,14 +290,16 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 obsW = 1.0;
             }
         } else if (hit.status == kTraceMaxSteps) {
-            // Retain ROMA energy backfill for partial-unknown mixes without counting as independent support or open AO.
+            // Retain ROMA energy backfill for partial-unknown mixes without counting as independent radiance support;
+            // 64 empty voxel steps (> 3x contactR) still prove local contact openness for Bent Normal / AO.
             sRad = gRomaIrrAndSuppFlag.rgb / kRomaPi;
             sW = 1.0;
             obsW = 0.0;
         }
         gRayRadAndWeight[tid] = float4(sRad, sW);
         gRayTotalWeight[tid] = obsW;
-        gRayBentAndVis[tid] = (obsW > 1e-6) ? float4(cDir * (cVis * obsW), cVis * obsW) : float4(0.0);
+        float aoW = (hit.status == kTraceMaxSteps) ? 1.0 : obsW;
+        gRayBentAndVis[tid] = (aoW > 1e-6) ? float4(cDir * (cVis * aoW), cVis * aoW) : float4(0.0);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -297,23 +327,33 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
         float3 currIrr = gRomaIrrAndSuppFlag.rgb;
         float coverage = romaCoverage;
+        float commitIndepFrac = 1.0;  // ROMA has zero backfill; missing rays already scale coverage linearly.
         float3 currBentN = gRomaBentAndAo.xyz;
         float currBentAo = gRomaBentAndAo.w;
+        bool ranSupp = gRomaIrrAndSuppFlag.w > 0.5;
         bool usedDda = false;
         bool validMismatch = false;
         bool hasValidCandidate = romaValid;
+        float ddaSupport = 0.0;
+        float ddaDom = 0.0;
+        float ddaRawIrrLum = 0.0;
 
-        if (gRomaIrrAndSuppFlag.w > 0.5) {
+        if (ranSupp) {
             float ddaLums[16];
             uint dValid = 0u;
-            float dSumLum = 0.0;
             float ddaIndepW = 0.0;
+            float ddaSumC = 0.0;
+            float ddaSumC2 = 0.0;
+            float ddaMaxC = 0.0;
             for (uint r = 0u; r < 16u; ++r) {
                 float obsW = gRayTotalWeight[r];
                 if (obsW > 1e-6) {
                     ddaIndepW += obsW;
-                    float l = dot(gRayRadAndWeight[r].rgb, float3(0.2126, 0.7152, 0.0722));
-                    dSumLum += l;
+                    float l = max(dot(gRayRadAndWeight[r].rgb, float3(0.2126, 0.7152, 0.0722)), 0.0);
+                    float c = obsW * l;
+                    ddaSumC += c;
+                    ddaSumC2 += c * c;
+                    ddaMaxC = max(ddaMaxC, c);
                     uint j = dValid;
                     while (j > 0u && ddaLums[j - 1u] > l) {
                         ddaLums[j] = ddaLums[j - 1u];
@@ -325,17 +365,18 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             }
             if (ddaIndepW > 1e-6) {
                 float ddaKnee = (dValid >= 4u) ? max(ddaLums[(dValid * 3u) / 4u - 1u] * 5.0, 1.6) : 1e30;
-                if (dValid >= 1u && dSumLum > 1e-5) maxRayShare = saturate(ddaLums[dValid - 1u] / dSumLum);
 
                 float3 ddaSumRad = float3(0.0);
                 float ddaSumW = 0.0;
+                float ddaRawLumSum = 0.0;
                 float3 ddaBentSum = float3(0.0);
                 float ddaVisSum = 0.0;
                 for (uint r = 0u; r < 16u; ++r) {
                     float3 rRad = gRayRadAndWeight[r].rgb;
                     float rW = gRayRadAndWeight[r].w;
+                    float rLum = max(dot(rRad, float3(0.2126, 0.7152, 0.0722)), 0.0);
+                    ddaRawLumSum += rLum * rW;
                     if (gRayTotalWeight[r] > 1e-6 && ddaKnee < 1e20) {
-                        float rLum = dot(rRad, float3(0.2126, 0.7152, 0.0722));
                         if (rLum > ddaKnee) {
                             float excess = rLum - ddaKnee;
                             float compLum = ddaKnee + excess / (1.0 + excess / max(ddaKnee, 1e-3));
@@ -354,17 +395,23 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         usedDda = true;
                         hasValidCandidate = true;
                         currIrr = ddaIrr;
-                        float indepFrac = saturate(ddaIndepW * (1.0 / 16.0));
-                        coverage = indepFrac;
+                        ddaSupport = saturate(ddaIndepW * (1.0 / 16.0));
+                        // Keep energy estimator coverage (including valid ROMA backfill) distinct from independent DDA support
+                        // so MaxSteps-heavy areas never punch relGate holes while still down-weighting in spatial filter.
+                        coverage = saturate(ddaSumW * (1.0 / 16.0));
+                        commitIndepFrac = saturate(ddaIndepW / ddaSumW);
+                        ddaDom = computeSurfelDominance(ddaSumC, ddaSumC2, ddaMaxC);
+                        ddaRawIrrLum = kRomaPi * ddaRawLumSum / ddaSumW;
 
-                        // Normalize Bent/AO strictly over independent observations and blend smoothly with ROMA on partial unknown.
-                        float ddaAo = saturate(ddaVisSum / ddaIndepW);
+                        // Normalize Bent/AO over all geometrically resolved contact rays (ddaSumW includes 64-step empty
+                        // MaxSteps rays which are proven unoccluded within contactR <= 1.5 m; all-MaxSteps falls back to ROMA).
+                        float ddaAo = saturate(ddaVisSum / ddaSumW);
                         float ddaBentLen2 = dot(ddaBentSum, ddaBentSum);
                         float3 ddaBentN = (ddaBentLen2 > 1e-8) ? (ddaBentSum * rsqrt(ddaBentLen2)) : anchorN;
                         if (dot(ddaBentN, anchorN) < 0.05) ddaBentN = normalize(lerp(anchorN, ddaBentN, 0.5));
-                        currBentAo = lerp(gRomaBentAndAo.w, ddaAo, indepFrac);
+                        currBentAo = lerp(gRomaBentAndAo.w, ddaAo, ddaSupport);
                         float3 mixBent = lerp(gRomaBentAndAo.xyz * max(gRomaBentAndAo.w, 0.05),
-                                              ddaBentN * max(ddaAo, 0.05), indepFrac);
+                                              ddaBentN * max(ddaAo, 0.05), ddaSupport);
                         float mixLen2 = dot(mixBent, mixBent);
                         currBentN = (isfinite(mixLen2) && mixLen2 > 1e-8) ? (mixBent * rsqrt(mixLen2)) : anchorN;
 
@@ -392,14 +439,19 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         }
 
         bool dirty = (state & kSurfelFlagDirty) != 0u;
+        bool dynamicLight = (sp.frameAndFlags.w & 8u) != 0u;
         bool isDynamicBody = ((state >> 24u) & 0xFFu) != 0u;
         bool nearDynamic = (state & kSurfelFlagNearDynamic) != 0u;
-        bool rearm = canRunSupp && (highVar || validMismatch);
+        uint prevAge = min(effRaw, kSurfelSampleMaxAge);
+        bool matureStatic = (!resetHistory) && (prevAge >= 8u) && !dirty && !dynamicLight &&
+                            !isDynamicBody && !nearDynamic;
+        bool rearm = matureStatic
+                         ? (canRunSupp && ranSupp && (ddaSupport >= 0.50) && (riskRoma >= 0.65 || validMismatch))
+                         : (canRunSupp && (highVar || validMismatch));
         uint stickyCooldown = !canRunSupp ? 0u : (rearm ? 7u : (prevSticky > 0u ? (prevSticky - 1u) : 0u));
         bool keepProbing = (stickyCooldown > 0u);
         bool modeChanged = (!resetHistory) && (keepProbing != prevKeep);
 
-        uint prevAge = min(effRaw, kSurfelSampleMaxAge);
         uint newRaw = advanceSurfelSampleRaw(effRaw, resetHistory);
         uint newAge = min(newRaw, kSurfelSampleMaxAge);
 
@@ -409,13 +461,18 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float meanLumSq = currLum * currLum;
         float3 finalBentN = (constOverride >= 0.0) ? anchorN : currBentN;
         float finalBentAo = (constOverride >= 0.0) ? 1.0 : currBentAo;
+        float commitRisk = 0.0;
 
         if (!resetHistory) {
             float4 prevIrrRel = unpackHalf4(surfelRawIrr[gSurfelId]);
             float2 prevLum = unpackHalf2(gSurfel.irradianceAndStats.z);
+            if (matureStatic) {
+                commitRisk = usedDda
+                                 ? (ddaDom * computeSurfelInstability(prevLum.x, prevLum.y, ddaRawIrrLum))
+                                 : riskRoma;
+            }
 
             // Temporal filter tracks actual committed estimator (usedDda), while modeChanged reflects persistent probing intent.
-            bool dynamicLight = (sp.frameAndFlags.w & 8u) != 0u;
             float relJump = abs(currLum - prevLum.x) / max(max(currLum, prevLum.x), 0.15);
             bool romaJump = (!usedDda) && (relJump > 0.65);
             float minAlpha =
@@ -428,7 +485,10 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             float alpha = max(1.0 / float(newAge), minAlpha);
 
             if (usedDda && !dynamicLight && !dirty && prevAge >= 4u && currLum > 1e-5) {
-                float sigma = sqrt(max(prevLum.y - prevLum.x * prevLum.x, 0.0));
+                float prevVar = (isfinite(prevLum.y) && prevLum.y < kSurfelHalfMomentCap)
+                                    ? max(prevLum.y - prevLum.x * prevLum.x, 0.0)
+                                    : (prevLum.x * prevLum.x);
+                float sigma = sqrt(prevVar);
                 float maxCurrLum = max(prevLum.x + 2.5 * sigma + 0.10, prevLum.x * 2.1 + 0.16);
                 if (currLum > maxCurrLum) {
                     currIrr *= (maxCurrLum / currLum);
@@ -445,7 +505,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             }
             finalIrr = lerp(prevIrrRel.rgb, currIrr, alpha);
             meanLum = lerp(prevLum.x, currLum, alpha);
-            meanLumSq = lerp(prevLum.y, currLum * currLum, alpha);
+            float prevSqSafe = isfinite(prevLum.y) ? min(prevLum.y, kSurfelHalfMomentCap) : kSurfelHalfMomentCap;
+            meanLumSq = lerp(prevSqSafe, min(currLum * currLum, kSurfelHalfMomentCap), alpha);
             float prevBentAo = unpackSurfelBentAo(prevBentPacked);
             float3 prevBentN = unpackSurfelBentNormal(prevBentPacked);
             finalBentAo = lerp(prevBentAo, currBentAo, alpha);
@@ -454,9 +515,12 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             finalBentN = (isfinite(bLen2) && bLen2 > 1e-8) ? (blendedBent * rsqrt(bLen2)) : anchorN;
         }
 
-        float sampleRamp = saturate(float(newAge) * 0.35 + 0.30);
-        float reliability = saturate(coverage * safeOriginConf * sampleRamp);
-        if (constOverride >= 0.0) reliability = 1.0;
+        // Guard FP16 moment packing against extreme HDR overflow so variance never turns NaN/Inf.
+        meanLum = isfinite(meanLum) ? clamp(meanLum, 0.0, kSurfelHalfMomentCap) : 0.0;
+        meanLumSq = isfinite(meanLumSq) ? clamp(meanLumSq, 0.0, kSurfelHalfMomentCap) : kSurfelHalfMomentCap;
+        float reliability = (constOverride >= 0.0)
+                                ? 1.0
+                                : computeSurfelReliability(coverage, commitIndepFrac, safeOriginConf, newAge, commitRisk);
 
         uint newState = (state & (kSurfelFlagActive | kSurfelFlagVisible | kSurfelFlagNearDynamic | 0xFFFF0000u)) |
                         kSurfelFlagHasValidIrr |
