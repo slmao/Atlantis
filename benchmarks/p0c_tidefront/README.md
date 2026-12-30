@@ -27,16 +27,21 @@ python benchmarks/p0c_tidefront/harness/orchestrator.py --adapter mock --traject
 
 ## Live LLM Execution (M5 — Gated)
 
-Live runs require explicit human confirmation of model snapshot, trajectory count (`N >= 3` for P1 Go/No-Go; `N < 3` labeled exploratory), optional Arm C toggle, and API budget:
+Live runs require explicit human confirmation of model snapshot, trajectory count (`N >= 3` for P1 Go/No-Go; `N < 3` labeled exploratory), optional Arm C toggle, and a positive `--max-tokens` hard cap. Both `orchestrator.py` and `run_ablation.py` print a `[PREFLIGHT]` banner (mode, preflight parity, budget cap, and formal eligibility) before the first model call:
 
 ```powershell
 $env:OPENAI_API_KEY = "<key>"
-python benchmarks/p0c_tidefront/harness/orchestrator.py --adapter live --model <exact-snapshot> --trajectories 3 --sdk-root build/dist/atlantis-sdk-win-x64
+
+# Official formal run (runs mandatory 4-policy preflight parity; eligible for formal P1_GO at N>=3)
+python benchmarks/p0c_tidefront/harness/orchestrator.py --mode official --adapter live --model <exact-snapshot> --trajectories 3 --max-tokens 250000 --sdk-root build/dist/atlantis-sdk-win-x64
+
+# Exploratory / debug live run (still billed to OPENAI_API_KEY, skips preflight parity, always labeled DRY_RUN_ONLY)
+python benchmarks/p0c_tidefront/harness/orchestrator.py --mode debug --adapter live --model <exact-snapshot> --trajectories 1 --max-tokens 50000 --sdk-root build/dist/atlantis-sdk-win-x64
 ```
 
 ## P2-C Controlled 3-Arm Ablation (Diagnostics Gain & TS Rule Builder, Spec 0357 / ADR 0391)
 
-Evaluates `Arm A0` (`atlantis_structured`) vs `Arm A1` (`atlantis_diagnostics`: `diagnose` + `playtest` + `auto-repair`) vs `Arm A2` (`atlantis_ts_builder`: sandboxed pure-data `ts_rule_builder/`) against the pre-registered ADR 0362 D5 gate (`>= 15%` net cost/token reduction per verified task with zero quality regression):
+Evaluates `Arm A0` (`atlantis_structured`) vs `Arm A1` (`atlantis_diagnostics`: `diagnose` + `playtest` + `auto-repair`) vs `Arm A2` (`atlantis_ts_builder`: sandboxed pure-data `ts_rule_builder/`) against the pre-registered ADR 0362 D5 gate (`>= 15%` net full-trajectory wall-cost or token reduction per verified task with zero quality regression; late-block cost is reported separately with zero fallback):
 
 ```powershell
 # Zero-LLM deterministic ablation verification (AB-01..AB-06)
@@ -45,7 +50,7 @@ python benchmarks/p0c_tidefront/harness/ablation_self_test.py
 # Zero-LLM 3-arm smoke report (always labeled DRY_RUN_ONLY)
 python benchmarks/p0c_tidefront/harness/run_ablation.py --adapter mock --trajectories 1
 
-# Budget-capped live LLM 3-arm ablation (requires human budget sign-off)
+# Official budget-capped live LLM 3-arm ablation (explicit --model and positive --max-tokens required)
 $env:OPENAI_API_KEY = "<key>"
 python benchmarks/p0c_tidefront/harness/run_ablation.py --mode official --adapter live --model <exact-snapshot> --trajectories 3 --max-tokens 250000
 ```

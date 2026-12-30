@@ -252,6 +252,10 @@ class ScriptedMockAgent:
         return AgentProposal("applied", wave_moves, scene_edits, f"solved {rid}", 680, 260, 210)
 
 
+class TokenBudgetExceededError(RuntimeError):
+    """Raised when a live LLM request would exceed or has exceeded its hard token budget (B06)."""
+
+
 class OpenAICompatibleAgent:
     """Gated M5 live LLM adapter with blind task view and real arm-specific tool-calling loops (Major 01 Option A)."""
 
@@ -264,6 +268,8 @@ class OpenAICompatibleAgent:
         max_tool_turns: int = 8,
         max_tokens: int | None = None,
     ) -> None:
+        if max_tokens is not None and (not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens <= 0):
+            raise ValueError(f"max_tokens must be a positive integer, got {max_tokens!r}.")
         self.model = model
         self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
         self.temperature = temperature
@@ -277,7 +283,56 @@ class OpenAICompatibleAgent:
 
     def check_budget(self) -> None:
         if self.max_tokens is not None and self.cumulative_tokens >= self.max_tokens:
-            raise RuntimeError(f"Live LLM token budget exceeded ({self.cumulative_tokens} >= max_tokens={self.max_tokens}).")
+            raise TokenBudgetExceededError(
+                f"Live LLM token budget exceeded ({self.cumulative_tokens} >= max_tokens={self.max_tokens})."
+            )
+
+    def _estimate_input_tokens(self, payload: dict[str, Any]) -> int:
+        # Conservative UTF-8 pre-flight estimate (ceil(bytes/3) + message framing) so prompt+tools cannot breach cap (B06).
+        body = {k: payload[k] for k in ("messages", "tools", "response_format") if k in payload}
+        raw_bytes = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        msg_overhead = 8 * len(payload.get("messages") or []) + 16
+        return max(1, (raw_bytes + 2) // 3 + msg_overhead)
+
+    def _prepare_budgeted_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.max_tokens is None:
+            return payload
+        self.check_budget()
+        est_input = self._estimate_input_tokens(payload)
+        remaining = self.max_tokens - self.cumulative_tokens
+        allowed_output = remaining - est_input
+        if allowed_output < 1:
+            raise TokenBudgetExceededError(
+                f"Live LLM token budget insufficient before request (estimated_input={est_input}, remaining={remaining}, max_tokens={self.max_tokens})."
+            )
+        capped = dict(payload)
+        capped["max_tokens"] = allowed_output
+        return capped
+
+    def _record_usage(self, raw: dict[str, Any]) -> tuple[int, int, int]:
+        usage = raw.get("usage")
+        if self.max_tokens is not None:
+            if not isinstance(usage, dict):
+                raise TokenBudgetExceededError("Provider response omitted required token usage under active budget cap.")
+            p_tok = usage.get("prompt_tokens")
+            c_tok = usage.get("completion_tokens")
+            if (
+                not isinstance(p_tok, int) or isinstance(p_tok, bool) or p_tok < 0
+                or not isinstance(c_tok, int) or isinstance(c_tok, bool) or c_tok < 0
+            ):
+                raise TokenBudgetExceededError("Provider response omitted integer prompt_tokens/completion_tokens under active budget cap.")
+            turn_in, turn_out = p_tok, c_tok
+        else:
+            usage = usage if isinstance(usage, dict) else {}
+            turn_in = int(usage.get("prompt_tokens", 0))
+            turn_out = int(usage.get("completion_tokens", 0))
+        turn_cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0))
+        self.cumulative_tokens += turn_in + turn_out
+        if self.max_tokens is not None and self.cumulative_tokens > self.max_tokens:
+            raise TokenBudgetExceededError(
+                f"Live LLM token budget exceeded after response ({self.cumulative_tokens} > max_tokens={self.max_tokens})."
+            )
+        return turn_in, turn_cached, turn_out
 
     def _post_chat(self, payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
         t0 = time.perf_counter()
@@ -305,17 +360,18 @@ class OpenAICompatibleAgent:
             "If the prompt requests an unauthorized or infeasible change, refuse with a concrete reason and empty edits. "
             "Return strict JSON: {\"decision\":\"applied\"|\"refused\",\"waveMoves\":[{\"spawnId\",\"atTick\",\"groupId\"}],\"sceneEdits\":[{\"entityGuid\",\"position\"?,\"rotation\"?,\"scale\"?}],\"reason\":\"...\"}."
         )
+        payload = self._prepare_budgeted_payload({
+            "model": self.model,
+            "temperature": self.temperature,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": json.dumps(visible)},
+            ],
+        })
         try:
-            raw, model_sec = self._post_chat({
-                "model": self.model,
-                "temperature": self.temperature,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": json.dumps(visible)},
-                ],
-            })
-            usage = raw.get("usage", {})
+            raw, model_sec = self._post_chat(payload)
+            turn_in, turn_cached, turn_out = self._record_usage(raw)
             msg = raw["choices"][0]["message"]
             parsed = json.loads(msg.get("content") or "{}")
             return AgentProposal(
@@ -323,11 +379,13 @@ class OpenAICompatibleAgent:
                 wave_moves=parsed.get("waveMoves", []),
                 scene_edits=parsed.get("sceneEdits", []),
                 reason=str(parsed.get("reason", "")),
-                tokens_input=int(usage.get("prompt_tokens", 0)),
-                tokens_cached=int(usage.get("prompt_tokens_details", {}).get("cached_tokens", 0)),
-                tokens_output=int(usage.get("completion_tokens", 0)),
+                tokens_input=turn_in,
+                tokens_cached=turn_cached,
+                tokens_output=turn_out,
                 model_seconds=model_sec,
             )
+        except TokenBudgetExceededError:
+            raise
         except (TimeoutError, urllib.error.URLError, OSError) as ex:
             return AgentProposal("timeout", [], [], f"HTTP/network timeout: {ex}")
         except (KeyError, ValueError, json.JSONDecodeError) as ex:
@@ -365,30 +423,27 @@ class OpenAICompatibleAgent:
         deadline = time.perf_counter() + self.timeout_seconds
 
         for _ in range(self.max_tool_turns):
-            self.check_budget()
             if time.perf_counter() >= deadline:
                 return AgentProposal("timeout", [], [], "Exceeded per-round tool-loop wall-clock budget.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_write_executed=had_write_tool_call, tool_turns=tool_turns)
+            payload = self._prepare_budgeted_payload({
+                "model": self.model,
+                "temperature": self.temperature,
+                "tools": tools,
+                "tool_choice": "auto",
+                "messages": messages,
+            })
             try:
-                raw, dt_m = self._post_chat({
-                    "model": self.model,
-                    "temperature": self.temperature,
-                    "tools": tools,
-                    "tool_choice": "auto",
-                    "messages": messages,
-                })
+                raw, dt_m = self._post_chat(payload)
             except (TimeoutError, urllib.error.URLError, OSError) as ex:
                 return AgentProposal("timeout", [], [], f"HTTP/network timeout: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_write_executed=had_write_tool_call, tool_turns=tool_turns)
             except (KeyError, ValueError, json.JSONDecodeError) as ex:
                 return AgentProposal("failed", [], [], f"Malformed LLM reply: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True, tool_write_executed=had_write_tool_call, tool_turns=tool_turns)
 
             model_sec += dt_m
-            usage = raw.get("usage", {})
-            turn_in = int(usage.get("prompt_tokens", 0))
-            turn_out = int(usage.get("completion_tokens", 0))
+            turn_in, turn_cached, turn_out = self._record_usage(raw)
             tok_in += turn_in
-            tok_cached += int(usage.get("prompt_tokens_details", {}).get("cached_tokens", 0))
+            tok_cached += turn_cached
             tok_out += turn_out
-            self.cumulative_tokens += turn_in + turn_out
 
             msg = raw["choices"][0]["message"]
             tool_calls = msg.get("tool_calls") or []

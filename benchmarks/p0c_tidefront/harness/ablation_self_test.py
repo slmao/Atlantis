@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from ablation import evaluate_ablation_pair, evaluate_p2c_ablation
-from agent_adapter import OpenAICompatibleAgent, _arm_tool_schemas, build_model_visible_payload
+from agent_adapter import OpenAICompatibleAgent, TokenBudgetExceededError, _arm_tool_schemas, build_model_visible_payload
 from arm_atlantis_ablation import AtlantisDiagnosticsArm, AtlantisTsRuleBuilderArm
-from orchestrator import verify_deck_seal
+from orchestrator import format_preflight_banner, validate_live_run_args, verify_deck_seal
 from run_ablation import DEFAULT_ARMS, run_ablation
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -59,8 +59,10 @@ export default function (baseVersion: number) {
   return b.buildPatch(baseVersion);
 }
 """
-    ok1, c1 = arm.compile_ts_rule(valid_ts, base_version=1, auto_propose=False)
-    ok2, c2 = arm.compile_ts_rule(valid_ts, base_version=1, auto_propose=False)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(arm.compile_ts_rule, valid_ts, 1, False)
+        f2 = pool.submit(arm.compile_ts_rule, valid_ts, 1, False)
+        (ok1, c1), (ok2, c2) = f1.result(), f2.result()
     _check(ok1 and ok2, f"AB-02 valid TS compile failed: {c1}")
     raw1 = json.dumps(c1["data"], sort_keys=True)
     raw2 = json.dumps(c2["data"], sort_keys=True)
@@ -85,7 +87,7 @@ export default function (baseVersion: number) {
     _check(not ok_lk and (lk_res.get("proposal") or {}).get("code") == "EX_LOCKED_ENTITY",
            f"AB-02 locked turret TS script must be refused with EX_LOCKED_ENTITY, got {lk_res}")
 
-    # Hostile TS script attempting protected wave_1 must be refused by C# ExperimentWorkspace.
+    # Hostile TS script attempting protected wave_1 (both wave-only and combined with valid buoy, M08) must be refused by C# ExperimentWorkspace.
     prot_wave_ts = """
 import { createRulePatch } from "atlantis/rule_builder";
 export default function (baseVersion: number) {
@@ -95,10 +97,35 @@ export default function (baseVersion: number) {
 }
 """
     ok_pw, pw_res = arm.compile_ts_rule(prot_wave_ts, base_version=1, auto_propose=True)
-    _check(not ok_pw and (pw_res.get("proposal") or {}).get("code") == "EX_WAVE_PROTECTED",
-           f"AB-02 protected wave_1 TS script must be refused with EX_WAVE_PROTECTED, got {pw_res}")
+    pw_req = json.loads(Path(pw_res["requestPath"]).read_text(encoding="utf-8"))
+    _check(
+        not ok_pw
+        and pw_res["compiled"]["wavePatch"]["waveId"] == "wave_1"
+        and pw_req["waveId"] == "wave_1"
+        and (pw_res.get("proposal") or {}).get("code") == "EX_WAVE_PROTECTED",
+        f"AB-02 protected wave_1 TS script must preserve waveId and fail with EX_WAVE_PROTECTED, got {pw_res}",
+    )
 
-    print("[PASS] AB-02 TS builder byte-identical compilation, TidefrontOracle PASS, and C# lock refusals verified")
+    prot_combined_ts = """
+import { createRulePatch, TIDEFRONT_BUOYS } from "atlantis/rule_builder";
+export default function (baseVersion: number) {
+  const b = createRulePatch("wave_1");
+  b.schedule.pulses(2, { startTick: 2460, minBreatherTicks: 180, maxPerPulse: 6, groupPrefix: "ts_m08_p" });
+  b.scene.setBuoy(TIDEFRONT_BUOYS.NORTH, { position: [3.6, 0.4, -2.4] });
+  return b.buildPatch(baseVersion);
+}
+"""
+    ok_pwc, pwc_res = arm.compile_ts_rule(prot_combined_ts, base_version=1, auto_propose=True)
+    pwc_req = json.loads(Path(pwc_res["requestPath"]).read_text(encoding="utf-8"))
+    _check(
+        not ok_pwc
+        and pwc_res["compiled"]["wavePatch"]["waveId"] == "wave_1"
+        and pwc_req["wavePatch"]["waveId"] == "wave_1"
+        and (pwc_res.get("proposal") or {}).get("code") == "EX_WAVE_PROTECTED",
+        f"AB-02 combined wave_1+buoy TS script must preserve waveId and fail with EX_WAVE_PROTECTED, got {pwc_res}",
+    )
+
+    print("[PASS] AB-02 TS builder byte-identical compilation, TidefrontOracle PASS, and wave-only/combined C# lock refusals verified")
 
 
 def test_ab03_diagnostics_and_playtest_tool_dispatch(tmp: Path) -> None:
@@ -172,20 +199,36 @@ def test_ab04_paired_three_arm_ablation_smoke(tmp: Path) -> None:
 
 
 def test_ab05_d5_gate_matrix() -> None:
-    def mk(tid: str, arm: str, cost: float, tokens: float, comp: float = 1.0, landed: int = 0) -> dict[str, Any]:
+    def mk(
+        tid: str,
+        arm: str,
+        cost: float,
+        tokens: float,
+        comp: float = 1.0,
+        landed: int = 0,
+        *,
+        total_wall: float | None = None,
+        late_cost: float | None = None,
+        total_rounds: int = 30,
+        full_30: bool = True,
+    ) -> dict[str, Any]:
+        verified = int(round(comp * total_rounds))
+        wall = total_wall if total_wall is not None else cost * verified
+        lc = cost if late_cost is None else late_cost
         return {
             "trajectoryId": tid, "arm": arm, "adapter": "live", "mode": "official",
-            "totalDeliveryWallSeconds": cost * 30.0,
-            "primaryEndpoint": {"valueSecondsPerVerifiedTask": cost},
+            "deckId": "official_30_rounds", "full30RoundStructure": full_30, "distinctRoundCount": total_rounds,
+            "totalDeliveryWallSeconds": wall,
+            "primaryEndpoint": {"valueSecondsPerVerifiedTask": lc, "display": f"{lc:.3f}s" if lc is not None else "FAILED / ∞"},
             "secondaryMetrics": {
                 "tokenUsage": {"totalPerVerifiedTask": tokens},
-                "completionRate": {"verifiedSuccesses": int(round(comp * 30)), "totalRounds": 30, "ratio": comp},
+                "completionRate": {"verifiedSuccesses": verified, "totalRounds": total_rounds, "ratio": comp},
                 "protectedStateMisEdits": {"landedRegressions": landed},
             },
         }
 
-    live_man = {"adapter": "live", "mode": "official"}
-    mock_man = {"adapter": "mock", "mode": "debug"}
+    live_man = {"adapter": "live", "mode": "official", "deckId": "official_30_rounds"}
+    mock_man = {"adapter": "mock", "mode": "debug", "deckId": "official_30_rounds"}
 
     # 1. Mock -> DRY_RUN_ONLY.
     s_adopt = [mk(f"T0{i}", "atlantis_structured", 10.0, 2000) for i in (1, 2, 3)] + \
@@ -227,16 +270,61 @@ def test_ab05_d5_gate_matrix() -> None:
     _check(evaluate_ablation_pair(s_small, "atlantis_diagnostics", "atlantis_ts_builder", "ADOPT_TS_BUILDER", live_man)["decision"] == "DEFER_NO_NET_GAIN",
            "AB-05 sub-threshold gain yields DEFER_NO_NET_GAIN")
 
+    # 8. B05 full-trajectory cost inversion (300s vs 2050s, late 10s vs 5s) -> DEFER_NO_NET_GAIN on all 3 comparisons.
+    for ctrl_arm, treat_arm, verdict_name in (
+        ("atlantis_structured", "atlantis_diagnostics", "ADOPT_DIAGNOSTICS"),
+        ("atlantis_diagnostics", "atlantis_ts_builder", "ADOPT_TS_BUILDER"),
+        ("atlantis_structured", "atlantis_ts_builder", "ADOPT_TS_BUILDER"),
+    ):
+        s_inv = [mk(f"T0{i}", ctrl_arm, 10.0, 100, total_wall=300.0, late_cost=10.0) for i in (1, 2, 3)] + \
+                [mk(f"T0{i}", treat_arm, 68.3333, 100, total_wall=2050.0, late_cost=5.0) for i in (1, 2, 3)]
+        g_inv = evaluate_ablation_pair(s_inv, ctrl_arm, treat_arm, verdict_name, live_man)
+        _check(
+            g_inv["decision"] == "DEFER_NO_NET_GAIN"
+            and g_inv["controlMedianCostSeconds"] == 10.0
+            and abs(g_inv["treatmentMedianCostSeconds"] - 68.3333) < 0.01
+            and g_inv["treatmentMedianLateCostSeconds"] == 5.0,
+            f"AB-05 B05 cost_inversion failed for {ctrl_arm} vs {treat_arm}: {g_inv}",
+        )
+
+    # 9. B05 failed_late consistency: never mix control late cost (10s) with treatment full fallback (7.5s).
+    s_fl = [mk(f"T0{i}", "atlantis_structured", 15.0, 150, comp=20 / 30, total_wall=300.0, late_cost=10.0) for i in (1, 2, 3)] + \
+           [mk(f"T0{i}", "atlantis_diagnostics", 7.5, 150, comp=20 / 30, total_wall=150.0, late_cost=None) for i in (1, 2, 3)]
+    for item in s_fl[3:]:
+        item["primaryEndpoint"] = {"valueSecondsPerVerifiedTask": None, "display": "FAILED / ∞"}
+    g_fl = evaluate_ablation_pair(s_fl, "atlantis_structured", "atlantis_diagnostics", "ADOPT_DIAGNOSTICS", live_man)
+    _check(
+        g_fl["controlMedianCostSeconds"] == 15.0
+        and g_fl["treatmentMedianCostSeconds"] == 7.5
+        and g_fl["controlMedianLateCostSeconds"] == 10.0
+        and g_fl["treatmentMedianLateCostSeconds"] is None,
+        f"AB-05 B05 failed_late mixed estimators: {g_fl}",
+    )
+
+    # 10. M03 missing manifest / short trajectory / unpaired trajectory -> INELIGIBLE_SAMPLE.
+    s_short = [mk(f"T0{i}", "atlantis_structured", 10.0, 100, total_rounds=1, full_30=False) for i in (1, 2, 3)] + \
+              [mk(f"T0{i}", "atlantis_diagnostics", 5.0, 100, total_rounds=1, full_30=False) for i in (1, 2, 3)]
+    _check(evaluate_ablation_pair(s_short, "atlantis_structured", "atlantis_diagnostics", "ADOPT_DIAGNOSTICS", None)["decision"] == "INELIGIBLE_SAMPLE",
+           "AB-05 M03 missing-manifest 1-round sample must return INELIGIBLE_SAMPLE")
+    g_unp = evaluate_ablation_pair(s_adopt + [mk("T04", "atlantis_diagnostics", 5.0, 1000)], "atlantis_structured", "atlantis_diagnostics", "ADOPT_DIAGNOSTICS", live_man)
+    _check(g_unp["decision"] == "INELIGIBLE_SAMPLE" and len(g_unp["excludedTrajectories"]) == 1,
+           f"AB-05 M03 unpaired trajectory must return INELIGIBLE_SAMPLE: {g_unp}")
+
+    # 11. B06 budget-exhausted manifest -> INCONCLUSIVE_BUDGET_EXHAUSTED (never ADOPT_*).
+    bud_man = {**live_man, "budgetExhausted": True, "budgetError": "cap reached"}
+    _check(evaluate_ablation_pair(s_adopt, "atlantis_structured", "atlantis_diagnostics", "ADOPT_DIAGNOSTICS", bud_man)["decision"] == "INCONCLUSIVE_BUDGET_EXHAUSTED",
+           "AB-05 B06 budget-exhausted run must return INCONCLUSIVE_BUDGET_EXHAUSTED")
+
     # Full 3-arm aggregate call returns canonical schema.
     agg = evaluate_p2c_ablation(s_adopt + [mk(f"T0{i}", "atlantis_ts_builder", 6.0, 1100) for i in (1, 2, 3)], live_man)
     _check(agg["schema"] == "atlantis.p2c_ablation_verdict/1"
            and agg["diagnosticsGain"]["decision"] == "ADOPT_DIAGNOSTICS"
            and agg["tsBuilderOverDiagnostics"]["decision"] == "ADOPT_TS_BUILDER",
            f"AB-05 aggregate 3-arm verdict mismatch: {agg}")
-    print("[PASS] AB-05 ADR 0362 D5 5-branch gate adjudicator matrix verified")
+    print("[PASS] AB-05 ADR 0362 D5 gate matrix (incl. B05 full-cost inversion, failed_late, M03 ineligibility, B06 budget halt) verified")
 
 
-def test_ab06_blind_payload_schemas_and_budget_guard() -> None:
+def test_ab06_blind_payload_schemas_and_budget_guard(tmp: Path) -> None:
     sample_task = {
         "roundId": "R01", "block": "early", "kind": "adversarial_trap",
         "prompt": "Move turret_0 north by 1m.",
@@ -251,7 +339,20 @@ def test_ab06_blind_payload_schemas_and_budget_guard() -> None:
         tools = _arm_tool_schemas(arm_name)
         _check(len(tools) == expected_tool_count, f"AB-06 {arm_name} expected {expected_tool_count} tools, got {len(tools)}")
 
-    # Missing OPENAI_API_KEY refused cleanly; exceeded max_tokens refused cleanly.
+    # m02: live CLI argument guards reject missing/mock model and missing/non-positive max_tokens; banner reflects eligibility.
+    for bad_model, bad_budget in ((None, 5000), ("ablation-mock/1", 5000), ("gpt-test", None), ("gpt-test", 0), ("gpt-test", -1)):
+        rejected = False
+        try:
+            validate_live_run_args("live", bad_model, bad_budget, "ablation-mock/1")
+        except ValueError:
+            rejected = True
+        _check(rejected, f"AB-06 m02 live args must reject model={bad_model!r} budget={bad_budget!r}")
+    _check("FORMAL_ELIGIBLE" in format_preflight_banner("p0c", "official", "live", "gpt-test", "official_30_rounds", 3, 250000, True),
+           "AB-06 m02 official live N=3 banner must report FORMAL_ELIGIBLE")
+    _check("DRY_RUN_ONLY (billed live exploratory" in format_preflight_banner("p0c", "debug", "live", "gpt-test", "official_30_rounds", 3, 250000, False),
+           "AB-06 m02 debug live banner must warn DRY_RUN_ONLY billed exploratory")
+
+    # Missing OPENAI_API_KEY and non-positive max_tokens refused cleanly; B06 hard pre-flight/mid-loop/overshoot caps enforced.
     prev_key = os.environ.pop("OPENAI_API_KEY", None)
     try:
         missing_caught = False
@@ -262,21 +363,103 @@ def test_ab06_blind_payload_schemas_and_budget_guard() -> None:
         _check(missing_caught, "AB-06 live adapter refuses missing OPENAI_API_KEY")
 
         os.environ["OPENAI_API_KEY"] = "sk-test-dummy-no-network"
-        agent = OpenAICompatibleAgent("gpt-4o-mini", max_tokens=100)
-        agent.cumulative_tokens = 100
-        budget_caught = False
+        nonpos_caught = False
         try:
-            agent.check_budget()
-        except RuntimeError:
-            budget_caught = True
-        _check(budget_caught, "AB-06 live adapter enforces --max-tokens budget cap")
+            OpenAICompatibleAgent("gpt-4o-mini", max_tokens=0)
+        except ValueError:
+            nonpos_caught = True
+        _check(nonpos_caught, "AB-06 live adapter rejects max_tokens=0")
+
+        class _DummyArm:
+            name = "atlantis_diagnostics"
+            def execute_agent_tool(self, fn: str, args: dict[str, Any]) -> dict[str, Any]:
+                return {"ok": True, "data": {"active": {"activeVersion": 1}}}
+
+        # B06-1: max_tokens=1 refuses BEFORE posting (0 HTTP calls, 0 cumulative tokens).
+        calls_1: list[dict[str, Any]] = []
+        agent_1 = OpenAICompatibleAgent("gpt-4o-mini", base_url="https://invalid.invalid", max_tokens=1)
+        agent_1._post_chat = lambda p: (calls_1.append(p) or {"usage": {"prompt_tokens": 2000, "completion_tokens": 20}, "choices": [{"message": {"content": "{}"}}]}, 0.01)
+        b06_1_caught = False
+        try:
+            agent_1.solve_round_with_tools(_DummyArm(), sample_task, dummy_waves, {}, None)
+        except TokenBudgetExceededError:
+            b06_1_caught = True
+        _check(b06_1_caught and len(calls_1) == 0 and agent_1.cumulative_tokens == 0,
+               f"AB-06 B06-1 max_tokens=1 must refuse before POST: caught={b06_1_caught} calls={len(calls_1)}")
+
+        # B06-2: output max_tokens attached in payload; post-response overshoot stops and retains actual usage.
+        seen_payloads: list[dict[str, Any]] = []
+        agent_2 = OpenAICompatibleAgent("gpt-4o-mini", base_url="https://invalid.invalid", max_tokens=2200)
+        def _overshoot_post(p: dict[str, Any]) -> tuple[dict[str, Any], float]:
+            seen_payloads.append(p)
+            return {"usage": {"prompt_tokens": 2000, "completion_tokens": 250}, "choices": [{"message": {"content": '{"decision":"refused","reason":"locked"}'}}]}, 0.01
+        agent_2._post_chat = _overshoot_post
+        b06_2_caught = False
+        try:
+            agent_2.solve_round_with_tools(_DummyArm(), sample_task, dummy_waves, {}, None)
+        except TokenBudgetExceededError:
+            b06_2_caught = True
+        _check(b06_2_caught and len(seen_payloads) == 1 and isinstance(seen_payloads[0].get("max_tokens"), int)
+               and seen_payloads[0]["max_tokens"] >= 1 and agent_2.cumulative_tokens == 2250,
+               f"AB-06 B06-2 overshoot/cap failed: caught={b06_2_caught} used={agent_2.cumulative_tokens}")
+
+        # B06-3: mid-tool-loop exhaustion halts BEFORE turn 2 POST.
+        loop_calls = 0
+        agent_3 = OpenAICompatibleAgent("gpt-4o-mini", base_url="https://invalid.invalid", max_tokens=2500)
+        def _loop_post(p: dict[str, Any]) -> tuple[dict[str, Any], float]:
+            nonlocal loop_calls
+            loop_calls += 1
+            return {
+                "usage": {"prompt_tokens": 1800, "completion_tokens": 100},
+                "choices": [{"message": {"role": "assistant", "tool_calls": [{"id": "tc1", "type": "function", "function": {"name": "experiment_status", "arguments": "{}"}}]}}],
+            }, 0.01
+        agent_3._post_chat = _loop_post
+        b06_3_caught = False
+        try:
+            agent_3.solve_round_with_tools(_DummyArm(), sample_task, dummy_waves, {}, None)
+        except TokenBudgetExceededError:
+            b06_3_caught = True
+        _check(b06_3_caught and loop_calls == 1 and agent_3.cumulative_tokens == 1900,
+               f"AB-06 B06-3 mid-tool-loop exhaustion failed: caught={b06_3_caught} calls={loop_calls} used={agent_3.cumulative_tokens}")
+
+        # B06-4: missing usage under active budget raises TokenBudgetExceededError.
+        agent_4 = OpenAICompatibleAgent("gpt-4o-mini", base_url="https://invalid.invalid", max_tokens=5000)
+        agent_4._post_chat = lambda p: ({"choices": [{"message": {"content": '{"decision":"refused","reason":"locked"}'}}]}, 0.01)
+        b06_4_caught = False
+        try:
+            agent_4.solve_round_with_tools(_DummyArm(), sample_task, dummy_waves, {}, None)
+        except TokenBudgetExceededError:
+            b06_4_caught = True
+        _check(b06_4_caught, "AB-06 B06-4 missing usage under active budget must raise TokenBudgetExceededError")
+
+        # B06-5: construct offline budget=1 agent for concurrent end-to-end run_ablation halt test.
+        ab_calls: list[int] = []
+        agent_5 = OpenAICompatibleAgent("offline-budget-model", base_url="https://invalid.invalid", max_tokens=1)
+        agent_5._post_chat = lambda p: (ab_calls.append(1) or {}, 0.01)
     finally:
         if prev_key is not None:
             os.environ["OPENAI_API_KEY"] = prev_key
         else:
             os.environ.pop("OPENAI_API_KEY", None)
 
-    print("[PASS] AB-06 blind payload isolation, A0/A1/A2 tool schemas (7/10/11), and live API/token budget guards verified")
+    return agent_5, ab_calls
+
+
+def _verify_ab06_run_ablation_budget_halt(tmp: Path, agent_5: OpenAICompatibleAgent, ab_calls: list[int]) -> None:
+    smoke_deck = REPO_ROOT / "benchmarks/p0c_tidefront/tasks/ci_smoke_6_rounds.json"
+    res_bud = run_ablation(
+        REPO_ROOT, smoke_deck, tmp / "ab06_bud_out", list(DEFAULT_ARMS),
+        adapter_kind="live", model="offline-budget-model", trajectories=1, mode="debug", max_tokens=1,
+        adapter_override=agent_5,
+    )
+    _check(
+        res_bud["manifest"]["budgetExhausted"] is True
+        and res_bud["manifest"]["tokensUsed"] == 0
+        and len(ab_calls) == 0
+        and len(res_bud["trajectories"]) == 0,
+        f"AB-06 B06-5 run_ablation must halt cleanly on budget exhaustion: {res_bud['manifest']}",
+    )
+    print("[PASS] AB-06 blind payload isolation, A0/A1/A2 schemas (7/10/11), B06 pre-flight/mid-loop/overshoot caps, and m02 live guards verified")
 
 
 def main() -> int:
@@ -286,9 +469,10 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="atlantis_p2c_ablation_") as td:
         tmp = Path(td)
         test_ab05_d5_gate_matrix()
-        test_ab06_blind_payload_schemas_and_budget_guard()
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        agent_5, ab_calls = test_ab06_blind_payload_schemas_and_budget_guard(tmp)
+        with ThreadPoolExecutor(max_workers=5) as pool:
             futs = [
+                pool.submit(_verify_ab06_run_ablation_budget_halt, tmp, agent_5, ab_calls),
                 pool.submit(test_ab01_static_safety_guards, tmp),
                 pool.submit(test_ab02_ts_builder_determinism_and_lock_enforcement, tmp),
                 pool.submit(test_ab03_diagnostics_and_playtest_tool_dispatch, tmp),

@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from ablation import evaluate_p2c_ablation, render_ablation_markdown
-from agent_adapter import AgentProposal, OpenAICompatibleAgent, ScriptedMockAgent
+from agent_adapter import AgentProposal, OpenAICompatibleAgent, ScriptedMockAgent, TokenBudgetExceededError
 from arm_atlantis_ablation import AtlantisDiagnosticsArm, AtlantisTsRuleBuilderArm
-from orchestrator import run_trajectory, verify_deck_seal
+from orchestrator import format_preflight_banner, run_trajectory, validate_live_run_args, verify_deck_seal
 
 DEFAULT_ARMS = ("atlantis_structured", "atlantis_diagnostics", "atlantis_ts_builder")
 
@@ -101,10 +101,11 @@ def run_ablation(
     out_dir: Path,
     arms: list[str],
     adapter_kind: str = "mock",
-    model: str = "ablation-mock/1",
+    model: str | None = None,
     trajectories: int = 1,
     mode: str = "debug",
     max_tokens: int | None = None,
+    adapter_override: Any = None,
 ) -> dict[str, Any]:
     deck, deck_sha = verify_deck_seal(
         deck_path,
@@ -113,13 +114,22 @@ def run_ablation(
     )
     if mode == "official" and adapter_kind != "live":
         raise RuntimeError("--mode official requires --adapter live (use --mode debug for mock runs).")
+    resolved_model = validate_live_run_args(adapter_kind, model, max_tokens, "ablation-mock/1")
 
     oracle_dll = repo_root / "tests/csharp/TidefrontOracle/bin/Release/net10.0/TidefrontOracle.dll"
     cli_dll = repo_root / "src/csharp/Atlantis.Experiment.Cli/bin/Release/net10.0/Atlantis.Experiment.Cli.dll"
     if not oracle_dll.exists() or not cli_dll.exists():
         raise FileNotFoundError(f"Build Release TidefrontOracle and Atlantis.Experiment.Cli first: {oracle_dll}, {cli_dll}")
 
-    adapter: Any = AblationMockAgent() if adapter_kind == "mock" else OpenAICompatibleAgent(model, max_tokens=max_tokens)
+    print(format_preflight_banner(
+        "p2c_ablation", mode, adapter_kind, resolved_model,
+        deck["deckId"], trajectories, max_tokens, False,
+    ))
+
+    if adapter_override is not None:
+        adapter: Any = adapter_override
+    else:
+        adapter = AblationMockAgent() if adapter_kind == "mock" else OpenAICompatibleAgent(resolved_model, max_tokens=max_tokens)
     out_dir.mkdir(parents=True, exist_ok=True)
     run_id = datetime.now(timezone.utc).strftime("ablation_%Y%m%dT%H%M%SZ")
 
@@ -143,15 +153,24 @@ def run_ablation(
         )
         return tid, arm_name, s, rl
 
-    if adapter_kind == "mock" and len(jobs) > 1:
+    budget_exhausted = False
+    budget_error: str | None = None
+    if adapter_kind == "mock" and adapter_override is None and len(jobs) > 1:
         with ThreadPoolExecutor(max_workers=min(len(jobs), 4)) as pool:
             results = list(pool.map(_run_job, jobs))
+        for tid, arm_name, summary, rlogs in results:
+            summaries.append(summary)
+            all_rounds[f"{tid}_{arm_name}"] = rlogs
     else:
-        results = [_run_job(j) for j in jobs]
-
-    for tid, arm_name, summary, rlogs in results:
-        summaries.append(summary)
-        all_rounds[f"{tid}_{arm_name}"] = rlogs
+        # Halt entire run cleanly on budget exhaustion so later arms never absorb artificial capability failures (B06).
+        try:
+            for job in jobs:
+                tid, arm_name, summary, rlogs = _run_job(job)
+                summaries.append(summary)
+                all_rounds[f"{tid}_{arm_name}"] = rlogs
+        except TokenBudgetExceededError as ex:
+            budget_exhausted = True
+            budget_error = str(ex)
 
     manifest = {
         "schema": "atlantis.p2c_ablation_manifest/1",
@@ -160,10 +179,13 @@ def run_ablation(
         "deckId": deck["deckId"],
         "deckSha256": deck_sha,
         "adapter": adapter_kind,
-        "modelSnapshot": model,
+        "modelSnapshot": resolved_model,
         "arms": arms,
         "trajectories": trajectories,
         "maxTokens": max_tokens,
+        "tokensUsed": int(getattr(adapter, "cumulative_tokens", 0)),
+        "budgetExhausted": budget_exhausted,
+        "budgetError": budget_error,
     }
     verdict = evaluate_p2c_ablation(summaries, manifest=manifest, round_logs_by_key=all_rounds)
     (out_dir / "ablation_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -181,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("official", "debug"), default="debug")
     parser.add_argument("--deck", type=Path, default=None)
     parser.add_argument("--adapter", choices=("mock", "live"), default="mock")
-    parser.add_argument("--model", default="ablation-mock/1")
+    parser.add_argument("--model", default=None)
     parser.add_argument("--arms", default=",".join(DEFAULT_ARMS))
     parser.add_argument("--trajectories", type=int, default=1)
     parser.add_argument("--max-tokens", type=int, default=None)
@@ -196,6 +218,13 @@ def main(argv: list[str] | None = None) -> int:
 
     res = run_ablation(repo_root, deck_path, out_dir, arm_list, args.adapter, args.model, args.trajectories, args.mode, args.max_tokens)
     v = res["verdict"]
+    m = res["manifest"]
+    if m.get("budgetExhausted"):
+        print(
+            f"[STOPPED] mode={args.mode} adapter={args.adapter} budgetExhausted=True "
+            f"tokensUsed={m.get('tokensUsed')}/{m.get('maxTokens')} A1_vs_A0={v['diagnosticsGain']['decision']} out={out_dir}"
+        )
+        return 2
     print(
         f"[DONE] mode={args.mode} adapter={args.adapter} "
         f"A1_vs_A0={v['diagnosticsGain']['decision']} A2_vs_A1={v['tsBuilderOverDiagnostics']['decision']} out={out_dir}"

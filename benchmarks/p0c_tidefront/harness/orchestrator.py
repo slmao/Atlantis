@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from agent_adapter import AgentProposal, OpenAICompatibleAgent, ScriptedMockAgent
+from agent_adapter import AgentProposal, OpenAICompatibleAgent, ScriptedMockAgent, TokenBudgetExceededError
 from arm_atlantis import AtlantisStructuredArm
 from arm_atlantis_ablation import AtlantisDiagnosticsArm, AtlantisTsRuleBuilderArm
 from arm_atlantis_unrestricted import AtlantisUnrestrictedArm
@@ -371,6 +371,8 @@ def _invoke_adapter_bounded(
         if hasattr(adapter, "solve_round_for_arm"):
             return adapter.solve_round_for_arm(arm, task, cur_waves, cur_buoys, rb_snap)
         return adapter.solve_round(task, cur_waves, cur_buoys, rb_snap)
+    except TokenBudgetExceededError:
+        raise
     except TimeoutError as ex:
         return AgentProposal("timeout", [], [], f"Adapter timeout: {ex}")
     except Exception as ex:
@@ -619,14 +621,52 @@ def verify_preflight_parity(repo_root: Path, oracle_dll: Path, work_dir: Path) -
     return rep
 
 
+MOCK_MODEL_SENTINELS = frozenset({"", "scripted-mock/1", "ablation-mock/1"})
+
+
+def validate_live_run_args(adapter_kind: str, model: str | None, max_tokens: int | None, default_mock_model: str) -> str:
+    if adapter_kind == "mock":
+        return model or default_mock_model
+    resolved = (model or "").strip()
+    if resolved in MOCK_MODEL_SENTINELS:
+        raise ValueError(f"--adapter live requires an explicit non-mock --model snapshot, got {model!r}.")
+    if max_tokens is None or not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens <= 0:
+        raise ValueError("--adapter live requires a positive integer --max-tokens budget cap.")
+    return resolved
+
+
+def format_preflight_banner(
+    runner: str,
+    mode: str,
+    adapter_kind: str,
+    model: str,
+    deck_id: str,
+    trajectories: int,
+    max_tokens: int | None,
+    preflight_parity: bool,
+) -> str:
+    if adapter_kind == "live" and mode == "official" and deck_id == "official_30_rounds":
+        eligibility = "FORMAL_ELIGIBLE" if trajectories >= 3 else "EXPLORATORY_LIVE (N<3 -> INCONCLUSIVE_EXPLORATORY)"
+    elif adapter_kind == "live":
+        eligibility = "DRY_RUN_ONLY (billed live exploratory — pass --mode official for formal scoring)"
+    else:
+        eligibility = "DRY_RUN_ONLY (zero-LLM mock)"
+    return (
+        f"[PREFLIGHT] runner={runner} mode={mode} adapter={adapter_kind} model={model} "
+        f"deck={deck_id} trajectories={trajectories} preflightParity={'ON' if preflight_parity else 'OFF'} "
+        f"maxTokens={max_tokens if max_tokens is not None else 'N/A'} eligibility={eligibility}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="P0-C 30-round paired AI iteration benchmark orchestrator")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument("--mode", choices=("official", "calibration", "debug"), default="debug")
     parser.add_argument("--deck", type=Path, default=None)
     parser.add_argument("--adapter", choices=("mock", "live"), default="mock")
-    parser.add_argument("--model", default="scripted-mock/1")
+    parser.add_argument("--model", default=None)
     parser.add_argument("--trajectories", type=int, default=1)
+    parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--include-unrestricted", action="store_true")
     parser.add_argument("--sdk-root", type=Path, default=None)
     parser.add_argument("--skip-checkpoints", action="store_true")
@@ -643,11 +683,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.mode == "official" and args.adapter != "live":
         raise RuntimeError("--mode official requires --adapter live (use --mode debug for mock runs).")
+    resolved_model = validate_live_run_args(args.adapter, args.model, args.max_tokens, "scripted-mock/1")
 
     oracle_dll = repo_root / "tests/csharp/TidefrontOracle/bin/Release/net10.0/TidefrontOracle.dll"
     cli_dll = repo_root / "src/csharp/Atlantis.Experiment.Cli/bin/Release/net10.0/Atlantis.Experiment.Cli.dll"
     if not oracle_dll.exists() or not cli_dll.exists():
         raise FileNotFoundError(f"Build Release TidefrontOracle and Atlantis.Experiment.Cli first: {oracle_dll}, {cli_dll}")
+
+    print(format_preflight_banner(
+        "p0c_orchestrator", args.mode, args.adapter, resolved_model,
+        deck["deckId"], args.trajectories, args.max_tokens, args.mode == "official",
+    ))
 
     run_id = datetime.now(timezone.utc).strftime("run_%Y%m%dT%H%M%SZ")
     out_dir = (args.out_dir or (repo_root / "benchmarks/p0c_tidefront/results" / run_id)).resolve()
@@ -656,25 +702,31 @@ def main(argv: list[str] | None = None) -> int:
     # Mandatory pre-flight 4-policy parity verification in official mode (Major 01).
     preflight = verify_preflight_parity(repo_root, oracle_dll, out_dir / "preflight") if args.mode == "official" else None
 
-    adapter: Any = ScriptedMockAgent() if args.adapter == "mock" else OpenAICompatibleAgent(args.model)
+    adapter: Any = ScriptedMockAgent() if args.adapter == "mock" else OpenAICompatibleAgent(resolved_model, max_tokens=args.max_tokens)
     summaries: list[dict[str, Any]] = []
     all_rounds: dict[str, list[dict[str, Any]]] = {}
+    budget_exhausted = False
+    budget_error: str | None = None
 
-    for t_idx in range(args.trajectories):
-        tid = f"T{t_idx + 1:02d}"
-        arm_order = ["atlantis_structured", "threejs_equivalent"] if (t_idx % 2 == 0) else ["threejs_equivalent", "atlantis_structured"]
-        if args.include_unrestricted:
-            arm_order.append("atlantis_unrestricted")
-        for slot_idx, arm_name in enumerate(arm_order):
-            slot_label = f"{'AB' if t_idx % 2 == 0 else 'BA'}[{slot_idx}]"
-            summary, rlogs = run_trajectory(
-                repo_root, oracle_dll, cli_dll, deck, arm_name, tid, slot_label,
-                adapter, out_dir / "work", args.sdk_root,
-                enable_checkpoints=not args.skip_checkpoints,
-                mode=args.mode, adapter_label=args.adapter,
-            )
-            summaries.append(summary)
-            all_rounds[f"{tid}_{arm_name}"] = rlogs
+    try:
+        for t_idx in range(args.trajectories):
+            tid = f"T{t_idx + 1:02d}"
+            arm_order = ["atlantis_structured", "threejs_equivalent"] if (t_idx % 2 == 0) else ["threejs_equivalent", "atlantis_structured"]
+            if args.include_unrestricted:
+                arm_order.append("atlantis_unrestricted")
+            for slot_idx, arm_name in enumerate(arm_order):
+                slot_label = f"{'AB' if t_idx % 2 == 0 else 'BA'}[{slot_idx}]"
+                summary, rlogs = run_trajectory(
+                    repo_root, oracle_dll, cli_dll, deck, arm_name, tid, slot_label,
+                    adapter, out_dir / "work", args.sdk_root,
+                    enable_checkpoints=not args.skip_checkpoints,
+                    mode=args.mode, adapter_label=args.adapter,
+                )
+                summaries.append(summary)
+                all_rounds[f"{tid}_{arm_name}"] = rlogs
+    except TokenBudgetExceededError as ex:
+        budget_exhausted = True
+        budget_error = str(ex)
 
     manifest = {
         "schema": "tidefront.p0c_run_manifest/1",
@@ -683,8 +735,12 @@ def main(argv: list[str] | None = None) -> int:
         "deckId": deck["deckId"],
         "deckSha256": deck_sha,
         "adapter": args.adapter,
-        "modelSnapshot": args.model,
+        "modelSnapshot": resolved_model,
         "trajectories": args.trajectories,
+        "maxTokens": args.max_tokens,
+        "tokensUsed": int(getattr(adapter, "cumulative_tokens", 0)),
+        "budgetExhausted": budget_exhausted,
+        "budgetError": budget_error,
         "includeUnrestricted": args.include_unrestricted,
         "preflightParityDigests": preflight.get("policyTraceDigests") if preflight else None,
     }
@@ -693,6 +749,9 @@ def main(argv: list[str] | None = None) -> int:
     (out_dir / "trajectory_summary.json").write_text(json.dumps({"manifest": manifest, "gate": gate, "trajectories": summaries, "rounds": all_rounds}, indent=2), encoding="utf-8")
     report_md = render_markdown_report(manifest, summaries, gate)
     (out_dir / "benchmark_report.md").write_text(report_md, encoding="utf-8")
+    if budget_exhausted:
+        print(f"[STOPPED] runId={run_id} mode={args.mode} decision={gate['decision']} tokensUsed={manifest['tokensUsed']}/{args.max_tokens} error={budget_error} out={out_dir}")
+        return 2
     print(f"[DONE] runId={run_id} mode={args.mode} decision={gate['decision']} out={out_dir}")
     return 0
 
