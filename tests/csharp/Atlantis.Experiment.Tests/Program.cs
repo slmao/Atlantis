@@ -34,6 +34,7 @@ public static class Program
             RunEX04_MidCommitStagingCrashRecovery(sampleDir, oracleDll);
             RunEX05_RollbackConflictAndCleanMonotonicRollback(sampleDir, oracleDll);
             RunEX06_RestrictedScenePatchAndProtectionTamper(sampleDir, oracleDll);
+            RunEX07_SnapshotIntegrityNestedVersionsAndAbnormalRecovery(sampleDir, cliDll, oracleDll);
             RunCliCombinedCycleAndExitCodes(sampleDir, cliDll, oracleDll);
 
             Console.WriteLine("[PASS] All P0-B workspace tests (EX-01..EX-06 + CLI parity) passed.");
@@ -348,6 +349,134 @@ public static class Program
         {
             try { Directory.Delete(tmp, recursive: true); } catch { }
         }
+    }
+
+    private static void RunEX07_SnapshotIntegrityNestedVersionsAndAbnormalRecovery(string sampleDir, string cliDll, string oracleDll)
+    {
+        // B01: Active snapshot modified on disk must be refused with EX_ACTIVE_CORRUPTED before proposal, verify, or accept.
+        WithWorkspace(sampleDir, ws =>
+        {
+            var preDriftCand = ws.ProposeScenePatch(new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.5f, 0.4f, -2.5f }) }));
+            Assert(preDriftCand.Ok, "EX-07 pre-drift candidate should succeed.");
+
+            string ledgerPath = Path.Combine(ws.WorkspaceRoot, "ledger.jsonl");
+            byte[] ledgerBefore = File.ReadAllBytes(ledgerPath);
+            string scenePath = Path.Combine(ws.WorkspaceRoot, "versions", "v0001", "assets", "scenes", "tidefront_level.scene.txt");
+            string origScene = File.ReadAllText(scenePath);
+            string drifted = origScene.Replace("position=0.0 0.8 -6.5", "position=0.0 0.8 -6.0", StringComparison.Ordinal);
+            Assert(drifted != origScene, "EX-07 turret line expected in baseline scene.");
+            File.WriteAllText(scenePath, drifted, new UTF8Encoding(false));
+
+            var propAfterDrift = ws.ProposeScenePatch(new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.6f, 0.4f, -2.5f }) }));
+            Assert(!propAfterDrift.Ok && propAfterDrift.Code == "EX_ACTIVE_CORRUPTED",
+                $"EX-07 B01 propose after drift expected EX_ACTIVE_CORRUPTED, got {propAfterDrift.Code}");
+            var verAfterDrift = ws.VerifyCandidateWithOracle(preDriftCand.Data!.CandidateId, oracleDll);
+            Assert(!verAfterDrift.Ok && verAfterDrift.Code == "EX_ACTIVE_CORRUPTED",
+                $"EX-07 B01 verify after drift expected EX_ACTIVE_CORRUPTED, got {verAfterDrift.Code}");
+            Assert(File.ReadAllText(scenePath) == drifted, "EX-07 B01 drifted file must be preserved untouched.");
+            Assert(ledgerBefore.AsSpan().SequenceEqual(File.ReadAllBytes(ledgerPath)), "EX-07 B01 ledger must remain unchanged.");
+            Assert(!Directory.Exists(Path.Combine(ws.WorkspaceRoot, "versions", "v0002")), "EX-07 B01 must not create v0002.");
+        });
+
+        // B02: Nested stale baseVersion inside combined patch or human-edit must be rejected via CLI and C# API.
+        WithWorkspace(sampleDir, ws =>
+        {
+            var humV2 = ws.ApplyHumanEdit(1, "ex07-human-v2",
+                sceneEdits: new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.2f, 0.4f, -2.5f }) }));
+            Assert(humV2.Ok && humV2.Data!.ActiveVersion == 2, "EX-07 B02 owner v2 failed.");
+
+            var progBad = ws.ProposeCombinedPatch(2, MakeBurstWavePatch(2),
+                new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.5f, 0.4f, -2.5f }) }));
+            Assert(!progBad.Ok && progBad.Code == "EX_STALE_BASE_VERSION",
+                $"EX-07 B02 programmatic nested stale scene expected EX_STALE_BASE_VERSION, got {progBad.Code}");
+
+            var progHumBad = ws.ApplyHumanEdit(2, "ex07-hum-stale",
+                sceneEdits: new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.5f, 0.4f, -2.5f }) }));
+            Assert(!progHumBad.Ok && progHumBad.Code == "EX_STALE_BASE_VERSION",
+                $"EX-07 B02 programmatic stale human-edit expected EX_STALE_BASE_VERSION, got {progHumBad.Code}");
+
+            string badCombinedJson = JsonSerializer.Serialize(new
+            {
+                baseVersion = 2,
+                wavePatch = new { schema = "tidefront.wave_patch/1", baseVersion = 2, waveId = "wave_3", moves = new[] { new { spawnId = "w3_w01", atTick = 2440, groupId = "test" } } },
+                scenePatch = new { schema = "tidefront.scene_patch/1", baseVersion = 1, edits = new[] { new { entityGuid = BuoyNorthGuid, position = new[] { 3.5f, 0.4f, -2.5f } } } },
+            });
+            int rcBad = RunCli(cliDll, new[] { "propose-combined", "--workspace", ws.WorkspaceRoot, "--json", "--patch-json", badCombinedJson }, out string outBad);
+            Assert(rcBad == 1 && outBad.Contains("EX_STALE_BASE_VERSION", StringComparison.Ordinal),
+                $"EX-07 B02 CLI nested stale combined expected EX_STALE_BASE_VERSION, got rc={rcBad} {outBad}");
+
+            string inheritCombinedJson = JsonSerializer.Serialize(new
+            {
+                baseVersion = 2,
+                scenePatch = new { schema = "tidefront.scene_patch/1", edits = new[] { new { entityGuid = BuoyNorthGuid, position = new[] { 3.5f, 0.4f, -2.5f } } } },
+            });
+            int rcInherit = RunCli(cliDll, new[] { "propose-combined", "--workspace", ws.WorkspaceRoot, "--json", "--patch-json", inheritCombinedJson }, out string outInherit);
+            Assert(rcInherit == 0 && outInherit.Contains("\"ok\":true", StringComparison.Ordinal),
+                $"EX-07 B02 CLI omitted inner baseVersion should inherit outer 2, got rc={rcInherit} {outInherit}");
+
+            string badHumanJson = JsonSerializer.Serialize(new
+            {
+                baseVersion = 1,
+                scenePatch = new { schema = "tidefront.scene_patch/1", baseVersion = 1, edits = new[] { new { entityGuid = BuoyNorthGuid, position = new[] { 3.5f, 0.4f, -2.5f } } } },
+            });
+            int rcHum = RunCli(cliDll, new[] { "human-edit", "--workspace", ws.WorkspaceRoot, "--json", "--expected-version", "2", "--request-key", "cli-hum-stale", "--patch-json", badHumanJson }, out string outHum);
+            Assert(rcHum == 1 && outHum.Contains("EX_STALE_BASE_VERSION", StringComparison.Ordinal),
+                $"EX-07 B02 CLI human-edit mismatched baseVersion expected EX_STALE_BASE_VERSION, got rc={rcHum} {outHum}");
+        });
+
+        // M01: Abnormal recovery states — preserve active-referenced dir on stale ledger, unify describe recovery, reject corrupt committed head.
+        WithWorkspace(sampleDir, ws =>
+        {
+            byte[] activeV1 = File.ReadAllBytes(Path.Combine(ws.WorkspaceRoot, "active_version.json"));
+            byte[] ledgerV1 = File.ReadAllBytes(Path.Combine(ws.WorkspaceRoot, "ledger.jsonl"));
+            var humV2 = ws.ApplyHumanEdit(1, "m01-owner",
+                sceneEdits: new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.2f, 0.4f, -2.5f }) }));
+            Assert(humV2.Ok && humV2.Data!.ActiveVersion == 2, "EX-07 M01 setup v2 failed.");
+
+            string staleLedgerDir = Path.Combine(Path.GetTempPath(), $"atlantis_m01_stale_ledger_{Guid.NewGuid():N}");
+            string validAheadDir = Path.Combine(Path.GetTempPath(), $"atlantis_m01_valid_ahead_{Guid.NewGuid():N}");
+            string corruptAheadDir = Path.Combine(Path.GetTempPath(), $"atlantis_m01_corrupt_ahead_{Guid.NewGuid():N}");
+            try
+            {
+                // M01-a: Stale v1 ledger with intact v2 pointer + v2 dir -> must fail EX_ACTIVE_CORRUPTED and NEVER delete v0002.
+                CopyDir(ws.WorkspaceRoot, staleLedgerDir);
+                File.WriteAllBytes(Path.Combine(staleLedgerDir, "ledger.jsonl"), ledgerV1);
+                var wsStaleLedger = new ExperimentWorkspace(staleLedgerDir);
+                var stA = wsStaleLedger.GetStatus();
+                Assert(!stA.Ok && stA.Code == "EX_ACTIVE_CORRUPTED", $"EX-07 M01-a expected EX_ACTIVE_CORRUPTED, got {stA.Code}");
+                Assert(Directory.Exists(Path.Combine(staleLedgerDir, "versions", "v0002")), "EX-07 M01-a must NOT delete active-referenced v0002.");
+
+                // M01-b: Intact v2 + ledger v2, pointer still at v1 -> describe rolls forward immediately; v1 proposal rejected, v2 accepted.
+                CopyDir(ws.WorkspaceRoot, validAheadDir);
+                File.WriteAllBytes(Path.Combine(validAheadDir, "active_version.json"), activeV1);
+                var wsValidAhead = new ExperimentWorkspace(validAheadDir);
+                var descr = wsValidAhead.DescribeScope();
+                Assert(descr.Ok && descr.Data!.ActiveVersion == 2, $"EX-07 M01-b describe must roll forward to v2, got v{descr.Data?.ActiveVersion}");
+                var pV1 = wsValidAhead.ProposeScenePatch(new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.5f, 0.4f, -2.5f }) }));
+                Assert(!pV1.Ok && pV1.Code == "EX_STALE_BASE_VERSION", $"EX-07 M01-b v1 proposal expected EX_STALE_BASE_VERSION, got {pV1.Code}");
+                var pV2 = wsValidAhead.ProposeScenePatch(new ScenePatchRequest(2, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.5f, 0.4f, -2.5f }) }));
+                Assert(pV2.Ok, $"EX-07 M01-b v2 proposal should succeed, got {pV2.Code}");
+
+                // M01-c: Committed v2 corrupted on disk while pointer at v1 -> status AND same-key retry both return EX_ACTIVE_CORRUPTED.
+                CopyDir(ws.WorkspaceRoot, corruptAheadDir);
+                File.WriteAllBytes(Path.Combine(corruptAheadDir, "active_version.json"), activeV1);
+                string v2Scene = Path.Combine(corruptAheadDir, "versions", "v0002", "assets", "scenes", "tidefront_level.scene.txt");
+                File.AppendAllText(v2Scene, "\n", new UTF8Encoding(false));
+                var wsCorruptAhead = new ExperimentWorkspace(corruptAheadDir);
+                var stC = wsCorruptAhead.GetStatus();
+                Assert(!stC.Ok && stC.Code == "EX_ACTIVE_CORRUPTED", $"EX-07 M01-c status expected EX_ACTIVE_CORRUPTED, got {stC.Code}");
+                var retryC = wsCorruptAhead.ApplyHumanEdit(1, "m01-owner",
+                    sceneEdits: new ScenePatchRequest(1, new[] { new SceneEntityEdit(BuoyNorthGuid, Position: new[] { 3.2f, 0.4f, -2.5f }) }));
+                Assert(!retryC.Ok && retryC.Code == "EX_ACTIVE_CORRUPTED", $"EX-07 M01-c same-key retry expected EX_ACTIVE_CORRUPTED, got {retryC.Code}");
+            }
+            finally
+            {
+                try { if (Directory.Exists(staleLedgerDir)) Directory.Delete(staleLedgerDir, recursive: true); } catch { }
+                try { if (Directory.Exists(validAheadDir)) Directory.Delete(validAheadDir, recursive: true); } catch { }
+                try { if (Directory.Exists(corruptAheadDir)) Directory.Delete(corruptAheadDir, recursive: true); } catch { }
+            }
+        });
+        Console.WriteLine("[PASS] EX-07 active snapshot drift (B01), nested baseVersion conflict (B02), and abnormal recovery (M01) verified.");
     }
 
     private static WavePatchRequest MakeBurstWavePatch(int baseVer) => new(baseVer, "wave_3", new[]

@@ -25,6 +25,9 @@ public sealed class ExperimentReviewWorkspaceModel
             ? null
             : Candidates.FirstOrDefault(c => string.Equals(c.Manifest.CandidateId, SelectedCandidateId, StringComparison.Ordinal));
     public int? InspectedHistoricalVersion { get; private set; }
+    public bool IsInspectingReadOnlySnapshot =>
+        (InspectedHistoricalVersion.HasValue && (Active is null || InspectedHistoricalVersion.Value != Active.ActiveVersion))
+        || SelectedCandidate is { IsStale: true };
     public string? SelectedEntityGuid { get; private set; }
 
     public WebObjectMapDocument? ActiveObjectMap { get; private set; }
@@ -158,10 +161,14 @@ public sealed class ExperimentReviewWorkspaceModel
         string entityGuid,
         float[]? position = null,
         float[]? rotation = null,
-        float[]? scale = null)
+        float[]? scale = null,
+        int? expectedSourceVersion = null,
+        string? expectedSourceDigest = null)
     {
         if (_workspace is null || Active is null)
             return RecordFailure("EX_WORKSPACE_UNINITIALIZED", "No workspace open.");
+        if (ValidateEditableSnapshotContext(expectedSourceVersion, expectedSourceDigest) is { } ctxErr)
+            return ctxErr;
 
         var patch = new ScenePatchRequest(Active.ActiveVersion, new[] { new SceneEntityEdit(entityGuid, position, rotation, scale) });
         var res = _workspace.ProposeScenePatch(patch);
@@ -180,10 +187,14 @@ public sealed class ExperimentReviewWorkspaceModel
         float[]? position = null,
         float[]? rotation = null,
         float[]? scale = null,
-        string? requestKey = null)
+        string? requestKey = null,
+        int? expectedSourceVersion = null,
+        string? expectedSourceDigest = null)
     {
         if (_workspace is null || Active is null)
             return RecordFailure("EX_WORKSPACE_UNINITIALIZED", "No workspace open.");
+        if (ValidateEditableSnapshotContext(expectedSourceVersion, expectedSourceDigest) is { } ctxErr)
+            return ctxErr;
 
         string key = string.IsNullOrWhiteSpace(requestKey) ? $"editor-human-v{Active.ActiveVersion}-{Guid.NewGuid():N}"[..36] : requestKey;
         var scenePatch = new ScenePatchRequest(Active.ActiveVersion, new[] { new SceneEntityEdit(entityGuid, position, rotation, scale) });
@@ -194,6 +205,30 @@ public sealed class ExperimentReviewWorkspaceModel
         InspectedHistoricalVersion = null;
         SelectedEntityGuid = entityGuid.ToLowerInvariant();
         return RefreshInternal($"Committed owner edit -> v{res.Data!.ActiveVersion:D4} ({res.Data.ReceiptId}).");
+    }
+
+    // Refuses transform writes while inspecting a historical version, stale candidate, or mismatched source version/digest (B02).
+    private ExperimentReviewActionResult? ValidateEditableSnapshotContext(int? expectedSourceVersion, string? expectedSourceDigest)
+    {
+        if (Active is null) return RecordFailure("EX_WORKSPACE_UNINITIALIZED", "No workspace open.");
+        if (InspectedHistoricalVersion.HasValue && InspectedHistoricalVersion.Value != Active.ActiveVersion)
+            return RecordFailure("EX_STALE_BASE_VERSION",
+                $"Historical snapshot v{InspectedHistoricalVersion.Value:D4} is read-only; switch to active v{Active.ActiveVersion:D4} before editing.",
+                "baseVersion");
+        if (SelectedCandidate is { IsStale: true } stale)
+            return RecordFailure("EX_STALE_BASE_VERSION",
+                $"Stale candidate '{stale.Manifest.CandidateId}' (base v{stale.Manifest.BaseVersion:D4}) is read-only; switch to active v{Active.ActiveVersion:D4} before editing.",
+                "baseVersion");
+        if (expectedSourceVersion.HasValue && expectedSourceVersion.Value != Active.ActiveVersion)
+            return RecordFailure("EX_STALE_BASE_VERSION",
+                $"Source version v{expectedSourceVersion.Value:D4} does not match active v{Active.ActiveVersion:D4}.",
+                "baseVersion");
+        if (!string.IsNullOrWhiteSpace(expectedSourceDigest)
+            && !string.Equals(expectedSourceDigest, Active.ContentDigest, StringComparison.Ordinal))
+            return RecordFailure("EX_STALE_BASE_VERSION",
+                $"Source digest does not match active v{Active.ActiveVersion:D4} ({Active.ContentDigest[..10]}).",
+                "baseDigest");
+        return null;
     }
 
     public WorkspaceResult<WebExportReport> ExportWebBundle(
