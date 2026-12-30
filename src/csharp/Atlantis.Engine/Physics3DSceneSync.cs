@@ -22,6 +22,8 @@ public static class Physics3DTransformMath
     public const string CodeInvalidCharacterController = "PHYS302";
     public const string CodeInvalidJointBodyPairing = "PHYS401";
     public const string CodeInvalidJointParameters = "PHYS402";
+    public const string CodeInvalidVehicleChassis = "PHYS501";
+    public const string CodeInvalidVehicleWheel = "PHYS502";
 
     private const float MinScale = 1e-4f;
     private const float ShearTolerance = 1e-3f;
@@ -269,6 +271,10 @@ internal static class Physics3DSceneSync
         Joint3DCreateDesc Desc,
         Joint3DControl? InitialControl);
 
+    internal readonly record struct PreparedVehiclePlan(
+        EntityGuid ChassisEntity,
+        Vehicle3DCreateDesc Desc);
+
     internal static bool HasAnyPhysics3DComponents(ComponentStore components) =>
         components.Count<Rigidbody3D>() > 0 ||
         components.Count<BoxCollider3D>() > 0 ||
@@ -279,7 +285,9 @@ internal static class Physics3DSceneSync
         components.Count<CharacterController3D>() > 0 ||
         components.Count<FixedJoint3D>() > 0 ||
         components.Count<HingeJoint3D>() > 0 ||
-        components.Count<DistanceJoint3D>() > 0;
+        components.Count<DistanceJoint3D>() > 0 ||
+        components.Count<VehicleChassis3D>() > 0 ||
+        components.Count<VehicleWheel3D>() > 0;
 
     internal static Physics3DSceneSyncResult SyncIntoHost(
         Physics3DHost host,
@@ -292,6 +300,7 @@ internal static class Physics3DSceneSync
         var plans = new List<PreparedBodyPlan>();
         var characterPlans = new List<PreparedCharacterPlan>();
         var jointPlans = new List<PreparedJointPlan>();
+        var vehiclePlans = new List<PreparedVehiclePlan>();
 
         bool ok = PrepareSceneBodies(
             world,
@@ -310,6 +319,7 @@ internal static class Physics3DSceneSync
             plans,
             characterPlans,
             jointPlans,
+            vehiclePlans,
             diagnostics);
 
         if (!ok || diagnostics.Count > 0)
@@ -322,10 +332,10 @@ internal static class Physics3DSceneSync
             return new Physics3DSceneSyncResult(false, diagnostics, 0, 0);
         }
 
-        return host.CommitSyncedScene(plans, createdShapes, characterPlans, jointPlans);
+        return host.CommitSyncedScene(plans, createdShapes, characterPlans, jointPlans, vehiclePlans);
     }
 
-    // Validates a target transition scene BEFORE committing native LoadScene / swapping worlds (Spec 0350 R2 / Spec 0354 R3 / Spec 0356 R3).
+    // Validates a target transition scene BEFORE committing native LoadScene / swapping worlds (Spec 0350 R2 / Spec 0354 R3 / Spec 0356 R3 / Spec 0359 R3).
     internal static IReadOnlyList<Physics3DSceneDiagnostic> ValidateTransitionScene(
         Native.NativePhysicsBridge preparedBridge,
         SceneComponentsManifestScene manifestScene,
@@ -340,6 +350,7 @@ internal static class Physics3DSceneSync
         var plans = new List<PreparedBodyPlan>();
         var characterPlans = new List<PreparedCharacterPlan>();
         var jointPlans = new List<PreparedJointPlan>();
+        var vehiclePlans = new List<PreparedVehiclePlan>();
         try
         {
             _ = PrepareSceneBodies(
@@ -361,6 +372,7 @@ internal static class Physics3DSceneSync
                 plans,
                 characterPlans,
                 jointPlans,
+                vehiclePlans,
                 diagnostics);
         }
         finally
@@ -385,6 +397,7 @@ internal static class Physics3DSceneSync
         List<PreparedBodyPlan> outPlans,
         List<PreparedCharacterPlan> outCharacterPlans,
         List<PreparedJointPlan> outJointPlans,
+        List<PreparedVehiclePlan> outVehiclePlans,
         List<Physics3DSceneDiagnostic> diagnostics)
     {
         var rigidbodies = new Dictionary<EntityGuid, Rigidbody3D>();
@@ -393,6 +406,8 @@ internal static class Physics3DSceneSync
         var fixedJoints = new Dictionary<EntityGuid, FixedJoint3D>();
         var hingeJoints = new Dictionary<EntityGuid, HingeJoint3D>();
         var distanceJoints = new Dictionary<EntityGuid, DistanceJoint3D>();
+        var vehicleChassis = new Dictionary<EntityGuid, VehicleChassis3D>();
+        var vehicleWheels = new Dictionary<EntityGuid, VehicleWheel3D>();
         var collidersByEntity = new Dictionary<EntityGuid, List<ColliderRecord>>();
         var allEntities = new HashSet<EntityGuid>();
 
@@ -425,6 +440,19 @@ internal static class Physics3DSceneSync
         {
             if (!world.Exists(e) || !world.IsActive(e)) return;
             distanceJoints[e] = dj;
+            allEntities.Add(e);
+        });
+        components.ForEach((EntityGuid e, ref VehicleChassis3D vc) =>
+        {
+            if (!world.Exists(e) || !world.IsActive(e)) return;
+            vehicleChassis[e] = vc;
+            allEntities.Add(e);
+        });
+        components.ForEach((EntityGuid e, ref VehicleWheel3D vw) =>
+        {
+            if (!world.Exists(e) || !world.IsActive(e)) return;
+            if ((vw.Flags & (byte)VehicleWheel3DFlags.Enabled) == 0) return;
+            vehicleWheels[e] = vw;
             allEntities.Add(e);
         });
 
@@ -1071,6 +1099,233 @@ internal static class Physics3DSceneSync
                         }
                     }
                 }
+            }
+        }
+
+        // 7. Pass 2b: Validate and prepare VehicleChassis3D + child VehicleWheel3D hierarchies (Spec 0359 R3 / PHYS501 / PHYS502).
+        if (vehicleChassis.Count > 0 || vehicleWheels.Count > 0)
+        {
+            var bodyPlanByEntity = new Dictionary<EntityGuid, PreparedBodyPlan>(outPlans.Count);
+            for (int i = 0; i < outPlans.Count; ++i) bodyPlanByEntity[outPlans[i].Entity] = outPlans[i];
+
+            var wheelsByChassis = new Dictionary<EntityGuid, List<(EntityGuid Entity, VehicleWheel3D Wheel)>>();
+            for (int i = 0; i < sortedEntities.Count; ++i)
+            {
+                EntityGuid we = sortedEntities[i];
+                if (!vehicleWheels.TryGetValue(we, out VehicleWheel3D vw)) continue;
+                if (!world.TryGetParent(we, out EntityGuid parentGuid) || parentGuid.IsNil || !vehicleChassis.ContainsKey(parentGuid))
+                {
+                    diagnostics.Add(new Physics3DSceneDiagnostic(
+                        Physics3DTransformMath.CodeInvalidVehicleWheel, we, BuiltInComponents.VehicleWheel3DTypeName,
+                        $"VehicleWheel3D on entity '{we}' must be a direct child of an entity with VehicleChassis3D."));
+                    continue;
+                }
+                if (!wheelsByChassis.TryGetValue(parentGuid, out var list))
+                {
+                    list = new List<(EntityGuid, VehicleWheel3D)>(4);
+                    wheelsByChassis[parentGuid] = list;
+                }
+                list.Add((we, vw));
+            }
+
+            static bool IsFiniteV3(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
+            for (int i = 0; i < sortedEntities.Count; ++i)
+            {
+                EntityGuid ce = sortedEntities[i];
+                if (!vehicleChassis.TryGetValue(ce, out VehicleChassis3D vc)) continue;
+
+                if (!bodyPlanByEntity.TryGetValue(ce, out PreparedBodyPlan chassisBody) ||
+                    chassisBody.Desc.MotionType != Physics3DMotionType.Dynamic ||
+                    chassisBody.Desc.IsTrigger)
+                {
+                    diagnostics.Add(new Physics3DSceneDiagnostic(
+                        Physics3DTransformMath.CodeInvalidVehicleChassis, ce, BuiltInComponents.VehicleChassis3DTypeName,
+                        $"VehicleChassis3D on entity '{ce}' requires a non-trigger Dynamic Rigidbody3D + collider."));
+                    continue;
+                }
+
+                if (!IsFiniteV3(vc.LocalUp) || !IsFiniteV3(vc.LocalForward) ||
+                    vc.LocalUp.LengthSquared() <= 1e-10f || vc.LocalForward.LengthSquared() <= 1e-10f ||
+                    Vector3.Cross(Vector3.Normalize(vc.LocalUp), Vector3.Normalize(vc.LocalForward)).LengthSquared() <= 1e-6f ||
+                    !float.IsFinite(vc.EngineMaxTorque) || vc.EngineMaxTorque <= 0.0f ||
+                    !float.IsFinite(vc.EngineMinRpm) || vc.EngineMinRpm <= 0.0f ||
+                    !float.IsFinite(vc.EngineMaxRpm) || vc.EngineMaxRpm <= vc.EngineMinRpm ||
+                    !float.IsFinite(vc.EngineInertia) || vc.EngineInertia <= 0.0f ||
+                    !float.IsFinite(vc.ShiftDownRpm) || !float.IsFinite(vc.ShiftUpRpm) ||
+                    vc.ShiftDownRpm < vc.EngineMinRpm || vc.ShiftUpRpm <= vc.ShiftDownRpm || vc.ShiftUpRpm > vc.EngineMaxRpm ||
+                    !float.IsFinite(vc.ClutchStrength) || vc.ClutchStrength <= 0.0f ||
+                    !float.IsFinite(vc.DifferentialLimitedSlipRatio) || vc.DifferentialLimitedSlipRatio <= 1.0f ||
+                    !float.IsFinite(vc.MaxPitchRollDegrees) || vc.MaxPitchRollDegrees <= 0.0f || vc.MaxPitchRollDegrees > 180.0f ||
+                    vc.DriveMode > 2 || vc.CollisionTesterKind > 2 || vc.TransmissionMode > 1)
+                {
+                    diagnostics.Add(new Physics3DSceneDiagnostic(
+                        Physics3DTransformMath.CodeInvalidVehicleChassis, ce, BuiltInComponents.VehicleChassis3DTypeName,
+                        $"VehicleChassis3D on entity '{ce}' has invalid drivetrain, RPM, or basis axis parameters."));
+                    continue;
+                }
+
+                if (!wheelsByChassis.TryGetValue(ce, out var childWheels) || childWheels.Count == 0 || childWheels.Count > 16)
+                {
+                    diagnostics.Add(new Physics3DSceneDiagnostic(
+                        Physics3DTransformMath.CodeInvalidVehicleChassis, ce, BuiltInComponents.VehicleChassis3DTypeName,
+                        $"VehicleChassis3D on entity '{ce}' requires between 1 and 16 enabled child VehicleWheel3D entities."));
+                    continue;
+                }
+
+                // Deterministic canonical wheel ordering: (AxleIndex, WheelSide, EntityGuid).
+                childWheels.Sort(static (a, b) =>
+                {
+                    int c = a.Wheel.AxleIndex.CompareTo(b.Wheel.AxleIndex);
+                    if (c != 0) return c;
+                    c = a.Wheel.WheelSide.CompareTo(b.Wheel.WheelSide);
+                    return c != 0 ? c : a.Entity.Value.CompareTo(b.Entity.Value);
+                });
+
+                bool wheelsValid = true;
+                var wheelDescs = new Vehicle3DWheelDesc[childWheels.Count];
+                const float degToRad = MathF.PI / 180.0f;
+                Vector3 chassisUp = Vector3.Normalize(vc.LocalUp);
+                Vector3 chassisFwd = Vector3.Normalize(vc.LocalForward);
+                float minWheelRadius = float.MaxValue;
+
+                for (int wi = 0; wi < childWheels.Count; ++wi)
+                {
+                    (EntityGuid we, VehicleWheel3D w) = childWheels[wi];
+                    if (!IsFiniteV3(w.LocalPosition) || !IsFiniteV3(w.SuspensionDirection) ||
+                        w.SuspensionDirection.LengthSquared() <= 1e-10f ||
+                        !float.IsFinite(w.SuspensionMinLength) || w.SuspensionMinLength < 0.0f ||
+                        !float.IsFinite(w.SuspensionMaxLength) || w.SuspensionMaxLength < w.SuspensionMinLength ||
+                        !float.IsFinite(w.SuspensionFrequency) || w.SuspensionFrequency <= 0.0f ||
+                        !float.IsFinite(w.SuspensionDamping) || w.SuspensionDamping < 0.0f ||
+                        !float.IsFinite(w.Radius) || w.Radius <= 0.0f ||
+                        !float.IsFinite(w.Width) || w.Width <= 0.0f ||
+                        !float.IsFinite(w.MaxSteerDegrees) || w.MaxSteerDegrees < 0.0f || w.MaxSteerDegrees > 85.0f ||
+                        !float.IsFinite(w.MaxBrakeTorque) || w.MaxBrakeTorque < 0.0f ||
+                        !float.IsFinite(w.MaxHandBrakeTorque) || w.MaxHandBrakeTorque < 0.0f ||
+                        !float.IsFinite(w.LongitudinalFriction) || w.LongitudinalFriction <= 0.0f ||
+                        !float.IsFinite(w.LateralFriction) || w.LateralFriction <= 0.0f ||
+                        w.WheelSide > 1)
+                    {
+                        diagnostics.Add(new Physics3DSceneDiagnostic(
+                            Physics3DTransformMath.CodeInvalidVehicleWheel, we, BuiltInComponents.VehicleWheel3DTypeName,
+                            $"VehicleWheel3D on entity '{we}' has invalid suspension, tire, or steering parameters."));
+                        wheelsValid = false;
+                        continue;
+                    }
+
+                    bool steerable = (w.Flags & (byte)VehicleWheel3DFlags.Steerable) != 0;
+                    bool handBrake = (w.Flags & (byte)VehicleWheel3DFlags.HandBrake) != 0;
+                    bool syncVis = (w.Flags & (byte)VehicleWheel3DFlags.SyncVisualEntity) != 0;
+                    minWheelRadius = MathF.Min(minWheelRadius, w.Radius);
+
+                    wheelDescs[wi] = new Vehicle3DWheelDesc
+                    {
+                        VisualEntity = world.GetRef(we),
+                        Position = w.LocalPosition,
+                        SuspensionForcePoint = w.LocalPosition,
+                        SuspensionDirection = Vector3.Normalize(w.SuspensionDirection),
+                        SteeringAxis = chassisUp,
+                        WheelUp = chassisUp,
+                        WheelForward = chassisFwd,
+                        SuspensionMinLength = w.SuspensionMinLength,
+                        SuspensionMaxLength = w.SuspensionMaxLength,
+                        SuspensionPreloadLength = 0.05f,
+                        SuspensionFrequency = w.SuspensionFrequency,
+                        SuspensionDamping = w.SuspensionDamping,
+                        Radius = w.Radius,
+                        Width = w.Width,
+                        Inertia = 0.9f,
+                        AngularDamping = 0.2f,
+                        MaxSteerAngleRadians = steerable ? w.MaxSteerDegrees * degToRad : 0.0f,
+                        MaxBrakeTorque = w.MaxBrakeTorque,
+                        MaxHandBrakeTorque = handBrake ? w.MaxHandBrakeTorque : 0.0f,
+                        LongitudinalFrictionScale = w.LongitudinalFriction,
+                        LateralFrictionScale = w.LateralFriction,
+                        SyncVisualEntity = syncVis,
+                        VisualLocalScale = world.GetTransform(we).Scale,
+                    };
+                }
+                if (!wheelsValid) continue;
+
+                // Auto-wire differentials and anti-roll bars per AxleIndex according to DriveMode and WheelSide.
+                var axles = new SortedDictionary<byte, (int Left, int Right, bool LeftDriven, bool RightDriven)>();
+                for (int wi = 0; wi < childWheels.Count; ++wi)
+                {
+                    VehicleWheel3D w = childWheels[wi].Wheel;
+                    axles.TryGetValue(w.AxleIndex, out var entry);
+                    if (entry.Left == 0 && entry.Right == 0 && !axles.ContainsKey(w.AxleIndex))
+                        entry = (-1, -1, false, false);
+                    bool flagDriven = (w.Flags & (byte)VehicleWheel3DFlags.Driven) != 0;
+                    if (w.WheelSide == 0 && entry.Left < 0) { entry.Left = wi; entry.LeftDriven = flagDriven; }
+                    else if (w.WheelSide == 1 && entry.Right < 0) { entry.Right = wi; entry.RightDriven = flagDriven; }
+                    axles[w.AxleIndex] = entry;
+                }
+
+                var diffs = new List<Vehicle3DDifferentialDesc>(4);
+                var arbs = new List<Vehicle3DAntiRollBarDesc>(4);
+                var driveMode = (VehicleDriveMode)vc.DriveMode;
+                byte minAxle = 255, maxAxle = 0;
+                foreach (byte ax in axles.Keys)
+                {
+                    if (ax < minAxle) minAxle = ax;
+                    if (ax > maxAxle) maxAxle = ax;
+                }
+
+                foreach (var kv in axles)
+                {
+                    byte ax = kv.Key;
+                    (int left, int right, bool ld, bool rd) = kv.Value;
+                    if (left >= 0 && right >= 0 && arbs.Count < 4)
+                    {
+                        float stiffness = (ax == minAxle) ? vc.AntiRollStiffnessFront : vc.AntiRollStiffnessRear;
+                        if (stiffness > 0.0f) arbs.Add(new Vehicle3DAntiRollBarDesc(left, right, stiffness));
+                    }
+                    bool driveAxle = driveMode switch
+                    {
+                        VehicleDriveMode.FrontWheelDrive => ax == minAxle,
+                        VehicleDriveMode.RearWheelDrive => ax == maxAxle,
+                        _ => ld || rd,
+                    };
+                    if (driveAxle && (left >= 0 || right >= 0) && diffs.Count < 4)
+                    {
+                        diffs.Add(new Vehicle3DDifferentialDesc(left, right, 3.42f, 0.5f, vc.DifferentialLimitedSlipRatio, 1.0f));
+                    }
+                }
+                if (diffs.Count > 1)
+                {
+                    float share = 1.0f / diffs.Count;
+                    for (int di = 0; di < diffs.Count; ++di)
+                        diffs[di] = diffs[di] with { EngineTorqueRatio = share };
+                }
+
+                var vDesc = new Vehicle3DCreateDesc
+                {
+                    ChassisBody = default,
+                    Flags = (Physics3DVehicleCreateFlags)(vc.Flags & 0x03u),
+                    TagId = vc.TagId,
+                    Up = chassisUp,
+                    Forward = chassisFwd,
+                    MaxPitchRollAngleRadians = vc.MaxPitchRollDegrees * degToRad,
+                    CollisionTesterKind = (VehicleCollisionTesterKind)vc.CollisionTesterKind,
+                    CollisionTesterRadius = minWheelRadius < float.MaxValue ? minWheelRadius * 0.8f : 0.25f,
+                    WheelCollisionMask = vc.WheelCollisionMask == 0u ? PhysicsLayers.World : vc.WheelCollisionMask,
+                    EngineMaxTorque = vc.EngineMaxTorque,
+                    EngineMinRpm = vc.EngineMinRpm,
+                    EngineMaxRpm = vc.EngineMaxRpm,
+                    EngineInertia = vc.EngineInertia,
+                    EngineAngularDamping = 0.2f,
+                    TransmissionMode = (VehicleTransmissionMode)vc.TransmissionMode,
+                    ShiftUpRpm = vc.ShiftUpRpm,
+                    ShiftDownRpm = vc.ShiftDownRpm,
+                    ClutchStrength = vc.ClutchStrength,
+                    SwitchTime = 0.2f,
+                    DifferentialLimitedSlipRatio = vc.DifferentialLimitedSlipRatio,
+                    Differentials = diffs.ToArray(),
+                    AntiRollBars = arbs.ToArray(),
+                    Wheels = wheelDescs,
+                };
+                outVehiclePlans.Add(new PreparedVehiclePlan(ce, vDesc));
             }
         }
 

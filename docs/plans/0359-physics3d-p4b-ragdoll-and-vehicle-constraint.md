@@ -1,9 +1,9 @@
 # Plan 0359: 3D Physics Ragdoll, Wheeled Vehicle & `TimedRacingPhysics3D` Trial (P4-B)
 
 - **Spec:** [Spec 0359](../specs/0359-physics3d-p4b-ragdoll-and-vehicle-constraint.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
-- **Joint Human Review:** Pending — requesting joint Spec 0359 + ADR 0393 + Plan 0359 approval to authorize M1–M6 implementation
+- **Joint Human Review:** Approved & merged ([PR #794](https://github.com/slmao/Atlantis/pull/794)), authorizing M1–M6 implementation
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Link [Spec 0359](../specs/0359-physics3d-p4b-ragdoll-and-vehicle-constraint.md) requirements and [ADR 0393](../adr/0393-physics3d-p4b-ragdoll-hierarchy-wheeled-vehicle-and-step-hooks.md) decisions rather than restating them.
@@ -50,12 +50,12 @@ Implement P4-B of Atlantis's Jolt 3D physics stack: native `JPH::Ragdoll` (`Ragd
 
 ## Verification Checklist
 
-- [ ] **T11a — Native Ragdoll & Vehicle (`tests/physics/`):** 10-limb humanoid `Ragdoll` (`Stabilize`, `Disabled`/`Kinematic`/`Powered`/`Dynamic`, pose drive, impulse collapse, parent-child suppression + 32-bit `BitmaskGroupFilter` raycast limb hits, clean teardown); 4-wheel `VehicleConstraint` (`Ray`/`CastSphere`/`CastCylinder`, suspension equilibrium, steering/braking/handbrake, anti-roll, trigger exclusion, chassis-destroy auto-detachment, `DebugFlagVehicles`); `module_boundary_tests.cpp` clean.
-- [ ] **T11b — C ABI `v1.43` (`tests/runtime/capi/`, `tests/tools/`):** Strict C11 layout/compile checks for `v1.43` structs & 34 `atlantis_physics_*` exports; frozen `v1.34`–`v1.42` pass; standalone zero-GPU `v1.43` ragdoll + vehicle lifecycle/control/readback/reread test; `project_model` `1.43.` ABI probe.
-- [ ] **T11c — Managed binding & `TimedRacingPhysics3D` parity (`tests/csharp/`):** `VehicleChassis3D`/`VehicleWheel3D` `atlantis.scene_components/1` (16 built-ins) + `Atlantis.ComponentsCli` + two-pass `SyncFromScene` (`PHYS501`/`PHYS502` + rollback), `Ragdoll3DPresets.CreateHumanoid` + limb entity sync, `0 B/tick` steady-state managed allocation, 3× zero-GPU `ReplayRunner` vs Live Vulkan (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`, `DebugDrawFlags.Vehicles`) 0-divergence parity (4-gate lap + boost + visual wheel sync + ragdoll collapse), and zero-SDK `atlantis_project publish`.
-- [ ] **T11d — Zero-Jolt Editor (`src/editor_app/tests/`):** Zero-DLL Inspector add/edit/Undo/Redo/Save/Reload for `VehicleChassis3D` & `VehicleWheel3D`, tire/suspension/steer wireframe generation in `PhysicsColliderOverlay`, and zero-Jolt verification.
-- [ ] **T9 — P0–P4A & legacy preservation:** P0–P4A (`physics3d-*`), `csharp: rules`, and untouched legacy samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, `Tidefront` headless) remain green with 0 diff on baseline samples.
-- [ ] **Multi-platform, packaging & gate:** Windows Release (+ Debug native `physics:*`) + relocated SDK (`v1.43.0`) + zero-SDK `TimedRacingPhysics3D` publish, Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local + CI), Android `arm64-v8a` P4-B targets & 34 `atlantis_physics_*` exports (on-device execution pending hardware), performance gate & docs hygiene verified.
+- [x] **T11a — Native Ragdoll & Vehicle (`tests/physics/`):** 10-limb humanoid `Ragdoll` (`Stabilize`, `Disabled`/`Kinematic`/`Powered`/`Dynamic`, pose drive, impulse collapse, parent-child suppression + 32-bit `BitmaskGroupFilter` raycast limb hits, clean teardown); 4-wheel `VehicleConstraint` (`Ray`/`CastSphere`/`CastCylinder`, suspension equilibrium, steering/braking/handbrake, anti-roll, trigger exclusion, chassis-destroy auto-detachment, `DebugFlagVehicles`); `module_boundary_tests.cpp` clean.
+- [x] **T11b — C ABI `v1.43` (`tests/runtime/capi/`, `tests/tools/`):** Strict C11 layout/compile checks for `v1.43` structs & 34 `atlantis_physics_*` exports; frozen `v1.34`–`v1.42` pass; standalone zero-GPU `v1.43` ragdoll + vehicle lifecycle/control/readback/reread test; `project_model` `1.43.` ABI probe.
+- [x] **T11c — Managed binding & `TimedRacingPhysics3D` parity (`tests/csharp/`):** `VehicleChassis3D`/`VehicleWheel3D` `atlantis.scene_components/1` (16 built-ins) + `Atlantis.ComponentsCli` + two-pass `SyncFromScene` (`PHYS501`/`PHYS502` + rollback), `Ragdoll3DPresets.CreateHumanoid` + limb entity sync, `0 B/tick` steady-state managed allocation, 3× zero-GPU `ReplayRunner` vs Live Vulkan (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`, `DebugDrawFlags.Vehicles`) 0-divergence parity (4-gate lap + boost + visual wheel sync + ragdoll collapse), and zero-SDK `atlantis_project publish`.
+- [x] **T11d — Zero-Jolt Editor (`src/editor_app/tests/`):** Zero-DLL Inspector add/edit/Undo/Redo/Save/Reload for `VehicleChassis3D` & `VehicleWheel3D`, tire/suspension/steer wireframe generation in `PhysicsColliderOverlay`, and zero-Jolt verification.
+- [x] **T9 — P0–P4A & legacy preservation:** P0–P4A (`physics3d-*`), `csharp: rules`, and untouched legacy samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, `Tidefront` headless) remain green with 0 diff on baseline samples.
+- [x] **Multi-platform, packaging & gate:** Windows Release (+ Debug native `physics:*`) + relocated SDK (`v1.43.0`) + zero-SDK `TimedRacingPhysics3D` publish, Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local verified; CI runs on PR), Android `arm64-v8a` P4-B targets & 34 `atlantis_physics_*` exports (on-device execution pending hardware), performance gate applicability & docs hygiene verified.
 
 ## Rollback Plan
 

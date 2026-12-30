@@ -29,6 +29,7 @@
     <Compile Include="../../../examples/csharp/PhysicsPlayground/src/GameLogic/PhysicsPlaygroundModule.cs" Link="PhysicsPlaygroundModule.cs" />
     <Compile Include="../../../examples/csharp/RuinsAdventurePhysics3D/src/GameLogic/RuinsAdventurePhysics3DModule.cs" Link="RuinsAdventurePhysics3DModule.cs" />
     <Compile Include="../../../examples/csharp/PhysicsJointsPlayground/src/GameLogic/PhysicsJointsPlaygroundModule.cs" Link="PhysicsJointsPlaygroundModule.cs" />
+    <Compile Include="../../../examples/csharp/TimedRacingPhysics3D/src/GameLogic/TimedRacingPhysics3DModule.cs" Link="TimedRacingPhysics3DModule.cs" />
   </ItemGroup>
 
 </Project>

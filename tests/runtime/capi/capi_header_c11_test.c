@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 42u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 43u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -409,6 +409,37 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_physics_joint_destroy, 379);
   CAPI_REQUIRE_FN(atlantis_physics_joint_set_controls, 380);
   CAPI_REQUIRE_FN(atlantis_physics_joint_read_states, 381);
+  /* Spec 0359 R1-R3 / C ABI v1.43 3D physics P4-B ragdoll & wheeled vehicle layout & linkage check. */
+  if (ATLANTIS_PHYSICS_DEBUG_FLAG_VEHICLES != (1u << 5)) return 382;
+  if (sizeof(AtlantisPhysicsRagdollHandle) != 16u) return 383;
+  if (sizeof(AtlantisPhysicsRagdollPartDescV1) != 176u) return 384;
+  if (offsetof(AtlantisPhysicsRagdollPartDescV1, entity_generation) != 8u) return 385;
+  if (offsetof(AtlantisPhysicsRagdollPartDescV1, joint_position) != 88u) return 386;
+  if (sizeof(AtlantisPhysicsRagdollPartPoseV1) != 32u) return 387;
+  if (sizeof(AtlantisPhysicsRagdollPartStateV1) != 112u) return 388;
+  if (offsetof(AtlantisPhysicsRagdollPartStateV1, linear_velocity) != 80u) return 389;
+  if (sizeof(AtlantisPhysicsVehicleHandle) != 16u) return 390;
+  if (sizeof(AtlantisPhysicsVehicleWheelDescV1) != 160u) return 391;
+  if (offsetof(AtlantisPhysicsVehicleWheelDescV1, radius) != 124u) return 392;
+  if (sizeof(AtlantisPhysicsVehicleDifferentialDescV1) != 24u) return 393;
+  if (sizeof(AtlantisPhysicsVehicleAntiRollBarDescV1) != 12u) return 394;
+  if (offsetof(AtlantisPhysicsVehicleCreateDescV1, differentials) != 120u) return 395;
+  if (offsetof(AtlantisPhysicsVehicleCreateDescV1, anti_roll_bars) != 216u) return 396;
+  if (sizeof(AtlantisPhysicsVehicleControlV1) != 48u) return 397;
+  if (sizeof(AtlantisPhysicsVehicleStateV1) != 96u) return 398;
+  if (offsetof(AtlantisPhysicsVehicleStateV1, speed_meters_per_second) != 80u) return 399;
+  if (sizeof(AtlantisPhysicsVehicleWheelStateV1) != 152u) return 400;
+  if (offsetof(AtlantisPhysicsVehicleWheelStateV1, world_rotation) != 88u) return 401;
+  CAPI_REQUIRE_FN(atlantis_physics_ragdoll_create, 402);
+  CAPI_REQUIRE_FN(atlantis_physics_ragdoll_destroy, 403);
+  CAPI_REQUIRE_FN(atlantis_physics_ragdoll_set_control, 404);
+  CAPI_REQUIRE_FN(atlantis_physics_ragdoll_add_impulse, 405);
+  CAPI_REQUIRE_FN(atlantis_physics_ragdoll_read_poses, 406);
+  CAPI_REQUIRE_FN(atlantis_physics_vehicle_create, 407);
+  CAPI_REQUIRE_FN(atlantis_physics_vehicle_destroy, 408);
+  CAPI_REQUIRE_FN(atlantis_physics_vehicle_set_controls, 409);
+  CAPI_REQUIRE_FN(atlantis_physics_vehicle_read_states, 410);
+  CAPI_REQUIRE_FN(atlantis_physics_vehicle_read_wheel_states, 411);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

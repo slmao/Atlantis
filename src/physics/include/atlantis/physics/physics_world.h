@@ -112,6 +112,32 @@ class PhysicsWorld {
       std::span<JointState> outStates,
       std::uint32_t* outRequired = nullptr) const;
 
+  // P4-B articulated JPH::Ragdoll lifecycle, mode/pose drive, impulse & index-ordered pose readback (Spec 0359 R1 / ADR 0393 D1).
+  [[nodiscard]] Result<RagdollHandle, PhysicsError> createRagdoll(const RagdollCreateDesc& desc);
+  [[nodiscard]] Result<bool, PhysicsError> destroyRagdoll(RagdollHandle handle);
+  [[nodiscard]] Result<bool, PhysicsError> setRagdollControl(const RagdollControlInput& control);
+  [[nodiscard]] Result<bool, PhysicsError> addRagdollImpulse(RagdollHandle handle,
+                                                             std::int32_t partIndex,
+                                                             const std::array<float, 3>& impulse);
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> readRagdollPoses(
+      RagdollHandle handle,
+      std::span<RagdollPartState> outStates,
+      std::uint32_t* outRequired = nullptr) const;
+
+  // P4-B JPH::VehicleConstraint + WheeledVehicleController lifecycle, batched controls & state readback (Spec 0359 R2 / ADR 0393 D2).
+  [[nodiscard]] Result<VehicleHandle, PhysicsError> createVehicle(const VehicleCreateDesc& desc);
+  [[nodiscard]] Result<bool, PhysicsError> destroyVehicle(VehicleHandle handle);
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> setVehicleControls(
+      std::span<const VehicleControlInput> controls,
+      std::uint32_t* outFailedIndex = nullptr);
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> readVehicleStates(
+      std::span<VehicleState> outStates,
+      std::uint32_t* outRequired = nullptr) const;
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> readVehicleWheelStates(
+      VehicleHandle handle,
+      std::span<VehicleWheelState> outWheels,
+      std::uint32_t* outRequired = nullptr) const;
+
   [[nodiscard]] PhysicsWorldStats stats() const noexcept;
 
  private:

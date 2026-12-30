@@ -62,6 +62,32 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public Physics3DJointState CachedState;
     }
 
+    private struct RagdollEntry
+    {
+        public uint Generation;
+        public bool Occupied;
+        public int PartCount;
+        public bool HasAnySyncedPart;
+        public bool[] SyncPartFlags;
+        public Vector3[] PartLocalScales;
+        public NativePhysicsRagdollHandle NativeHandle;
+    }
+
+    private struct VehicleEntry
+    {
+        public uint Generation;
+        public bool Occupied;
+        public bool HasPendingControl;
+        public Physics3DBodyHandle ChassisBody;
+        public int WheelCount;
+        public bool HasAnySyncedWheel;
+        public bool[] SyncWheelFlags;
+        public Vector3[] WheelLocalScales;
+        public NativePhysicsVehicleHandle NativeHandle;
+        public NativePhysicsVehicleControl PendingControl;
+        public Physics3DVehicleState CachedState;
+    }
+
     private struct PendingCommand
     {
         public uint Kind;
@@ -116,6 +142,25 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     private readonly System.Collections.Generic.List<Physics3DShapeHandle> _syncedSceneShapes = new();
     private readonly System.Collections.Generic.List<Physics3DCharacterHandle> _syncedSceneCharacters = new();
     private readonly System.Collections.Generic.List<Physics3DJointHandle> _syncedSceneJoints = new();
+    private readonly System.Collections.Generic.List<Physics3DVehicleHandle> _syncedSceneVehicles = new();
+
+    private RagdollEntry[] _ragdollEntries = new RagdollEntry[8];
+    private int _ragdollEntryCount;
+    private int[] _freeRagdollSlots = new int[8];
+    private int _freeRagdollSlotCount;
+    private NativePhysicsRagdollPartPose[] _nativeRagdollPoseControlScratch = new NativePhysicsRagdollPartPose[64];
+    private NativePhysicsRagdollPartState[] _nativeRagdollPartStateScratch = new NativePhysicsRagdollPartState[64];
+
+    private VehicleEntry[] _vehicleEntries = new VehicleEntry[8];
+    private int _vehicleEntryCount;
+    private int[] _freeVehicleSlots = new int[8];
+    private int _freeVehicleSlotCount;
+    private int[] _nativeVehicleSlotToManaged = new int[8];
+    private NativePhysicsVehicleControl[] _flushVehicleControlScratch = new NativePhysicsVehicleControl[8];
+    private NativePhysicsVehicleState[] _nativeVehicleStateScratch = new NativePhysicsVehicleState[8];
+    private Physics3DVehicleState[] _lastVehicleStates = new Physics3DVehicleState[8];
+    private int _lastVehicleStateCount;
+    private NativePhysicsVehicleWheelState[] _nativeVehicleWheelStateScratch = new NativePhysicsVehicleWheelState[16];
 
     private PendingCommand[] _pending = new PendingCommand[64];
     private int _pendingCount;
@@ -182,6 +227,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         Array.Fill(_nativeSlotToManaged, -1);
         Array.Fill(_nativeCharSlotToManaged, -1);
         Array.Fill(_nativeJointSlotToManaged, -1);
+        Array.Fill(_nativeVehicleSlotToManaged, -1);
     }
 
     internal static (Physics3DHost? Host, string? Error) Create(Physics3DWorldConfig config, string? sdkRoot)
@@ -213,6 +259,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     public ReadOnlySpan<Physics3DCharacterState> LastCharacterStates => _lastCharacterStates.AsSpan(0, _lastCharacterStateCount);
     public ReadOnlySpan<Physics3DJointState> LastJointStates => _lastJointStates.AsSpan(0, _lastJointStateCount);
     public ReadOnlySpan<PhysicsJointBrokenEvent> LastJointBrokenEvents => _jointBrokenEvents.AsSpan(0, _jointBrokenEventCount);
+    public ReadOnlySpan<Physics3DVehicleState> LastVehicleStates => _lastVehicleStates.AsSpan(0, _lastVehicleStateCount);
     internal long BoundaryTicks => _bridge?.BoundaryTicks ?? 0L;
     internal long BoundaryCrossings => _bridge?.BoundaryCrossings ?? 0L;
     internal bool SteppedThisTick => _steppedThisTick;
@@ -253,6 +300,12 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _freeJointSlotCount = 0;
         _lastJointStateCount = 0;
         _jointBrokenEventCount = 0;
+        _ragdollEntryCount = 0;
+        _freeRagdollSlotCount = 0;
+        _vehicleEntryCount = 0;
+        _freeVehicleSlotCount = 0;
+        _lastVehicleStateCount = 0;
+        _syncedSceneVehicles.Clear();
         _syncedSceneJoints.Clear();
         _syncedSceneBodies.Clear();
         _syncedSceneShapes.Clear();
@@ -268,6 +321,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         Array.Fill(_nativeSlotToManaged, -1);
         Array.Fill(_nativeCharSlotToManaged, -1);
         Array.Fill(_nativeJointSlotToManaged, -1);
+        Array.Fill(_nativeVehicleSlotToManaged, -1);
     }
 
     internal void BeginTick(IWorldView world, IEventBus? events, float fixedDt)
@@ -537,9 +591,17 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         System.Collections.Generic.List<Physics3DSceneSync.PreparedBodyPlan> plans,
         System.Collections.Generic.List<Physics3DShapeHandle> newShapes,
         System.Collections.Generic.List<Physics3DSceneSync.PreparedCharacterPlan> characterPlans,
-        System.Collections.Generic.List<Physics3DSceneSync.PreparedJointPlan> jointPlans)
+        System.Collections.Generic.List<Physics3DSceneSync.PreparedJointPlan> jointPlans,
+        System.Collections.Generic.List<Physics3DSceneSync.PreparedVehiclePlan> vehiclePlans)
     {
-        // Destroy previously synced joints, characters, bodies & shapes only after the new scene passed all validation.
+        // Destroy previously synced vehicles, joints, characters, bodies & shapes only after the new scene passed all validation.
+        for (int i = 0; i < _syncedSceneVehicles.Count; ++i)
+        {
+            Physics3DVehicleHandle oldVeh = _syncedSceneVehicles[i];
+            if (TryGetVehicleState(oldVeh, out _)) DestroyVehicle(oldVeh);
+        }
+        _syncedSceneVehicles.Clear();
+
         for (int i = 0; i < _syncedSceneJoints.Count; ++i)
         {
             Physics3DJointHandle oldJoint = _syncedSceneJoints[i];
@@ -607,9 +669,20 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             jointMap[jp.OwnerEntity] = jh;
         }
 
+        var vehicleMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DVehicleHandle>(vehiclePlans.Count);
+        for (int i = 0; i < vehiclePlans.Count; ++i)
+        {
+            Physics3DSceneSync.PreparedVehiclePlan vp = vehiclePlans[i];
+            Vehicle3DCreateDesc vDesc = vp.Desc;
+            vDesc.ChassisBody = entityMap[vp.ChassisEntity];
+            Physics3DVehicleHandle vh = CreateVehicle(in vDesc);
+            _syncedSceneVehicles.Add(vh);
+            vehicleMap[vp.ChassisEntity] = vh;
+        }
+
         return new Physics3DSceneSyncResult(
             true, Array.Empty<Physics3DSceneDiagnostic>(), plans.Count, newShapes.Count, entityMap,
-            characterPlans.Count, charMap, jointPlans.Count, jointMap);
+            characterPlans.Count, charMap, jointPlans.Count, jointMap, vehiclePlans.Count, vehicleMap);
     }
 
     public Physics3DCharacterHandle CreateCharacter(in Character3DCreateDesc desc) =>
@@ -878,6 +951,214 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         }
         state = default;
         return false;
+    }
+
+    public Physics3DRagdollHandle CreateRagdoll(in Ragdoll3DCreateDesc desc)
+    {
+        EnsureLive();
+        FlushInitialCommands();
+        NativePhysicsRagdollHandle nativeHandle = _bridge!.CreateRagdoll(in desc);
+        int slot = AllocateRagdollSlot();
+        ref RagdollEntry re = ref _ragdollEntries[slot];
+        re.Generation = (re.Generation == 0u || re.Generation == uint.MaxValue) ? 1u : (re.Generation + 1u);
+        re.Occupied = true;
+        re.PartCount = desc.Parts.Length;
+        re.SyncPartFlags = new bool[desc.Parts.Length];
+        re.PartLocalScales = new Vector3[desc.Parts.Length];
+        re.HasAnySyncedPart = false;
+        for (int i = 0; i < desc.Parts.Length; ++i)
+        {
+            bool sync = desc.Parts[i].SyncTransformToWorld && !desc.Parts[i].Entity.Guid.IsNil;
+            re.SyncPartFlags[i] = sync;
+            if (sync) re.HasAnySyncedPart = true;
+            Vector3 scl = Vector3.One;
+            if (_activeWorld is not null && !desc.Parts[i].Entity.Guid.IsNil && _activeWorld.Exists(desc.Parts[i].Entity.Guid))
+                scl = _activeWorld.GetTransform(desc.Parts[i].Entity.Guid).Scale;
+            re.PartLocalScales[i] = scl == default ? Vector3.One : scl;
+        }
+        re.NativeHandle = nativeHandle;
+        return new Physics3DRagdollHandle(_managedWorldId, (uint)slot, re.Generation);
+    }
+
+    public void DestroyRagdoll(Physics3DRagdollHandle handle)
+    {
+        EnsureLive();
+        ref RagdollEntry re = ref ResolveValidRagdoll(handle);
+        NativePhysicsRagdollHandle native = re.NativeHandle;
+        re.Occupied = false;
+        re.HasAnySyncedPart = false;
+        re.NativeHandle = default;
+        if (_freeRagdollSlotCount == _freeRagdollSlots.Length)
+            Array.Resize(ref _freeRagdollSlots, _freeRagdollSlots.Length * 2);
+        _freeRagdollSlots[_freeRagdollSlotCount++] = (int)handle.Slot;
+        _bridge!.DestroyRagdoll(native);
+    }
+
+    public void SetRagdollControl(Physics3DRagdollHandle handle, in Ragdoll3DControl control)
+    {
+        EnsureLive();
+        ref RagdollEntry re = ref ResolveValidRagdoll(handle);
+        _bridge!.SetRagdollControl(re.NativeHandle, in control, ref _nativeRagdollPoseControlScratch);
+    }
+
+    public void AddRagdollImpulse(Physics3DRagdollHandle handle, int partIndex, Vector3 impulse)
+    {
+        EnsureLive();
+        ref RagdollEntry re = ref ResolveValidRagdoll(handle);
+        _bridge!.AddRagdollImpulse(re.NativeHandle, partIndex, impulse);
+    }
+
+    public int ReadRagdollPoses(
+        Physics3DRagdollHandle handle,
+        Span<Physics3DRagdollPartState> outStates,
+        out int requiredParts)
+    {
+        EnsureLive();
+        ref RagdollEntry re = ref ResolveValidRagdoll(handle);
+        if (outStates.Length > _nativeRagdollPartStateScratch.Length)
+            _nativeRagdollPartStateScratch = new NativePhysicsRagdollPartState[Math.Max(outStates.Length, 64)];
+        int count = _bridge!.ReadRagdollPoses(
+            re.NativeHandle,
+            outStates.IsEmpty ? Span<NativePhysicsRagdollPartState>.Empty : _nativeRagdollPartStateScratch.AsSpan(0, outStates.Length),
+            out requiredParts);
+        if (count <= 0) return count;
+        for (int i = 0; i < count; ++i)
+        {
+            ref readonly NativePhysicsRagdollPartState ns = ref _nativeRagdollPartStateScratch[i];
+            outStates[i] = new Physics3DRagdollPartState(
+                handle,
+                ns.PartIndex,
+                new EntityRef(ns.Entity.ToEntity(), ns.EntityGeneration),
+                new Vector3(ns.PosX, ns.PosY, ns.PosZ),
+                new Quaternion(ns.RotX, ns.RotY, ns.RotZ, ns.RotW),
+                new Vector3(ns.LinVelX, ns.LinVelY, ns.LinVelZ),
+                new Vector3(ns.AngVelX, ns.AngVelY, ns.AngVelZ),
+                ns.Flags);
+        }
+        return count;
+    }
+
+    public Physics3DVehicleHandle CreateVehicle(in Vehicle3DCreateDesc desc)
+    {
+        EnsureLive();
+        FlushInitialCommands();
+        NativePhysicsBodyHandle nativeChassis = ResolveValidEntry(desc.ChassisBody).NativeHandle;
+        NativePhysicsVehicleHandle nativeHandle = _bridge!.CreateVehicle(in desc, nativeChassis);
+
+        int slot = AllocateVehicleSlot();
+        ref VehicleEntry ve = ref _vehicleEntries[slot];
+        ve.Generation = (ve.Generation == 0u || ve.Generation == uint.MaxValue) ? 1u : (ve.Generation + 1u);
+        ve.Occupied = true;
+        ve.HasPendingControl = false;
+        ve.ChassisBody = desc.ChassisBody;
+        ve.WheelCount = desc.Wheels.Length;
+        ve.SyncWheelFlags = new bool[desc.Wheels.Length];
+        ve.WheelLocalScales = new Vector3[desc.Wheels.Length];
+        ve.HasAnySyncedWheel = false;
+        for (int i = 0; i < desc.Wheels.Length; ++i)
+        {
+            bool sync = desc.Wheels[i].SyncVisualEntity && !desc.Wheels[i].VisualEntity.Guid.IsNil;
+            ve.SyncWheelFlags[i] = sync;
+            if (sync) ve.HasAnySyncedWheel = true;
+            Vector3 scl = desc.Wheels[i].VisualLocalScale;
+            if (scl == default && _activeWorld is not null && !desc.Wheels[i].VisualEntity.Guid.IsNil &&
+                _activeWorld.Exists(desc.Wheels[i].VisualEntity.Guid))
+            {
+                scl = _activeWorld.GetTransform(desc.Wheels[i].VisualEntity.Guid).Scale;
+            }
+            ve.WheelLocalScales[i] = scl == default ? Vector3.One : scl;
+        }
+        ve.NativeHandle = nativeHandle;
+        EnsureNativeVehicleSlotMap((int)nativeHandle.Slot + 1);
+        _nativeVehicleSlotToManaged[nativeHandle.Slot] = slot;
+
+        var managedHandle = new Physics3DVehicleHandle(_managedWorldId, (uint)slot, ve.Generation);
+        ve.CachedState = new Physics3DVehicleState(
+            managedHandle, desc.ChassisBody, default, desc.TagId, (uint)desc.Wheels.Length, 0u,
+            0.0f, 0.0f, desc.EngineMinRpm, 0, Physics3DVehicleStateFlags.None);
+        RefreshVehicleStatesFromNative();
+        return managedHandle;
+    }
+
+    public void DestroyVehicle(Physics3DVehicleHandle handle)
+    {
+        EnsureLive();
+        ref VehicleEntry ve = ref ResolveValidVehicle(handle);
+        NativePhysicsVehicleHandle native = ve.NativeHandle;
+        ReleaseManagedVehicleSlot((int)handle.Slot, native);
+        _bridge!.DestroyVehicle(native);
+        RefreshVehicleStatesFromNative();
+    }
+
+    public void SetVehicleControl(Physics3DVehicleHandle handle, in Vehicle3DControl control)
+    {
+        EnsureLive();
+        ref VehicleEntry ve = ref ResolveValidVehicle(handle);
+        ve.PendingControl = new NativePhysicsVehicleControl
+        {
+            StructSize = 48u,
+            Flags = (uint)control.Flags,
+            Vehicle = ve.NativeHandle,
+            Forward = control.Forward,
+            Right = control.Right,
+            Brake = control.Brake,
+            HandBrake = control.HandBrake,
+            ManualGear = control.ManualGear,
+            ClutchFriction = control.ClutchFriction,
+        };
+        ve.HasPendingControl = true;
+    }
+
+    public bool TryGetVehicleState(Physics3DVehicleHandle handle, out Physics3DVehicleState state)
+    {
+        if (IsEnabled && handle.WorldId == _managedWorldId && handle.Generation != 0u && handle.Slot < (uint)_vehicleEntryCount)
+        {
+            ref readonly VehicleEntry ve = ref _vehicleEntries[handle.Slot];
+            if (ve.Occupied && ve.Generation == handle.Generation)
+            {
+                state = ve.CachedState;
+                return true;
+            }
+        }
+        state = default;
+        return false;
+    }
+
+    public int ReadVehicleWheelStates(
+        Physics3DVehicleHandle handle,
+        Span<Physics3DVehicleWheelState> outWheels,
+        out int requiredWheels)
+    {
+        EnsureLive();
+        ref VehicleEntry ve = ref ResolveValidVehicle(handle);
+        if (outWheels.Length > _nativeVehicleWheelStateScratch.Length)
+            _nativeVehicleWheelStateScratch = new NativePhysicsVehicleWheelState[Math.Max(outWheels.Length, 16)];
+        int count = _bridge!.ReadVehicleWheelStates(
+            ve.NativeHandle,
+            outWheels.IsEmpty ? Span<NativePhysicsVehicleWheelState>.Empty : _nativeVehicleWheelStateScratch.AsSpan(0, outWheels.Length),
+            out requiredWheels);
+        if (count <= 0) return count;
+        for (int i = 0; i < count; ++i)
+        {
+            ref readonly NativePhysicsVehicleWheelState ns = ref _nativeVehicleWheelStateScratch[i];
+            outWheels[i] = new Physics3DVehicleWheelState(
+                handle,
+                ns.WheelIndex,
+                new EntityRef(ns.VisualEntity.ToEntity(), ns.VisualEntityGeneration),
+                new Vector3(ns.WorldPosX, ns.WorldPosY, ns.WorldPosZ),
+                new Quaternion(ns.WorldRotX, ns.WorldRotY, ns.WorldRotZ, ns.WorldRotW),
+                new Vector3(ns.ContactPtX, ns.ContactPtY, ns.ContactPtZ),
+                new Vector3(ns.ContactNormX, ns.ContactNormY, ns.ContactNormZ),
+                new EntityRef(ns.ContactEntity.ToEntity(), ns.ContactEntityGeneration),
+                ns.SuspensionLength,
+                ns.SteerAngleRadians,
+                ns.RotationAngleRadians,
+                ns.AngularVelocity,
+                ns.LongitudinalSlip,
+                ns.LateralSlip,
+                (Physics3DVehicleWheelStateFlags)ns.Flags);
+        }
+        return count;
     }
 
     public void DestroyBody(Physics3DBodyHandle handle)
@@ -1225,6 +1506,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         FlushPendingCommands();
         FlushPendingCharacterControls();
         FlushPendingJointControls();
+        FlushPendingVehicleControls();
         _bridge!.Step(fixedDt, tickIndex);
 
         int count = _bridge.ReadChanges(ref _nativeStateScratch);
@@ -1317,6 +1599,10 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         {
             world.SetTransforms(_syncGuids.AsSpan(0, syncCount), _syncTransforms.AsSpan(0, syncCount));
         }
+
+        // Refresh vehicles & writeback synced child visual wheels and ragdoll limbs AFTER parent chassis transforms are updated.
+        RefreshVehicleStatesFromNative();
+        SyncSecondaryVisualTransforms(world);
 
         // Read deterministic Contact & Trigger events and publish pure-unmanaged structs onto IEventBus (Spec 0348 R4 / ADR 0382 D4).
         int eventCount = _bridge.ReadEvents(ref _nativeEventScratch);
@@ -1471,7 +1757,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                 e.PendingDestroy = false;
                 e.CreatedInNative = false;
                 e.NativeHandle = default;
-                DetachManagedJointsForBody(new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation));
+                var destroyedBody = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation);
+                DetachManagedVehiclesForBody(destroyedBody);
+                DetachManagedJointsForBody(destroyedBody);
                 if (_freeSlotCount == _freeSlots.Length) Array.Resize(ref _freeSlots, _freeSlots.Length * 2);
                 _freeSlots[_freeSlotCount++] = slot;
             }
@@ -1727,6 +2015,208 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         if (!je.Occupied || je.Generation != handle.Generation)
             throw new ArgumentException($"Invalid or stale Physics3DJointHandle ({handle}).", nameof(handle));
         return ref je;
+    }
+
+    private void FlushPendingVehicleControls()
+    {
+        if (_vehicleEntryCount == 0) return;
+        int count = 0;
+        for (int i = 0; i < _vehicleEntryCount; ++i)
+        {
+            ref VehicleEntry ve = ref _vehicleEntries[i];
+            if (!ve.Occupied || !ve.HasPendingControl) continue;
+            if (count == _flushVehicleControlScratch.Length)
+                Array.Resize(ref _flushVehicleControlScratch, _flushVehicleControlScratch.Length * 2);
+            _flushVehicleControlScratch[count++] = ve.PendingControl;
+            ve.HasPendingControl = false;
+        }
+        if (count > 0)
+        {
+            _bridge!.SetVehicleControls(_flushVehicleControlScratch.AsSpan(0, count));
+        }
+    }
+
+    private void RefreshVehicleStatesFromNative()
+    {
+        if (_bridge is null || !_bridge.SupportsP4B || _vehicleEntryCount == 0)
+        {
+            _lastVehicleStateCount = 0;
+            return;
+        }
+        int vehCount = _bridge.ReadVehicleStates(ref _nativeVehicleStateScratch);
+        if (_lastVehicleStates.Length < vehCount)
+            _lastVehicleStates = new Physics3DVehicleState[Math.Max(vehCount, _lastVehicleStates.Length * 2)];
+        int outIdx = 0;
+        for (int i = 0; i < vehCount; ++i)
+        {
+            ref readonly NativePhysicsVehicleState ns = ref _nativeVehicleStateScratch[i];
+            int managedSlot = (ns.Vehicle.Slot < (uint)_nativeVehicleSlotToManaged.Length)
+                ? _nativeVehicleSlotToManaged[ns.Vehicle.Slot]
+                : -1;
+            if (managedSlot < 0 || managedSlot >= _vehicleEntryCount || !_vehicleEntries[managedSlot].Occupied) continue;
+
+            ref VehicleEntry ve = ref _vehicleEntries[managedSlot];
+            var handle = new Physics3DVehicleHandle(_managedWorldId, (uint)managedSlot, ve.Generation);
+            var st = new Physics3DVehicleState(
+                handle,
+                TranslateNativeHandle(ns.ChassisBody),
+                new EntityRef(ns.ChassisEntity.ToEntity(), ns.ChassisEntityGeneration),
+                ns.TagId,
+                ns.WheelCount,
+                ns.GroundedWheelCount,
+                ns.SpeedMetersPerSecond,
+                ns.ForwardSpeedMetersPerSecond,
+                ns.EngineRpm,
+                ns.CurrentGear,
+                (Physics3DVehicleStateFlags)ns.Flags);
+            ve.CachedState = st;
+            _lastVehicleStates[outIdx++] = st;
+        }
+        _lastVehicleStateCount = outIdx;
+    }
+
+    private void SyncSecondaryVisualTransforms(IWorldView world)
+    {
+        if (_bridge is null || !_bridge.SupportsP4B) return;
+        int secCount = 0;
+
+        void AppendWorldPose(EntityGuid guid, Vector3 pos, Quaternion rot, Vector3 localScale)
+        {
+            if (guid.IsNil || !world.Exists(guid)) return;
+            if (secCount == _syncGuids.Length)
+            {
+                int next = Math.Max(secCount + 16, _syncGuids.Length * 2);
+                Array.Resize(ref _syncGuids, next);
+                Array.Resize(ref _syncTransforms, next);
+            }
+            _syncGuids[secCount] = guid;
+            if (world.TryGetParent(guid, out EntityGuid parentGuid) && !parentGuid.IsNil &&
+                world.TryGetWorldMatrix(parentGuid, out Matrix4x4 parentWorld))
+            {
+                Physics3DTransformMath.TryWorldPoseToParentLocal(pos, rot, in parentWorld, localScale, out _syncTransforms[secCount]);
+            }
+            else
+            {
+                _syncTransforms[secCount] = new TransformData(pos, Physics3DMath.QuaternionToAdr0050Euler(rot), localScale);
+            }
+            secCount++;
+        }
+
+        for (int i = 0; i < _vehicleEntryCount; ++i)
+        {
+            ref readonly VehicleEntry ve = ref _vehicleEntries[i];
+            if (!ve.Occupied || !ve.HasAnySyncedWheel || ve.WheelCount <= 0) continue;
+            if (_nativeVehicleWheelStateScratch.Length < ve.WheelCount)
+                _nativeVehicleWheelStateScratch = new NativePhysicsVehicleWheelState[Math.Max(ve.WheelCount, 16)];
+            int wCount = _bridge.ReadVehicleWheelStates(
+                ve.NativeHandle, _nativeVehicleWheelStateScratch.AsSpan(0, ve.WheelCount), out _);
+            for (int wi = 0; wi < wCount && wi < ve.WheelCount; ++wi)
+            {
+                if (!ve.SyncWheelFlags[wi]) continue;
+                ref readonly NativePhysicsVehicleWheelState ws = ref _nativeVehicleWheelStateScratch[wi];
+                AppendWorldPose(
+                    ws.VisualEntity.ToEntity(),
+                    new Vector3(ws.WorldPosX, ws.WorldPosY, ws.WorldPosZ),
+                    new Quaternion(ws.WorldRotX, ws.WorldRotY, ws.WorldRotZ, ws.WorldRotW),
+                    ve.WheelLocalScales[wi]);
+            }
+        }
+
+        for (int i = 0; i < _ragdollEntryCount; ++i)
+        {
+            ref readonly RagdollEntry re = ref _ragdollEntries[i];
+            if (!re.Occupied || !re.HasAnySyncedPart || re.PartCount <= 0) continue;
+            if (_nativeRagdollPartStateScratch.Length < re.PartCount)
+                _nativeRagdollPartStateScratch = new NativePhysicsRagdollPartState[Math.Max(re.PartCount, 64)];
+            int pCount = _bridge.ReadRagdollPoses(
+                re.NativeHandle, _nativeRagdollPartStateScratch.AsSpan(0, re.PartCount), out _);
+            for (int pi = 0; pi < pCount && pi < re.PartCount; ++pi)
+            {
+                if (!re.SyncPartFlags[pi]) continue;
+                ref readonly NativePhysicsRagdollPartState ps = ref _nativeRagdollPartStateScratch[pi];
+                if ((ps.Flags & 2u) == 0u) continue;
+                AppendWorldPose(
+                    ps.Entity.ToEntity(),
+                    new Vector3(ps.PosX, ps.PosY, ps.PosZ),
+                    new Quaternion(ps.RotX, ps.RotY, ps.RotZ, ps.RotW),
+                    re.PartLocalScales[pi]);
+            }
+        }
+
+        if (secCount > 0)
+        {
+            world.SetTransforms(_syncGuids.AsSpan(0, secCount), _syncTransforms.AsSpan(0, secCount));
+        }
+    }
+
+    private int AllocateRagdollSlot()
+    {
+        if (_freeRagdollSlotCount > 0) return _freeRagdollSlots[--_freeRagdollSlotCount];
+        if (_ragdollEntryCount == _ragdollEntries.Length) Array.Resize(ref _ragdollEntries, _ragdollEntries.Length * 2);
+        return _ragdollEntryCount++;
+    }
+
+    private ref RagdollEntry ResolveValidRagdoll(Physics3DRagdollHandle handle)
+    {
+        if (handle.WorldId != _managedWorldId || handle.Generation == 0u || handle.Slot >= (uint)_ragdollEntryCount)
+            throw new ArgumentException($"Invalid or stale Physics3DRagdollHandle ({handle}).", nameof(handle));
+        ref RagdollEntry re = ref _ragdollEntries[handle.Slot];
+        if (!re.Occupied || re.Generation != handle.Generation)
+            throw new ArgumentException($"Invalid or stale Physics3DRagdollHandle ({handle}).", nameof(handle));
+        return ref re;
+    }
+
+    private void ReleaseManagedVehicleSlot(int slot, NativePhysicsVehicleHandle native)
+    {
+        if (native.Slot < (uint)_nativeVehicleSlotToManaged.Length && _nativeVehicleSlotToManaged[native.Slot] == slot)
+            _nativeVehicleSlotToManaged[native.Slot] = -1;
+        ref VehicleEntry ve = ref _vehicleEntries[slot];
+        ve.Occupied = false;
+        ve.HasPendingControl = false;
+        ve.HasAnySyncedWheel = false;
+        ve.ChassisBody = default;
+        ve.NativeHandle = default;
+        if (_freeVehicleSlotCount == _freeVehicleSlots.Length)
+            Array.Resize(ref _freeVehicleSlots, _freeVehicleSlots.Length * 2);
+        _freeVehicleSlots[_freeVehicleSlotCount++] = slot;
+    }
+
+    private void DetachManagedVehiclesForBody(Physics3DBodyHandle body)
+    {
+        for (int i = 0; i < _vehicleEntryCount; ++i)
+        {
+            if (!_vehicleEntries[i].Occupied) continue;
+            if (_vehicleEntries[i].ChassisBody == body)
+            {
+                ReleaseManagedVehicleSlot(i, _vehicleEntries[i].NativeHandle);
+            }
+        }
+    }
+
+    private int AllocateVehicleSlot()
+    {
+        if (_freeVehicleSlotCount > 0) return _freeVehicleSlots[--_freeVehicleSlotCount];
+        if (_vehicleEntryCount == _vehicleEntries.Length) Array.Resize(ref _vehicleEntries, _vehicleEntries.Length * 2);
+        return _vehicleEntryCount++;
+    }
+
+    private void EnsureNativeVehicleSlotMap(int needed)
+    {
+        if (_nativeVehicleSlotToManaged.Length >= needed) return;
+        int oldLen = _nativeVehicleSlotToManaged.Length;
+        int next = Math.Max(needed, oldLen * 2);
+        Array.Resize(ref _nativeVehicleSlotToManaged, next);
+        Array.Fill(_nativeVehicleSlotToManaged, -1, oldLen, next - oldLen);
+    }
+
+    private ref VehicleEntry ResolveValidVehicle(Physics3DVehicleHandle handle)
+    {
+        if (handle.WorldId != _managedWorldId || handle.Generation == 0u || handle.Slot >= (uint)_vehicleEntryCount)
+            throw new ArgumentException($"Invalid or stale Physics3DVehicleHandle ({handle}).", nameof(handle));
+        ref VehicleEntry ve = ref _vehicleEntries[handle.Slot];
+        if (!ve.Occupied || ve.Generation != handle.Generation)
+            throw new ArgumentException($"Invalid or stale Physics3DVehicleHandle ({handle}).", nameof(handle));
+        return ref ve;
     }
 
     private void Enqueue(uint kind, uint slot, uint gen, in NativePhysicsCommandV3 nativeCmd)
