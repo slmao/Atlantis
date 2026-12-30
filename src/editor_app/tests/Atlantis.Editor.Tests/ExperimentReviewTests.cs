@@ -202,10 +202,37 @@ public static partial class Program
             var soHum = outpostModel.CommitHumanTransformEdit("35100000-0000-4000-8000-000000000302", position: new[] { 5.1f, 0.5f, 4.9f }, requestKey: "rc08-human-v2");
             Check(soHum.Ok && outpostModel.Active!.ActiveVersion == 2, "RC-08 SignalOutpost owner edit commits v2");
             Check(outpostModel.SelectCandidate(soProp.CandidateId).Ok
+                && outpostModel.IsInspectingReadOnlySnapshot
                 && outpostModel.Diagnostics?.RebaseDiff is { FromVersion: 1, ToVersion: 2, ChangedEntities.Count: 1 },
-                "RC-08 selecting stale SignalOutpost candidate populates Diagnostics.RebaseDiff automatically");
+                "RC-08 selecting stale SignalOutpost candidate marks view read-only and populates Diagnostics.RebaseDiff");
+
+            // B02: Historical version & stale candidate views are strictly read-only; partial edits on active preserve untouched fields.
+            var staleEditAttempt = outpostModel.ProposeWritableEntityEdit("35100000-0000-4000-8000-000000000301", position: new[] { -3.0f, 0.5f, 4.0f });
+            Check(!staleEditAttempt.Ok && staleEditAttempt.Code == "EX_STALE_BASE_VERSION",
+                $"B02 stale candidate edit must fail EX_STALE_BASE_VERSION, got {staleEditAttempt.Code}");
+
+            string b02WsDir = Path.Combine(tmpRoot, "b02_history_ws");
+            var b02Model = new ExperimentReviewWorkspaceModel();
+            Check(b02Model.InitWorkspaceFromProject(sampleDir, b02WsDir).Ok, "B02 init Tidefront workspace");
+            b02Model.SelectEntity(ErBuoyNorthGuid);
+            Check(b02Model.CommitHumanTransformEdit(ErBuoyNorthGuid, position: new[] { 5f, 0.4f, -2.5f }, scale: new[] { 2f, 2f, 2f }, requestKey: "b02-v2").Ok
+                && b02Model.Active!.ActiveVersion == 2, "B02 commit active v2 with X=5, scale=2");
+            Check(b02Model.SelectHistoricalVersion(1).Ok && b02Model.IsInspectingReadOnlySnapshot, "B02 select historical v1 marks read-only");
+            var histTrs = b02Model.GetSelectedEntityNode()!.LocalTrs;
+            var histCommit = b02Model.CommitHumanTransformEdit(ErBuoyNorthGuid, histTrs.Position, new[] { 0f, 1.1f, 0f }, histTrs.Scale, requestKey: "b02-stale-hist");
+            Check(!histCommit.Ok && histCommit.Code == "EX_STALE_BASE_VERSION" && b02Model.Active!.ActiveVersion == 2,
+                $"B02 historical v1 commit refused with EX_STALE_BASE_VERSION, got {histCommit.Code}");
+            Check(b02Model.SelectHistoricalVersion(null).Ok && !b02Model.IsInspectingReadOnlySnapshot, "B02 switch back to active v2");
+            var wrongVerCommit = b02Model.CommitHumanTransformEdit(ErBuoyNorthGuid, rotation: new[] { 0f, 1.1f, 0f }, expectedSourceVersion: 1);
+            Check(!wrongVerCommit.Ok && wrongVerCommit.Code == "EX_STALE_BASE_VERSION", "B02 mismatched expectedSourceVersion refused");
+            var rotOnlyCommit = b02Model.CommitHumanTransformEdit(ErBuoyNorthGuid, rotation: new[] { 0f, 1.1f, 0f }, requestKey: "b02-v3-rot", expectedSourceVersion: 2, expectedSourceDigest: b02Model.Active!.ContentDigest);
+            Check(rotOnlyCommit.Ok && b02Model.Active!.ActiveVersion == 3, $"B02 active rotation-only commit succeeds ({rotOnlyCommit.Message})");
+            var v3Trs = b02Model.GetSelectedEntityNode()!.LocalTrs;
+            Check(MathF.Abs(v3Trs.Position[0] - 5f) < 1e-4f && MathF.Abs(v3Trs.RotationEulerYxz[1] - 1.1f) < 1e-4f && MathF.Abs(v3Trs.Scale[0] - 2f) < 1e-4f,
+                $"B02 v3 preserves X=5 & scale=2 while updating rotY=1.1, got X={v3Trs.Position[0]} rotY={v3Trs.RotationEulerYxz[1]} scl={v3Trs.Scale[0]}");
 
             // PT-08 (Spec 0353 R4/R5): ExperimentReviewWorkspaceModel runs playtest triage, flags HasAnomaly on ProtectionOverlay, and executes propose-only RunAutoRepair.
+            Check(outpostModel.SelectCandidate(null).Ok, "PT-08 return to active v2 before proposing new candidate");
             var soBadProp = outpostModel.ProposeWritableEntityEdit("35100000-0000-4000-8000-000000000301", position: new[] { 0.4f, 1.5f, -4.0f });
             Check(soBadProp.Ok && soBadProp.CandidateId is not null, "PT-08 SignalOutpost clearance-violating candidate proposed at v2");
             string soBadCandId = soBadProp.CandidateId!;

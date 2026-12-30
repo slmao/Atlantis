@@ -32,9 +32,15 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
     private readonly Button _importIntentBtn;
 
     private WebObjectMapNode? _currentNode;
+    private bool _isReadOnlySnapshot;
+    private int? _boundSourceVersion;
+    private string? _boundSourceDigest;
+    private string[] _initialPosText = { "", "", "" };
+    private string[] _initialRotText = { "", "", "" };
+    private string[] _initialSclText = { "", "", "" };
 
-    public event Action<string, float[], float[], float[]>? ProposeEditRequested;
-    public event Action<string, float[], float[], float[]>? HumanCommitRequested;
+    public event Action<string, float[]?, float[]?, float[]?, int?, string?>? ProposeEditRequested;
+    public event Action<string, float[]?, float[]?, float[]?, int?, string?>? HumanCommitRequested;
     public event Action? ExportWebRequested;
     public event Action<bool>? ImportWebIntentRequested;
 
@@ -99,6 +105,11 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
     public void Bind(ExperimentReviewWorkspaceModel model)
     {
         _currentNode = model.GetSelectedEntityNode();
+        _isReadOnlySnapshot = model.IsInspectingReadOnlySnapshot;
+        _boundSourceVersion = model.InspectedHistoricalVersion ?? model.SelectedCandidate?.Manifest.BaseVersion ?? model.Active?.ActiveVersion;
+        _boundSourceDigest = model.InspectedHistoricalVersion.HasValue
+            ? model.InspectedObjectMap?.Provenance.ContentDigest
+            : (model.SelectedCandidate?.Manifest.BaseDigest ?? model.Active?.ContentDigest);
         _exportWebBtn.IsEnabled = model.IsOpen;
         _importIntentBtn.IsEnabled = model.IsOpen;
 
@@ -108,9 +119,9 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
             _entityGuidText.Text = "";
             _modePillHost.Child = null;
             _policyDetails.Text = "Select an entity on the 2D protection map.";
-            SetVec3(_posBoxes, null);
-            SetVec3(_rotBoxes, null);
-            SetVec3(_sclBoxes, null);
+            _initialPosText = SetVec3(_posBoxes, null);
+            _initialRotText = SetVec3(_rotBoxes, null);
+            _initialSclText = SetVec3(_sclBoxes, null);
         }
         else
         {
@@ -126,11 +137,12 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
 
             string locksText = _currentNode.Locks.Count > 0 ? $"Locks: {string.Join(", ", _currentNode.Locks)}" : "Locks: none";
             string fieldsText = _currentNode.AllowedFields.Count > 0 ? $"Allowed: {string.Join(", ", _currentNode.AllowedFields)}" : "Allowed: none";
-            _policyDetails.Text = $"{locksText}\n{fieldsText}\nComponents: {_currentNode.Components.Count}";
+            string roNote = _isReadOnlySnapshot ? "\nRead-only snapshot (switch to Active to edit)" : "";
+            _policyDetails.Text = $"{locksText}\n{fieldsText}\nComponents: {_currentNode.Components.Count}{roNote}";
 
-            SetVec3(_posBoxes, _currentNode.LocalTrs.Position);
-            SetVec3(_rotBoxes, _currentNode.LocalTrs.RotationEulerYxz);
-            SetVec3(_sclBoxes, _currentNode.LocalTrs.Scale);
+            _initialPosText = SetVec3(_posBoxes, _currentNode.LocalTrs.Position);
+            _initialRotText = SetVec3(_rotBoxes, _currentNode.LocalTrs.RotationEulerYxz);
+            _initialSclText = SetVec3(_sclBoxes, _currentNode.LocalTrs.Scale);
         }
 
         _diffSummary.Text = FormatDiff(model.SelectedDiffOverlay, model.Diagnostics, model.SelectedPlaytestTriage);
@@ -139,7 +151,7 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
 
     private void UpdateEditButtons()
     {
-        bool hasNode = _currentNode is not null;
+        bool hasNode = _currentNode is not null && !_isReadOnlySnapshot;
         bool isWritable = hasNode && string.Equals(_currentNode!.ProtectionMode, "writable", StringComparison.Ordinal);
         bool ownerOverride = _ownerOverrideCheck.IsChecked == true;
 
@@ -153,16 +165,22 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
 
     private void OnProposeClicked()
     {
-        if (_currentNode is null) return;
-        if (!TryReadVec3(_posBoxes, out var p) || !TryReadVec3(_rotBoxes, out var r) || !TryReadVec3(_sclBoxes, out var s)) return;
-        ProposeEditRequested?.Invoke(_currentNode.EntityGuid, p, r, s);
+        if (_currentNode is null || _isReadOnlySnapshot) return;
+        if (!TryReadChangedVec3(_posBoxes, _initialPosText, out var p)
+            || !TryReadChangedVec3(_rotBoxes, _initialRotText, out var r)
+            || !TryReadChangedVec3(_sclBoxes, _initialSclText, out var s)) return;
+        if (p is null && r is null && s is null) return;
+        ProposeEditRequested?.Invoke(_currentNode.EntityGuid, p, r, s, _boundSourceVersion, _boundSourceDigest);
     }
 
     private void OnHumanCommitClicked()
     {
-        if (_currentNode is null) return;
-        if (!TryReadVec3(_posBoxes, out var p) || !TryReadVec3(_rotBoxes, out var r) || !TryReadVec3(_sclBoxes, out var s)) return;
-        HumanCommitRequested?.Invoke(_currentNode.EntityGuid, p, r, s);
+        if (_currentNode is null || _isReadOnlySnapshot) return;
+        if (!TryReadChangedVec3(_posBoxes, _initialPosText, out var p)
+            || !TryReadChangedVec3(_rotBoxes, _initialRotText, out var r)
+            || !TryReadChangedVec3(_sclBoxes, _initialSclText, out var s)) return;
+        if (p is null && r is null && s is null) return;
+        HumanCommitRequested?.Invoke(_currentNode.EntityGuid, p, r, s, _boundSourceVersion, _boundSourceDigest);
     }
 
     private static string FormatDiff(
@@ -253,21 +271,38 @@ public sealed class ExperimentReviewInspectorPanel : UserControl
         return g;
     }
 
-    private static void SetVec3(TextBox[] boxes, float[]? vals)
+    private static string[] SetVec3(TextBox[] boxes, float[]? vals)
     {
+        var texts = new string[3];
         for (int i = 0; i < 3; ++i)
-            boxes[i].Text = vals is not null && vals.Length == 3 ? vals[i].ToString("0.###", CultureInfo.InvariantCulture) : "";
+        {
+            texts[i] = vals is not null && vals.Length == 3 ? vals[i].ToString("0.###", CultureInfo.InvariantCulture) : "";
+            boxes[i].Text = texts[i];
+        }
+        return texts;
     }
 
-    private static bool TryReadVec3(TextBox[] boxes, out float[] vec)
+    private static bool TryReadChangedVec3(TextBox[] boxes, string[] initialTexts, out float[]? vec)
     {
-        vec = new float[3];
+        vec = null;
+        bool changed = false;
+        for (int i = 0; i < 3; ++i)
+        {
+            if (!string.Equals(boxes[i].Text ?? "", initialTexts[i], StringComparison.Ordinal))
+            {
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) return true;
+        var arr = new float[3];
         for (int i = 0; i < 3; ++i)
         {
             if (!float.TryParse(boxes[i].Text, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) || !float.IsFinite(v))
                 return false;
-            vec[i] = v;
+            arr[i] = v;
         }
+        vec = arr;
         return true;
     }
 }

@@ -487,7 +487,7 @@ public static class ExperimentPatchCodec
         if (root.ValueKind != JsonValueKind.Object)
             return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Fail("EX_INVALID_PATCH_JSON", "Combined patch must be a JSON object.");
 
-        int? baseVer = fallbackBaseVersion;
+        int? explicitOuterBase = null;
         JsonElement? waveEl = null;
         JsonElement? sceneEl = null;
 
@@ -498,7 +498,7 @@ public static class ExperimentPatchCodec
                 case "baseVersion":
                     if (!TryReadInt(prop.Value, out int bv))
                         return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Fail("EX_INVALID_PATCH_JSON", "baseVersion must be an integer.", "baseVersion");
-                    baseVer = bv;
+                    explicitOuterBase = bv;
                     break;
                 case "wavePatch":
                     if (prop.Value.ValueKind != JsonValueKind.Null) waveEl = prop.Value;
@@ -511,6 +511,13 @@ public static class ExperimentPatchCodec
             }
         }
 
+        if (fallbackBaseVersion.HasValue && explicitOuterBase.HasValue && explicitOuterBase.Value != fallbackBaseVersion.Value)
+            return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Fail(
+                "EX_STALE_BASE_VERSION",
+                $"Combined patch baseVersion={explicitOuterBase.Value} conflicts with expectedVersion={fallbackBaseVersion.Value}.",
+                "baseVersion");
+
+        int? baseVer = explicitOuterBase ?? fallbackBaseVersion;
         if (!baseVer.HasValue)
             return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Fail("EX_INVALID_PATCH_JSON", "baseVersion is required.", "baseVersion");
 
@@ -519,6 +526,11 @@ public static class ExperimentPatchCodec
         {
             var wr = ParseWavePatch(waveEl.Value, baseVer.Value);
             if (!wr.Ok) return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Fail(wr.Code, wr.Message, wr.FieldPath, wr.ConflictTick, wr.ConflictEntity);
+            if (wr.Data!.BaseVersion != baseVer.Value)
+                return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Fail(
+                    "EX_STALE_BASE_VERSION",
+                    $"Nested wavePatch.baseVersion={wr.Data.BaseVersion} conflicts with combined baseVersion={baseVer.Value}.",
+                    "wavePatch.baseVersion");
             waveReq = wr.Data;
         }
         ScenePatchRequest? sceneReq = null;
@@ -526,6 +538,11 @@ public static class ExperimentPatchCodec
         {
             var sr = ParseScenePatch(sceneEl.Value, baseVer.Value);
             if (!sr.Ok) return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Fail(sr.Code, sr.Message, sr.FieldPath, sr.ConflictTick, sr.ConflictEntity);
+            if (sr.Data!.BaseVersion != baseVer.Value)
+                return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Fail(
+                    "EX_STALE_BASE_VERSION",
+                    $"Nested scenePatch.baseVersion={sr.Data.BaseVersion} conflicts with combined baseVersion={baseVer.Value}.",
+                    "scenePatch.baseVersion");
             sceneReq = sr.Data;
         }
         return WorkspaceResult<(int, WavePatchRequest?, ScenePatchRequest?)>.Success((baseVer.Value, waveReq, sceneReq));
