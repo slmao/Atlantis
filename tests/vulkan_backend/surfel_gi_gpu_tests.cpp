@@ -1742,6 +1742,72 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     CHECK(darkRelSum / double(darkCnt) >= 0.65);
   }
 
+  // 12. Spec 0363 / ADR 0396 (Wave 18): Pure GI Emissive Card explicit Stokes + BOM-DDA NEE with bit-2 deduplication:
+  //     zero direct-light leak, smooth cyan indirect bounce, zero double-counting, and crisp baffle shadow occlusion.
+  {
+    // Closed neutral room + opaque center baffle at x in [-0.25, 0.25], z in [-2.6, -0.2] + Pure GI Card on right
+    // at (1.4, 0.1, 0.4) in XY plane facing back wall (bit 2 = kSurfaceVoxelFlagPureGiCard | bit 0 = doubleSided = 5U).
+    const std::array<RoomBox, 6> neeSlabs{{
+        {.bmin = {-3.1f, -2.15f, -3.1f}, .bmax = {3.1f, -1.95f, 3.1f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.1f, -2.0f, -3.15f}, .bmax = {3.1f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.15f, -2.0f, -3.1f}, .bmax = {-2.95f, 2.0f, 3.1f}, .normal = {1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {2.95f, -2.0f, -3.1f}, .bmax = {3.15f, 2.0f, 3.1f}, .normal = {-1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-0.25f, -2.0f, -2.6f}, .bmax = {0.25f, 2.0f, -0.2f}, .normal = {1, 0, 0}, .albedo = {0.25f, 0.25f, 0.25f}, .flags = 1U},
+        {.bmin = {0.75f, -0.50f, 0.34f}, .bmax = {2.05f, 0.70f, 0.46f}, .normal = {0, 0, -1},
+         .albedo = {0.0f, 0.0f, 0.0f}, .emissive = {0.10f, 8.0f, 10.0f}, .flags = 5U},
+    }};
+    const auto neeUpload = buildRoomSurfaceCache(cfg, neeSlabs, 11U, 14U);
+    std::array<AreaLightGpu, 1> pureGiCard{{
+        AreaLightGpu{
+            .centerAndHalfW = {1.4f, 0.1f, 0.4f, 0.65f},
+            .rightAndHalfH = {1.0f, 0.0f, 0.0f, 0.60f},
+            .upAndRange = {0.0f, 1.0f, 0.0f, 9.0f},
+            .colorAndFlags = {0.10f, 8.0f, 10.0f,
+                              std::bit_cast<float>(kAreaLightFlagAffectGi | kAreaLightFlagTwoSided)},
+        },
+    }};
+
+    const auto neeFinal =
+        runSurfelFrames(neeUpload, drawsNoBaffle, camFront, 11U, 12, lightsOff, WorldProbeDebugMode::Final, -1.0f,
+                        false, DiffuseGiLightingChange::None, pureGiCard);
+    const auto neeGi =
+        runSurfelFrames(neeUpload, drawsNoBaffle, camFront, 11U, 2, lightsOff, WorldProbeDebugMode::GiOnly, -1.0f,
+                        false, DiffuseGiLightingChange::None, pureGiCard);
+
+    for (const auto& px : neeGi) {
+      REQUIRE((std::isfinite(px[0]) && std::isfinite(px[1]) && std::isfinite(px[2])));
+    }
+
+    // Right back wall (x=[105..130], y=[45..75]) directly sees the Pure GI Card; left back wall (x=[28..52], y=[45..75])
+    // is shadowed behind the opaque center baffle.
+    const auto litFinal = regionMean(neeFinal, kExt, 105, 45, 130, 75);
+    const auto litGi = regionMean(neeGi, kExt, 105, 45, 130, 75);
+    const auto shadowGi = regionMean(neeGi, kExt, 28, 45, 52, 75);
+    INFO("Wave 18 NEE litGi=(" << litGi[0] << "," << litGi[1] << "," << litGi[2] << ") shadowGi=(" << shadowGi[0]
+                                << "," << shadowGi[1] << "," << shadowGi[2] << ") litFinalB=" << litFinal[2]);
+    // Strong cyan indirect bounce on unoccluded side, zero direct-light leak (Final <= GiOnly, unlike AffectDirect).
+    CHECK(litGi[2] > 0.18f);
+    CHECK(litGi[2] < 0.36f);  // Matches analytical Stokes physical bound (~0.26-0.31), no energy blow-up.
+    CHECK(litGi[2] > litGi[0] * 3.0f);
+    CHECK(litGi[1] > litGi[0] * 2.5f);
+    CHECK(litFinal[2] <= litGi[2] + 0.02f);
+    CHECK(litFinal[2] > 0.12f);
+    // Clear BOM-DDA shadow behind opaque center baffle.
+    CHECK(shadowGi[2] < litGi[2] * 0.45f);
+
+    // Falsifiable zero-double-counting proof: omitting bit-2 tag (flags=1U) with NEE active double-counts card
+    // emission and inflates brightness strictly above bit-2-tagged `litGi`.
+    auto neeSlabsUnstripped = neeSlabs;
+    neeSlabsUnstripped[5].flags = 1U;
+    const auto unstrippedUpload = buildRoomSurfaceCache(cfg, neeSlabsUnstripped, 12U, 15U);
+    const auto unstrippedGi =
+        runSurfelFrames(unstrippedUpload, drawsNoBaffle, camFront, 12U, 12, lightsOff, WorldProbeDebugMode::GiOnly,
+                        -1.0f, false, DiffuseGiLightingChange::None, pureGiCard);
+    const auto unstrippedLit = regionMean(unstrippedGi, kExt, 105, 45, 130, 75);
+    INFO("Wave 18 bit-2 deduplication check: strippedB=" << litGi[2] << " unstrippedB=" << unstrippedLit[2]);
+    CHECK(litGi[2] < unstrippedLit[2] - 0.04f);
+  }
+
   // Clean GPU teardown.
   view = {};
   REQUIRE(gpu.waitIdle().isOk());

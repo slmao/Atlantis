@@ -933,3 +933,32 @@ TEST_CASE("Spec 0362 (Wave 17B) B-01..B-06: Surfel concentration, instability, r
   CHECK(jumpPhase3.runSupp);
   CHECK_FALSE(jumpPhase3.rearm);
 }
+
+TEST_CASE("Spec 0363 (Wave 18): Pure GI card NEE ray-budget schedule and lighting snapshot digest",
+          "[renderer][diffuse_gi][surfel]") {
+  // Verify workgroup-parallel NEE ray schedule caps BOM-DDA traces per thread <= 4 across all 1..16 Pure GI Cards.
+  for (std::uint32_t neeCount = 1U; neeCount <= kMaxAreaLights; ++neeCount) {
+    const std::uint32_t raysPerCard = (neeCount <= 4U) ? 16U : ((neeCount <= 8U) ? 8U : 4U);
+    const std::uint32_t cardsPerBatch = 16U / raysPerCard;
+    const std::uint32_t batchCount = (neeCount + cardsPerBatch - 1U) / cardsPerBatch;
+    CHECK(batchCount <= 4U);
+    CHECK(cardsPerBatch * batchCount >= neeCount);
+    if (neeCount <= 4U) CHECK(raysPerCard == 16U);
+    else if (neeCount <= 8U) CHECK(raysPerCard == 8U);
+    else CHECK(raysPerCard == 4U);
+  }
+
+  // Pure GI Card add/remove triggers Step; in-place move/recolor (same count, changed digest) triggers Continuous.
+  DiffuseGiLightingSnapshot s0{};
+  s0.areaLightCount = 0U;
+  s0.areaLightDigest = 0ULL;
+  DiffuseGiLightingSnapshot s1 = s0;
+  s1.areaLightCount = 2U;
+  s1.areaLightDigest = 0x123456789ABCDEF0ULL;
+  CHECK(classifyDiffuseGiLightingChange(s0, s1) == DiffuseGiLightingChange::Step);
+
+  DiffuseGiLightingSnapshot s2 = s1;
+  s2.areaLightDigest = 0xFEDCBA9876543210ULL;
+  CHECK(classifyDiffuseGiLightingChange(s1, s2) == DiffuseGiLightingChange::Continuous);
+  CHECK(classifyDiffuseGiLightingChange(s2, s2) == DiffuseGiLightingChange::None);
+}

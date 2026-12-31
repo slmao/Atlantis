@@ -85,6 +85,7 @@ struct StaticVoxelInstance {
   std::array<float, 3> linearEmissive{0.0f, 0.0f, 0.0f};
   bool pureMetal = false;
   bool doubleSided = false;
+  bool isPureGiCard = false;  // Spec 0363 / ADR 0396 D2: tags voxel bit 2 for Surfel NEE deduplication.
   // Optional non-zero key for synthetic GI emitters (e.g., Spec 0342 pure Emissive Cards) outside ecs::World.
   std::uint64_t syntheticKey = 0;
 };

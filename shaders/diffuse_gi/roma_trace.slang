@@ -147,12 +147,12 @@ bool bomPointToVoxel(StructuredBuffer<uint> bomWords, float3 p, float3 center, f
     return true;
 }
 
-// O(1) prefix-sum + popcount surface record lookup with surface normal output (Spec 0265 / ADR 0302 D2).
-float4 lookupSurfaceCacheVoxelWithNormal(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
-                                         StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
-                                         StructuredBuffer<uint> surfaceLitRadiance,
-                                         int3 v, uint n, uint wpc, uint maxRecords, float3 rayDir,
-                                         out float3 outSurfN) {
+// O(1) prefix-sum + popcount surface record lookup with surface normal output & optional Pure-GI-card emission strip.
+float4 lookupSurfaceCacheVoxelWithNormalEx(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
+                                           StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
+                                           StructuredBuffer<uint> surfaceLitRadiance,
+                                           int3 v, uint n, uint wpc, uint maxRecords, float3 rayDir,
+                                           bool stripPureGiCardEmissive, out float3 outSurfN) {
     outSurfN = float3(0.0);
     if (v.x < 0 || v.y < 0 || v.z < 0 || v.x >= int(n) || v.y >= int(n) || v.z >= int(n)) return float4(0.0);
     uint colIdx = uint(v.x) + n * uint(v.y);
@@ -184,27 +184,71 @@ float4 lookupSurfaceCacheVoxelWithNormal(StructuredBuffer<uint> bomWords, Struct
         return float4(0.0, 0.0, 0.0, 0.65);
     }
     float3 rad = unpackRgb9e5(surfaceLitRadiance[recIdx]);
+    if (stripPureGiCardEmissive && (flags & kSurfaceVoxelFlagPureGiCard) != 0u) {
+        // Spec 0363 / ADR 0396 D2: strip card direct emission handled analytically by NEE; keep mixed wall bounce.
+        rad = max(rad - unpackRgb9e5(st.emissiveRgb9e5), float3(0.0));
+    }
     if (!all(isfinite(rad))) rad = float3(0.0);
     float conf = conflict ? 0.6 : 1.0;
     return float4(max(rad, float3(0.0)), conf);
 }
 
+float4 lookupSurfaceCacheVoxelWithNormal(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
+                                         StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
+                                         StructuredBuffer<uint> surfaceLitRadiance,
+                                         int3 v, uint n, uint wpc, uint maxRecords, float3 rayDir,
+                                         out float3 outSurfN) {
+    return lookupSurfaceCacheVoxelWithNormalEx(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                               v, n, wpc, maxRecords, rayDir, false, outSurfN);
+}
+
 // O(1) prefix-sum + popcount surface record lookup (Spec 0265 / ADR 0302 D2).
+float4 lookupSurfaceCacheVoxelEx(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
+                                 StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
+                                 StructuredBuffer<uint> surfaceLitRadiance,
+                                 int3 v, uint n, uint wpc, uint maxRecords, float3 rayDir,
+                                 bool stripPureGiCardEmissive) {
+    float3 ignoredN;
+    return lookupSurfaceCacheVoxelWithNormalEx(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                               v, n, wpc, maxRecords, rayDir, stripPureGiCardEmissive, ignoredN);
+}
+
 float4 lookupSurfaceCacheVoxel(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
                                StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
                                StructuredBuffer<uint> surfaceLitRadiance,
                                int3 v, uint n, uint wpc, uint maxRecords, float3 rayDir) {
-    float3 ignoredN;
-    return lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
-                                             v, n, wpc, maxRecords, rayDir, ignoredN);
+    return lookupSurfaceCacheVoxelEx(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                     v, n, wpc, maxRecords, rayDir, false);
+}
+
+// Spec 0363 / ADR 0396 D3: O(1) bit-2 Pure GI Card shell check for shadow-ray self-occlusion guard.
+bool voxelHasPureGiCardFlag(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
+                            StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
+                            int3 v, uint n, uint wpc, uint maxRecords) {
+    if (v.x < 0 || v.y < 0 || v.z < 0 || v.x >= int(n) || v.y >= int(n) || v.z >= int(n)) return false;
+    uint colIdx = uint(v.x) + n * uint(v.y);
+    uint base = colIdx * wpc;
+    uint zWord = uint(v.z) >> 5u;
+    uint zBit = uint(v.z) & 31u;
+    if (((bomWords[base + zWord] >> zBit) & 1u) == 0u) return false;
+    uint rank = 0u;
+    for (uint w = 0u; w < 4u; ++w) {
+        if (w >= zWord) break;
+        rank += countbits(bomWords[base + w]);
+    }
+    uint lowMask = zBit > 0u ? ((1u << zBit) - 1u) : 0u;
+    rank += countbits(bomWords[base + zWord] & lowMask);
+    uint recIdx = columnOffsets[colIdx] + rank;
+    if (recIdx >= maxRecords) return false;
+    return (((surfaceStatic[recIdx].albedoAndFlags >> 24u) & kSurfaceVoxelFlagPureGiCard) != 0u);
 }
 
 // Front-to-back 2Z source-voxel verification for ROMA hits or direct voxel lookup for BOM-DDA.
-float4 evaluateSurfaceCacheHit(WorldProbeParams params, RomaAxisGpu axis, RomaTraceHit hit, int signDir,
-                               float3 rayDir, StructuredBuffer<uint> bomWords,
-                               StructuredBuffer<uint> columnOffsets,
-                               StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
-                               StructuredBuffer<uint> surfaceLitRadiance) {
+float4 evaluateSurfaceCacheHitEx(WorldProbeParams params, RomaAxisGpu axis, RomaTraceHit hit, int signDir,
+                                 float3 rayDir, StructuredBuffer<uint> bomWords,
+                                 StructuredBuffer<uint> columnOffsets,
+                                 StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
+                                 StructuredBuffer<uint> surfaceLitRadiance, bool stripPureGiCardEmissive) {
     uint n = params.romaInfo.x;
     uint wpc = params.romaInfo.y;
     uint maxRecords = params.surfaceCacheInfo.x;
@@ -227,6 +271,15 @@ float4 evaluateSurfaceCacheHit(WorldProbeParams params, RomaAxisGpu axis, RomaTr
             return float4(0.0);
         }
     }
-    return lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
-                                   voxel, n, wpc, maxRecords, rayDir);
+    return lookupSurfaceCacheVoxelEx(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                     voxel, n, wpc, maxRecords, rayDir, stripPureGiCardEmissive);
+}
+
+float4 evaluateSurfaceCacheHit(WorldProbeParams params, RomaAxisGpu axis, RomaTraceHit hit, int signDir,
+                               float3 rayDir, StructuredBuffer<uint> bomWords,
+                               StructuredBuffer<uint> columnOffsets,
+                               StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
+                               StructuredBuffer<uint> surfaceLitRadiance) {
+    return evaluateSurfaceCacheHitEx(params, axis, hit, signDir, rayDir, bomWords, columnOffsets,
+                                     surfaceStatic, surfaceLitRadiance, false);
 }

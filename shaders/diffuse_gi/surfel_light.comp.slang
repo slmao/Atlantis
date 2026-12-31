@@ -1,6 +1,7 @@
-// Spec 0290 / ADR 0326: Budgeted world-seeded Surfel lighting (16-ray ROMA-2Z + Wave 7B cosine BOM-DDA + Wave 9A Far).
+// Spec 0290 / ADR 0326: Budgeted world-seeded Surfel lighting (16-ray ROMA-2Z + Wave 7B cosine BOM-DDA + Wave 9A Far + Wave 18 Pure-GI Card NEE).
 #include "surfel_common.slang"
 #include "roma_trace.slang"
+#include "../common/local_light_area.slang"
 
 [[vk::binding(0, 0)]] SamplerCube skyEnvCube;
 [[vk::binding(1, 0)]] StructuredBuffer<WorldProbeParams> worldParamsBuf;
@@ -24,6 +25,12 @@ groupshared float4 gRayBentAndVis[16];     // xyz = dir * w * vis, w = w * vis (
 groupshared float4 gRomaIrrAndSuppFlag;    // rgb = ROMA currIrr, w = 1 if run world-seeded cosine BOM-DDA
 groupshared float4 gRomaBentAndAo;         // xyz = ROMA bentN, w = ROMA bentAo
 groupshared uint gLightMeta;               // [0..2]=prevSticky, [8..14]=effRaw, b16=highVar, b17=prevKeep, b18=canRunSupp, b19=reset, b20=romaValid, b21=unsafeOrigin
+groupshared uint gHasPureGiCards;          // Spec 0363 / ADR 0396: 1 if any active Pure GI Card exists in worldParamsBuf[2..7]
+groupshared uint gNeeCount;                // Culled non-zero Pure GI Cards for this surfel (<= 16)
+groupshared uint gNeeCardIdx[16];          // Active AreaLightGpu indices in worldParamsBuf[2..7]
+groupshared float3 gNeeUnoccIrr[16];       // Exact horizon-clipped Stokes unoccluded irradiance per card
+groupshared float2 gNeeVisSample[16];      // Per-thread (weightedVis, weight) for lockstep reduction
+groupshared float3 gNeeIrr;                // Shadowed Pure GI Card NEE irradiance for this surfel
 
 // World-space stable R2 stratified 4x4 cosine hemisphere sampler keyed by (surfelId, frameIdx).
 float3 sampleSurfelCosineDir(float3 n, uint stratumIdx, uint surfelId, uint frameIdx) {
@@ -103,6 +110,131 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     float3 halfExtents = wp.volumeHalfExtentsAndBeta.x > 0.0 ? wp.volumeHalfExtentsAndBeta.xyz
                                                              : float3(wp.volumeCenterAndHalf.w);
 
+    // 0. Spec 0363 / ADR 0396: Workgroup-parallel Stokes + BOM-DDA NEE for Pure GI Emissive Cards (zero cost when areaCount == 0).
+    uint areaCount = activeAreaLightCount(wp);
+    bool stripCardEmissive = false;
+    float3 neeIrr = float3(0.0);
+    if (areaCount > 0u && constOverride < 0.0) {
+        if (tid == 0u) {
+            gHasPureGiCards = 0u;
+            gNeeCount = 0u;
+            gNeeIrr = float3(0.0);
+            bool unsafeOri = unpackSurfelSafeOriginConf(gSurfel.irradianceAndStats.w) <= 0.01;
+            for (uint ai = 0u; ai < areaCount; ++ai) {
+                AreaLightGpu al = loadAreaLight(worldParamsBuf, ai);
+                uint aFlags = asuint(al.colorAndFlags.w);
+                if ((aFlags & kAreaLightFlagAffectDirect) == 0u && (aFlags & kAreaLightFlagAffectGi) != 0u) {
+                    gHasPureGiCards = 1u;
+                    if (!unsafeOri) {
+                        float3 cardN;
+                        float sideDot;
+                        float3 closestPt;
+                        float wRange;
+                        if (evaluateAreaLightRangeAndSide(al, rayOrigin, cardN, sideDot, closestPt, wRange)) {
+                            float projOmega = evaluateAreaLightProjectedSolidAngle(al, rayOrigin, anchorN);
+                            float3 eUnocc = al.colorAndFlags.xyz * (projOmega * wRange);
+                            if (all(isfinite(eUnocc)) &&
+                                dot(eUnocc, float3(0.2126, 0.7152, 0.0722)) > 1e-5 &&
+                                gNeeCount < kMaxAreaLights) {
+                                gNeeCardIdx[gNeeCount] = ai;
+                                gNeeUnoccIrr[gNeeCount] = max(eUnocc, float3(0.0));
+                                ++gNeeCount;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        stripCardEmissive = (gHasPureGiCards != 0u);
+        uint neeCount = gNeeCount;
+        if (neeCount > 0u) {
+            // Bounded <= 4 BOM-DDA shadow traces per thread across 1..16 cards (16 / 8 / 4 rays per card).
+            uint raysPerCard = (neeCount <= 4u) ? 16u : ((neeCount <= 8u) ? 8u : 4u);
+            uint cardsPerBatch = 16u / raysPerCard;
+            uint batchCount = (neeCount + cardsPerBatch - 1u) / cardsPerBatch;
+            uint nx = (raysPerCard == 4u) ? 2u : 4u;
+            uint ny = raysPerCard / nx;
+            uint nRes = max(wp.romaInfo.x, 1u);
+            float3 cellSize = (2.0 * halfExtents) / float(nRes);
+
+            for (uint batch = 0u; batch < batchCount; ++batch) {
+                uint subCard = tid / raysPerCard;
+                uint rayIdx = tid - subCard * raysPerCard;
+                uint k = batch * cardsPerBatch + subCard;
+                float wVis = 0.0;
+                float vis = 0.0;
+                if (k < neeCount) {
+                    uint cardIdx = gNeeCardIdx[k];
+                    AreaLightGpu al = loadAreaLight(worldParamsBuf, cardIdx);
+                    uint aFlags = asuint(al.colorAndFlags.w);
+                    uint h = ((gSurfelId ^ (cardIdx * 1664525u)) * 747796405u + 2891336453u);
+                    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+                    h = (h >> 22u) ^ h;
+                    float2 baseJ = float2(float(h & 0xFFFFu), float((h >> 16u) & 0xFFFFu)) * (1.0 / 65536.0);
+                    float2 jitter = frac(baseJ + float(frameIdx) * float2(0.7548776662, 0.5698402909));
+                    float2 uv = (float2(float(rayIdx % nx), float(rayIdx / nx)) + jitter) /
+                                float2(float(nx), float(ny));
+                    float3 samplePt = al.centerAndHalfW.xyz +
+                                      al.rightAndHalfH.xyz * ((uv.x * 2.0 - 1.0) * al.centerAndHalfW.w) +
+                                      al.upAndRange.xyz * ((uv.y * 2.0 - 1.0) * al.rightAndHalfH.w);
+                    float3 toCard = samplePt - rayOrigin;
+                    float dist = length(toCard);
+                    float3 sDir = toCard / max(dist, 1e-5);
+                    float surfCos = dot(anchorN, sDir);
+                    if (dist > 1e-4 && surfCos > 1e-4) {
+                        float3 cardN = cross(al.rightAndHalfH.xyz, al.upAndRange.xyz);
+                        float emitCos = ((aFlags & kAreaLightFlagTwoSided) != 0u)
+                                            ? abs(dot(cardN, -sDir))
+                                            : max(dot(cardN, -sDir), 0.0);
+                        if (emitCos > 1e-4) {
+                            wVis = surfCos * max(emitCos, 0.05) / max(dist * dist, 0.04);
+                            float voxelH = max(dot(abs(sDir), cellSize), 1e-3);
+                            float tLimit = dist - 1.5 * voxelH;
+                            if (tLimit <= 0.25 * voxelH) {
+                                vis = 1.0;
+                            } else {
+                                RomaTraceHit sh = traceBomDdaBounded(
+                                    bomWords, wp.volumeCenterAndHalf.xyz, halfExtents, wp.romaInfo.x, wp.romaInfo.y,
+                                    rayOrigin, sDir, 64u);
+                                if (sh.status == kTraceHit && sh.tWorld < tLimit) {
+                                    bool selfShell =
+                                        (sh.tWorld >= (dist - 2.2 * voxelH)) &&
+                                        voxelHasPureGiCardFlag(bomWords, columnOffsets, surfaceStatic, sh.cell,
+                                                               wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x);
+                                    vis = selfShell ? 1.0 : 0.0;
+                                } else {
+                                    vis = 1.0;
+                                }
+                            }
+                        }
+                    }
+                }
+                gNeeVisSample[tid] = float2(vis * wVis, wVis);
+                GroupMemoryBarrierWithGroupSync();
+                if (tid == 0u) {
+                    for (uint sc = 0u; sc < cardsPerBatch; ++sc) {
+                        uint ck = batch * cardsPerBatch + sc;
+                        if (ck < neeCount) {
+                            float visSum = 0.0;
+                            float wSum = 0.0;
+                            uint baseR = sc * raysPerCard;
+                            for (uint r = 0u; r < raysPerCard; ++r) {
+                                float2 sv = gNeeVisSample[baseR + r];
+                                visSum += sv.x;
+                                wSum += sv.y;
+                            }
+                            float cardVis = (wSum > 1e-6) ? saturate(visSum / wSum) : 1.0;
+                            gNeeIrr += gNeeUnoccIrr[ck] * cardVis;
+                        }
+                    }
+                }
+                GroupMemoryBarrierWithGroupSync();
+            }
+            neeIrr = all(isfinite(gNeeIrr)) ? max(gNeeIrr, float3(0.0)) : float3(0.0);
+        }
+    }
+
     // 1. Primary 16-ray outward-hemisphere ROMA-2Z + Wave 9A Near->Far continuation.
     RomaAxisGpu axis = axes[tid];
     int signDir = (dot(axis.wAndDw.xyz, anchorN) >= 0.0) ? 1 : -1;
@@ -124,8 +256,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                               rayOrigin, dir)
                 : traceRomaAxis(romaWords, axis, tid, wp.romaInfo.x, wp.romaInfo.y, rayOrigin, signDir);
             if (hit.status == kTraceHit) {
-                float4 s = evaluateSurfaceCacheHit(wp, axis, hit, signDir, dir, bomWords, columnOffsets,
-                                                   surfaceStatic, surfaceLitRadiance);
+                float4 s = evaluateSurfaceCacheHitEx(wp, axis, hit, signDir, dir, bomWords, columnOffsets,
+                                                     surfaceStatic, surfaceLitRadiance, stripCardEmissive);
                 rad = s.rgb;
                 weight = totalW * saturate(s.a);
                 localVis = smoothstep(0.08 * contactR, contactR, hit.tWorld);
@@ -205,7 +337,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         if (!all(isfinite(romaIrr))) romaIrr = float3(0.0);
         romaIrr = max(romaIrr, float3(0.0));
         romaCoverage = (sumTotalW > 1e-6) ? saturate(sumW / sumTotalW) : 0.0;
-        float romaRawIrrLum = (sumW > 1e-6) ? (kRomaPi * romaSumC / sumW) : 0.0;
+        float neeLum = dot(neeIrr, float3(0.2126, 0.7152, 0.0722));
+        float romaRawIrrLum = ((sumW > 1e-6) ? (kRomaPi * romaSumC / sumW) : 0.0) + neeLum;
         float romaBentAo = (constOverride >= 0.0) ? 1.0 : ((sumTotalW > 1e-6) ? saturate(romaVisSum / sumTotalW) : 1.0);
         float romaBentLen2 = dot(romaBentSum, romaBentSum);
         float3 romaBentN = (constOverride >= 0.0 || romaBentLen2 <= 1e-8) ? anchorN : (romaBentSum * rsqrt(romaBentLen2));
@@ -249,7 +382,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         } else {
             runSupp = canRunSupp && (highVar || (prevSticky > 0u) || prevKeep || periodicProbe);
         }
-        bool romaValid = (constOverride >= 0.0) || (sumW > 1e-6);
+        bool romaValid = (constOverride >= 0.0) || (sumW > 1e-6) || (neeLum > 1e-5);
 
         gRomaIrrAndSuppFlag = float4(romaIrr, runSupp ? 1.0 : 0.0);
         gLightMeta = prevSticky | (effRaw << 8u) | (highVar ? (1u << 16u) : 0u) |
@@ -269,8 +402,9 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float obsW = 0.0;
         float cVis = 1.0;
         if (hit.status == kTraceHit) {
-            float4 s = lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
-                                               hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, cDir);
+            float4 s = lookupSurfaceCacheVoxelEx(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                                 hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, cDir,
+                                                 stripCardEmissive);
             if (all(isfinite(s.rgb)) && isfinite(s.a) && s.a > 1e-6) {
                 sRad = max(s.rgb, float3(0.0));
                 sW = saturate(s.a);
@@ -401,7 +535,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         coverage = saturate(ddaSumW * (1.0 / 16.0));
                         commitIndepFrac = saturate(ddaIndepW / ddaSumW);
                         ddaDom = computeSurfelDominance(ddaSumC, ddaSumC2, ddaMaxC);
-                        ddaRawIrrLum = kRomaPi * ddaRawLumSum / ddaSumW;
+                        float neeLum = dot(neeIrr, float3(0.2126, 0.7152, 0.0722));
+                        ddaRawIrrLum = (kRomaPi * ddaRawLumSum / ddaSumW) + neeLum;
 
                         // Normalize Bent/AO over all geometrically resolved contact rays (ddaSumW includes 64-step empty
                         // MaxSteps rays which are proven unoccluded within contactR <= 1.5 m; all-MaxSteps falls back to ROMA).
@@ -416,12 +551,13 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         currBentN = (isfinite(mixLen2) && mixLen2 > 1e-8) ? (mixBent * rsqrt(mixLen2)) : anchorN;
 
                         if (romaValid) {
-                            float romaLum = dot(gRomaIrrAndSuppFlag.rgb, float3(0.2126, 0.7152, 0.0722));
-                            float ddaLum = dot(ddaIrr, float3(0.2126, 0.7152, 0.0722));
-                            float3 diffRgb = abs(ddaIrr - gRomaIrrAndSuppFlag.rgb);
+                            float3 romaTot = gRomaIrrAndSuppFlag.rgb + neeIrr;
+                            float3 ddaTot = ddaIrr + neeIrr;
+                            float romaLum = dot(romaTot, float3(0.2126, 0.7152, 0.0722));
+                            float ddaLum = dot(ddaTot, float3(0.2126, 0.7152, 0.0722));
+                            float3 diffRgb = abs(ddaTot - romaTot);
                             float maxDiffC = max(diffRgb.r, max(diffRgb.g, diffRgb.b));
-                            float romaRef = max(romaLum, max(gRomaIrrAndSuppFlag.r,
-                                                             max(gRomaIrrAndSuppFlag.g, gRomaIrrAndSuppFlag.b)));
+                            float romaRef = max(romaLum, max(romaTot.r, max(romaTot.g, romaTot.b)));
                             validMismatch = (abs(ddaLum - romaLum) > max(0.25 * romaLum, 0.015)) ||
                                             (maxDiffC > max(0.30 * romaRef, 0.02));
                         }
@@ -455,6 +591,13 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         uint newRaw = advanceSurfelSampleRaw(effRaw, resetHistory);
         uint newAge = min(newRaw, kSurfelSampleMaxAge);
 
+        // Add shadowed Pure GI Emissive Card NEE once onto the committed hemisphere estimator (zero double-counting).
+        if (constOverride < 0.0) {
+            currIrr = max(currIrr + neeIrr, float3(0.0));
+            if (dot(neeIrr, float3(0.2126, 0.7152, 0.0722)) > 1e-5 && coverage <= 1e-4) {
+                coverage = 1.0;
+            }
+        }
         float currLum = dot(currIrr, float3(0.2126, 0.7152, 0.0722));
         float3 finalIrr = currIrr;
         float meanLum = currLum;

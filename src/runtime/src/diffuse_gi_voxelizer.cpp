@@ -524,6 +524,7 @@ SceneSurfaceCacheUpload voxelizeStaticScene(std::span<const VoxelMeshInstance> i
             if (acc.areaSum > 0.0f && dot(normalize(acc.normalSum), unitN) < -0.25f) {
               acc.flags |= 3U;  // doubleSided + conflict
             }
+            if (inst.isPureGiCard) acc.flags |= 4U;  // kSurfaceVoxelFlagPureGiCard (Spec 0363 / ADR 0396 D2)
             acc.normalSum = acc.normalSum + unitN * area;
             acc.albedoSum = acc.albedoSum + matAlbedo * area;
             acc.emissiveSum = acc.emissiveSum + matEmissive * area;
@@ -784,6 +785,7 @@ SceneSurfaceCacheUpload updateIncrementalNearVoxelScene(
             if (acc.areaSum > 0.0f && dot(normalize(acc.normalSum), unitN) < -0.25f) {
               acc.flags |= 3U;
             }
+            if (inst.isPureGiCard) acc.flags |= 4U;  // kSurfaceVoxelFlagPureGiCard (Spec 0363 / ADR 0396 D2)
             acc.normalSum = acc.normalSum + unitN * area;
             acc.albedoSum = acc.albedoSum + matAlbedo * area;
             acc.emissiveSum = acc.emissiveSum + matEmissive * area;
@@ -1106,6 +1108,7 @@ SceneSurfaceCacheUpload recenterVoxelScene(const StaticVoxelSceneCache& cache, c
           .worldMax = inst.worldMax,
           .hasWorldBounds = true,
           .pureMetal = inst.pureMetal,
+          .isPureGiCard = inst.isPureGiCard,
       });
     }
   }
@@ -1251,7 +1254,7 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
       seen[idx] = 1U;
       const auto& cur = current.instances[idx];
       const bool meshChanged = (in.meshAsset != cur.meshAsset);
-      bool matChanged = (in.pureMetal != cur.pureMetal);
+      bool matChanged = (in.pureMetal != cur.pureMetal) || (in.isPureGiCard != cur.isPureGiCard);
       for (std::size_t c = 0; !matChanged && c < 3U; ++c) {
         if (std::abs(in.linearAlbedo[c] - cur.linearAlbedo[c]) >= 0.02f ||
             std::abs(in.linearEmissive[c] - cur.linearEmissive[c]) >= 0.02f) {
@@ -1302,6 +1305,7 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
       dst.linearAlbedo = in.linearAlbedo;
       dst.linearEmissive = in.linearEmissive;
       dst.pureMetal = in.pureMetal;
+      dst.isPureGiCard = in.isPureGiCard;
       out.nearDirty |= nearHit;
       out.farDirty |= farHit;
       if (nearHit) {
