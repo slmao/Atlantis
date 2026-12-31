@@ -849,9 +849,22 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   }
   out.deferredActive = deferredFrame;
 
-  out.temporalContentDigest = (input.localShadowLight && !out.localShadowActive)
-                                  ? input.temporalContentDigestFallback
-                                  : input.temporalContentDigest;
+  const bool hasForwardSurfaceCache =
+      input.diffuseGiSurfaceCache != nullptr && !input.diffuseGiSurfaceCache->bomWords.empty();
+  const bool falseColorGiDebug = giDebugViewUsesFalseColorBypass(
+      input.effects.giDebugView, input.enableDeferredPath && deferredFrame, input.effects.diffuseGiMode,
+      input.effects.specularGiMode, hasForwardSurfaceCache);
+  out.falseColorGiDebug = falseColorGiDebug;
+  const float temporalExposure = falseColorGiDebug ? 1.0f : std::exp2(input.effects.exposureCompensationEv);
+
+  const std::uint64_t baseTemporalDigest = (input.localShadowLight && !out.localShadowActive)
+                                               ? input.temporalContentDigestFallback
+                                               : input.temporalContentDigest;
+  // Cut TAA history cleanly when toggling GiDebugView so false-color and beauty frames never ghost into each other.
+  out.temporalContentDigest =
+      (input.effects.giDebugView == GiDebugView::Off)
+          ? baseTemporalDigest
+          : (baseTemporalDigest ^ (static_cast<std::uint64_t>(input.effects.giDebugView) * 0x9E3779B97F4A7C15ULL));
 
   const bool wantsDof = input.effects.depthOfField.active;
   if (input.effects.temporalAntialiasing) {
@@ -900,8 +913,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       } else {
         view.temporal.sample = 0;
       }
-      out.temporal.emplace(
-          temporalInput(view.temporal, out.beautyCamera, std::exp2(input.effects.exposureCompensationEv)));
+      out.temporal.emplace(temporalInput(view.temporal, out.beautyCamera, temporalExposure));
     }
   } else if (view.temporal.history[0] || view.temporal.unavailable) {
     view.temporal = {};
@@ -1016,8 +1028,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     view.temporal.sample = 0;
     out.jitter = {};
     out.beautyCamera = input.camera;
-    out.temporal.emplace(
-          temporalInput(view.temporal, out.beautyCamera, std::exp2(input.effects.exposureCompensationEv)));
+    out.temporal.emplace(temporalInput(view.temporal, out.beautyCamera, temporalExposure));
     const std::array offset{out.beautyCamera.projection[8], out.beautyCamera.projection[9]};
     if (out.ambientOcclusion) {
       out.ambientOcclusion->constants.base.projectionOffset = offset;
@@ -1122,7 +1133,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     view.livePlanarDisposition = {};
   }
 
-  if (input.effects.bloom.strength > 0.0f && view.bloomTargets.has_value() && bloomPipelines_[0]) {
+  if (!falseColorGiDebug && input.effects.bloom.strength > 0.0f && view.bloomTargets.has_value() && bloomPipelines_[0]) {
     out.bloom.emplace(BloomInput{
         .targets = *view.bloomTargets,
         .strength = input.effects.bloom.strength,
@@ -1131,7 +1142,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     for (std::size_t i = 0; i < bloomPipelines_.size(); ++i) out.bloom->pipelines[i] = bloomPipelines_[i].get();
   }
 
-  const bool lensActive = input.effects.lens.active();
+  const bool lensActive = !falseColorGiDebug && input.effects.lens.active();
   if (lensActive) {
     out.lens.emplace(LensOutput{
         .vignetteIntensity = input.effects.lens.vignetteIntensity,
@@ -1142,7 +1153,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     });
   }
 
-  if (input.effects.shadowGrade.active()) {
+  if (!falseColorGiDebug && input.effects.shadowGrade.active()) {
     out.shadowGrade = prepareShadowGradeOutput(input.targetFormat, input.effects.shadowGrade, lensActive);
     if (!out.shadowGrade) {
       out.shadowGradeFailed = true;
@@ -1150,14 +1161,14 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     }
   }
 
-  if (input.effects.lookLutTexture && input.effects.lookLutStrength > 0.0f) {
+  if (!falseColorGiDebug && input.effects.lookLutTexture && input.effects.lookLutStrength > 0.0f) {
     if (auto prepared = prepareLookLutOutput(input.targetFormat, *input.effects.lookLutTexture,
                                              input.effects.lookLutStrength, input.effects.shadowGrade.active(),
                                              lensActive)) {
       out.lookLut.emplace(*prepared);
     }
   }
-  if (input.effects.colorGrading.active()) {
+  if (!falseColorGiDebug && input.effects.colorGrading.active()) {
     if (auto prepared = prepareFilmicOutput(input.targetFormat, input.effects.colorGrading, out.shadowGrade.has_value(),
                                             out.lookLut.has_value(), lensActive)) {
       out.filmicOutput.emplace(*prepared);
@@ -1534,7 +1545,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         ATLANTIS_LOG_INFO("VolumetricFog unavailable reason={}", view.volumetricFog.refusal);
       }
     }
-    if (view.volumetricFog.ready()) {
+    if (view.volumetricFog.ready() && !falseColorGiDebug) {
       const bool hasWorldProbe = out.deferredHasProbeWorldGi || out.forwardHasProbeWorldGi;
       out.volumetricFog.emplace(view.volumetricFog.prepareFrame(
           input.effects.volumetricFog, out.unjitteredCamera, input.extent, input.hasDirectionalLight,
@@ -1718,7 +1729,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .outputTransformPipeline = prepared.lensOutputPipeline ? *prepared.lensOutputPipeline
                                                              : bindings.outputTransformPipeline,
       .outputTransformSampler = *outputTransformSampler_,
-      .outputTransformExposureCompensationEv = bindings.exposureCompensationEv,
+      .outputTransformExposureCompensationEv = prepared.falseColorGiDebug ? 0.0f : bindings.exposureCompensationEv,
       .environmentLighting = bindings.environmentLighting,
       .skyPipeline = skyPipeline_.get(),
       .shadowMap = *shadowMap_,

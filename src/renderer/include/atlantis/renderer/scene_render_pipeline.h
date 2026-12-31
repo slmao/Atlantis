@@ -815,6 +815,7 @@ struct PreparedLiveView {
   SpecularComposePush deferredSpecularComposePush{};
   bool deferredHasSpecularGi = false;
   bool deferredHasMotionVectors = false;
+  bool falseColorGiDebug = false;  // True when an active false-color GiDebugView bypasses scene EV/Bloom/LUT/fog.
   LiveViewGiStats giStats{};
   std::optional<VolumetricFogRenderInput> volumetricFog;
   std::optional<std::array<float, 16>> primaryFrustumClip;

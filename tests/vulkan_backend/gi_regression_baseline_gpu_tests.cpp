@@ -626,6 +626,95 @@ TEST_CASE("Spec 0358 R5: Mobile & Desktop GI VRAM, quality, and all 10 GiDebugVi
       CHECK(meanAbsDiff(imgDbg, imgFinal) > 0.002);
     }
 
+    // False-color GiDebugView auto-bypasses high scene EV (+7.085 EV Bistro Exterior), Bloom, Grading, Lens, and Fog
+    // so final Rgba8Unorm diagnostic colors stay legible instead of clipping to solid white, while Off & HDR views keep EV.
+    {
+      struct FinalDebugSample {
+        std::array<double, 3> rgb{0.0, 0.0, 0.0};
+        bool falseColorGiDebug = false;
+        bool hasBloom = false;
+        bool hasFilmic = false;
+        bool hasLens = false;
+        bool hasLookLut = false;
+        bool hasVolFog = false;
+      };
+      auto runFinalRgba8 = [&](GiDebugView dbg) -> FinalDebugSample {
+        ViewEffectsSettings fx{};
+        fx.diffuseGiMode = DiffuseGiMode::ProbeSurfel;
+        fx.specularGiMode = SpecularGiMode::Hybrid;
+        fx.giQualityTier = GiQualityTier::High;
+        fx.giDebugView = dbg;
+        fx.blackSkyBackground = true;
+        fx.exposureCompensationEv = 7.085f;
+        fx.bloom = {.strength = 0.25f, .threshold = 0.8f};
+        fx.colorGrading.exposureBiasEv = 1.5f;
+        fx.lens.vignetteIntensity = 0.4f;
+        fx.volumetricFog.enabled = true;
+        fx.volumetricFog.density = 0.02f;
+
+        auto prep = pipeline.prepareLiveView(view, LiveViewPrepareInput{
+            .extent = kExt, .targetFormat = Format::Rgba8Unorm, .renderPathRequest = RenderPath::Deferred,
+            .camera = camState, .effects = fx, .hasEnvironment = true, .hasDirectionalLight = true,
+            .drawItems = cornellDraws, .sceneGeneration = 1U, .cameraIdentity = 1, .enableDeferredPath = true,
+            .diffuseGiSurfaceCache = &upload, .diffuseGiFarFieldLighting = ffLight});
+        auto target = offscreen.value()->acquireTarget();
+        auto cmd = gpu.createCommandList();
+        const std::size_t rbBytes = std::size_t{kExt.width} * kExt.height * 4U;
+        auto rb = gpu.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = rbBytes});
+        REQUIRE((target.isOk() && cmd.isOk() && rb.isOk()));
+        static_cast<void>(pipeline.recordLiveView(view, prep, *cmd.value(), *target.value(), LiveViewRecordBindings{
+            .cameraUniformBuffer = *camBuf.value(), .outputTransformPipeline = *outPipePtr,
+            .drawItems = cornellDraws, .shadowCasterDrawItems = {}, .environmentLighting = &envLight,
+            .finalColorState = ResourceState::TransferSource, .exposureCompensationEv = 7.085f,
+            .blackSkyBackground = true}));
+        cmd.value()->copyRenderTargetToBuffer(*target.value(), *rb.value());
+        REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+        pipeline.commitLiveView(view, prep, true);
+
+        const auto* bytes = static_cast<const std::uint8_t*>(rb.value()->mappedData());
+        std::array<double, 3> mean{0.0, 0.0, 0.0};
+        std::size_t n = 0U;
+        for (std::uint32_t y = 42; y < 88; ++y) {
+          for (std::uint32_t x = 56; x < 104; ++x) {
+            const std::size_t o = (std::size_t{y} * kExt.width + x) * 4U;
+            mean[0] += bytes[o + 0] / 255.0;
+            mean[1] += bytes[o + 1] / 255.0;
+            mean[2] += bytes[o + 2] / 255.0;
+            ++n;
+          }
+        }
+        return FinalDebugSample{
+            .rgb = {mean[0] / double(n), mean[1] / double(n), mean[2] / double(n)},
+            .falseColorGiDebug = prep.falseColorGiDebug,
+            .hasBloom = prep.bloom.has_value(),
+            .hasFilmic = prep.filmicOutput.has_value(),
+            .hasLens = prep.lens.has_value(),
+            .hasLookLut = prep.lookLut.has_value(),
+            .hasVolFog = prep.volumetricFog.has_value(),
+        };
+      };
+
+      const auto cascade = runFinalRgba8(GiDebugView::CascadeCoverage);
+      CHECK(cascade.falseColorGiDebug);
+      CHECK_FALSE(cascade.hasBloom);
+      CHECK_FALSE(cascade.hasFilmic);
+      CHECK_FALSE(cascade.hasLens);
+      CHECK_FALSE(cascade.hasLookLut);
+      CHECK_FALSE(cascade.hasVolFog);
+      // Back wall is Surfel-covered (cyan): unclipped at 0 EV (G & B high, R low), NOT white-clipped by +7.085 EV.
+      CHECK(cascade.rgb[0] < 0.35);
+      CHECK(cascade.rgb[1] > cascade.rgb[0] + 0.30);
+      CHECK(cascade.rgb[2] > cascade.rgb[0] + 0.30);
+
+      const auto hdrGi = runFinalRgba8(GiDebugView::DiffuseGiOnly);
+      CHECK_FALSE(hdrGi.falseColorGiDebug);
+
+      const auto off = runFinalRgba8(GiDebugView::Off);
+      CHECK_FALSE(off.falseColorGiDebug);
+      CHECK(off.hasLens);
+      CHECK(off.rgb[0] > 0.70);  // Original +7.085 EV scene exposure restored cleanly on exit.
+    }
+
     pipeline.retireView(view);
   }
 
