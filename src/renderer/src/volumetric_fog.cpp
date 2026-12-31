@@ -87,7 +87,7 @@ bool VolumetricFogResources::prepare(rhi::Device& device, const RenderPipelineSh
     return false;
   }
 
-  const std::array<rhi::ComputeBindingDesc, 8> injectBindings = {{
+  const std::array<rhi::ComputeBindingDesc, 9> injectBindings = {{
       {.binding = 0, .type = rhi::ComputeDescriptorType::UniformBuffer},
       {.binding = 1, .type = rhi::ComputeDescriptorType::SampledTexture},
       {.binding = 2, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -96,6 +96,7 @@ bool VolumetricFogResources::prepare(rhi::Device& device, const RenderPipelineSh
       {.binding = 5, .type = rhi::ComputeDescriptorType::StorageBuffer},
       {.binding = 6, .type = rhi::ComputeDescriptorType::StorageBuffer},
       {.binding = 7, .type = rhi::ComputeDescriptorType::StorageBuffer},
+      {.binding = 8, .type = rhi::ComputeDescriptorType::StorageBuffer},
   }};
   auto injPipe = device.createComputePipeline({
       .computeShader = {.spirvWords = injectWords.data(), .wordCount = injectWords.size()},
@@ -213,7 +214,7 @@ bool VolumetricFogResources::prepare(rhi::Device& device, const RenderPipelineSh
 VolumetricFogRenderInput VolumetricFogResources::prepareFrame(
     const ViewVolumetricFogSettings& settings, const ViewCameraState& unjitteredCamera, rhi::Extent2D viewportExtent,
     bool hasShadowMap, bool hasLocalShadow, bool hasWorldProbe, bool blackSkyBackground,
-    std::uint64_t sceneGeneration, std::uint64_t cameraIdentity, bool allowTemporal) {
+    std::uint64_t sceneGeneration, std::uint64_t cameraIdentity, bool allowTemporal, bool hasBom) {
   const auto& P = unjitteredCamera.projection;
   const float rawNear = (std::abs(P[10]) > 1e-6f) ? (P[14] / P[10]) : 0.1f;
   const float camNear = (std::isfinite(rawNear) && rawNear > 0.0f) ? rawNear : 0.1f;
@@ -234,6 +235,7 @@ VolumetricFogRenderInput VolumetricFogResources::prepareFrame(
   if (hasWorldProbe) flags |= kVolFogFlagHasWorldProbe;
   if (canUseHistory) flags |= kVolFogFlagHistoryValid;
   if (blackSkyBackground) flags |= kVolFogFlagBlackSky;
+  if (hasBom) flags |= kVolFogFlagHasBom;
 
   VolumetricFogParamsGpu gpu{};
   gpu.prevViewProj = canUseHistory ? prevViewProj : multiply4x4(P, unjitteredCamera.view);

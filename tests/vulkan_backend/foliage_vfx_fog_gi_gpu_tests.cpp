@@ -1054,6 +1054,104 @@ TEST_CASE("Spec 0336: Foliage back-face GI transmission, volumetric height fog G
     }
   }
 
+  // =========================================================================
+  // 4. Spec 0365 / ADR 0398 R2 (Wave 19): Froxel Volumetric Fog Area Light BOM-DDA Beam Occlusion
+  // =========================================================================
+  {
+    const std::array<RoomSlab, 7> baffleFogSlabs{{
+        {.bmin = {-3.2f, -2.2f, -3.2f}, .bmax = {3.2f, -1.95f, 3.2f}, .normal = {0, 1, 0}, .albedo = {0.03f, 0.03f, 0.03f}},
+        {.bmin = {-3.2f, 1.95f, -3.2f}, .bmax = {3.2f, 2.2f, 3.2f}, .normal = {0, -1, 0}, .albedo = {0.03f, 0.03f, 0.03f}},
+        {.bmin = {-3.2f, -2.0f, -3.2f}, .bmax = {3.2f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.03f, 0.03f, 0.03f}},
+        {.bmin = {-3.2f, -2.0f, 2.95f}, .bmax = {3.2f, 2.0f, 3.2f}, .normal = {0, 0, -1}, .albedo = {0.03f, 0.03f, 0.03f}},
+        {.bmin = {-3.2f, -2.0f, -3.2f}, .bmax = {-2.95f, 2.0f, 3.2f}, .normal = {1, 0, 0}, .albedo = {0.03f, 0.03f, 0.03f}},
+        {.bmin = {2.95f, -2.0f, -3.2f}, .bmax = {3.2f, 2.0f, 3.2f}, .normal = {-1, 0, 0}, .albedo = {0.03f, 0.03f, 0.03f}},
+        {.bmin = {-0.25f, -2.0f, -2.9f}, .bmax = {0.25f, 2.0f, 1.8f}, .normal = {1, 0, 0}, .albedo = {0.03f, 0.03f, 0.03f}, .flags = 1U},
+    }};
+    const auto cacheBaffleFog = buildRoomCache(cfg, baffleFogSlabs, 5U, 5U);
+    const std::array<AreaLightGpu, 1> rightFogArea{{
+        AreaLightGpu{
+            .centerAndHalfW = {1.8f, 0.0f, -0.5f, 0.60f},
+            .rightAndHalfH = {0.0f, 0.0f, 1.0f, 0.60f},
+            .upAndRange = {0.0f, 1.0f, 0.0f, 9.0f},
+            .colorAndFlags = {0.05f, 12.0f, 24.0f,
+                              std::bit_cast<float>(kAreaLightFlagAffectDirect | kAreaLightFlagTwoSided)},
+        },
+    }};
+    std::vector<DrawItem> darkWallDraws{{.mesh = &backWallMesh, .material = &darkWallMat, .objectToWorld = idMat}};
+
+    auto runVolFogArea = [&](const SceneSurfaceCacheUpload& cache, std::uint64_t sceneGen) {
+      HdrColorTarget* lastFinalHdr = nullptr;
+      for (int f = 0; f < 2; ++f) {
+        writeCameraWithShAndFog(*camBuf.value(), cam, proj, {0.0f, 0.0f, 0.0f}, {});
+        ViewEffectsSettings fx{};
+        fx.diffuseGiMode = DiffuseGiMode::ProbeWorld;
+        fx.specularGiMode = SpecularGiMode::Off;
+        fx.blackSkyBackground = true;
+        fx.volumetricFog.enabled = true;
+        fx.volumetricFog.density = 0.22f;
+        fx.volumetricFog.anisotropy = 0.15f;
+        fx.volumetricFog.albedoRgb = {1.0f, 1.0f, 1.0f};
+        fx.volumetricFog.heightFalloff = 0.0f;
+        fx.volumetricFog.maxDistance = 12.0f;
+        fx.volumetricFog.giContribution = 0.0f;
+        fx.volumetricFog.sunScatteringScale = 0.0f;
+        fx.volumetricFog.localLightScatteringScale = 1.0f;
+        fx.volumetricFog.temporalBlend = 0.0f;  // Deterministic center-target BOM-DDA verification.
+        auto prep = pipeline.prepareLiveView(
+            view, LiveViewPrepareInput{
+                      .extent = kExt,
+                      .targetFormat = Format::Rgba8Unorm,
+                      .renderPathRequest = RenderPath::Deferred,
+                      .camera = {.view = cam.view, .projection = proj, .worldMatrix = cam.world, .worldPosition = cam.position},
+                      .effects = fx,
+                      .hasEnvironment = false,
+                      .drawItems = darkWallDraws,
+                      .materialsAddedThisFrame = (f == 0),
+                      .sceneGeneration = sceneGen,
+                      .cameraIdentity = 1,
+                      .enableDeferredPath = true,
+                      .preserveSampleableDepth = true,
+                      .diffuseGiSurfaceCache = &cache,
+                      .diffuseGiAreaLights = rightFogArea,
+                  });
+        REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi && prep.volumetricFog.has_value()));
+        auto target = offscreen.value()->acquireTarget();
+        auto cmd = gpu.createCommandList();
+        REQUIRE((target.isOk() && cmd.isOk()));
+        const auto endStates = pipeline.recordLiveView(
+            view, prep, *cmd.value(), *target.value(),
+            LiveViewRecordBindings{
+                .cameraUniformBuffer = *camBuf.value(),
+                .outputTransformPipeline = *outPipePtr,
+                .drawItems = darkWallDraws,
+                .shadowCasterDrawItems = darkWallDraws,
+                .finalColorState = ResourceState::TransferSource,
+                .blackSkyBackground = true,
+            });
+        lastFinalHdr = endStates.finalHdrColor;
+        REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+        pipeline.commitLiveView(view, prep, true);
+      }
+      REQUIRE(lastFinalHdr != nullptr);
+      return readbackHdrLinear(gpu, *rbPipe.value(), *lastFinalHdr, *view.deferredLive.sampler, kExt);
+    };
+
+    const auto openFogHdr = runVolFogArea(cacheDarkClosed, 20U);
+    const auto baffleFogHdr = runVolFogArea(cacheBaffleFog, 21U);
+    for (const auto& px : baffleFogHdr) {
+      REQUIRE((std::isfinite(px[0]) && std::isfinite(px[1]) && std::isfinite(px[2])));
+    }
+    const auto openLeft = hdrRegionMean(openFogHdr, kExt, 20, 40, 55, 80);
+    const auto baffleLeft = hdrRegionMean(baffleFogHdr, kExt, 20, 40, 55, 80);
+    const auto baffleRight = hdrRegionMean(baffleFogHdr, kExt, 105, 40, 140, 80);
+    INFO("Wave 19 R2 VolFog BOM-DDA: openLeftB=" << openLeft[2] << " baffleLeftB=" << baffleLeft[2]
+                                                  << " baffleRightB=" << baffleRight[2]);
+    CHECK(baffleRight[2] > 0.15f);
+    CHECK(openLeft[2] > 0.08f);
+    CHECK(baffleLeft[2] < openLeft[2] * 0.35f);
+    CHECK(baffleLeft[2] < baffleRight[2] * 0.35f);
+  }
+
   view.retire();
   pipeline.shutdown();
   REQUIRE(gpu.waitIdle().isOk());

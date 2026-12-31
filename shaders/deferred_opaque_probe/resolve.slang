@@ -115,6 +115,114 @@ float evaluateContactShadow(float3 worldPosition, float3 normal, float3 lightDir
     return 1.0 - hitFactor * strength;
 }
 
+#if PROBE_DIFFUSE_GI
+// Spec 0365 / ADR 0398 D2: 8-stratum (4x2 along longer axis) smooth screen-space soft penumbra for analytic Area Lights.
+float evaluateAreaLightScreenShadow(AreaLightGpu light, float3 worldPosition, float3 normal,
+                                    float2 fragPixel, uint lightIdx, uint frameIdx) {
+    float3 center = light.centerAndHalfW.xyz;
+    float halfW = light.centerAndHalfW.w;
+    float3 right = light.rightAndHalfH.xyz;
+    float halfH = light.rightAndHalfH.w;
+    float3 up = light.upAndRange.xyz;
+
+    float viewDist = length(worldPosition - camera.cameraWorldPosition);
+    bool splitU = (halfW >= halfH);
+    float2 tPhase = float2(float(frameIdx & 63u) * 5.588238, float(frameIdx & 63u) * 5.588238);
+    float ignBase = frac(52.9829189 * frac(dot(fragPixel + tPhase + float2(float(lightIdx * 13u), float(lightIdx * 23u)),
+                                               float2(0.06711056, 0.00583715))));
+
+    float visSum = 0.0;
+    float aboveCount = 0.0;
+    static const int kAreaShadowSteps = 12;
+
+    [loop]
+    for (uint s = 0u; s < 8u; ++s) {
+        // Fixed 4x2 stratified card centers along the longer axis eliminate pixel-level halftone/checkerboard noise.
+        float maj = (-0.75 + 0.50 * float(s & 3u));
+        float minv = (-0.50 + 1.00 * float(s >> 2u));
+        float u = (splitU ? maj : minv) * halfW;
+        float v = (splitU ? minv : maj) * halfH;
+        float3 samplePt = center + right * u + up * v;
+        float3 rawToPt = samplePt - worldPosition;
+        float rawDist = length(rawToPt);
+        if (!isfinite(rawDist) || rawDist <= 0.08) continue;
+        float3 rayDir = rawToPt / rawDist;
+        float ndotlRay = dot(rayDir, normal);
+        if (ndotlRay <= 0.04) continue;
+
+        aboveCount += 1.0;
+        // Slope-scaled normal + forward lift eliminates grazing wall & curved-sphere self-shadowing.
+        float normalLift = 0.035 + 0.035 * (1.0 - saturate(ndotlRay)) + 0.0018 * viewDist;
+        float forwardLift = min(rawDist * 0.15, 0.05 + 0.012 * viewDist);
+        float3 startWorld = worldPosition + normal * normalLift + rayDir * forwardLift;
+        float3 startView = mul(camera.view, float4(startWorld, 1.0)).xyz;
+        if (startView.z >= -0.05) {
+            visSum += 1.0;
+            continue;
+        }
+        float4 startClip = mul(camera.projection, float4(startView, 1.0));
+
+        float remDist = rawDist - forwardLift;
+        float segLen = min(remDist * 0.92, 8.0);
+        if (segLen <= 0.08) {
+            visSum += 1.0;
+            continue;
+        }
+        float3 endWorld = startWorld + rayDir * segLen;
+        float3 endView = mul(camera.view, float4(endWorld, 1.0)).xyz;
+        float clipScale = 1.0;
+        if (endView.z > -0.05) {
+            float denom = endView.z - startView.z;
+            if (abs(denom) < 1e-5) {
+                visSum += 1.0;
+                continue;
+            }
+            clipScale = saturate((-0.05 - startView.z) / denom);
+            if (clipScale <= 0.01) {
+                visSum += 1.0;
+                continue;
+            }
+            endView = lerp(startView, endView, clipScale);
+        }
+
+        float4 endClip = mul(camera.projection, float4(endView, 1.0));
+        float stepJitter = frac(ignBase + float(s) * 0.3819660);
+        float hitFactor = 0.0;
+        float clippedLen = segLen * clipScale;
+        float slopeBias = 0.045 + 0.065 * (1.0 - saturate(ndotlRay));
+
+        for (int i = 0; i < kAreaShadowSteps; ++i) {
+            float t = (float(i) + 0.35 + stepJitter * 0.55) / float(kAreaShadowSteps);
+            float travelDist = t * clippedLen;
+            if (travelDist < 0.08) continue;
+            float4 sampleClip = lerp(startClip, endClip, t);
+            if (sampleClip.w <= 1e-4) break;
+            float2 uv = (sampleClip.xy / sampleClip.w) * 0.5 + 0.5;
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+
+            float sampledDepth = depthImage.SampleLevel(uv, 0.0);
+            if (sampledDepth < 0.999999) {
+                float sceneZ = camera.projection[2][3] / (sampledDepth + camera.projection[2][2]);
+                float rayZ = -lerp(startView.z, endView.z, t);
+                float delta = rayZ - sceneZ;
+                float depthBias = max(slopeBias, 0.008 * rayZ);
+                float thick = clamp(0.18 + 0.36 * travelDist, 0.18, 2.4);
+                if (delta > depthBias && delta < thick) {
+                    float entrySoft = smoothstep(depthBias, depthBias + max(0.03, 0.05 * travelDist), delta);
+                    float exitSoft = 1.0 - smoothstep(thick * 0.85, thick, delta);
+                    float2 edgeDist = min(uv, 1.0 - uv);
+                    float edgeFade = saturate(min(edgeDist.x, edgeDist.y) / 0.03);
+                    hitFactor = max(hitFactor, entrySoft * exitSoft * edgeFade);
+                    if (hitFactor >= 0.99) break;
+                }
+            }
+        }
+        visSum += (1.0 - hitFactor);
+    }
+    return (aboveCount > 0.5) ? saturate(visSum / aboveCount) : 1.0;
+}
+#endif
+
 float wetnessHash21(float2 p) {
     float3 p3 = frac(float3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -295,12 +403,17 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             }
         }
 #if PROBE_DIFFUSE_GI
-        // Spec 0342 / ADR 0376 D2: Analytic rectangular Area Lights (Direct diffuse + Karis MRP glossy specular).
+        // Spec 0342 / Spec 0365 / ADR 0398 D2: Analytic rectangular Area Lights + stratified screen-space soft shadows.
         uint areaCount = activeAreaLightCount(probeParamsBuf[0]);
+        uint areaFrameIdx = probeParamsBuf[0].frameState.x;
         for (uint ai = 0u; ai < areaCount; ++ai) {
             AreaLightGpu areaLight = loadAreaLight(probeParamsBuf, ai);
-            accumulated +=
+            float3 areaContrib =
                 evaluateAreaLightDirectPbr(areaLight, surface, worldPosition, view, alpha, f0, diffuseColor, energyComp);
+            if (dot(areaContrib, float3(1.0)) > 1e-6) {
+                accumulated += areaContrib * evaluateAreaLightScreenShadow(areaLight, worldPosition, normal,
+                                                                           position.xy, ai, areaFrameIdx);
+            }
         }
 #endif
     }

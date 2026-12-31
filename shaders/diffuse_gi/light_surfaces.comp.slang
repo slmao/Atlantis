@@ -9,12 +9,14 @@
 #include "../common/directional_shadow.slang"
 #include "../common/local_shadow.slang"
 #include "roma_common.slang"
+#include "roma_trace.slang"
 #include "../common/local_light_area.slang"
 
 [[vk::binding(3, 0)]] StructuredBuffer<WorldProbeParams> paramsBuf;
 [[vk::binding(4, 0)]] StructuredBuffer<SurfaceVoxelStatic> surfaceStatic;
 [[vk::binding(5, 0)]] StructuredBuffer<WorldProbeSlot> prevSlots;
 [[vk::binding(6, 0)]] RWStructuredBuffer<uint> surfaceLitRadiance;
+[[vk::binding(7, 0)]] StructuredBuffer<uint> bomWords;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -85,11 +87,56 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         directIrr += pt.color * (pt.intensity * atten * ndotl);
     }
 
-    // 2b. Analytic rectangular Area Lights (Spec 0342 / ADR 0376 D2) driving multi-bounce surface-cache GI.
+    // 2b. Analytic rectangular Area Lights (Spec 0342 / Spec 0365 / ADR 0398 D1) with 2-tap stratified BOM-DDA shadows.
     uint areaCount = activeAreaLightCount(params);
-    for (uint ai = 0u; ai < areaCount; ++ai) {
-        AreaLightGpu areaLight = loadAreaLight(paramsBuf, ai);
-        directIrr += evaluateAreaLightSurfaceIrradiance(areaLight, worldPos, surfN, doubleSided);
+    if (areaCount > 0u) {
+        uint wpc = max(params.romaInfo.y, 1u);
+        float maxCellH = max(max(cellSize.x, cellSize.y), cellSize.z);
+        for (uint ai = 0u; ai < areaCount; ++ai) {
+            AreaLightGpu areaLight = loadAreaLight(paramsBuf, ai);
+            uint aFlags = asuint(areaLight.colorAndFlags.w);
+            if ((aFlags & (kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi)) !=
+                (kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi)) {
+                continue;
+            }
+            float3 cardN;
+            float sideDot;
+            float3 closestPt;
+            float wRange;
+            if (!evaluateAreaLightRangeAndSide(areaLight, worldPos, cardN, sideDot, closestPt, wRange)) continue;
+            float3 evalN = surfN;
+            if (doubleSided && dot(closestPt - worldPos, surfN) < 0.0) evalN = -surfN;
+            float projOmega = evaluateAreaLightProjectedSolidAngle(areaLight, worldPos, evalN);
+            if (projOmega <= 1e-5) continue;
+
+            float3 rayOrigin = worldPos + evalN * (1.25 * voxelH);
+            float3 lCenter = areaLight.centerAndHalfW.xyz;
+            float halfW = areaLight.centerAndHalfW.w;
+            float3 lRight = areaLight.rightAndHalfH.xyz;
+            float halfH = areaLight.rightAndHalfH.w;
+            float3 lUp = areaLight.upAndRange.xyz;
+            bool splitU = (halfW >= halfH);
+            uint hSeed = (vx * 73856093u) ^ (vy * 19349663u) ^ (vz * 83492791u) ^ (ai * 2654435761u);
+            float visSum = 0.0;
+            float aboveCnt = 0.0;
+            [unroll]
+            for (uint s = 0u; s < 2u; ++s) {
+                uint sh = hSeed ^ (s * 0x9E3779B9u);
+                sh = (sh ^ (sh >> 16u)) * 0x7FEB352Du;
+                sh = (sh ^ (sh >> 15u)) * 0x846CA68Bu;
+                sh = sh ^ (sh >> 16u);
+                float j0 = float(sh & 0xFFFFu) * (1.0 / 65536.0);
+                float j1 = float((sh >> 16u) & 0xFFFFu) * (1.0 / 65536.0);
+                float u = splitU ? (-1.0 + float(s) + j0) * halfW : (j0 * 2.0 - 1.0) * halfW;
+                float v = splitU ? (j1 * 2.0 - 1.0) * halfH : (-1.0 + float(s) + j1) * halfH;
+                float3 pCard = lCenter + lRight * u + lUp * v;
+                if (dot(pCard - rayOrigin, evalN) <= 1e-4) continue;
+                aboveCnt += 1.0;
+                visSum += traceAreaLightBomShadow(bomWords, center, halfExtents, n, wpc, rayOrigin, pCard, maxCellH, 48u);
+            }
+            float areaVis = (aboveCnt > 0.5) ? (visSum / aboveCnt) : 1.0;
+            directIrr += areaLight.colorAndFlags.xyz * (projOmega * wRange * areaVis);
+        }
     }
 
     // 3. Single-bounce diffuse exitant radiance + energy-conserving WorldPrev multi-bounce beta.

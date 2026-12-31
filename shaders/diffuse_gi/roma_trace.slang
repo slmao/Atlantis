@@ -283,3 +283,15 @@ float4 evaluateSurfaceCacheHit(WorldProbeParams params, RomaAxisGpu axis, RomaTr
     return evaluateSurfaceCacheHitEx(params, axis, hit, signDir, rayDir, bomWords, columnOffsets,
                                      surfaceStatic, surfaceLitRadiance, false);
 }
+
+// Spec 0365 / ADR 0398 D1: Bounded BOM-DDA segment visibility for analytic Area Lights (0=occluded, 1=visible).
+float traceAreaLightBomShadow(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
+                              uint n, uint wpc, float3 origin, float3 targetPt, float voxelH, uint maxSteps) {
+    float3 toTarget = targetPt - origin;
+    float dist = length(toTarget);
+    float margin = max(voxelH, 1e-3);
+    float tLimit = dist - 1.5 * margin;
+    if (!isfinite(dist) || dist <= 1e-4 || tLimit <= 0.25 * margin) return 1.0;
+    RomaTraceHit hit = traceBomDdaBounded(bomWords, center, halfExtents, n, wpc, origin, toTarget / dist, maxSteps);
+    return (hit.status == kTraceHit && hit.tWorld < tLimit) ? 0.0 : 1.0;
+}

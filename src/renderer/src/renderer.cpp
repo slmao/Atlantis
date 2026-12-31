@@ -2544,6 +2544,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       const auto lgtPass = builder.declarePass("light_surfaces");
       builder.reads(lgtPass, shadowMapResource, rhi::ResourceState::ComputeShaderSampledRead);
       if (opaqueProbeAtlas) builder.reads(lgtPass, *opaqueProbeAtlas, rhi::ResourceState::ComputeShaderSampledRead);
+      if (bomRes) builder.reads(lgtPass, *bomRes, rhi::ResourceState::ComputeShaderRead);
       if (nuStat) builder.reads(lgtPass, *nearUpStatRes, rhi::ResourceState::ComputeShaderRead);
       if (nuLit) builder.reads(lgtPass, *nearUpLitRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(lgtPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
@@ -2562,6 +2563,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(4, *input.surfaceStaticBuffer);
         cmd.bindComputeStorageBuffer(5, input.prevProbeBuffer);
         cmd.bindComputeStorageBuffer(6, *input.surfaceLitBuffer);
+        cmd.bindComputeStorageBuffer(7, input.bomBuffer);
         cmd.dispatch((input.surfaceRecordCount + 63U) / 64U, 1U, 1U);
       });
     }
@@ -2586,6 +2588,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       const auto farLgtPass = builder.declarePass("far_light_surfaces");
       builder.reads(farLgtPass, shadowMapResource, rhi::ResourceState::ComputeShaderSampledRead);
       if (opaqueProbeAtlas) builder.reads(farLgtPass, *opaqueProbeAtlas, rhi::ResourceState::ComputeShaderSampledRead);
+      if (farBomRes) builder.reads(farLgtPass, *farBomRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(farLgtPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(farLgtPass, *farSurfaceLitRes, rhi::ResourceState::ComputeShaderWrite);
       builder.setExecute(farLgtPass, [&, activeProbeWorldGi, localShadow](rhi::CommandList& cmd) {
@@ -2603,6 +2606,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(4, *f.surfaceStaticBuffer);
         cmd.bindComputeStorageBuffer(5, input.prevProbeBuffer);
         cmd.bindComputeStorageBuffer(6, *f.surfaceLitBuffer);
+        cmd.bindComputeStorageBuffer(7, *f.bomBuffer);
         cmd.dispatch((f.surfaceRecordCount + 63U) / 64U, 1U, 1U);
       });
     }
@@ -3323,6 +3327,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto volInjectPass = builder.declarePass("volumetric_fog_inject");
     builder.reads(volInjectPass, shadowMapResource, rhi::ResourceState::ComputeShaderSampledRead);
     if (opaqueProbeAtlas) builder.reads(volInjectPass, *opaqueProbeAtlas, rhi::ResourceState::ComputeShaderSampledRead);
+    if (pwBomRes) builder.reads(volInjectPass, *pwBomRes, rhi::ResourceState::ComputeShaderRead);
     if (pwCurrProbeRes) builder.reads(volInjectPass, *pwCurrProbeRes, rhi::ResourceState::ComputeShaderRead);
     if (volPrevRes) builder.reads(volInjectPass, *volPrevRes, rhi::ResourceState::ComputeShaderRead);
     builder.writes(volInjectPass, volCurrRes, rhi::ResourceState::ComputeShaderWrite);
@@ -3349,6 +3354,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       }
       cmd.bindComputeStorageBuffer(6, vf.prevScatteringBuffer);
       cmd.bindComputeStorageBuffer(7, vf.currScatteringBuffer);
+      cmd.bindComputeStorageBuffer(8, (activeProbeWorldGi != nullptr && activeProbeWorldGi->useSurfaceCache)
+                                          ? activeProbeWorldGi->bomBuffer
+                                          : vf.dummyWorldSlotBuffer);
       cmd.dispatch((vf.gridX + 7U) / 8U, (vf.gridY + 7U) / 8U, vf.gridZ);
     });
 

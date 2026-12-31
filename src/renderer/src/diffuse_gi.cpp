@@ -466,7 +466,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
 
   std::unique_ptr<rhi::ComputePipeline> lgtPipe;
   if (useSurfaceCache) {
-    const std::array<rhi::ComputeBindingDesc, 7> lightBindings = {{
+    const std::array<rhi::ComputeBindingDesc, 8> lightBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::UniformBuffer},
         {.binding = 1, .type = rhi::ComputeDescriptorType::SampledTexture},
         {.binding = 2, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -474,6 +474,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 4, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 5, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 6, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 7, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
     auto lr = device.createComputePipeline({
         .computeShader = {.spirvWords = lightWords.data(), .wordCount = lightWords.size()},

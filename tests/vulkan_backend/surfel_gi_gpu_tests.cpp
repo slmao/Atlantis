@@ -1808,6 +1808,81 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     CHECK(litGi[2] < unstrippedLit[2] - 0.04f);
   }
 
+  // 13. Spec 0365 / ADR 0398 (Wave 19): Analytic Area Light direct stratified screen-space soft shadows (R3) and
+  //     Surface Cache BOM-DDA occlusion (R1) blocking behind-partition multi-bounce GI leaks.
+  {
+    // 13a. Direct Area Light stratified screen-space soft shadow behind foreground baffleMesh (x in [0.20, 0.65], z=0.50).
+    // Use zero-emissive neutral room + AffectDirect-only light so 100% of pixel radiance comes from direct Area Light PBR.
+    // Area light at (1.15, 0.0, 1.8) casts a shadow across the back wall at x_world in [-2.35, -0.70] (px x=[46..64]),
+    // while right back wall (px x=[108..122]) remains directly illuminated.
+    const std::array<RoomBox, 4> neutralSlabs{{
+        {.bmin = {-3.1f, -2.15f, -3.1f}, .bmax = {3.1f, -1.95f, 3.1f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.1f, -2.0f, -3.15f}, .bmax = {3.1f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.15f, -2.0f, -3.1f}, .bmax = {-2.95f, 2.0f, 3.1f}, .normal = {1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {2.95f, -2.0f, -3.1f}, .bmax = {3.15f, 2.0f, 3.1f}, .normal = {-1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+    }};
+    const auto neutralUpload = buildRoomSurfaceCache(cfg, neutralSlabs, 13U, 17U);
+    std::array<AreaLightGpu, 1> directArea{{
+        AreaLightGpu{
+            .centerAndHalfW = {1.15f, 0.0f, 1.8f, 0.25f},
+            .rightAndHalfH = {1.0f, 0.0f, 0.0f, 0.25f},
+            .upAndRange = {0.0f, 1.0f, 0.0f, 10.0f},
+            .colorAndFlags = {120.0f, 120.0f, 120.0f,
+                              std::bit_cast<float>(kAreaLightFlagAffectDirect | kAreaLightFlagTwoSided)},
+        },
+    }};
+    const auto noBaffleFinal =
+        runSurfelFrames(neutralUpload, drawsNoBaffle, camFront, 13U, 3, lightsOff, WorldProbeDebugMode::Final, -1.0f,
+                        false, DiffuseGiLightingChange::None, directArea);
+    const auto withBaffleFinal =
+        runSurfelFrames(neutralUpload, drawsWithBaffle, camFront, 14U, 3, lightsOff, WorldProbeDebugMode::Final,
+                        -1.0f, false, DiffuseGiLightingChange::None, directArea);
+    for (const auto& px : withBaffleFinal) {
+      REQUIRE((std::isfinite(px[0]) && std::isfinite(px[1]) && std::isfinite(px[2])));
+    }
+    const auto noBaffleShadowPatch = regionMean(noBaffleFinal, kExt, 46, 48, 64, 72);
+    const auto withBaffleShadowPatch = regionMean(withBaffleFinal, kExt, 46, 48, 64, 72);
+    const auto noBaffleLitPatch = regionMean(noBaffleFinal, kExt, 108, 48, 122, 72);
+    const auto withBaffleLitPatch = regionMean(withBaffleFinal, kExt, 108, 48, 122, 72);
+    INFO("Wave 19 R3 direct screen shadow: noBaffle=" << noBaffleShadowPatch[0] << " withBaffle="
+                                                      << withBaffleShadowPatch[0] << " litNo=" << noBaffleLitPatch[0]
+                                                      << " litWith=" << withBaffleLitPatch[0]);
+    CHECK(noBaffleShadowPatch[0] > 0.12f);
+    CHECK(withBaffleShadowPatch[0] < noBaffleShadowPatch[0] * 0.45f);
+    CHECK(withBaffleLitPatch[0] > noBaffleLitPatch[0] * 0.80f);
+
+    // 13b. Surface Cache BOM-DDA occlusion (R1): neutral room split by an opaque BOM partition wall at x in [-0.25, 0.25]
+    // with an AffectDirect|AffectGi cyan Area Light on the right (1.6, 0.0, -1.0) facing -X.
+    // Surface Cache BOM-DDA prevents right-side light from leaking through the partition to left-side voxels/GI.
+    const std::array<RoomBox, 5> partSlabs{{
+        {.bmin = {-3.1f, -2.15f, -3.1f}, .bmax = {3.1f, -1.95f, 3.1f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.1f, -2.0f, -3.15f}, .bmax = {3.1f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.15f, -2.0f, -3.1f}, .bmax = {-2.95f, 2.0f, 3.1f}, .normal = {1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {2.95f, -2.0f, -3.1f}, .bmax = {3.15f, 2.0f, 3.1f}, .normal = {-1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-0.25f, -2.0f, -2.9f}, .bmax = {0.25f, 2.0f, 2.0f}, .normal = {1, 0, 0}, .albedo = {0.20f, 0.20f, 0.20f}, .flags = 1U},
+    }};
+    const auto partUpload = buildRoomSurfaceCache(cfg, partSlabs, 15U, 16U);
+    std::array<AreaLightGpu, 1> rightCyanArea{{
+        AreaLightGpu{
+            .centerAndHalfW = {1.6f, 0.0f, -1.0f, 0.50f},
+            .rightAndHalfH = {0.0f, 0.0f, 1.0f, 0.50f},
+            .upAndRange = {0.0f, 1.0f, 0.0f, 10.0f},
+            .colorAndFlags = {0.10f, 8.0f, 12.0f,
+                              std::bit_cast<float>(kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi |
+                                                   kAreaLightFlagTwoSided)},
+        },
+    }};
+    const auto partGi =
+        runSurfelFrames(partUpload, drawsNoBaffle, camFront, 15U, 10, lightsOff, WorldProbeDebugMode::GiOnly, -1.0f,
+                        false, DiffuseGiLightingChange::None, rightCyanArea);
+    const auto litRightGi = regionMean(partGi, kExt, 105, 45, 130, 75);
+    const auto shadowedLeftGi = regionMean(partGi, kExt, 28, 45, 52, 75);
+    INFO("Wave 19 R1 Surface Cache BOM-DDA: litRightGiB=" << litRightGi[2]
+                                                          << " shadowedLeftGiB=" << shadowedLeftGi[2]);
+    CHECK(litRightGi[2] > 0.12f);
+    CHECK(shadowedLeftGi[2] < litRightGi[2] * 0.35f);
+  }
+
   // Clean GPU teardown.
   view = {};
   REQUIRE(gpu.waitIdle().isOk());

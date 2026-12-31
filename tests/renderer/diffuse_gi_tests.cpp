@@ -1,5 +1,6 @@
 #include <atlantis/renderer/diffuse_gi.h>
 #include <atlantis/renderer/scene_render_pipeline.h>
+#include <atlantis/renderer/volumetric_fog.h>
 
 #include <algorithm>
 #include <bit>
@@ -1008,4 +1009,64 @@ TEST_CASE("GiDebugView false-color auto-bypass classification across Deferred an
                                               SpecularGiMode::Off, true));
   CHECK_FALSE(giDebugViewUsesFalseColorBypass(GiDebugView::CascadeCoverage, false, DiffuseGiMode::ProbeWorld,
                                               SpecularGiMode::Off, false));
+}
+
+TEST_CASE("Spec 0365 (Wave 19): Area Light BOM-DDA flag, stratified sampling bounds, and screen-shadow thickness",
+          "[renderer][diffuse_gi][volumetric_fog]") {
+  // R2: kVolFogFlagHasBom occupies bit 5 without colliding with existing flags (bits 0..4).
+  CHECK(kVolFogFlagHasBom == (1U << 5U));
+  const std::uint32_t existingMask = kVolFogFlagHasShadowMap | kVolFogFlagHasLocalShadow | kVolFogFlagHasWorldProbe |
+                                     kVolFogFlagHistoryValid | kVolFogFlagBlackSky;
+  CHECK((existingMask & kVolFogFlagHasBom) == 0U);
+
+  // R1: Deterministic 2-tap longer-axis stratification stays strictly inside [-halfW, halfW] x [-halfH, halfH]
+  // and partitions the longer axis cleanly into [-half, 0] and [0, +half].
+  auto sampleLightSurfacesStratum = [](std::uint32_t vx, std::uint32_t vy, std::uint32_t vz, std::uint32_t ai,
+                                       std::uint32_t s, float halfW, float halfH) {
+    const bool splitU = (halfW >= halfH);
+    std::uint32_t sh = ((vx * 73856093U) ^ (vy * 19349663U) ^ (vz * 83492791U) ^ (ai * 2654435761U)) ^ (s * 0x9E3779B9U);
+    sh = (sh ^ (sh >> 16U)) * 0x7FEB352DU;
+    sh = (sh ^ (sh >> 15U)) * 0x846CA68BU;
+    sh = sh ^ (sh >> 16U);
+    const float j0 = static_cast<float>(sh & 0xFFFFU) * (1.0f / 65536.0f);
+    const float j1 = static_cast<float>((sh >> 16U) & 0xFFFFU) * (1.0f / 65536.0f);
+    const float u = splitU ? (-1.0f + static_cast<float>(s) + j0) * halfW : (j0 * 2.0f - 1.0f) * halfW;
+    const float v = splitU ? (j1 * 2.0f - 1.0f) * halfH : (-1.0f + static_cast<float>(s) + j1) * halfH;
+    return std::array<float, 2>{u, v};
+  };
+  for (std::uint32_t v = 0U; v < 16U; ++v) {
+    const auto w0 = sampleLightSurfacesStratum(v, v + 3U, v + 7U, 0U, 0U, 2.0f, 0.5f);
+    const auto w1 = sampleLightSurfacesStratum(v, v + 3U, v + 7U, 0U, 1U, 2.0f, 0.5f);
+    CHECK((w0[0] >= -2.0f && w0[0] <= 0.0f && std::abs(w0[1]) <= 0.5f));
+    CHECK((w1[0] >= 0.0f && w1[0] <= 2.0f && std::abs(w1[1]) <= 0.5f));
+    const auto t0 = sampleLightSurfacesStratum(v, v + 5U, v + 11U, 1U, 0U, 0.4f, 1.5f);
+    const auto t1 = sampleLightSurfacesStratum(v, v + 5U, v + 11U, 1U, 1U, 0.4f, 1.5f);
+    CHECK((std::abs(t0[0]) <= 0.4f && t0[1] >= -1.5f && t0[1] <= 0.0f));
+    CHECK((std::abs(t1[0]) <= 0.4f && t1[1] >= 0.0f && t1[1] <= 1.5f));
+  }
+
+  // R3: 8-stratum (4x2 along longer axis) screen-space centers stay strictly inside [-halfW, halfW] x [-halfH, halfH]
+  // and adaptive thickness stays monotonically bounded in [0.18, 2.4].
+  for (const auto& [halfW, halfH] : std::array<std::pair<float, float>, 2>{{{1.65f, 0.18f}, {0.30f, 1.20f}}}) {
+    const bool splitU = (halfW >= halfH);
+    float sumU = 0.0f;
+    float sumV = 0.0f;
+    for (std::uint32_t s = 0U; s < 8U; ++s) {
+      const float maj = -0.75f + 0.50f * static_cast<float>(s & 3U);
+      const float minv = -0.50f + 1.00f * static_cast<float>(s >> 2U);
+      const float u = (splitU ? maj : minv) * halfW;
+      const float v = (splitU ? minv : maj) * halfH;
+      CHECK((u >= -halfW && u <= halfW));
+      CHECK((v >= -halfH && v <= halfH));
+      sumU += u;
+      sumV += v;
+    }
+    CHECK(std::abs(sumU) < 1e-5f);
+    CHECK(std::abs(sumV) < 1e-5f);
+  }
+  const auto adaptiveThick = [](float travelDist) { return std::clamp(0.18f + 0.36f * travelDist, 0.18f, 2.4f); };
+  CHECK(adaptiveThick(0.0f) == Catch::Approx(0.18f));
+  CHECK(adaptiveThick(2.0f) == Catch::Approx(0.90f));
+  CHECK(adaptiveThick(10.0f) == Catch::Approx(2.4f));
+  CHECK(adaptiveThick(1.0f) < adaptiveThick(3.0f));
 }
