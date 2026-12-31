@@ -26,6 +26,7 @@ struct VoxelMeshInstance {
   bool pureMetal = false;
   bool blendTransparent = false;
   bool doubleSided = false;
+  bool isPureGiCard = false;  // Spec 0363 / ADR 0396 D2: sets SurfaceVoxelStatic::albedoAndFlags bit 2 (4u).
 };
 
 // Decodes linear RGB diffuse reflectance from lowest mip (Rgba8 or 1x1 BC7) * baseColorFactor * (1 - metallic).

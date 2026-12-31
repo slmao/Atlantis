@@ -1954,6 +1954,7 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
                           n[0], n[1], n[2], 0.0f, al.position[0], al.position[1], al.position[2], 1.0f};
       card.linearAlbedo = {0.0f, 0.0f, 0.0f};
       card.linearEmissive = {al.color[0] * al.intensity, al.color[1] * al.intensity, al.color[2] * al.intensity};
+      card.isPureGiCard = true;
       diffuseGiSyncScratch_.push_back(card);
     }
   }
@@ -5166,7 +5167,8 @@ std::size_t RuntimeApplication::areaLightCount() const noexcept { return lightHo
 void RuntimeApplication::populateAreaLightGpuScratch() noexcept {
   areaLightGpuScratch_.clear();
   for (const auto& al : mergedAreaLightsScratch_) {
-    if ((al.flags & kAreaLightFlagAffectDirect) == 0u || al.intensity <= 0.0f) continue;
+    // Spec 0363 / ADR 0396 D1: pack both Direct Area Lights and Pure GI Emissive Cards (direct passes gate on AffectDirect).
+    if ((al.flags & (kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi)) == 0u || al.intensity <= 0.0f) continue;
     if (areaLightGpuScratch_.size() >= renderer::kMaxAreaLights) break;
     areaLightGpuScratch_.push_back(renderer::AreaLightGpu{
         .centerAndHalfW = {al.position[0], al.position[1], al.position[2], al.halfWidth},

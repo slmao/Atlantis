@@ -1088,3 +1088,95 @@ TEST_CASE("GI representative albedo uses terrain splat layers and macro tint ins
   CHECK(arrAlb1[0] == Catch::Approx(arrAlb1[1]).margin(1e-3f));
   CHECK(arrAlb1[0] > 0.30f);
 }
+
+TEST_CASE("Spec 0363 / ADR 0396 D2: Pure GI card bit-2 voxel flag parity across full and incremental builds",
+          "[runtime][diffuse_gi][voxelizer]") {
+  const std::array<float, 16> kId{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const auto wallQuad = makeQuadMesh({-3.0f, -1.5f, -2.5f}, {3.0f, -1.5f, -2.5f}, {3.0f, 1.5f, -2.5f}, {-3.0f, 1.5f, -2.5f});
+  const auto regEmissiveQuad =
+      makeQuadMesh({-2.2f, -0.5f, -0.5f}, {-1.4f, -0.5f, -0.5f}, {-1.4f, 0.5f, -0.5f}, {-2.2f, 0.5f, -0.5f});
+  const auto cardQuad = makeQuadMesh({-0.5f, -0.5f, 0.0f}, {0.5f, -0.5f, 0.0f}, {0.5f, 0.5f, 0.0f}, {-0.5f, 0.5f, 0.0f});
+
+  auto meshes = std::make_shared<StaticVoxelMeshMap>();
+  meshes->emplace(1U, wallQuad);
+  meshes->emplace(2U, regEmissiveQuad);
+  meshes->emplace(3U, cardQuad);
+
+  std::array<float, 16> cardXform0 = kId;
+  cardXform0[12] = 1.2f;
+  cardXform0[13] = 0.0f;
+  cardXform0[14] = 0.4f;
+
+  atlantis::world::ecs::World w;
+  const auto eWall = w.createEntity();
+  const auto eReg = w.createEntity();
+
+  StaticVoxelSceneCache cache{};
+  cache.meshes = meshes;
+  cache.baseConfig = WorldProbeGridConfig::bistroLocal128();
+  cache.baseConfig.volumeCenter = {0.0f, 0.0f, 0.0f};
+  cache.baseConfig.volumeHalfExtents = {4.0f, 2.5f, 4.0f};
+  cache.baseConfig.romaResolution = 64U;
+  cache.instances.push_back(StaticVoxelInstance{
+      .entity = eWall, .meshAsset = 1U, .worldMatrix = kId, .worldMin = wallQuad.localMin,
+      .worldMax = wallQuad.localMax, .linearAlbedo = {0.75f, 0.75f, 0.75f}});
+  cache.instances.push_back(StaticVoxelInstance{
+      .entity = eReg, .meshAsset = 2U, .worldMatrix = kId, .worldMin = regEmissiveQuad.localMin,
+      .worldMax = regEmissiveQuad.localMax, .linearAlbedo = {0.0f, 0.0f, 0.0f}, .linearEmissive = {3.0f, 0.2f, 0.2f}});
+  cache.instances.push_back(StaticVoxelInstance{
+      .meshAsset = 3U,
+      .worldMatrix = cardXform0,
+      .worldMin = {0.7f, -0.5f, 0.4f},
+      .worldMax = {1.7f, 0.5f, 0.4f},
+      .linearAlbedo = {0.0f, 0.0f, 0.0f},
+      .linearEmissive = {0.2f, 8.0f, 10.0f},
+      .isPureGiCard = true,
+      .syntheticKey = (0xFFFFFFFFULL << 32U) | 1ULL,
+  });
+  cache.entityToIndex.emplace((static_cast<std::uint64_t>(eWall.generation()) << 32U) | eWall.index(), 0U);
+  cache.entityToIndex.emplace((static_cast<std::uint64_t>(eReg.generation()) << 32U) | eReg.index(), 1U);
+  cache.entityToIndex.emplace((0xFFFFFFFFULL << 32U) | 1ULL, 2U);
+
+  // 1. Full build sets bit 2 (4u) ONLY on Pure GI Card voxels while keeping emissiveRgb9e5 intact.
+  const auto full0 = recenterVoxelScene(cache, {0.0f, 0.0f, 0.0f}, 1U, 1U, false);
+  REQUIRE(full0.refusal.empty());
+  std::uint32_t cardTagged = 0U;
+  std::uint32_t regEmissiveUntagged = 0U;
+  for (const auto& s : full0.surfaceStatic) {
+    const std::uint32_t flags = (s.albedoAndFlags >> 24U) & 0xFFU;
+    if ((flags & 4U) != 0U) {
+      CHECK(s.emissiveRgb9e5 != 0U);  // Keep emission in surfaceStatic so Specular GI & WorldProbe stay intact.
+      ++cardTagged;
+    } else if (s.emissiveRgb9e5 != 0U) {
+      ++regEmissiveUntagged;
+    }
+  }
+  CHECK(cardTagged >= 16U);
+  CHECK(regEmissiveUntagged >= 16U);
+
+  // 2. Move & recolor Pure GI Card via incremental dirty-column path -> bit-identical to full recenterVoxelScene().
+  IncrementalNearVoxelState incState{};
+  incState.captureFrom(full0);
+
+  auto liveInputs = cache.instances;
+  liveInputs[2].worldMatrix[12] = 0.6f;
+  liveInputs[2].linearEmissive = {10.0f, 4.0f, 0.2f};
+  const auto synced = syncDynamicVoxelScene(cache, liveInputs, {0.0f, 0.0f, 0.0f}, {4.0f, 2.5f, 4.0f},
+                                            nullptr, nullptr, nullptr, nullptr, 0.1f, 1.0f);
+  REQUIRE(synced.nextCache != nullptr);
+  REQUIRE(synced.nearDirty);
+  REQUIRE(synced.hasNearDirtyBounds);
+
+  const auto inc1 = updateIncrementalNearVoxelScene(
+      incState, *synced.nextCache, {0.0f, 0.0f, 0.0f}, false, 1U, 2U, synced.nearGeometryDirty,
+      synced.nearMaterialDirty, synced.nearDirtyMin, synced.nearDirtyMax);
+  const auto full1 = recenterVoxelScene(*synced.nextCache, {0.0f, 0.0f, 0.0f}, 1U, 2U, false);
+  REQUIRE(inc1.updateKind == atlantis::renderer::SurfaceCacheUpdateKind::IncrementalGeometry);
+  REQUIRE(inc1.surfaceStatic.size() == full1.surfaceStatic.size());
+  CHECK(inc1.bomWords == full1.bomWords);
+  CHECK(inc1.columnOffsets == full1.columnOffsets);
+  for (std::size_t i = 0; i < full1.surfaceStatic.size(); ++i) {
+    CHECK(inc1.surfaceStatic[i].albedoAndFlags == full1.surfaceStatic[i].albedoAndFlags);
+    CHECK(inc1.surfaceStatic[i].emissiveRgb9e5 == full1.surfaceStatic[i].emissiveRgb9e5);
+  }
+}

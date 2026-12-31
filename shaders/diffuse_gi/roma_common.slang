@@ -64,10 +64,12 @@ int3 decodeProbeScrollShift(uint surfaceCacheFlags) {
                 decodeSignedByte(surfaceCacheFlags >> 24u));
 }
 
-// Spec 0265 / ADR 0302 D2: 16-byte static occupied-voxel record paired with 4-byte RGB9E5 lit exitant radiance.
+// Spec 0265 / ADR 0302 D2 & Spec 0363 / ADR 0396 D2: 16-byte static occupied-voxel record + 4-byte RGB9E5 lit radiance.
+static const uint kSurfaceVoxelFlagPureGiCard = 4u;
+
 struct SurfaceVoxelStatic {
     uint octNormal;         // packOctNormal16(geometricNormal)
-    uint albedoAndFlags;    // R8 | (G8<<8) | (B8<<16) | (flags<<24): bit0=doubleSided, bit1=conflict
+    uint albedoAndFlags;    // R8 | (G8<<8) | (B8<<16) | (flags<<24): bit0=doubleSided, bit1=conflict, bit2=pureGiCard
     uint emissiveRgb9e5;    // RGB9E5 linear emissive exitance
     uint packedVoxelCoord;  // x | (y<<8) | (z<<16) | (conf8<<24)
 };
