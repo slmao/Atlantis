@@ -28,6 +28,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private NativeAnimationPoseCommand[] _animPoseBatchScratch = Array.Empty<NativeAnimationPoseCommand>();
     private NativeAnimationLayeredPoseCommand[] _animLayeredPoseScratch = Array.Empty<NativeAnimationLayeredPoseCommand>();
     private NativeDebugLine[] _debugLineScratch = Array.Empty<NativeDebugLine>();
+    private NativeEntityBindingStateV1[] _bindingStateScratch = Array.Empty<NativeEntityBindingStateV1>();
     private readonly uint _abiMinor;
     private long _boundaryTicks;
     private long _boundaryCrossings;
@@ -59,6 +60,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsSkyAtmosphere => _abiMinor >= 40u;
     internal bool SupportsGiDebugViews => _abiMinor >= 41u;
     internal bool SupportsSurfaceRealism => _abiMinor >= 44u;
+    internal bool SupportsEntityBindingStatesBatch => _abiMinor >= 46u;
 
     internal static nint ActiveHandle
     {
@@ -2110,6 +2112,85 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             m[8], m[9], m[10], m[11],
             m[12], m[13], m[14], m[15]);
         return true;
+    }
+
+    internal void GetEntityBindingStates(ReadOnlySpan<EntityGuid> entities, Span<EntityBindingState> outStates)
+    {
+        if (entities.Length != outStates.Length)
+            throw new ArgumentException("entities and outStates spans must have equal length.");
+        int count = entities.Length;
+        if (count == 0) return;
+
+        if (!SupportsEntityBindingStatesBatch)
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                EntityGuid g = entities[i];
+                if (g.IsNil || !EntityExists(g))
+                {
+                    outStates[i] = default;
+                    continue;
+                }
+                ulong gen = GetEntityGeneration(g);
+                bool active = IsEntityActive(g);
+                if (TryGetEntityParent(g, out EntityGuid parent) && !parent.IsNil)
+                {
+                    bool hasMat = TryGetEntityWorldMatrix(parent, out Matrix4x4 parentWorld);
+                    outStates[i] = new EntityBindingState(true, active, gen, parent, hasMat, hasMat ? parentWorld : Matrix4x4.Identity);
+                }
+                else
+                {
+                    outStates[i] = new EntityBindingState(true, active, gen, default, false, Matrix4x4.Identity);
+                }
+            }
+            return;
+        }
+
+        EnsureScratchCapacity(count);
+        if (_bindingStateScratch.Length < count)
+            _bindingStateScratch = new NativeEntityBindingStateV1[Math.Max(count, Math.Max(64, _bindingStateScratch.Length * 2))];
+
+        uint expectedSize = (uint)sizeof(NativeEntityBindingStateV1);
+        for (int i = 0; i < count; ++i)
+        {
+            _guidScratch[i] = NativeGuid.FromEntity(entities[i]);
+            _bindingStateScratch[i].StructSize = expectedSize;
+        }
+
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        fixed (NativeGuid* gPtr = _guidScratch)
+        fixed (NativeEntityBindingStateV1* sPtr = _bindingStateScratch)
+        {
+            rc = NativeMethods.atlantis_rt_get_entity_binding_states(_handle, gPtr, sPtr, (uint)count);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetEntityBindingStates(count={count}) failed ({(NativeResult)rc}): {LastError()}");
+
+        for (int i = 0; i < count; ++i)
+        {
+            ref readonly NativeEntityBindingStateV1 ns = ref _bindingStateScratch[i];
+            bool exists = (ns.Flags & NativeEntityBindingStateV1.FlagExists) != 0u;
+            if (!exists)
+            {
+                outStates[i] = default;
+                continue;
+            }
+            bool active = (ns.Flags & NativeEntityBindingStateV1.FlagActive) != 0u;
+            bool hasParent = (ns.Flags & NativeEntityBindingStateV1.FlagHasParent) != 0u;
+            bool hasMat = hasParent && (ns.Flags & NativeEntityBindingStateV1.FlagHasParentWorldMatrix) != 0u;
+            Matrix4x4 parentWorld = hasMat
+                ? new Matrix4x4(
+                    ns.M0, ns.M1, ns.M2, ns.M3,
+                    ns.M4, ns.M5, ns.M6, ns.M7,
+                    ns.M8, ns.M9, ns.M10, ns.M11,
+                    ns.M12, ns.M13, ns.M14, ns.M15)
+                : Matrix4x4.Identity;
+            outStates[i] = new EntityBindingState(
+                true, active, ns.Generation, hasParent ? ns.ParentGuid.ToEntity() : default, hasMat, parentWorld);
+        }
     }
 
     internal void SetDebugLines(ReadOnlySpan<Physics3DDebugLine> lines)

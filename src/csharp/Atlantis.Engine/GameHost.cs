@@ -1000,6 +1000,9 @@ public static class GameHost
         public void SetEntityEmissive(EntityGuid entity, Vector3? linearRgb) => _bridge.SetEntityEmissive(entity, linearRgb);
         public Vector3? GetEntityEmissive(EntityGuid entity) => _bridge.GetEntityEmissive(entity);
         public bool TryGetParent(EntityGuid entity, out EntityGuid parent) => _bridge.TryGetEntityParent(entity, out parent);
+        public bool SupportsBatchEntityBindings => _bridge.SupportsEntityBindingStatesBatch;
+        public void GetEntityBindingStates(ReadOnlySpan<EntityGuid> entities, Span<EntityBindingState> outStates) =>
+            _bridge.GetEntityBindingStates(entities, outStates);
         bool IEntityLifecycleBackend.SupportsBatchLifecycle => true;
         void IEntityLifecycleBackend.ExecuteLifecycleBatch(ReadOnlySpan<LifecycleBatchItem> items, Span<byte> outApplied) =>
             _bridge.ExecuteLifecycleBatch(items, outApplied);

@@ -472,6 +472,18 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_physics_batch_step, 439);
   CAPI_REQUIRE_FN(atlantis_physics_batch_compute_digests, 440);
   CAPI_REQUIRE_FN(atlantis_physics_batch_restore_snapshots, 441);
+  /* Spec 0364 R1 / C ABI v1.46 Batched entity binding & parent hierarchy query check. */
+  if (ATLANTIS_ENTITY_BINDING_FLAG_EXISTS != (1u << 0)) return 442;
+  if (ATLANTIS_ENTITY_BINDING_FLAG_ACTIVE != (1u << 1)) return 443;
+  if (ATLANTIS_ENTITY_BINDING_FLAG_HAS_PARENT != (1u << 2)) return 444;
+  if (ATLANTIS_ENTITY_BINDING_FLAG_HAS_PARENT_WORLD_MATRIX != (1u << 3)) return 445;
+  if (sizeof(AtlantisEntityBindingStateV1) != 104u) return 446;
+  if (offsetof(AtlantisEntityBindingStateV1, flags) != 4u) return 447;
+  if (offsetof(AtlantisEntityBindingStateV1, generation) != 8u) return 448;
+  if (offsetof(AtlantisEntityBindingStateV1, parent_guid) != 16u) return 449;
+  if (offsetof(AtlantisEntityBindingStateV1, parent_world_col_major) != 32u) return 450;
+  if (offsetof(AtlantisEntityBindingStateV1, reserved) != 96u) return 451;
+  CAPI_REQUIRE_FN(atlantis_rt_get_entity_binding_states, 452);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

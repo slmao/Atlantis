@@ -147,6 +147,19 @@ struct LifecycleBatchOp {
   bool active = true;
 };
 
+// Batched entity binding & parent hierarchy snapshot for O(1) Live physics writeback (Spec 0364 R1 / C ABI v1.46).
+struct EntityBindingStateBatchItem {
+  std::uint32_t flags = 0u;  // bit0=exists, bit1=active, bit2=hasParent, bit3=hasParentWorldMatrix
+  std::uint64_t generation = 0u;
+  atlantis::asset_system::EntityGuid parentGuid{};
+  std::array<float, 16> parentWorldColMajor{
+      1.0f, 0.0f, 0.0f, 0.0f,
+      0.0f, 1.0f, 0.0f, 0.0f,
+      0.0f, 0.0f, 1.0f, 0.0f,
+      0.0f, 0.0f, 0.0f, 1.0f,
+  };
+};
+
 // Plan 0066 P4 (ADR-0132 D4; J11): where the Viewport overlay's three compiled
 // shader pairs are -- each directory holds <name>.vert.spv and <name>.frag.spv
 // (viewport_overlay, selection_mask, selection_outline). Only paths: the
@@ -468,6 +481,9 @@ class RuntimeApplication {
   [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> getEntityStatesBatch(
       std::span<const atlantis::asset_system::EntityGuid> guids, std::span<std::uint8_t> outFlags,
       std::span<atlantis::world::access::BulkTransformValue> outTransforms) const;
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> getEntityBindingStatesBatch(
+      std::span<const atlantis::asset_system::EntityGuid> guids,
+      std::span<EntityBindingStateBatchItem> outStates) const;
   [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> executeLifecycleBatch(
       std::span<const LifecycleBatchOp> ops, std::span<std::uint8_t> outApplied);
   [[nodiscard]] std::size_t lastDrawItemCount() const noexcept { return lastDrawItemCount_; }

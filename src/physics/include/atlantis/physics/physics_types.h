@@ -266,7 +266,7 @@ inline constexpr std::uint32_t kMaxPhysicsWorkerThreads = 16u;
 inline constexpr std::uint32_t kAutoPhysicsWorkerThreads = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kMaxPhysicsBatchWorlds = 256u;
 inline constexpr std::uint32_t kMaxPhysicsBatchWorkers = 16u;
-inline constexpr std::uint32_t kSnapshotFormatVersion = 1u;
+inline constexpr std::uint32_t kSnapshotFormatVersion = 2u;
 
 struct PhysicsWorldConfig {
   std::array<float, 3> gravity{0.0f, -9.81f, 0.0f};

@@ -227,6 +227,13 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         Check((int)Marshal.OffsetOf<NativePhysicsDeterminismInfo>(nameof(NativePhysicsDeterminismInfo.BuildConfig)), 104, "DeterminismInfo.BuildConfig");
         Check(Unsafe.SizeOf<NativePhysicsBatchConfig>(), 56, "NativePhysicsBatchConfig.Size");
         Check((int)Marshal.OffsetOf<NativePhysicsBatchConfig>(nameof(NativePhysicsBatchConfig.WorldConfig)), 16, "BatchConfig.WorldConfig");
+        // C ABI v1.46 batched entity binding & hierarchy struct (Spec 0364 R1)
+        Check(Unsafe.SizeOf<NativeEntityBindingStateV1>(), 104, "NativeEntityBindingStateV1.Size");
+        Check((int)Marshal.OffsetOf<NativeEntityBindingStateV1>(nameof(NativeEntityBindingStateV1.Flags)), 4, "EntityBindingStateV1.Flags");
+        Check((int)Marshal.OffsetOf<NativeEntityBindingStateV1>(nameof(NativeEntityBindingStateV1.Generation)), 8, "EntityBindingStateV1.Generation");
+        Check((int)Marshal.OffsetOf<NativeEntityBindingStateV1>(nameof(NativeEntityBindingStateV1.ParentGuid)), 16, "EntityBindingStateV1.ParentGuid");
+        Check((int)Marshal.OffsetOf<NativeEntityBindingStateV1>(nameof(NativeEntityBindingStateV1.M0)), 32, "EntityBindingStateV1.M0");
+        Check((int)Marshal.OffsetOf<NativeEntityBindingStateV1>(nameof(NativeEntityBindingStateV1.Reserved0)), 96, "EntityBindingStateV1.Reserved0");
         BuiltInComponents.VerifyAllLayouts();
     }
 

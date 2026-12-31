@@ -5796,6 +5796,49 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::getEntityStates
   return R::Ok(std::monostate{});
 }
 
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::getEntityBindingStatesBatch(
+    std::span<const asset_system::EntityGuid> guids,
+    std::span<EntityBindingStateBatchItem> outStates) const {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (guids.size() != outStates.size()) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (guids.empty()) return R::Ok(std::monostate{});
+  if (!worldAccess_ || !scene_) return R::Err(EntityLifecycleError::RuntimeError);
+
+  for (std::size_t i = 0; i < guids.size(); ++i) {
+    outStates[i] = EntityBindingStateBatchItem{};
+    const auto& guid = guids[i];
+    if (guid == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+
+    const auto it = entityLifecycle_.find(guid);
+    if (it != entityLifecycle_.end()) {
+      if (scene_->world.isValid(it->second.entityId)) {
+        const bool active = !inactiveEntities_.contains(it->second.entityId);
+        std::uint32_t flags = active ? 3u : 1u;
+        outStates[i].generation = it->second.generation;
+
+        const auto& parentGuid = it->second.parentGuid;
+        if (parentGuid != asset_system::EntityGuid{}) {
+          const auto parentIt = entityLifecycle_.find(parentGuid);
+          if (parentIt != entityLifecycle_.end() && scene_->world.isValid(parentIt->second.entityId)) {
+            flags |= (1u << 2);
+            outStates[i].parentGuid = parentGuid;
+            const auto wm = scene_->world.get<world::WorldMatrix>(parentIt->second.entityId);
+            if (wm.isOk()) {
+              flags |= (1u << 3);
+              outStates[i].parentWorldColMajor = world::toColumnMajor(wm.value());
+            }
+          }
+        }
+        outStates[i].flags = flags;
+      }
+    } else if (worldAccess_->findEntity(guid)) {
+      outStates[i].flags = 3u;
+      outStates[i].generation = 1u;
+    }
+  }
+  return R::Ok(std::monostate{});
+}
+
 Result<std::monostate, EntityLifecycleError> RuntimeApplication::executeLifecycleBatch(
     std::span<const LifecycleBatchOp> ops, std::span<std::uint8_t> outApplied) {
   using R = Result<std::monostate, EntityLifecycleError>;

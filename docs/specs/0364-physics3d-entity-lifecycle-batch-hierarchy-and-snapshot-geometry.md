@@ -1,10 +1,10 @@
 # Spec 0364: 3D Physics ECS Generation-Bound Lifecycle Retirement, Batched Entity Hierarchy C ABI & `APSN` v2 Geometry Topology Validation
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
 - **Created:** 2027-01-01
 - **Related Plan(s):** [Plan 0364](../plans/0364-physics3d-entity-lifecycle-batch-hierarchy-and-snapshot-geometry.md)
-- **Approval:** Pending joint Spec 0364 + ADR 0397 + Plan 0364 human review
+- **Approval:** Joint Spec 0364 + ADR 0397 + Plan 0364 human sign-off ([PR #809](https://github.com/slmao/Atlantis/pull/809), 2027-01-01)
 - **Related ADR(s):** [ADR 0397](../adr/0397-physics3d-entity-binding-retirement-batch-hierarchy-capi-and-snapshot-geometry-hash.md); extends [Spec 0344](0344-physics3d-jolt-p0-foundation.md), [Spec 0350](0350-physics3d-p2-scene-assets-and-editor.md), [Spec 0361](0361-physics3d-p5-threading-snapshots-and-batch-ai.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md), and [ADR 0395](../adr/0395-physics3d-p5-multithreading-snapshots-determinism-and-batch-worlds.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).

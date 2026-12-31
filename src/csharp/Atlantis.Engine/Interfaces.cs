@@ -11,6 +11,34 @@ public static class EntityStateFlags
     public const byte Active = 2;
 }
 
+public readonly struct EntityBindingState
+{
+    public readonly bool Exists;
+    public readonly bool Active;
+    public readonly ulong Generation;
+    public readonly EntityGuid Parent;
+    public readonly bool HasParentWorldMatrix;
+    public readonly Matrix4x4 ParentWorldMatrix;
+
+    public bool HasParent => !Parent.IsNil;
+
+    public EntityBindingState(
+        bool exists,
+        bool active,
+        ulong generation,
+        EntityGuid parent,
+        bool hasParentWorldMatrix,
+        Matrix4x4 parentWorldMatrix)
+    {
+        Exists = exists;
+        Active = active;
+        Generation = generation;
+        Parent = parent;
+        HasParentWorldMatrix = hasParentWorldMatrix;
+        ParentWorldMatrix = parentWorldMatrix;
+    }
+}
+
 public interface IWorldView
 {
     bool Exists(EntityGuid entity);
@@ -90,6 +118,38 @@ public interface IWorldView
         }
         worldMatrix = acc;
         return true;
+    }
+
+    // Batched entity generation + parent hierarchy query for O(1) physics writeback (Spec 0364 R1 / C ABI v1.46).
+    bool SupportsBatchEntityBindings => false;
+
+    void GetEntityBindingStates(ReadOnlySpan<EntityGuid> entities, Span<EntityBindingState> outStates)
+    {
+        if (entities.Length != outStates.Length)
+            throw new ArgumentException("entities and outStates spans must have equal length.");
+        for (int i = 0; i < entities.Length; ++i)
+        {
+            EntityGuid g = entities[i];
+            if (!g.IsNil && Exists(g))
+            {
+                ulong gen = GetGeneration(g);
+                bool active = IsActive(g);
+                if (TryGetParent(g, out EntityGuid parent) && !parent.IsNil && Exists(parent))
+                {
+                    bool hasMat = TryGetWorldMatrix(parent, out Matrix4x4 parentWorld);
+                    outStates[i] = new EntityBindingState(
+                        true, active, gen, parent, hasMat, hasMat ? parentWorld : Matrix4x4.Identity);
+                }
+                else
+                {
+                    outStates[i] = new EntityBindingState(true, active, gen, default, false, Matrix4x4.Identity);
+                }
+            }
+            else
+            {
+                outStates[i] = default;
+            }
+        }
     }
 }
 

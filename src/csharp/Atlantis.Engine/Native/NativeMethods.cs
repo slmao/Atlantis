@@ -480,4 +480,8 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_get_entity_parent(nint runtime, in NativeGuid guid,
                                                               out byte outHasParent, out NativeGuid outParentGuid);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_entity_binding_states(nint runtime, NativeGuid* guids,
+                                                                      NativeEntityBindingStateV1* outStates, uint count);
 }

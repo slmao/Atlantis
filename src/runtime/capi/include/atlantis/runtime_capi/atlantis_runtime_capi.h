@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 45u
+#define ATLANTIS_CAPI_VERSION_MINOR 46u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -2290,6 +2290,26 @@ ATLANTIS_CAPI_API int32_t atlantis_physics_batch_restore_snapshots(AtlantisPhysi
                                                                    const uint32_t* snapshot_sizes,
                                                                    uint32_t count,
                                                                    uint32_t* out_restored_count);
+
+/* Additive Batched Entity Binding & Hierarchy Query C ABI (v1.46, Spec 0364 R1 / ADR 0397 D1). */
+#define ATLANTIS_ENTITY_BINDING_FLAG_EXISTS (1u << 0)
+#define ATLANTIS_ENTITY_BINDING_FLAG_ACTIVE (1u << 1)
+#define ATLANTIS_ENTITY_BINDING_FLAG_HAS_PARENT (1u << 2)
+#define ATLANTIS_ENTITY_BINDING_FLAG_HAS_PARENT_WORLD_MATRIX (1u << 3)
+
+typedef struct AtlantisEntityBindingStateV1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  uint64_t generation;
+  AtlantisGuid parent_guid;
+  float parent_world_col_major[16];
+  uint32_t reserved[2];
+} AtlantisEntityBindingStateV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_binding_states(const AtlantisRuntime* rt,
+                                                                const AtlantisGuid* guids,
+                                                                AtlantisEntityBindingStateV1* out_states,
+                                                                uint32_t count);
 
 #ifdef __cplusplus
 }

@@ -519,6 +519,62 @@ public sealed class HeadlessWorldView : IWorldView, IEntityLifecycleBackend
         }
     }
 
+    public bool SupportsBatchEntityBindings => true;
+
+    private static Matrix4x4 ComposeAdr0050LocalMatrix(in TransformData t)
+    {
+        // Matches C++ world::composeLocal / composeLifecycleTrsColumnMajor bit-for-bit (ADR-0050 Ry*Rx*Rz).
+        float cx = MathF.Cos(t.EulerAnglesRadians.X), sx = MathF.Sin(t.EulerAnglesRadians.X);
+        float cy = MathF.Cos(t.EulerAnglesRadians.Y), sy = MathF.Sin(t.EulerAnglesRadians.Y);
+        float cz = MathF.Cos(t.EulerAnglesRadians.Z), sz = MathF.Sin(t.EulerAnglesRadians.Z);
+        float r00 = cy * cz + sy * sx * sz;
+        float r01 = -cy * sz + sy * sx * cz;
+        float r02 = sy * cx;
+        float r10 = cx * sz;
+        float r11 = cx * cz;
+        float r12 = -sx;
+        float r20 = -sy * cz + cy * sx * sz;
+        float r21 = sy * sz + cy * sx * cz;
+        float r22 = cy * cx;
+        return new Matrix4x4(
+            r00 * t.Scale.X, r10 * t.Scale.X, r20 * t.Scale.X, 0.0f,
+            r01 * t.Scale.Y, r11 * t.Scale.Y, r21 * t.Scale.Y, 0.0f,
+            r02 * t.Scale.Z, r12 * t.Scale.Z, r22 * t.Scale.Z, 0.0f,
+            t.Position.X, t.Position.Y, t.Position.Z, 1.0f);
+    }
+
+    public void GetEntityBindingStates(ReadOnlySpan<EntityGuid> entities, Span<EntityBindingState> outStates)
+    {
+        if (entities.Length != outStates.Length)
+            throw new ArgumentException("entities and outStates spans must have equal length.");
+        for (int i = 0; i < entities.Length; ++i)
+        {
+            EntityGuid g = entities[i];
+            if (!g.IsNil && _entities.TryGetValue(g, out EntityState st))
+            {
+                if (!st.Parent.IsNil && _entities.TryGetValue(st.Parent, out EntityState parentState))
+                {
+                    Matrix4x4 acc = ComposeAdr0050LocalMatrix(in parentState.Transform);
+                    EntityGuid curParent = parentState.Parent;
+                    for (int depth = 0; depth < 64 && !curParent.IsNil && _entities.TryGetValue(curParent, out EntityState anc); ++depth)
+                    {
+                        acc *= ComposeAdr0050LocalMatrix(in anc.Transform);
+                        curParent = anc.Parent;
+                    }
+                    outStates[i] = new EntityBindingState(true, st.Active, st.Generation, st.Parent, true, acc);
+                }
+                else
+                {
+                    outStates[i] = new EntityBindingState(true, st.Active, st.Generation, default, false, Matrix4x4.Identity);
+                }
+            }
+            else
+            {
+                outStates[i] = default;
+            }
+        }
+    }
+
     public bool TryGetRenderableAssets(EntityGuid entity, out AssetGuid? meshAsset, out AssetGuid? materialAsset)
     {
         if (_entities.TryGetValue(entity, out EntityState st))

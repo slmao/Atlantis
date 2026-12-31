@@ -517,5 +517,43 @@ internal static class Physics3DP5Tests
                     $"08({workers}T,bad={badIdx}): subsequent tick 31 failed after rejected broadcast");
             }
         }
+
+        // (03 / Spec 0364 T13c) APSN v2 immutable geometry topology check: differing box extents (0.5m vs 1.5m)
+        // and synthetic APSN v1 header must be rejected atomically in single-world and broadcast restores.
+        {
+            using var batch = Physics3DBatchRunner.Create(MakeCfg(2u, 2u));
+            IPhysics3DView wSmall = batch.GetWorld(0);
+            IPhysics3DView wLarge = batch.GetWorld(1);
+            var smallBox = BoxBodyCreateDesc.CreateDynamic(new Vector3(0.0f, 5.0f, 0.0f), new Vector3(0.5f), 2.0f, new EntityRef(MakeGuid(30u), 1UL));
+            var largeBox = BoxBodyCreateDesc.CreateDynamic(new Vector3(0.0f, 10.0f, 0.0f), new Vector3(1.5f), 2.0f, new EntityRef(MakeGuid(30u), 1UL));
+            wSmall.CreateBox(in smallBox);
+            wLarge.CreateBox(in largeBox);
+
+            batch.StepBatch(FixedDt, 1UL);
+            byte[] snapSmall = SaveAll(wSmall);
+            float largeTopBefore = RaycastBoxCenterY(wLarge, halfY: 1.5f) + 1.5f;
+            Assert(!wLarge.TryRestoreSnapshot(snapSmall, out string? geomErr) && !string.IsNullOrEmpty(geomErr),
+                "03: APSN v2 must reject restoring 0.5m box snapshot into 1.5m box world");
+            float largeTopAfter = RaycastBoxCenterY(wLarge, halfY: 1.5f) + 1.5f;
+            Assert(MathF.Abs(largeTopAfter - largeTopBefore) < 0.0001f,
+                $"03: target world mutated after rejected geometry mismatch ({largeTopBefore} -> {largeTopAfter})");
+
+            // Synthetic v1 header (u16 formatVersion at bytes [4..5]; [6..7] is u16 headerSize=64) must fail explicitly.
+            byte[] v1Snap = (byte[])snapSmall.Clone();
+            v1Snap[4] = 1;
+            v1Snap[5] = 0;
+            Assert(!wSmall.TryRestoreSnapshot(v1Snap, out string? verErr) &&
+                   verErr is not null && verErr.Contains("formatVersion", StringComparison.Ordinal),
+                $"03: expected explicit formatVersion error for APSN v1 blob, got: {verErr}");
+
+            // Batch broadcast must reject atomically when world 1 differs in box extent.
+            batch.StepBatch(FixedDt, 2UL);
+            ulong smallDigestBefore = wSmall.ComputeStateDigest();
+            bool broadcastThrew = false;
+            try { batch.RestoreSnapshotAll(snapSmall); }
+            catch (InvalidOperationException) { broadcastThrew = true; }
+            Assert(broadcastThrew && wSmall.ComputeStateDigest() == smallDigestBefore,
+                "03: broadcast RestoreSnapshotAll with mismatched box geometry must fail atomically");
+        }
     }
 }
