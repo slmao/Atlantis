@@ -1047,7 +1047,7 @@ TEST_CASE("Spec 0365 (Wave 19): Area Light BOM-DDA flag, stratified sampling bou
 
   // R3: 8-stratum (4x2 along longer axis) screen-space centers stay strictly inside [-halfW, halfW] x [-halfH, halfH]
   // and adaptive thickness stays monotonically bounded in [0.18, 2.4].
-  for (const auto [halfW, halfH] : std::array<std::pair<float, float>, 2>{{{1.65f, 0.18f}, {0.30f, 1.20f}}}) {
+  for (const auto& [halfW, halfH] : std::array<std::pair<float, float>, 2>{{{1.65f, 0.18f}, {0.30f, 1.20f}}}) {
     const bool splitU = (halfW >= halfH);
     float sumU = 0.0f;
     float sumV = 0.0f;
