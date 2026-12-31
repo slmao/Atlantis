@@ -1,9 +1,9 @@
 # Plan 0361: 3D Physics Multithreading, State Snapshots, Cross-Platform Determinism & Batched AI Worlds (P5)
 
 - **Spec:** [Spec 0361](../specs/0361-physics3d-p5-threading-snapshots-and-batch-ai.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
-- **Joint Human Review:** Pending — requesting joint Spec 0361 + ADR 0395 + Plan 0361 approval to authorize M1–M5 implementation
+- **Joint Human Review:** Approved ([PR #801](https://github.com/slmao/Atlantis/pull/801)); M1–M5 implemented & verified on `feature/0361-physics3d-p5-threading-snapshots-and-batch-ai` (additive C ABI landed at `v1.45` after [PR #798](https://github.com/slmao/Atlantis/pull/798) claimed `v1.44`)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Link [Spec 0361](../specs/0361-physics3d-p5-threading-snapshots-and-batch-ai.md) requirements and [ADR 0395](../adr/0395-physics3d-p5-multithreading-snapshots-determinism-and-batch-worlds.md) decisions rather than restating them.
@@ -47,12 +47,12 @@ Implement P5 of Atlantis's Jolt 3D physics stack: opt-in intra-world `JPH::JobSy
 
 ## Verification Checklist
 
-- [ ] **T12a — Native Threading, Snapshots & Batch (`tests/physics/`):** 0T vs 4T bit-exact parity + 1,000-box ST/MT timing report; `APSN` v1 snapshot save/restore across bodies, characters, breakable joints, ragdolls, vehicles, and contact/trigger events + atomic corruption/topology-mismatch refusal; `PhysicsWorldBatch` (16–32 worlds, selective `activeMask`, parallel `restoreSnapshots`, 0T vs 4T bit-exact parity, throughput report); `module_boundary_tests.cpp` clean.
-- [ ] **T12b — C ABI `v1.44` (`tests/runtime/capi/`, `tests/tools/`):** Strict C11 layout/compile checks for 3 new structs & 45 `atlantis_physics_*` exports; frozen `v1.34`–`v1.43` pass; standalone zero-GPU `v1.44` threading + snapshot + batch test (including `ownedByBatch` destroy guard); `project_model` `1.44.` ABI probe.
-- [ ] **T12c — Cross-Platform Determinism Golden (`tests/physics/cross_platform_determinism_golden.json`):** 240-tick multi-feature canonical scenario digest verified bit-for-bit across Windows x64 MSVC (Debug & Release, 0T/4T) and Linux x64 GCC 13 (Release, 0T/4T, local WSL2 + GitHub Linux CI).
-- [ ] **T12d — Managed `Atlantis.Engine` & AI Batch (`tests/csharp/`):** `Physics3DConfig.WorkerThreadCount` 0T vs 4T parity, `IPhysics3DView` snapshot rewind & counterfactual branching parity, `Physics3DBatchRunner` 32-world parallel rollout + instant snapshot reset + `0 B/tick` steady-state managed allocation.
-- [ ] **T9 — P0–P4B & legacy preservation:** All P0–P4B (`-L physics3d`), `editor_app`, `csharp: rules`, and untouched legacy samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, `Tidefront` headless) remain green with 0 diff on existing samples, Editor, shaders, RHI, or NuGet packages.
-- [ ] **Multi-platform, packaging & gate:** Windows Release (+ Debug native `physics:*`) + relocated SDK (`v1.44.0`), Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local + CI), Android `arm64-v8a` P5 targets & 45 `atlantis_physics_*` exports (on-device execution pending hardware), performance gate applicability & docs hygiene verified.
+- [x] **T12a — Native Threading, Snapshots & Batch (`tests/physics/`):** 0T vs 4T bit-exact parity + 1,000-box ST/MT timing report; `APSN` v1 snapshot save/restore across bodies, characters, breakable joints, ragdolls, vehicles, and contact/trigger events + atomic corruption/topology-mismatch refusal; `PhysicsWorldBatch` (16–32 worlds, selective `activeMask`, parallel `restoreSnapshots`, 0T vs 4T bit-exact parity, throughput report); `module_boundary_tests.cpp` clean.
+- [x] **T12b — C ABI `v1.45` (`tests/runtime/capi/`, `tests/tools/`):** Strict C11 layout/compile checks for 3 new structs & 45 `atlantis_physics_*` exports; frozen `v1.34`–`v1.44` pass; standalone zero-GPU `v1.45` threading + snapshot + batch test (including `ownedByBatch` destroy guard); `project_model` `1.45.` ABI probe.
+- [x] **T12c — Cross-Platform Determinism Golden (`tests/physics/cross_platform_determinism_golden.json`):** 240-tick multi-feature canonical scenario digest verified bit-for-bit across Windows x64 MSVC (Debug & Release, 0T/4T) and Linux x64 GCC 13 (Release, 0T/4T, local WSL2; GitHub Linux CI runs on PR).
+- [x] **T12d — Managed `Atlantis.Engine` & AI Batch (`tests/csharp/`):** `Physics3DConfig.WorkerThreadCount` 0T vs 4T parity, `IPhysics3DView` snapshot rewind & counterfactual branching parity, `Physics3DBatchRunner` 32-world parallel rollout + instant snapshot reset + `0 B/tick` steady-state managed allocation.
+- [x] **T9 — P0–P4B & legacy preservation:** All P0–P4B (`-L physics3d`), `editor_app`, `csharp: rules`, and untouched legacy samples (`RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, `Tidefront` headless) remain green with 0 diff on existing samples, Editor, shaders, RHI, or NuGet packages.
+- [x] **Multi-platform, packaging & gate:** Windows Release (+ Debug native `physics:*`) + relocated SDK (`v1.45.0`), Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local WSL2; GitHub Linux CI runs on PR), Android `arm64-v8a` P5 targets & 45 `atlantis_physics_*` exports (on-device execution pending hardware), performance gate applicability & docs hygiene verified.
 
 ## Rollback Plan
 

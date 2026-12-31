@@ -6,6 +6,7 @@
 #include "jolt_runtime.h"
 #include "ragdoll_and_vehicle.h"
 #include "shape_cooking.h"
+#include "snapshot_and_digest.h"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +26,9 @@
 #if ATLANTIS_PHYSICS_HAS_JOLT
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -371,6 +374,7 @@ struct PhysicsWorld::Impl {
   std::uint32_t worldId = 0u;
   std::thread::id ownerThread = std::this_thread::get_id();
   PhysicsWorldConfig config{};
+  std::uint32_t resolvedWorkerThreads = 0u;
 
 #if ATLANTIS_PHYSICS_HAS_JOLT
   P1BroadPhaseLayerInterface bpLayerInterface;
@@ -379,7 +383,7 @@ struct PhysicsWorld::Impl {
   JPH::RefConst<JPH::GroupFilter> bitmaskGroupFilter;
   P1ContactListener contactListener;
   std::unique_ptr<JPH::TempAllocatorImplWithMallocFallback> tempAllocator;
-  std::unique_ptr<JPH::JobSystemSingleThreaded> jobSystem;
+  std::unique_ptr<JPH::JobSystem> jobSystem;
   std::unique_ptr<JPH::PhysicsSystem> physicsSystem;
 
   struct SlotEntry {
@@ -562,6 +566,7 @@ struct PhysicsWorld::Impl {
   mutable std::vector<PhysicsQueryHit> scratchSingleQueryHits;
   mutable std::vector<PhysicsQueryRange> scratchQueryRanges;
   mutable std::vector<DebugLineSegment> scratchDebugLines;
+  mutable std::vector<std::uint8_t> scratchSnapshotBytes;
 
   ~Impl() {
     // 1. Remove VehicleConstraints + StepListeners first so Jolt never dereferences a destroyed chassis Body* (ADR 0393 D2).
@@ -658,6 +663,61 @@ struct PhysicsWorld::Impl {
     jobSystem.reset();
     tempAllocator.reset();
     bitmaskGroupFilter = nullptr;
+  }
+
+  [[nodiscard]] std::uint64_t computeTopologyHash() const noexcept {
+    detail::Fnv1a64 h;
+    h.updateU32(config.maxBodies);
+    h.updateU32(static_cast<std::uint32_t>(slots.size()));
+    for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(slots.size()); ++i) {
+      const auto& s = slots[i];
+      h.updateU8(s.occupied ? 1u : 0u);
+      if (!s.occupied) continue;
+      h.updateU32(i);
+      h.updateU32(s.generation);
+      h.updateU8(static_cast<std::uint8_t>(s.motionType));
+      h.updateU8(s.isTrigger ? 1u : 0u);
+      h.updateU8(s.isCharacterInnerProxy ? 1u : 0u);
+      h.updateU8(s.isRagdollPart ? 1u : 0u);
+      h.updateU32(s.joltId.GetIndexAndSequenceNumber());
+    }
+    h.updateU32(static_cast<std::uint32_t>(characterSlots.size()));
+    for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(characterSlots.size()); ++i) {
+      const auto& cs = characterSlots[i];
+      h.updateU8(cs.occupied ? 1u : 0u);
+      if (!cs.occupied) continue;
+      h.updateU32(i);
+      h.updateU32(cs.generation);
+      h.updateU8(cs.enableInnerBody ? 1u : 0u);
+    }
+    h.updateU32(static_cast<std::uint32_t>(jointSlots.size()));
+    for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(jointSlots.size()); ++i) {
+      const auto& js = jointSlots[i];
+      h.updateU8(js.occupied ? 1u : 0u);
+      if (!js.occupied) continue;
+      h.updateU32(i);
+      h.updateU32(js.generation);
+      h.updateU32(static_cast<std::uint32_t>(js.kind));
+    }
+    h.updateU32(static_cast<std::uint32_t>(ragdollSlots.size()));
+    for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(ragdollSlots.size()); ++i) {
+      const auto& rs = ragdollSlots[i];
+      h.updateU8(rs.occupied ? 1u : 0u);
+      if (!rs.occupied) continue;
+      h.updateU32(i);
+      h.updateU32(rs.generation);
+      h.updateU32(rs.partCount);
+    }
+    h.updateU32(static_cast<std::uint32_t>(vehicleSlots.size()));
+    for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(vehicleSlots.size()); ++i) {
+      const auto& vs = vehicleSlots[i];
+      h.updateU8(vs.occupied ? 1u : 0u);
+      if (!vs.occupied) continue;
+      h.updateU32(i);
+      h.updateU32(vs.generation);
+      h.updateU32(static_cast<std::uint32_t>(vs.wheelEntities.size()));
+    }
+    return h.value();
   }
 
   [[nodiscard]] bool isOwnerThread() const noexcept { return std::this_thread::get_id() == ownerThread; }
@@ -1023,6 +1083,12 @@ Result<std::unique_ptr<PhysicsWorld>, PhysicsError> PhysicsWorld::create(const P
         PhysicsError{PhysicsErrorCode::InvalidArgument,
                      "PhysicsWorldConfig.tempAllocatorBytes must be >= 65536 bytes."});
   }
+  std::uint32_t resolvedWorkers = 0u;
+  if (!detail::resolveWorkerThreadCount(config.workerThreadCount, kMaxPhysicsWorkerThreads, resolvedWorkers)) {
+    return Result<std::unique_ptr<PhysicsWorld>, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::InvalidArgument,
+                     "PhysicsWorldConfig.workerThreadCount must be in [0, 16] or kAutoPhysicsWorkerThreads."});
+  }
 
   try {
     auto impl = std::make_unique<Impl>();
@@ -1031,10 +1097,16 @@ Result<std::unique_ptr<PhysicsWorld>, PhysicsError> PhysicsWorld::create(const P
     if (impl->worldId == 0u) impl->worldId = g_nextWorldId.fetch_add(1u, std::memory_order_relaxed);
     impl->ownerThread = std::this_thread::get_id();
     impl->config = config;
+    impl->resolvedWorkerThreads = resolvedWorkers;
 
     impl->bitmaskGroupFilter = new BitmaskGroupFilter();
     impl->tempAllocator = std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(config.tempAllocatorBytes);
-    impl->jobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
+    if (resolvedWorkers == 0u) {
+      impl->jobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
+    } else {
+      impl->jobSystem = std::make_unique<JPH::JobSystemThreadPool>(
+          JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, static_cast<int>(resolvedWorkers));
+    }
     impl->physicsSystem = std::make_unique<JPH::PhysicsSystem>();
     impl->physicsSystem->Init(config.maxBodies, /*inNumBodyMutexes=*/0u, config.maxBodyPairs,
                               config.maxContactConstraints, impl->bpLayerInterface, impl->objVsBpFilter,
@@ -1869,6 +1941,21 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::step(float fixedDt, std::uint6
   if (!impl_->isOwnerThread()) {
     return Result<std::uint32_t, PhysicsError>::Err(
         PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld::step must be called on the owner thread."});
+  }
+  return stepFromBatchWorker(fixedDt, tickIndex);
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::stepFromBatchWorker(float fixedDt, std::uint64_t tickIndex) {
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)fixedDt;
+  (void)tickIndex;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
   }
   if (!std::isfinite(fixedDt) || !(fixedDt > 0.0f)) {
     return Result<std::uint32_t, PhysicsError>::Err(
@@ -3800,6 +3887,693 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::readVehicleWheelStates(
   }
   std::copy_n(vs.latestWheelStates.data(), required, outWheels.data());
   return Result<std::uint32_t, PhysicsError>::Ok(required);
+#endif
+}
+
+PhysicsDeterminismInfo queryBuildDeterminismInfo() {
+  return detail::buildDeterminismInfo(0u);
+}
+
+Result<SnapshotInfo, PhysicsError> inspectSnapshot(std::span<const std::uint8_t> snapshot) {
+  return detail::parseAndValidateApsnSnapshot(snapshot);
+}
+
+PhysicsDeterminismInfo PhysicsWorld::getDeterminismInfo() const {
+  return detail::buildDeterminismInfo(impl_ ? impl_->resolvedWorkerThreads : 0u);
+}
+
+Result<std::uint64_t, PhysicsError> PhysicsWorld::computeStateDigest() const {
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  return Result<std::uint64_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint64_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<std::uint64_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "computeStateDigest must be called on the owner thread."});
+  }
+  return computeStateDigestFromBatchWorker();
+#endif
+}
+
+Result<std::uint64_t, PhysicsError> PhysicsWorld::computeStateDigestFromBatchWorker() const {
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  return Result<std::uint64_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint64_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  const JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
+  detail::Fnv1a64 h;
+  h.updateU8(impl_->hasStepped ? 1u : 0u);
+  h.updateU64(impl_->stepCount);
+  h.updateU64(impl_->lastTickIndex);
+
+  // 1. Live non-proxy, non-ragdoll bodies in ascending slot order (worldId excluded for cross-world parity).
+  h.updateU32(static_cast<std::uint32_t>(impl_->slots.size()));
+  for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(impl_->slots.size()); ++i) {
+    const Impl::SlotEntry& s = impl_->slots[i];
+    if (!s.occupied || s.isCharacterInnerProxy || s.isRagdollPart) continue;
+    h.updateU32(i);
+    h.updateU32(s.generation);
+    h.updateEntityRef(s.entity);
+    h.updateU8(static_cast<std::uint8_t>(s.motionType));
+    h.updateU8(s.inBroadPhase ? 1u : 0u);
+    const bool isMoving = (s.motionType != MotionType::Static);
+    const bool isActive = isMoving && s.inBroadPhase && bi.IsActive(s.joltId);
+    h.updateU8(isActive ? 1u : 0u);
+    JPH::RVec3 pos;
+    JPH::Quat rot;
+    bi.GetPositionAndRotation(s.joltId, pos, rot);
+    const JPH::Vec3 linVel = isMoving ? bi.GetLinearVelocity(s.joltId) : JPH::Vec3::sZero();
+    const JPH::Vec3 angVel = isMoving ? bi.GetAngularVelocity(s.joltId) : JPH::Vec3::sZero();
+    h.updateFloat3({static_cast<float>(pos.GetX()), static_cast<float>(pos.GetY()), static_cast<float>(pos.GetZ())});
+    h.updateFloat4({rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW()});
+    h.updateFloat3({linVel.GetX(), linVel.GetY(), linVel.GetZ()});
+    h.updateFloat3({angVel.GetX(), angVel.GetY(), angVel.GetZ()});
+  }
+
+  // 2. Live CharacterVirtual instances in ascending slot order.
+  h.updateU32(static_cast<std::uint32_t>(impl_->characterSlots.size()));
+  for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(impl_->characterSlots.size()); ++i) {
+    const Impl::CharacterSlotEntry& cs = impl_->characterSlots[i];
+    if (!cs.occupied || cs.character == nullptr) continue;
+    h.updateU32(i);
+    h.updateU32(cs.generation);
+    h.updateEntityRef(cs.entity);
+    h.updateFloat3(cs.latestState.position);
+    h.updateFloat4(cs.latestState.rotation);
+    h.updateFloat3(cs.latestState.linearVelocity);
+    h.updateFloat3(cs.latestState.actualDisplacement);
+    h.updateU32(static_cast<std::uint32_t>(cs.latestState.groundState));
+    h.updateU32(cs.latestState.flags);
+    h.updateFloat(cs.coyoteTimer);
+    h.updateFloat(cs.jumpBufferTimer);
+  }
+
+  // 3. Live TwoBodyConstraints in ascending slot order.
+  h.updateU32(static_cast<std::uint32_t>(impl_->jointSlots.size()));
+  for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(impl_->jointSlots.size()); ++i) {
+    const Impl::JointSlotEntry& js = impl_->jointSlots[i];
+    if (!js.occupied || js.constraint == nullptr) continue;
+    h.updateU32(i);
+    h.updateU32(js.generation);
+    h.updateU32(static_cast<std::uint32_t>(js.kind));
+    h.updateU8(js.broken ? 1u : 0u);
+    h.updateU32(js.latestState.flags);
+    h.updateFloat(js.latestState.currentAngle);
+    h.updateFloat(js.latestState.currentDistance);
+    h.updateFloat(js.latestState.appliedForce);
+    h.updateFloat(js.latestState.appliedTorque);
+  }
+
+  // 4. Live Ragdolls and limb poses in ascending slot order.
+  h.updateU32(static_cast<std::uint32_t>(impl_->ragdollSlots.size()));
+  for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(impl_->ragdollSlots.size()); ++i) {
+    const Impl::RagdollSlotEntry& rs = impl_->ragdollSlots[i];
+    if (!rs.occupied || rs.ragdoll == nullptr) continue;
+    h.updateU32(i);
+    h.updateU32(rs.generation);
+    h.updateU32(static_cast<std::uint32_t>(rs.mode));
+    h.updateU8(rs.inPhysicsSystem ? 1u : 0u);
+    h.updateU32(static_cast<std::uint32_t>(rs.latestPoses.size()));
+    for (const RagdollPartState& ps : rs.latestPoses) {
+      h.updateU32(ps.partIndex);
+      h.updateEntityRef(ps.entity);
+      h.updateFloat3(ps.position);
+      h.updateFloat4(ps.rotation);
+      h.updateFloat3(ps.linearVelocity);
+      h.updateFloat3(ps.angularVelocity);
+      h.updateU32(ps.flags);
+    }
+  }
+
+  // 5. Live Vehicles and per-wheel states in ascending slot order.
+  h.updateU32(static_cast<std::uint32_t>(impl_->vehicleSlots.size()));
+  for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(impl_->vehicleSlots.size()); ++i) {
+    const Impl::VehicleSlotEntry& vs = impl_->vehicleSlots[i];
+    if (!vs.occupied || vs.constraint == nullptr) continue;
+    h.updateU32(i);
+    h.updateU32(vs.generation);
+    h.updateU32(vs.latestState.flags);
+    h.updateU32(vs.latestState.groundedWheelCount);
+    h.updateI32(vs.latestState.currentGear);
+    h.updateFloat(vs.latestState.engineRpm);
+    h.updateFloat(vs.latestState.speedMetersPerSecond);
+    h.updateFloat(vs.latestState.forwardSpeedMetersPerSecond);
+    h.updateU32(static_cast<std::uint32_t>(vs.latestWheelStates.size()));
+    for (const VehicleWheelState& ws : vs.latestWheelStates) {
+      h.updateU32(ws.wheelIndex);
+      h.updateU32(ws.flags);
+      h.updateFloat3(ws.worldPosition);
+      h.updateFloat4(ws.worldRotation);
+      h.updateFloat(ws.suspensionLength);
+      h.updateFloat(ws.steerAngleRadians);
+      h.updateFloat(ws.rotationAngleRadians);
+      h.updateFloat(ws.angularVelocity);
+      h.updateFloat(ws.longitudinalSlip);
+      h.updateFloat(ws.lateralSlip);
+    }
+  }
+
+  // 6. Sorted contact & trigger events from the latest step.
+  h.updateU32(static_cast<std::uint32_t>(impl_->lastEvents.size()));
+  for (const PhysicsEvent& ev : impl_->lastEvents) {
+    h.updateU32(static_cast<std::uint32_t>(ev.kind));
+    h.updateU32(ev.bodyA.slot);
+    h.updateU32(ev.bodyA.generation);
+    h.updateU32(ev.bodyB.slot);
+    h.updateU32(ev.bodyB.generation);
+    h.updateEntityRef(ev.entityA);
+    h.updateEntityRef(ev.entityB);
+    h.updateU32(ev.tagIdA);
+    h.updateU32(ev.tagIdB);
+    h.updateU32(ev.colliderIdA);
+    h.updateU32(ev.colliderIdB);
+    h.updateFloat3(ev.contactPoint);
+    h.updateFloat3(ev.contactNormal);
+    h.updateFloat(ev.penetrationDepth);
+    h.updateFloat(ev.normalImpulse);
+  }
+  return Result<std::uint64_t, PhysicsError>::Ok(h.value());
+#endif
+}
+
+Result<std::uint32_t, PhysicsError> PhysicsWorld::saveSnapshot(std::span<std::uint8_t> outBuffer,
+                                                               std::uint32_t* outRequiredBytes) const {
+  if (outRequiredBytes != nullptr) *outRequiredBytes = 0u;
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)outBuffer;
+  return Result<std::uint32_t, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "saveSnapshot must be called on the owner thread."});
+  }
+
+  auto digestRes = computeStateDigestFromBatchWorker();
+  if (!digestRes.isOk()) return Result<std::uint32_t, PhysicsError>::Err(digestRes.error());
+
+  // 1. Jolt PhysicsSystem state (Global + Bodies + Contacts) + constraints in canonical Atlantis slot order
+  // (immune to mConstraintManager reordering when ragdolls toggle Disabled <-> Active; Jolt Architecture.md).
+  JPH::StateRecorderImpl joltRecorder;
+  impl_->physicsSystem->SaveState(
+      joltRecorder, JPH::EStateRecorderState::Global | JPH::EStateRecorderState::Bodies |
+                        JPH::EStateRecorderState::Contacts);
+  for (const Impl::JointSlotEntry& js : impl_->jointSlots) {
+    if (!js.occupied || js.constraint == nullptr) continue;
+    js.constraint->SaveState(joltRecorder);
+  }
+  for (const Impl::RagdollSlotEntry& rs : impl_->ragdollSlots) {
+    if (!rs.occupied || rs.ragdoll == nullptr) continue;
+    for (std::size_t c = 0u; c < rs.ragdoll->GetConstraintCount(); ++c) {
+      rs.ragdoll->GetConstraint(static_cast<int>(c))->SaveState(joltRecorder);
+    }
+  }
+  for (const Impl::VehicleSlotEntry& vs : impl_->vehicleSlots) {
+    if (!vs.occupied || vs.constraint == nullptr) continue;
+    vs.constraint->SaveState(joltRecorder);
+  }
+  const std::string joltBytes = joltRecorder.GetData();
+
+  // 2. CharacterVirtual states in ascending slot order (not included by PhysicsSystem::SaveState).
+  JPH::StateRecorderImpl charRecorder;
+  for (const Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
+    if (!cs.occupied || cs.character == nullptr) continue;
+    cs.character->SaveState(charRecorder);
+  }
+  const std::string charBytes = charRecorder.GetData();
+
+  // 3. Atlantis wrapper & reconciler state in canonical slot order.
+  std::vector<std::uint8_t> atlantisBytes;
+  atlantisBytes.reserve(1024u);
+  detail::BinaryWriter w(atlantisBytes);
+  w.writeU8(impl_->hasStepped ? 1u : 0u);
+  w.writeU64(impl_->lastTickIndex);
+  w.writeU64(impl_->stepCount);
+  w.writeU32(impl_->lastActiveDynamicCount);
+
+  w.writeU32(static_cast<std::uint32_t>(impl_->slots.size()));
+  for (const Impl::SlotEntry& s : impl_->slots) {
+    if (!s.occupied) continue;
+    w.writeU8(s.inBroadPhase ? 1u : 0u);
+    w.writeU8(s.wasActiveLastStep ? 1u : 0u);
+    w.writeU8(s.teleportedSinceLastStep ? 1u : 0u);
+    w.writeU8(s.forceEmitNextStep ? 1u : 0u);
+  }
+
+  w.writeU32(static_cast<std::uint32_t>(impl_->characterSlots.size()));
+  for (const Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
+    if (!cs.occupied || cs.character == nullptr) continue;
+    w.writeU8(cs.teleportedSinceLastStep ? 1u : 0u);
+    w.writeFloat(cs.coyoteTimer);
+    w.writeFloat(cs.jumpBufferTimer);
+    w.writeFloat(cs.lastGravityFactor);
+    w.writeFloat(cs.lastAirControl);
+    w.writeFloat(cs.lastJumpSpeed);
+    w.writeFloat(cs.lastCoyoteTime);
+    w.writeFloat(cs.lastJumpBufferTime);
+    w.writeFloat3(cs.latestState.position);
+    w.writeFloat4(cs.latestState.rotation);
+    w.writeFloat3(cs.latestState.linearVelocity);
+    w.writeFloat3(cs.latestState.actualDisplacement);
+    w.writeFloat3(cs.latestState.groundPosition);
+    w.writeFloat3(cs.latestState.groundNormal);
+    w.writeFloat3(cs.latestState.groundVelocity);
+    w.writeBodyHandleNoWorld(cs.latestState.groundBody);
+    w.writeEntityRef(cs.latestState.groundEntity);
+    w.writeU32(static_cast<std::uint32_t>(cs.latestState.groundState));
+    w.writeU32(cs.latestState.flags);
+  }
+
+  w.writeU32(static_cast<std::uint32_t>(impl_->jointSlots.size()));
+  for (const Impl::JointSlotEntry& js : impl_->jointSlots) {
+    if (!js.occupied || js.constraint == nullptr) continue;
+    w.writeU8(js.broken ? 1u : 0u);
+    w.writeU8(js.activeDisabledPair ? 1u : 0u);
+    w.writeU32(js.latestState.flags);
+    w.writeFloat(js.latestState.currentAngle);
+    w.writeFloat(js.latestState.currentDistance);
+    w.writeFloat(js.latestState.appliedForce);
+    w.writeFloat(js.latestState.appliedTorque);
+  }
+
+  w.writeU32(static_cast<std::uint32_t>(impl_->ragdollSlots.size()));
+  for (const Impl::RagdollSlotEntry& rs : impl_->ragdollSlots) {
+    if (!rs.occupied || rs.ragdoll == nullptr) continue;
+    w.writeU8(rs.inPhysicsSystem ? 1u : 0u);
+    w.writeU32(static_cast<std::uint32_t>(rs.mode));
+    w.writeU32(static_cast<std::uint32_t>(rs.targetPoses.size()));
+    for (const RagdollPartPose& pose : rs.targetPoses) {
+      w.writeFloat3(pose.position);
+      w.writeFloat4(pose.rotation);
+    }
+  }
+
+  detail::ReconcilerSnapshotState recState;
+  impl_->reconciler.exportState(recState);
+  detail::serializeReconcilerState(w, recState);
+
+  const std::uint64_t total64 = static_cast<std::uint64_t>(detail::kApsnHeaderBytes) + joltBytes.size() +
+                                charBytes.size() + atlantisBytes.size();
+  if (total64 > 0xFFFFFFFFull) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::SimulationError, "APSN snapshot exceeds 4 GiB limit."});
+  }
+  const std::uint32_t totalBytes = static_cast<std::uint32_t>(total64);
+  if (outRequiredBytes != nullptr) *outRequiredBytes = totalBytes;
+  if (outBuffer.size() < totalBytes) {
+    return Result<std::uint32_t, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::BufferTooSmall,
+                     "Output snapshot buffer capacity is smaller than required APSN byte length."});
+  }
+
+  detail::Fnv1a64 checksum;
+  checksum.updateBytes(joltBytes.data(), joltBytes.size());
+  checksum.updateBytes(charBytes.data(), charBytes.size());
+  checksum.updateBytes(atlantisBytes.data(), atlantisBytes.size());
+
+  SnapshotInfo info{};
+  info.formatVersion = kSnapshotFormatVersion;
+  info.headerSize = detail::kApsnHeaderBytes;
+  info.flags = impl_->hasStepped ? detail::kApsnFlagHasStepped : 0u;
+  info.hasStepped = impl_->hasStepped;
+  info.topologyHash = impl_->computeTopologyHash();
+  info.stepCount = impl_->stepCount;
+  info.lastTickIndex = impl_->lastTickIndex;
+  info.stateDigest = digestRes.value();
+  info.joltPayloadBytes = static_cast<std::uint32_t>(joltBytes.size());
+  info.characterPayloadBytes = static_cast<std::uint32_t>(charBytes.size());
+  info.atlantisPayloadBytes = static_cast<std::uint32_t>(atlantisBytes.size());
+  info.payloadChecksum = checksum.value();
+
+  detail::writeApsnHeader(outBuffer.subspan(0u, detail::kApsnHeaderBytes), info);
+  std::size_t off = detail::kApsnHeaderBytes;
+  if (!joltBytes.empty()) {
+    std::memcpy(outBuffer.data() + off, joltBytes.data(), joltBytes.size());
+    off += joltBytes.size();
+  }
+  if (!charBytes.empty()) {
+    std::memcpy(outBuffer.data() + off, charBytes.data(), charBytes.size());
+    off += charBytes.size();
+  }
+  if (!atlantisBytes.empty()) {
+    std::memcpy(outBuffer.data() + off, atlantisBytes.data(), atlantisBytes.size());
+  }
+  return Result<std::uint32_t, PhysicsError>::Ok(totalBytes);
+#endif
+}
+
+Result<bool, PhysicsError> PhysicsWorld::restoreSnapshot(std::span<const std::uint8_t> snapshot) {
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)snapshot;
+  return Result<bool, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  if (!impl_ || !impl_->physicsSystem) {
+    return Result<bool, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+  if (!impl_->isOwnerThread()) {
+    return Result<bool, PhysicsError>::Err(
+        PhysicsError{PhysicsErrorCode::Refused, "restoreSnapshot must be called on the owner thread."});
+  }
+  return restoreSnapshotFromBatchWorker(snapshot);
+#endif
+}
+
+Result<bool, PhysicsError> PhysicsWorld::restoreSnapshotFromBatchWorker(std::span<const std::uint8_t> snapshot) {
+#if !ATLANTIS_PHYSICS_HAS_JOLT
+  (void)snapshot;
+  return Result<bool, PhysicsError>::Err(
+      PhysicsError{PhysicsErrorCode::BackendUnavailable, "Jolt Physics backend is disabled."});
+#else
+  using R = Result<bool, PhysicsError>;
+  if (!impl_ || !impl_->physicsSystem) {
+    return R::Err(PhysicsError{PhysicsErrorCode::Refused, "PhysicsWorld is not initialized."});
+  }
+
+  // 1. Atomic pre-validation of header, bounds, checksum, topologyHash, and Atlantis payload before any live mutation.
+  auto infoRes = detail::parseAndValidateApsnSnapshot(snapshot);
+  if (!infoRes.isOk()) return R::Err(infoRes.error());
+  const SnapshotInfo& info = infoRes.value();
+
+  const std::uint64_t liveTopology = impl_->computeTopologyHash();
+  if (info.topologyHash != liveTopology) {
+    return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument,
+                               "APSN snapshot topologyHash does not match the live PhysicsWorld topology."});
+  }
+
+  const std::span<const std::uint8_t> joltSpan = snapshot.subspan(detail::kApsnHeaderBytes, info.joltPayloadBytes);
+  const std::span<const std::uint8_t> charSpan =
+      snapshot.subspan(detail::kApsnHeaderBytes + info.joltPayloadBytes, info.characterPayloadBytes);
+  const std::span<const std::uint8_t> atlantisSpan = snapshot.subspan(
+      detail::kApsnHeaderBytes + info.joltPayloadBytes + info.characterPayloadBytes, info.atlantisPayloadBytes);
+
+  struct ParsedBodyState {
+    bool inBroadPhase = false;
+    bool wasActiveLastStep = false;
+    bool teleportedSinceLastStep = false;
+    bool forceEmitNextStep = false;
+  };
+  struct ParsedCharState {
+    bool teleportedSinceLastStep = false;
+    float coyoteTimer = 0.0f;
+    float jumpBufferTimer = 0.0f;
+    float lastGravityFactor = 1.0f;
+    float lastAirControl = 0.35f;
+    float lastJumpSpeed = 8.0f;
+    float lastCoyoteTime = 0.12f;
+    float lastJumpBufferTime = 0.12f;
+    CharacterState latestState{};
+  };
+  struct ParsedJointState {
+    bool broken = false;
+    bool activeDisabledPair = false;
+    std::uint32_t flags = 0u;
+    float currentAngle = 0.0f;
+    float currentDistance = 0.0f;
+    float appliedForce = 0.0f;
+    float appliedTorque = 0.0f;
+  };
+  struct ParsedRagdollState {
+    bool inPhysicsSystem = false;
+    RagdollMode mode = RagdollMode::Dynamic;
+    std::vector<RagdollPartPose> targetPoses;
+  };
+
+  detail::BinaryReader r(atlantisSpan);
+  const bool savedHasStepped = (r.readU8() != 0u);
+  const std::uint64_t savedLastTick = r.readU64();
+  const std::uint64_t savedStepCount = r.readU64();
+  const std::uint32_t savedActiveDyn = r.readU32();
+
+  const std::uint32_t bodySlotCount = r.readU32();
+  if (!r.ok() || bodySlotCount != impl_->slots.size()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument, "APSN body slot table mismatch."});
+  }
+  std::vector<ParsedBodyState> parsedBodies(bodySlotCount);
+  for (std::uint32_t i = 0u; i < bodySlotCount; ++i) {
+    if (!impl_->slots[i].occupied) continue;
+    parsedBodies[i].inBroadPhase = (r.readU8() != 0u);
+    parsedBodies[i].wasActiveLastStep = (r.readU8() != 0u);
+    parsedBodies[i].teleportedSinceLastStep = (r.readU8() != 0u);
+    parsedBodies[i].forceEmitNextStep = (r.readU8() != 0u);
+  }
+
+  const std::uint32_t charSlotCount = r.readU32();
+  if (!r.ok() || charSlotCount != impl_->characterSlots.size()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument, "APSN character slot table mismatch."});
+  }
+  std::vector<ParsedCharState> parsedChars(charSlotCount);
+  for (std::uint32_t i = 0u; i < charSlotCount; ++i) {
+    if (!impl_->characterSlots[i].occupied || impl_->characterSlots[i].character == nullptr) continue;
+    ParsedCharState& pc = parsedChars[i];
+    pc.teleportedSinceLastStep = (r.readU8() != 0u);
+    pc.coyoteTimer = r.readFloat();
+    pc.jumpBufferTimer = r.readFloat();
+    pc.lastGravityFactor = r.readFloat();
+    pc.lastAirControl = r.readFloat();
+    pc.lastJumpSpeed = r.readFloat();
+    pc.lastCoyoteTime = r.readFloat();
+    pc.lastJumpBufferTime = r.readFloat();
+    pc.latestState = impl_->characterSlots[i].latestState;
+    pc.latestState.character = CharacterHandle{impl_->worldId, i, impl_->characterSlots[i].generation};
+    pc.latestState.entity = impl_->characterSlots[i].entity;
+    pc.latestState.innerBody = impl_->characterSlots[i].innerBodyHandle;
+    pc.latestState.position = r.readFloat3();
+    pc.latestState.rotation = r.readFloat4();
+    pc.latestState.linearVelocity = r.readFloat3();
+    pc.latestState.actualDisplacement = r.readFloat3();
+    pc.latestState.groundPosition = r.readFloat3();
+    pc.latestState.groundNormal = r.readFloat3();
+    pc.latestState.groundVelocity = r.readFloat3();
+    pc.latestState.groundBody = r.readBodyHandleNoWorld(impl_->worldId);
+    pc.latestState.groundEntity = r.readEntityRef();
+    pc.latestState.groundState = static_cast<CharacterGroundState>(r.readU32());
+    pc.latestState.flags = r.readU32();
+  }
+
+  const std::uint32_t jointSlotCount = r.readU32();
+  if (!r.ok() || jointSlotCount != impl_->jointSlots.size()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument, "APSN joint slot table mismatch."});
+  }
+  std::vector<ParsedJointState> parsedJoints(jointSlotCount);
+  for (std::uint32_t i = 0u; i < jointSlotCount; ++i) {
+    if (!impl_->jointSlots[i].occupied || impl_->jointSlots[i].constraint == nullptr) continue;
+    parsedJoints[i].broken = (r.readU8() != 0u);
+    parsedJoints[i].activeDisabledPair = (r.readU8() != 0u);
+    parsedJoints[i].flags = r.readU32();
+    parsedJoints[i].currentAngle = r.readFloat();
+    parsedJoints[i].currentDistance = r.readFloat();
+    parsedJoints[i].appliedForce = r.readFloat();
+    parsedJoints[i].appliedTorque = r.readFloat();
+  }
+
+  const std::uint32_t ragdollSlotCount = r.readU32();
+  if (!r.ok() || ragdollSlotCount != impl_->ragdollSlots.size()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument, "APSN ragdoll slot table mismatch."});
+  }
+  std::vector<ParsedRagdollState> parsedRagdolls(ragdollSlotCount);
+  for (std::uint32_t i = 0u; i < ragdollSlotCount; ++i) {
+    if (!impl_->ragdollSlots[i].occupied || impl_->ragdollSlots[i].ragdoll == nullptr) continue;
+    parsedRagdolls[i].inPhysicsSystem = (r.readU8() != 0u);
+    parsedRagdolls[i].mode = static_cast<RagdollMode>(r.readU32());
+    const std::uint32_t poseCount = r.readU32();
+    if (!r.ok() || poseCount > kMaxRagdollParts) {
+      return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument, "APSN ragdoll target pose count invalid."});
+    }
+    parsedRagdolls[i].targetPoses.resize(poseCount);
+    for (std::uint32_t p = 0u; p < poseCount; ++p) {
+      parsedRagdolls[i].targetPoses[p].position = r.readFloat3();
+      parsedRagdolls[i].targetPoses[p].rotation = r.readFloat4();
+    }
+  }
+
+  detail::ReconcilerSnapshotState parsedRec;
+  if (!detail::deserializeReconcilerState(r, impl_->worldId, parsedRec) || !r.atEnd()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument, "APSN Atlantis payload is malformed or truncated."});
+  }
+
+  // 2. Synchronize BroadPhase membership before Jolt PhysicsSystem::RestoreState updates AABBs.
+  JPH::BodyInterface& bi = impl_->physicsSystem->GetBodyInterfaceNoLock();
+  for (std::uint32_t i = 0u; i < ragdollSlotCount; ++i) {
+    Impl::RagdollSlotEntry& rs = impl_->ragdollSlots[i];
+    if (!rs.occupied || rs.ragdoll == nullptr) continue;
+    if (rs.inPhysicsSystem != parsedRagdolls[i].inPhysicsSystem) {
+      if (parsedRagdolls[i].inPhysicsSystem) {
+        rs.ragdoll->AddToPhysicsSystem(JPH::EActivation::DontActivate, /*inLockBodies=*/false);
+      } else {
+        rs.ragdoll->RemoveFromPhysicsSystem(/*inLockBodies=*/false);
+      }
+      rs.inPhysicsSystem = parsedRagdolls[i].inPhysicsSystem;
+      impl_->syncRagdollLimbSlots(rs);
+    }
+  }
+  for (std::uint32_t i = 0u; i < bodySlotCount; ++i) {
+    Impl::SlotEntry& s = impl_->slots[i];
+    if (!s.occupied || s.isCharacterInnerProxy || s.isRagdollPart) continue;
+    if (s.inBroadPhase != parsedBodies[i].inBroadPhase) {
+      if (parsedBodies[i].inBroadPhase) {
+        bi.AddBody(s.joltId, JPH::EActivation::DontActivate);
+      } else {
+        bi.RemoveBody(s.joltId);
+      }
+      s.inBroadPhase = parsedBodies[i].inBroadPhase;
+    }
+  }
+
+  // 3. Restore Jolt PhysicsSystem (Global + Bodies + Contacts), canonical slot constraints, and CharacterVirtuals.
+  JPH::StateRecorderImpl joltRecorder;
+  if (!joltSpan.empty()) joltRecorder.WriteBytes(joltSpan.data(), joltSpan.size());
+  joltRecorder.Rewind();
+  if (!impl_->physicsSystem->RestoreState(joltRecorder) || joltRecorder.IsFailed()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::SimulationError,
+                               "Jolt PhysicsSystem::RestoreState rejected the APSN Jolt payload."});
+  }
+  for (Impl::JointSlotEntry& js : impl_->jointSlots) {
+    if (!js.occupied || js.constraint == nullptr) continue;
+    js.constraint->RestoreState(joltRecorder);
+  }
+  for (Impl::RagdollSlotEntry& rs : impl_->ragdollSlots) {
+    if (!rs.occupied || rs.ragdoll == nullptr) continue;
+    for (std::size_t c = 0u; c < rs.ragdoll->GetConstraintCount(); ++c) {
+      rs.ragdoll->GetConstraint(static_cast<int>(c))->RestoreState(joltRecorder);
+    }
+  }
+  for (Impl::VehicleSlotEntry& vs : impl_->vehicleSlots) {
+    if (!vs.occupied || vs.constraint == nullptr) continue;
+    vs.constraint->RestoreState(joltRecorder);
+  }
+  if (joltRecorder.IsFailed()) {
+    return R::Err(PhysicsError{PhysicsErrorCode::SimulationError,
+                               "Jolt Constraint::RestoreState failed on APSN constraint payload."});
+  }
+
+  if (!charSpan.empty()) {
+    JPH::StateRecorderImpl charRecorder;
+    charRecorder.WriteBytes(charSpan.data(), charSpan.size());
+    charRecorder.Rewind();
+    for (Impl::CharacterSlotEntry& cs : impl_->characterSlots) {
+      if (!cs.occupied || cs.character == nullptr) continue;
+      cs.character->RestoreState(charRecorder);
+      if (charRecorder.IsFailed()) {
+        return R::Err(PhysicsError{PhysicsErrorCode::SimulationError,
+                                   "Jolt CharacterVirtual::RestoreState failed on APSN character payload."});
+      }
+    }
+  }
+
+  // 4. Commit Atlantis wrapper, reconciler, and refreshed readback caches; clear pending queues & transient events.
+  impl_->hasStepped = savedHasStepped;
+  impl_->lastTickIndex = savedLastTick;
+  impl_->stepCount = savedStepCount;
+  impl_->lastActiveDynamicCount = savedActiveDyn;
+  impl_->retiredBodyIds.clear();
+  impl_->destroyedBodyIds.clear();
+  impl_->contactListener.clearStepBuffers();
+  impl_->lastEvents.clear();
+  impl_->lastChanges.clear();
+  impl_->lastCharacterStates.clear();
+
+  for (std::uint32_t i = 0u; i < bodySlotCount; ++i) {
+    Impl::SlotEntry& s = impl_->slots[i];
+    if (!s.occupied) continue;
+    s.wasActiveLastStep = parsedBodies[i].wasActiveLastStep;
+    s.teleportedSinceLastStep = parsedBodies[i].teleportedSinceLastStep;
+    s.forceEmitNextStep = parsedBodies[i].forceEmitNextStep;
+    s.pendingForce = {0.0f, 0.0f, 0.0f};
+    s.hasPendingKinematicTarget = false;
+    if (!s.isCharacterInnerProxy && !s.isRagdollPart && s.motionType != MotionType::Static) {
+      JPH::RVec3 pos;
+      JPH::Quat rot;
+      bi.GetPositionAndRotation(s.joltId, pos, rot);
+      const JPH::Vec3 linVel = bi.GetLinearVelocity(s.joltId);
+      const JPH::Vec3 angVel = bi.GetAngularVelocity(s.joltId);
+      const bool isActive = s.inBroadPhase && bi.IsActive(s.joltId);
+      BodyState st{};
+      st.handle = BodyHandle{impl_->worldId, i, s.generation};
+      st.entity = s.entity;
+      st.position = {static_cast<float>(pos.GetX()), static_cast<float>(pos.GetY()), static_cast<float>(pos.GetZ())};
+      st.rotation = {rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW()};
+      st.linearVelocity = {linVel.GetX(), linVel.GetY(), linVel.GetZ()};
+      st.angularVelocity = {angVel.GetX(), angVel.GetY(), angVel.GetZ()};
+      if (s.motionType == MotionType::Dynamic && !isActive) st.flags |= toMask(BodyStateFlags::IsSleeping);
+      impl_->lastChanges.push_back(st);
+    }
+  }
+
+  for (std::uint32_t i = 0u; i < charSlotCount; ++i) {
+    Impl::CharacterSlotEntry& cs = impl_->characterSlots[i];
+    if (!cs.occupied || cs.character == nullptr) continue;
+    cs.hasPendingControl = false;
+    cs.teleportedSinceLastStep = parsedChars[i].teleportedSinceLastStep;
+    cs.coyoteTimer = parsedChars[i].coyoteTimer;
+    cs.jumpBufferTimer = parsedChars[i].jumpBufferTimer;
+    cs.lastGravityFactor = parsedChars[i].lastGravityFactor;
+    cs.lastAirControl = parsedChars[i].lastAirControl;
+    cs.lastJumpSpeed = parsedChars[i].lastJumpSpeed;
+    cs.lastCoyoteTime = parsedChars[i].lastCoyoteTime;
+    cs.lastJumpBufferTime = parsedChars[i].lastJumpBufferTime;
+    cs.latestState = parsedChars[i].latestState;
+    impl_->lastCharacterStates.push_back(cs.latestState);
+  }
+
+  for (std::uint32_t i = 0u; i < jointSlotCount; ++i) {
+    Impl::JointSlotEntry& js = impl_->jointSlots[i];
+    if (!js.occupied || js.constraint == nullptr) continue;
+    js.broken = parsedJoints[i].broken;
+    if (js.activeDisabledPair != parsedJoints[i].activeDisabledPair) {
+      if (parsedJoints[i].activeDisabledPair) {
+        impl_->contactListener.addDisabledBodyPair(js.disabledPairKey);
+      } else {
+        impl_->contactListener.removeDisabledBodyPair(js.disabledPairKey);
+      }
+      js.activeDisabledPair = parsedJoints[i].activeDisabledPair;
+    }
+    js.latestState.flags = parsedJoints[i].flags;
+    js.latestState.currentAngle = parsedJoints[i].currentAngle;
+    js.latestState.currentDistance = parsedJoints[i].currentDistance;
+    js.latestState.appliedForce = parsedJoints[i].appliedForce;
+    js.latestState.appliedTorque = parsedJoints[i].appliedTorque;
+  }
+
+  for (std::uint32_t i = 0u; i < ragdollSlotCount; ++i) {
+    Impl::RagdollSlotEntry& rs = impl_->ragdollSlots[i];
+    if (!rs.occupied || rs.ragdoll == nullptr) continue;
+    rs.hasPendingControl = false;
+    rs.mode = parsedRagdolls[i].mode;
+    rs.targetPoses = std::move(parsedRagdolls[i].targetPoses);
+    detail::snapshotJoltRagdollPoses(*rs.ragdoll, *impl_->physicsSystem, rs.inPhysicsSystem,
+                                     RagdollHandle{impl_->worldId, i, rs.generation}, rs.partEntities,
+                                     rs.latestPoses);
+  }
+
+  const auto resolveContactEntity = [this](JPH::BodyID bid) -> EntityRef {
+    const Impl::SlotEntry* s = impl_->tryResolveJoltBody(bid);
+    return (s != nullptr) ? s->entity : EntityRef{};
+  };
+  for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(impl_->vehicleSlots.size()); ++i) {
+    Impl::VehicleSlotEntry& vs = impl_->vehicleSlots[i];
+    if (!vs.occupied || vs.constraint == nullptr) continue;
+    vs.hasPendingControl = false;
+    detail::snapshotJoltVehicleState(*vs.constraint, VehicleHandle{impl_->worldId, i, vs.generation},
+                                     vs.chassisBody, vs.chassisEntity, vs.tagId, vs.wheelEntities,
+                                     resolveContactEntity, vs.latestState, vs.latestWheelStates);
+  }
+
+  impl_->reconciler.restoreState(parsedRec, impl_->worldId);
+  return R::Ok(true);
 #endif
 }
 

@@ -1,9 +1,9 @@
 # ADR 0395: Physics3D P5 Multithreading, `APSN` v1 Snapshots, Cross-Platform Digest & Batched AI Worlds
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-31
 - **Deciders:** slmao
-- **Acceptance:** Pending human review
+- **Acceptance:** Joint Spec 0361 + ADR 0395 + Plan 0361 human sign-off ([PR #801](https://github.com/slmao/Atlantis/pull/801); additive C ABI landed at `v1.45` after [PR #798](https://github.com/slmao/Atlantis/pull/798) claimed `v1.44`)
 - **Related Spec:** [Spec 0361](../specs/0361-physics3d-p5-threading-snapshots-and-batch-ai.md)
 - **Related Plan:** [Plan 0361](../plans/0361-physics3d-p5-threading-snapshots-and-batch-ai.md)
 - **Builds On:** [ADR 0378](0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0382](0382-physics3d-p1-filtering-queries-and-deterministic-events.md), [ADR 0384](0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md), [ADR 0388](0388-physics3d-p3-character-virtual-proxy-step-order-and-root-motion.md), [ADR 0390](0390-physics3d-p4a-twobody-constraints-local-entity-space-and-break-events.md), [ADR 0393](0393-physics3d-p4b-ragdoll-hierarchy-wheeled-vehicle-and-step-hooks.md)

@@ -293,6 +293,9 @@ internal static class Program
                 case "physics3d-p4b-timed-racing-live":
                     Physics3DP4BTests.TestTimedRacingLive(opts);
                     break;
+                case "physics3d-p5-threading-snapshots-and-batch":
+                    Physics3DP5Tests.TestThreadingSnapshotsAndBatch(opts);
+                    break;
                 case "generate-ruins-replays":
                     GenerateRuinsAdventureReplays(opts);
                     break;

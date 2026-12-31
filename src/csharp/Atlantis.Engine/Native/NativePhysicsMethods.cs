@@ -232,4 +232,72 @@ internal static unsafe partial class NativePhysicsMethods
         uint capacity,
         out uint outCount,
         out uint outRequired);
+
+    // P5 Multithreading, APSN v1 Snapshots, Determinism Digest & Batch AI Worlds (C ABI v1.45; Spec 0361 R5).
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_world_create_v2(
+        in NativePhysicsWorldConfigV2 config,
+        out nint outWorld);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_get_determinism_info(
+        nint world,
+        ref NativePhysicsDeterminismInfo outInfo);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_world_compute_digest(
+        nint world,
+        out ulong outDigest);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_snapshot_save(
+        nint world,
+        byte* outBytes,
+        uint capacity,
+        out uint outSize,
+        out uint outRequired);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_snapshot_restore(
+        nint world,
+        byte* bytes,
+        uint size);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_batch_create(
+        in NativePhysicsBatchConfig config,
+        out nint outBatch);
+
+    [LibraryImport(LibraryName)]
+    internal static partial void atlantis_physics_batch_destroy(nint batch);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_batch_get_world(
+        nint batch,
+        uint worldIndex,
+        out nint outWorld);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_batch_step(
+        nint batch,
+        float fixedDt,
+        ulong tickIndex,
+        byte* activeMask,
+        uint maskCount,
+        out uint outSteppedCount);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_batch_compute_digests(
+        nint batch,
+        ulong* outDigests,
+        uint capacity,
+        out uint outCount);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_physics_batch_restore_snapshots(
+        nint batch,
+        byte** snapshots,
+        uint* snapshotSizes,
+        uint count,
+        out uint outRestoredCount);
 }

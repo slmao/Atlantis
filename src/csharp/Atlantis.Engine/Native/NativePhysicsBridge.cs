@@ -13,13 +13,21 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
 
     private nint _handle;
     private readonly uint _abiMinor;
+    private readonly bool _ownedByBatch;
     private long _boundaryTicks;
     private long _boundaryCrossings;
 
-    private NativePhysicsBridge(nint handle, uint abiMinor)
+    private NativePhysicsBridge(nint handle, uint abiMinor, bool ownedByBatch = false)
     {
         _handle = handle;
         _abiMinor = abiMinor;
+        _ownedByBatch = ownedByBatch;
+    }
+
+    internal static NativePhysicsBridge CreateBorrowed(nint borrowedHandle, uint abiMinor)
+    {
+        if (borrowedHandle == nint.Zero) throw new ArgumentException("Borrowed world handle must not be zero.");
+        return new NativePhysicsBridge(borrowedHandle, abiMinor, ownedByBatch: true);
     }
 
     internal uint AbiMinor => _abiMinor;
@@ -28,6 +36,7 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
     internal bool SupportsP3 => _abiMinor >= NativePhysicsConstants.RequiredP3AbiMinor;
     internal bool SupportsP4A => _abiMinor >= NativePhysicsConstants.RequiredP4AAbiMinor;
     internal bool SupportsP4B => _abiMinor >= NativePhysicsConstants.RequiredP4BAbiMinor;
+    internal bool SupportsP5 => _abiMinor >= NativePhysicsConstants.RequiredP5AbiMinor;
     internal long BoundaryTicks => _boundaryTicks;
     internal long BoundaryCrossings => _boundaryCrossings;
 
@@ -209,6 +218,15 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         Check((int)Marshal.OffsetOf<VehicleChassis3D>(nameof(VehicleChassis3D.DriveMode)), 80, "VehicleChassis3D.DriveMode");
         Check(Unsafe.SizeOf<VehicleWheel3D>(), 72, "VehicleWheel3D.Size");
         Check((int)Marshal.OffsetOf<VehicleWheel3D>(nameof(VehicleWheel3D.Flags)), 70, "VehicleWheel3D.Flags");
+        // C ABI v1.45 P5 additive structs (Spec 0361 R5)
+        Check(Unsafe.SizeOf<NativePhysicsWorldConfigV2>(), 40, "NativePhysicsWorldConfigV2.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsWorldConfigV2>(nameof(NativePhysicsWorldConfigV2.WorkerThreadCount)), 32, "WorldConfigV2.WorkerThreadCount");
+        Check(Unsafe.SizeOf<NativePhysicsDeterminismInfo>(), 128, "NativePhysicsDeterminismInfo.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsDeterminismInfo>(nameof(NativePhysicsDeterminismInfo.JoltCommitSha)), 24, "DeterminismInfo.JoltCommitSha");
+        Check((int)Marshal.OffsetOf<NativePhysicsDeterminismInfo>(nameof(NativePhysicsDeterminismInfo.CompilerId)), 72, "DeterminismInfo.CompilerId");
+        Check((int)Marshal.OffsetOf<NativePhysicsDeterminismInfo>(nameof(NativePhysicsDeterminismInfo.BuildConfig)), 104, "DeterminismInfo.BuildConfig");
+        Check(Unsafe.SizeOf<NativePhysicsBatchConfig>(), 56, "NativePhysicsBatchConfig.Size");
+        Check((int)Marshal.OffsetOf<NativePhysicsBatchConfig>(nameof(NativePhysicsBatchConfig.WorldConfig)), 16, "BatchConfig.WorldConfig");
         BuiltInComponents.VerifyAllLayouts();
     }
 
@@ -238,19 +256,46 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
             return (null, $"Failed to load atlantis_runtime_capi for Physics3D: {ex.Message}");
         }
 
-        var nativeCfg = new NativePhysicsWorldConfig
+        int rc;
+        nint handle;
+        if (config.WorkerThreadCount != 0u)
         {
-            StructSize = (uint)sizeof(NativePhysicsWorldConfig),
-            GravityX = config.Gravity.X,
-            GravityY = config.Gravity.Y,
-            GravityZ = config.Gravity.Z,
-            MaxBodies = config.MaxBodies,
-            MaxBodyPairs = config.MaxBodyPairs,
-            MaxContactConstraints = config.MaxContactConstraints,
-            TempAllocatorBytes = config.TempAllocatorBytes,
-        };
-
-        int rc = NativePhysicsMethods.atlantis_physics_world_create(in nativeCfg, out nint handle);
+            if (abiMinor < NativePhysicsConstants.RequiredP5AbiMinor)
+            {
+                return (null,
+                    $"Physics3D WorkerThreadCount > 0 requires atlantis_runtime_capi >= " +
+                    $"{NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP5AbiMinor}.0 (found 1.{abiMinor}.0).");
+            }
+            var cfgV2 = new NativePhysicsWorldConfigV2
+            {
+                StructSize = (uint)sizeof(NativePhysicsWorldConfigV2),
+                GravityX = config.Gravity.X,
+                GravityY = config.Gravity.Y,
+                GravityZ = config.Gravity.Z,
+                MaxBodies = config.MaxBodies,
+                MaxBodyPairs = config.MaxBodyPairs,
+                MaxContactConstraints = config.MaxContactConstraints,
+                TempAllocatorBytes = config.TempAllocatorBytes,
+                WorkerThreadCount = config.WorkerThreadCount,
+                Reserved = 0u,
+            };
+            rc = NativePhysicsMethods.atlantis_physics_world_create_v2(in cfgV2, out handle);
+        }
+        else
+        {
+            var nativeCfg = new NativePhysicsWorldConfig
+            {
+                StructSize = (uint)sizeof(NativePhysicsWorldConfig),
+                GravityX = config.Gravity.X,
+                GravityY = config.Gravity.Y,
+                GravityZ = config.Gravity.Z,
+                MaxBodies = config.MaxBodies,
+                MaxBodyPairs = config.MaxBodyPairs,
+                MaxContactConstraints = config.MaxContactConstraints,
+                TempAllocatorBytes = config.TempAllocatorBytes,
+            };
+            rc = NativePhysicsMethods.atlantis_physics_world_create(in nativeCfg, out handle);
+        }
         if (rc != ResultOk || handle == nint.Zero)
         {
             string detail = NativeRuntimeBridge.LastError();
@@ -1451,11 +1496,278 @@ internal sealed unsafe class NativePhysicsBridge : IDisposable
         throw new InvalidOperationException($"Physics3D vehicle_read_wheel_states failed (code {rc}): {detail}");
     }
 
+    private void EnsureP5Abi(string feature)
+    {
+        if (!SupportsP5)
+        {
+            throw new NotSupportedException(
+                $"Physics3D '{feature}' requires atlantis_runtime_capi >= {NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP5AbiMinor}.0 " +
+                $"(loaded 1.{_abiMinor}.0).");
+        }
+    }
+
+    internal static string ReadFixedAscii(byte* ptr, int maxLen)
+    {
+        int len = 0;
+        while (len < maxLen && ptr[len] != 0) len++;
+        return System.Text.Encoding.ASCII.GetString(ptr, len);
+    }
+
+    internal Physics3DDeterminismInfo GetDeterminismInfo()
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP5Abi("get_determinism_info");
+        var info = new NativePhysicsDeterminismInfo { StructSize = (uint)sizeof(NativePhysicsDeterminismInfo) };
+        int rc = NativePhysicsMethods.atlantis_physics_get_determinism_info(_handle, ref info);
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D get_determinism_info failed (code {rc}): {detail}");
+        }
+        return new Physics3DDeterminismInfo(
+            info.JoltVersionMajor,
+            info.JoltVersionMinor,
+            info.JoltVersionPatch,
+            info.WorkerThreadCount,
+            (info.Flags & NativePhysicsConstants.DeterminismFlagCrossPlatform) != 0u,
+            (info.Flags & NativePhysicsConstants.DeterminismFlagDoublePrecision) != 0u,
+            ReadFixedAscii(info.JoltCommitSha, 48),
+            ReadFixedAscii(info.CompilerId, 16),
+            ReadFixedAscii(info.TargetArch, 16),
+            ReadFixedAscii(info.BuildConfig, 16));
+    }
+
+    internal ulong ComputeStateDigest()
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP5Abi("world_compute_digest");
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativePhysicsMethods.atlantis_physics_world_compute_digest(_handle, out ulong digest);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"Physics3D world_compute_digest failed (code {rc}): {detail}");
+        }
+        return digest;
+    }
+
+    internal int SaveSnapshot(Span<byte> outBytes, out int requiredBytes)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP5Abi("snapshot_save");
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        uint size;
+        uint req;
+        fixed (byte* ptr = outBytes)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_snapshot_save(
+                _handle, outBytes.IsEmpty ? null : ptr, (uint)outBytes.Length, out size, out req);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        requiredBytes = (int)req;
+        if (rc == ResultOk) return (int)size;
+        if (rc == ResultRefused && req > (uint)outBytes.Length) return -1;
+        string detail = NativeRuntimeBridge.LastError();
+        throw new InvalidOperationException($"Physics3D snapshot_save failed (code {rc}): {detail}");
+    }
+
+    internal bool TryRestoreSnapshot(ReadOnlySpan<byte> snapshot, out string? error)
+    {
+        if (_handle == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBridge));
+        EnsureP5Abi("snapshot_restore");
+        if (snapshot.IsEmpty)
+        {
+            error = "Snapshot buffer must not be empty.";
+            return false;
+        }
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        fixed (byte* ptr = snapshot)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_snapshot_restore(_handle, ptr, (uint)snapshot.Length);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc == ResultOk)
+        {
+            error = null;
+            return true;
+        }
+        string detail = NativeRuntimeBridge.LastError();
+        error = string.IsNullOrEmpty(detail) ? $"atlantis_physics_snapshot_restore failed (code {rc})." : detail;
+        return false;
+    }
+
     public void Dispose()
     {
         nint h = _handle;
         if (h == nint.Zero) return;
         _handle = nint.Zero;
-        NativePhysicsMethods.atlantis_physics_world_destroy(h);
+        if (!_ownedByBatch)
+        {
+            NativePhysicsMethods.atlantis_physics_world_destroy(h);
+        }
+    }
+}
+
+// Quarantined managed wrapper around opaque AtlantisPhysicsBatch* for zero-GPU parallel AI worlds (Spec 0361 R4-R5).
+internal sealed unsafe class NativePhysicsBatchBridge : IDisposable
+{
+    private const int ResultOk = 0;
+    private nint _batch;
+    private readonly uint _abiMinor;
+    private readonly int _worldCount;
+    private readonly int _workerThreadCount;
+
+    private NativePhysicsBatchBridge(nint batch, uint abiMinor, int worldCount, int workerThreadCount)
+    {
+        _batch = batch;
+        _abiMinor = abiMinor;
+        _worldCount = worldCount;
+        _workerThreadCount = workerThreadCount;
+    }
+
+    internal uint AbiMinor => _abiMinor;
+    internal int WorldCount => _worldCount;
+    internal int WorkerThreadCount => _workerThreadCount;
+
+    internal static (NativePhysicsBatchBridge? Bridge, string? Error) Create(Physics3DBatchConfig config, string? sdkRoot)
+    {
+        if (config is null) return (null, "Physics3DBatchConfig must not be null.");
+        uint abiMinor;
+        try
+        {
+            var abi = NativeRuntimeBridge.GetAbiVersion(sdkRoot);
+            if (abi.Major != NativeMethods.ExpectedAbiMajor || abi.Minor < NativePhysicsConstants.RequiredP5AbiMinor)
+            {
+                return (null,
+                    $"Physics3DBatchRunner requires atlantis_runtime_capi >= " +
+                    $"{NativeMethods.ExpectedAbiMajor}.{NativePhysicsConstants.RequiredP5AbiMinor}.0 " +
+                    $"(found {abi.Major}.{abi.Minor}.{abi.Patch}).");
+            }
+            if (NativePhysicsMethods.atlantis_physics_is_available() == 0)
+            {
+                return (null, "Native atlantis_runtime_capi was built without Jolt Physics.");
+            }
+            abiMinor = abi.Minor;
+        }
+        catch (Exception ex)
+        {
+            return (null, $"Failed to load atlantis_runtime_capi for Physics3DBatchRunner: {ex.Message}");
+        }
+
+        Physics3DWorldConfig wc = config.WorldConfig ?? new Physics3DWorldConfig();
+        var nativeCfg = new NativePhysicsBatchConfig
+        {
+            StructSize = (uint)sizeof(NativePhysicsBatchConfig),
+            WorldCount = config.WorldCount,
+            BatchWorkerThreads = config.BatchWorkerThreads,
+            Reserved = 0u,
+            WorldConfig = new NativePhysicsWorldConfigV2
+            {
+                StructSize = (uint)sizeof(NativePhysicsWorldConfigV2),
+                GravityX = wc.Gravity.X,
+                GravityY = wc.Gravity.Y,
+                GravityZ = wc.Gravity.Z,
+                MaxBodies = wc.MaxBodies,
+                MaxBodyPairs = wc.MaxBodyPairs,
+                MaxContactConstraints = wc.MaxContactConstraints,
+                TempAllocatorBytes = wc.TempAllocatorBytes,
+                WorkerThreadCount = 0u,
+                Reserved = 0u,
+            },
+        };
+
+        int rc = NativePhysicsMethods.atlantis_physics_batch_create(in nativeCfg, out nint batch);
+        if (rc != ResultOk || batch == nint.Zero)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            return (null, string.IsNullOrEmpty(detail) ? $"atlantis_physics_batch_create failed (code {rc})." : detail);
+        }
+        int effectiveWorkers = config.BatchWorkerThreads == NativePhysicsConstants.WorkerThreadsAuto
+            ? Math.Clamp(Math.Max(1, Environment.ProcessorCount - 1), 1, 16)
+            : (int)config.BatchWorkerThreads;
+        return (new NativePhysicsBatchBridge(batch, abiMinor, (int)config.WorldCount, effectiveWorkers), null);
+    }
+
+    internal NativePhysicsBridge BorrowWorld(int index)
+    {
+        if (_batch == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBatchBridge));
+        int rc = NativePhysicsMethods.atlantis_physics_batch_get_world(_batch, (uint)index, out nint worldPtr);
+        if (rc != ResultOk || worldPtr == nint.Zero)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"atlantis_physics_batch_get_world({index}) failed (code {rc}): {detail}");
+        }
+        return NativePhysicsBridge.CreateBorrowed(worldPtr, _abiMinor);
+    }
+
+    internal int StepBatch(float fixedDt, ulong tickIndex, ReadOnlySpan<byte> activeMask)
+    {
+        if (_batch == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBatchBridge));
+        int rc;
+        uint stepped;
+        fixed (byte* maskPtr = activeMask)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_batch_step(
+                _batch, fixedDt, tickIndex, activeMask.IsEmpty ? null : maskPtr, (uint)activeMask.Length, out stepped);
+        }
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"atlantis_physics_batch_step failed (code {rc}): {detail}");
+        }
+        return (int)stepped;
+    }
+
+    internal int ComputeDigests(Span<ulong> outDigests)
+    {
+        if (_batch == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBatchBridge));
+        int rc;
+        uint count;
+        fixed (ulong* ptr = outDigests)
+        {
+            rc = NativePhysicsMethods.atlantis_physics_batch_compute_digests(
+                _batch, outDigests.IsEmpty ? null : ptr, (uint)outDigests.Length, out count);
+        }
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"atlantis_physics_batch_compute_digests failed (code {rc}): {detail}");
+        }
+        return (int)count;
+    }
+
+    internal int RestoreSnapshotBroadcast(ReadOnlySpan<byte> templateSnapshot)
+    {
+        if (_batch == nint.Zero) throw new ObjectDisposedException(nameof(NativePhysicsBatchBridge));
+        if (templateSnapshot.IsEmpty) throw new ArgumentException("Template snapshot must not be empty.");
+        uint restored;
+        int rc;
+        fixed (byte* snapPtr = templateSnapshot)
+        {
+            byte* ptrArr = snapPtr;
+            uint sizeVal = (uint)templateSnapshot.Length;
+            rc = NativePhysicsMethods.atlantis_physics_batch_restore_snapshots(
+                _batch, &ptrArr, &sizeVal, 1u, out restored);
+        }
+        if (rc != ResultOk)
+        {
+            string detail = NativeRuntimeBridge.LastError();
+            throw new InvalidOperationException($"atlantis_physics_batch_restore_snapshots failed (code {rc}): {detail}");
+        }
+        return (int)restored;
+    }
+
+    public void Dispose()
+    {
+        nint b = _batch;
+        if (b == nint.Zero) return;
+        _batch = nint.Zero;
+        NativePhysicsMethods.atlantis_physics_batch_destroy(b);
     }
 }

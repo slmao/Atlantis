@@ -261,12 +261,60 @@ enum class BodyStateFlags : std::uint32_t {
   return static_cast<std::uint32_t>(f);
 }
 
+// Maximum intra-world JobSystemThreadPool workers and sentinel for hardware auto-detection (Spec 0361 R1).
+inline constexpr std::uint32_t kMaxPhysicsWorkerThreads = 16u;
+inline constexpr std::uint32_t kAutoPhysicsWorkerThreads = 0xFFFFFFFFu;
+inline constexpr std::uint32_t kMaxPhysicsBatchWorlds = 256u;
+inline constexpr std::uint32_t kMaxPhysicsBatchWorkers = 16u;
+inline constexpr std::uint32_t kSnapshotFormatVersion = 1u;
+
 struct PhysicsWorldConfig {
   std::array<float, 3> gravity{0.0f, -9.81f, 0.0f};
   std::uint32_t maxBodies = 4096u;
   std::uint32_t maxBodyPairs = 16384u;
   std::uint32_t maxContactConstraints = 16384u;
   std::uint32_t tempAllocatorBytes = 10u * 1024u * 1024u;
+  // 0 = JobSystemSingleThreaded (default), 1..16 = JobSystemThreadPool, kAutoPhysicsWorkerThreads = auto.
+  std::uint32_t workerThreadCount = 0u;
+};
+
+// Deterministic build and runtime provenance descriptor (Spec 0361 R3 / ADR 0395 D3).
+struct PhysicsDeterminismInfo {
+  std::uint32_t joltVersionMajor = 5u;
+  std::uint32_t joltVersionMinor = 7u;
+  std::uint32_t joltVersionPatch = 0u;
+  std::uint32_t workerThreadCount = 0u;
+  bool crossPlatformDeterministic = false;
+  bool doublePrecision = false;
+  std::string joltCommitSha;
+  std::string compilerId;
+  std::string targetArch;
+  std::string buildConfig;
+};
+
+// Metadata parsed from an APSN v1 physics snapshot header without mutating any world (Spec 0361 R2).
+struct SnapshotInfo {
+  std::uint32_t formatVersion = 0u;
+  std::uint32_t headerSize = 0u;
+  std::uint32_t flags = 0u;
+  bool hasStepped = false;
+  std::uint64_t topologyHash = 0u;
+  std::uint64_t stepCount = 0u;
+  std::uint64_t lastTickIndex = 0u;
+  std::uint64_t stateDigest = 0u;
+  std::uint32_t joltPayloadBytes = 0u;
+  std::uint32_t characterPayloadBytes = 0u;
+  std::uint32_t atlantisPayloadBytes = 0u;
+  std::uint64_t payloadChecksum = 0u;
+};
+
+// Configuration for an inter-world parallel PhysicsWorldBatch arena (Spec 0361 R4 / ADR 0395 D4).
+struct PhysicsBatchConfig {
+  std::uint32_t worldCount = 1u;
+  // 0 = sequential on caller thread (reference), 1..16 = persistent C++20 worker pool, kAutoPhysicsWorkerThreads = auto.
+  std::uint32_t batchWorkerThreads = 0u;
+  // Per-world config template; workerThreadCount is forced to 0 inside batch worlds to prevent nested oversubscription.
+  PhysicsWorldConfig worldConfig{};
 };
 
 enum class PhysicsCommandKind : std::uint32_t {

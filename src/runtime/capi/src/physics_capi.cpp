@@ -2,6 +2,7 @@
 
 #include "capi_error_internal.h"
 
+#include <atlantis/physics/physics_batch.h>
 #include <atlantis/physics/physics_world.h>
 
 #include <algorithm>
@@ -14,7 +15,10 @@
 #include <vector>
 
 struct AtlantisPhysicsWorld {
-  std::unique_ptr<atlantis::physics::PhysicsWorld> world;
+  std::unique_ptr<atlantis::physics::PhysicsWorld> ownedWorld;
+  // Non-owning pointer pointing to ownedWorld.get() (standalone) or batch->world(i) (borrowed batch wrapper).
+  atlantis::physics::PhysicsWorld* world = nullptr;
+  bool ownedByBatch = false;
   // Reusable scratch buffers avoid per-tick heap allocations across C ABI calls.
   std::vector<atlantis::physics::PhysicsCommand> cmdScratch;
   std::vector<atlantis::physics::PhysicsCommandV2> cmdV2Scratch;
@@ -39,7 +43,17 @@ struct AtlantisPhysicsWorld {
   mutable std::vector<atlantis::physics::VehicleWheelState> vehicleWheelStateScratch;
 };
 
+struct AtlantisPhysicsBatch {
+  std::unique_ptr<atlantis::physics::PhysicsWorldBatch> batch;
+  std::vector<std::unique_ptr<AtlantisPhysicsWorld>> borrowedWrappers;
+  std::vector<std::span<const std::uint8_t>> snapshotSpanScratch;
+};
+
 namespace {
+
+static_assert(sizeof(AtlantisPhysicsWorldConfigV2) == 40u);
+static_assert(sizeof(AtlantisPhysicsDeterminismInfoV1) == 128u);
+static_assert(sizeof(AtlantisPhysicsBatchConfigV1) == 56u);
 
 static_assert(sizeof(AtlantisPhysicsBodyHandle) == 16u);
 static_assert(sizeof(AtlantisPhysicsWorldConfigV1) == 32u);
@@ -180,7 +194,9 @@ int32_t atlantis_physics_world_create(const AtlantisPhysicsWorldConfigV1* config
     }
 
     auto holder = std::make_unique<AtlantisPhysicsWorld>();
-    holder->world = std::move(created.value());
+    holder->ownedWorld = std::move(created.value());
+    holder->world = holder->ownedWorld.get();
+    holder->ownedByBatch = false;
     *out_world = holder.release();
     return ATLANTIS_RESULT_OK;
   } catch (const std::exception& ex) {
@@ -192,6 +208,14 @@ int32_t atlantis_physics_world_create(const AtlantisPhysicsWorldConfigV1* config
 }
 
 void atlantis_physics_world_destroy(AtlantisPhysicsWorld* world) {
+  if (world == nullptr) return;
+  if (world->ownedByBatch) {
+    // Batch-owned world wrappers are released exclusively by atlantis_physics_batch_destroy (ADR 0395 D5).
+    (void)atlantis::capi::detail::failWith(
+        ATLANTIS_RESULT_REFUSED,
+        "Cannot destroy a batch-owned AtlantisPhysicsWorld directly; call atlantis_physics_batch_destroy.");
+    return;
+  }
   delete world;
 }
 
@@ -1928,6 +1952,364 @@ int32_t atlantis_physics_vehicle_read_wheel_states(const AtlantisPhysicsWorld* w
   } catch (...) {
     return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
                                             "unknown C++ exception in atlantis_physics_vehicle_read_wheel_states");
+  }
+}
+
+/* Additive 3D Physics P5 C ABI v1.45 exports (Spec 0361 R5 / ADR 0395 D5). */
+
+namespace {
+
+void copyFixedString(char* dst, std::size_t dstSize, const std::string& src) noexcept {
+  if (dst == nullptr || dstSize == 0u) return;
+  std::memset(dst, 0, dstSize);
+  const std::size_t n = std::min(src.size(), dstSize - 1u);
+  if (n > 0u) std::memcpy(dst, src.data(), n);
+}
+
+[[nodiscard]] bool parseWorldConfigV2(const AtlantisPhysicsWorldConfigV2* config,
+                                      atlantis::physics::PhysicsWorldConfig& out,
+                                      const char*& outError) noexcept {
+  if (config == nullptr || config->struct_size != sizeof(AtlantisPhysicsWorldConfigV2)) {
+    outError = "AtlantisPhysicsWorldConfigV2 invalid struct_size";
+    return false;
+  }
+  if (config->reserved != 0u) {
+    outError = "AtlantisPhysicsWorldConfigV2 reserved must be 0";
+    return false;
+  }
+  out.gravity = {config->gravity[0], config->gravity[1], config->gravity[2]};
+  out.maxBodies = config->max_bodies;
+  out.maxBodyPairs = config->max_body_pairs;
+  out.maxContactConstraints = config->max_contact_constraints;
+  out.tempAllocatorBytes = config->temp_allocator_bytes;
+  out.workerThreadCount = config->worker_thread_count;
+  return true;
+}
+
+}  // namespace
+
+int32_t atlantis_physics_world_create_v2(const AtlantisPhysicsWorldConfigV2* config,
+                                         AtlantisPhysicsWorld** out_world) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (out_world == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_world must not be null");
+    }
+    *out_world = nullptr;
+    atlantis::physics::PhysicsWorldConfig cfg{};
+    const char* errMsg = nullptr;
+    if (!parseWorldConfigV2(config, cfg, errMsg)) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, errMsg);
+    }
+    auto created = atlantis::physics::PhysicsWorld::create(cfg);
+    if (created.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(created.error().code), created.error().message);
+    }
+    auto holder = std::make_unique<AtlantisPhysicsWorld>();
+    holder->ownedWorld = std::move(created.value());
+    holder->world = holder->ownedWorld.get();
+    holder->ownedByBatch = false;
+    *out_world = holder.release();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_world_create_v2");
+  }
+}
+
+int32_t atlantis_physics_get_determinism_info(const AtlantisPhysicsWorld* world,
+                                              AtlantisPhysicsDeterminismInfoV1* out_info) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (out_info == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_info must not be null");
+    }
+    if (out_info->struct_size != 0u && out_info->struct_size != sizeof(AtlantisPhysicsDeterminismInfoV1)) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsDeterminismInfoV1 invalid struct_size");
+    }
+    const atlantis::physics::PhysicsDeterminismInfo info =
+        (world != nullptr && world->world != nullptr) ? world->world->getDeterminismInfo()
+                                                      : atlantis::physics::queryBuildDeterminismInfo();
+    AtlantisPhysicsDeterminismInfoV1 dst{};
+    dst.struct_size = sizeof(AtlantisPhysicsDeterminismInfoV1);
+    dst.jolt_version_major = info.joltVersionMajor;
+    dst.jolt_version_minor = info.joltVersionMinor;
+    dst.jolt_version_patch = info.joltVersionPatch;
+    dst.worker_thread_count = info.workerThreadCount;
+    if (info.crossPlatformDeterministic) dst.flags |= ATLANTIS_PHYSICS_DETERMINISM_FLAG_CROSS_PLATFORM;
+    if (info.doublePrecision) dst.flags |= ATLANTIS_PHYSICS_DETERMINISM_FLAG_DOUBLE_PRECISION;
+    copyFixedString(dst.jolt_commit_sha, sizeof(dst.jolt_commit_sha), info.joltCommitSha);
+    copyFixedString(dst.compiler_id, sizeof(dst.compiler_id), info.compilerId);
+    copyFixedString(dst.target_arch, sizeof(dst.target_arch), info.targetArch);
+    copyFixedString(dst.build_config, sizeof(dst.build_config), info.buildConfig);
+    *out_info = dst;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_get_determinism_info");
+  }
+}
+
+int32_t atlantis_physics_world_compute_digest(const AtlantisPhysicsWorld* world, uint64_t* out_digest) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (out_digest == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_digest must not be null");
+    }
+    *out_digest = 0u;
+    if (world == nullptr || world->world == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    auto res = world->world->computeStateDigest();
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    *out_digest = res.value();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_world_compute_digest");
+  }
+}
+
+int32_t atlantis_physics_snapshot_save(const AtlantisPhysicsWorld* world,
+                                       uint8_t* out_bytes,
+                                       uint32_t capacity,
+                                       uint32_t* out_size,
+                                       uint32_t* out_required) {
+  atlantis::capi::detail::clearLastError();
+  if (out_size != nullptr) *out_size = 0u;
+  if (out_required != nullptr) *out_required = 0u;
+  try {
+    if (world == nullptr || world->world == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (capacity > 0u && out_bytes == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "out_bytes must not be null when capacity > 0");
+    }
+    uint32_t required = 0u;
+    auto res = world->world->saveSnapshot(
+        capacity > 0u ? std::span<std::uint8_t>(out_bytes, capacity) : std::span<std::uint8_t>{}, &required);
+    if (out_required != nullptr) *out_required = required;
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    if (out_size != nullptr) *out_size = res.value();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_snapshot_save");
+  }
+}
+
+int32_t atlantis_physics_snapshot_restore(AtlantisPhysicsWorld* world, const uint8_t* bytes, uint32_t size) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (world == nullptr || world->world == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world must not be null");
+    }
+    if (bytes == nullptr || size == 0u) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "snapshot bytes must be non-null and non-empty");
+    }
+    auto res = world->world->restoreSnapshot(std::span<const std::uint8_t>(bytes, size));
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_snapshot_restore");
+  }
+}
+
+int32_t atlantis_physics_batch_create(const AtlantisPhysicsBatchConfigV1* config,
+                                      AtlantisPhysicsBatch** out_batch) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (out_batch == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_batch must not be null");
+    }
+    *out_batch = nullptr;
+    if (config == nullptr || config->struct_size != sizeof(AtlantisPhysicsBatchConfigV1)) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsBatchConfigV1 invalid struct_size");
+    }
+    if (config->reserved != 0u) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "AtlantisPhysicsBatchConfigV1 reserved must be 0");
+    }
+    atlantis::physics::PhysicsBatchConfig cfg{};
+    cfg.worldCount = config->world_count;
+    cfg.batchWorkerThreads = config->batch_worker_threads;
+    const char* errMsg = nullptr;
+    if (!parseWorldConfigV2(&config->world_config, cfg.worldConfig, errMsg)) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, errMsg);
+    }
+
+    auto created = atlantis::physics::PhysicsWorldBatch::create(cfg);
+    if (created.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(created.error().code), created.error().message);
+    }
+
+    auto holder = std::make_unique<AtlantisPhysicsBatch>();
+    holder->batch = std::move(created.value());
+    const std::uint32_t n = holder->batch->worldCount();
+    holder->borrowedWrappers.reserve(n);
+    for (std::uint32_t i = 0u; i < n; ++i) {
+      auto w = std::make_unique<AtlantisPhysicsWorld>();
+      w->world = holder->batch->world(i);
+      w->ownedByBatch = true;
+      holder->borrowedWrappers.push_back(std::move(w));
+    }
+    *out_batch = holder.release();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_batch_create");
+  }
+}
+
+void atlantis_physics_batch_destroy(AtlantisPhysicsBatch* batch) {
+  delete batch;
+}
+
+int32_t atlantis_physics_batch_get_world(AtlantisPhysicsBatch* batch,
+                                         uint32_t world_index,
+                                         AtlantisPhysicsWorld** out_world) {
+  atlantis::capi::detail::clearLastError();
+  try {
+    if (out_world == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_world must not be null");
+    }
+    *out_world = nullptr;
+    if (batch == nullptr || !batch->batch) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "batch must not be null");
+    }
+    if (world_index >= batch->borrowedWrappers.size()) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world_index out of range");
+    }
+    *out_world = batch->borrowedWrappers[world_index].get();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_batch_get_world");
+  }
+}
+
+int32_t atlantis_physics_batch_step(AtlantisPhysicsBatch* batch,
+                                    float fixed_dt,
+                                    uint64_t tick_index,
+                                    const uint8_t* active_mask,
+                                    uint32_t mask_count,
+                                    uint32_t* out_stepped_count) {
+  atlantis::capi::detail::clearLastError();
+  if (out_stepped_count != nullptr) *out_stepped_count = 0u;
+  try {
+    if (batch == nullptr || !batch->batch) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "batch must not be null");
+    }
+    if (mask_count > 0u && active_mask == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "active_mask must not be null when mask_count > 0");
+    }
+    const std::span<const std::uint8_t> maskSpan =
+        (mask_count > 0u) ? std::span<const std::uint8_t>(active_mask, mask_count) : std::span<const std::uint8_t>{};
+    auto res = batch->batch->stepBatch(fixed_dt, tick_index, maskSpan);
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    if (out_stepped_count != nullptr) *out_stepped_count = res.value();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_batch_step");
+  }
+}
+
+int32_t atlantis_physics_batch_compute_digests(const AtlantisPhysicsBatch* batch,
+                                               uint64_t* out_digests,
+                                               uint32_t capacity,
+                                               uint32_t* out_count) {
+  atlantis::capi::detail::clearLastError();
+  if (out_count != nullptr) *out_count = 0u;
+  try {
+    if (batch == nullptr || !batch->batch) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "batch must not be null");
+    }
+    if (capacity > 0u && out_digests == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "out_digests must not be null when capacity > 0");
+    }
+    auto res = batch->batch->computeDigests(
+        capacity > 0u ? std::span<std::uint64_t>(out_digests, capacity) : std::span<std::uint64_t>{});
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    if (out_count != nullptr) *out_count = res.value();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_batch_compute_digests");
+  }
+}
+
+int32_t atlantis_physics_batch_restore_snapshots(AtlantisPhysicsBatch* batch,
+                                                 const uint8_t* const* snapshots,
+                                                 const uint32_t* snapshot_sizes,
+                                                 uint32_t count,
+                                                 uint32_t* out_restored_count) {
+  atlantis::capi::detail::clearLastError();
+  if (out_restored_count != nullptr) *out_restored_count = 0u;
+  try {
+    if (batch == nullptr || !batch->batch) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "batch must not be null");
+    }
+    if (count == 0u || snapshots == nullptr || snapshot_sizes == nullptr) {
+      return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                              "snapshots and snapshot_sizes must be non-null and count > 0");
+    }
+    batch->snapshotSpanScratch.resize(count);
+    for (uint32_t i = 0u; i < count; ++i) {
+      if (snapshot_sizes[i] > 0u && snapshots[i] == nullptr) {
+        return atlantis::capi::detail::failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                                                "snapshot pointer must not be null when snapshot_sizes[i] > 0");
+      }
+      batch->snapshotSpanScratch[i] =
+          (snapshot_sizes[i] > 0u) ? std::span<const std::uint8_t>(snapshots[i], snapshot_sizes[i])
+                                   : std::span<const std::uint8_t>{};
+    }
+    auto res = batch->batch->restoreSnapshots(batch->snapshotSpanScratch);
+    if (res.isErr()) {
+      return atlantis::capi::detail::failWith(mapErrorCode(res.error().code), res.error().message);
+    }
+    if (out_restored_count != nullptr) *out_restored_count = res.value();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& ex) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR, ex.what());
+  } catch (...) {
+    return atlantis::capi::detail::failWith(ATLANTIS_RESULT_RUNTIME_ERROR,
+                                            "unknown C++ exception in atlantis_physics_batch_restore_snapshots");
   }
 }
 

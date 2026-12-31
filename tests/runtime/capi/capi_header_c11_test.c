@@ -450,6 +450,28 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisSurfaceRealismV1, water_rain_intensity) != 20u) return 418;
   CAPI_REQUIRE_FN(atlantis_rt_set_surface_realism, 419);
   CAPI_REQUIRE_FN(atlantis_rt_clear_surface_realism, 420);
+  /* Spec 0361 R5 / C ABI v1.45 3D physics P5 multithreading, snapshots, digest & batch AI worlds check. */
+  if (ATLANTIS_PHYSICS_WORKER_THREADS_AUTO != 0xFFFFFFFFu) return 421;
+  if (ATLANTIS_PHYSICS_DETERMINISM_FLAG_CROSS_PLATFORM != (1u << 0)) return 422;
+  if (sizeof(AtlantisPhysicsWorldConfigV2) != 40u) return 423;
+  if (offsetof(AtlantisPhysicsWorldConfigV2, worker_thread_count) != 32u) return 424;
+  if (sizeof(AtlantisPhysicsDeterminismInfoV1) != 128u) return 425;
+  if (offsetof(AtlantisPhysicsDeterminismInfoV1, jolt_commit_sha) != 24u) return 426;
+  if (offsetof(AtlantisPhysicsDeterminismInfoV1, compiler_id) != 72u) return 427;
+  if (offsetof(AtlantisPhysicsDeterminismInfoV1, build_config) != 104u) return 428;
+  if (sizeof(AtlantisPhysicsBatchConfigV1) != 56u) return 429;
+  if (offsetof(AtlantisPhysicsBatchConfigV1, world_config) != 16u) return 430;
+  CAPI_REQUIRE_FN(atlantis_physics_world_create_v2, 431);
+  CAPI_REQUIRE_FN(atlantis_physics_get_determinism_info, 432);
+  CAPI_REQUIRE_FN(atlantis_physics_world_compute_digest, 433);
+  CAPI_REQUIRE_FN(atlantis_physics_snapshot_save, 434);
+  CAPI_REQUIRE_FN(atlantis_physics_snapshot_restore, 435);
+  CAPI_REQUIRE_FN(atlantis_physics_batch_create, 436);
+  CAPI_REQUIRE_FN(atlantis_physics_batch_destroy, 437);
+  CAPI_REQUIRE_FN(atlantis_physics_batch_get_world, 438);
+  CAPI_REQUIRE_FN(atlantis_physics_batch_step, 439);
+  CAPI_REQUIRE_FN(atlantis_physics_batch_compute_digests, 440);
+  CAPI_REQUIRE_FN(atlantis_physics_batch_restore_snapshots, 441);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

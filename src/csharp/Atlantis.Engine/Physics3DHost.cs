@@ -237,6 +237,24 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         return (new Physics3DHost(bridge, config), null);
     }
 
+    internal static Physics3DHost CreateBorrowed(NativePhysicsBridge borrowedBridge, Physics3DWorldConfig config)
+        => new(borrowedBridge, config);
+
+    internal void FlushPendingBeforeBatchStep()
+    {
+        EnsureLive();
+        if (_pendingCount > 0) FlushPendingCommands();
+        FlushPendingCharacterControls();
+        FlushPendingJointControls();
+        FlushPendingVehicleControls();
+    }
+
+    internal void OnExternalSnapshotRestored(ReadOnlySpan<byte> snapshot)
+    {
+        EnsureLive();
+        ClearPendingAndRefreshAfterRestore(snapshot);
+    }
+
     public bool IsEnabled => !_disposed && _bridge is not null;
     public bool DebugDrawEnabled
     {
@@ -1487,6 +1505,98 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         NativePhysicsWorldStats s = _bridge!.GetStats();
         return new Physics3DWorldStats(
             s.LiveBodies, s.ActiveDynamicBodies, s.MaxBodies, s.TempAllocatorBytes, s.StepCount, _bridge.BoundaryCrossings);
+    }
+
+    public Physics3DDeterminismInfo GetDeterminismInfo()
+    {
+        EnsureLive();
+        return _bridge!.GetDeterminismInfo();
+    }
+
+    public ulong ComputeStateDigest()
+    {
+        EnsureLive();
+        if (_pendingCount > 0) FlushPendingCommands();
+        return _bridge!.ComputeStateDigest();
+    }
+
+    public int SaveSnapshot(Span<byte> outBytes, out int requiredBytes)
+    {
+        EnsureLive();
+        if (_pendingCount > 0) FlushPendingCommands();
+        return _bridge!.SaveSnapshot(outBytes, out requiredBytes);
+    }
+
+    public bool TryRestoreSnapshot(ReadOnlySpan<byte> snapshot, out string? error)
+    {
+        EnsureLive();
+        if (!_bridge!.TryRestoreSnapshot(snapshot, out error))
+            return false;
+        ClearPendingAndRefreshAfterRestore(snapshot);
+        return true;
+    }
+
+    public void RestoreSnapshot(ReadOnlySpan<byte> snapshot)
+    {
+        if (!TryRestoreSnapshot(snapshot, out string? error))
+            throw new InvalidOperationException($"Physics3D RestoreSnapshot failed: {error}");
+    }
+
+    private void ClearPendingAndRefreshAfterRestore(ReadOnlySpan<byte> snapshot)
+    {
+        _pendingCount = 0;
+        _destroySlotsCount = 0;
+        _contactEventCount = 0;
+        _triggerEventCount = 0;
+        _jointBrokenEventCount = 0;
+        for (int i = 0; i < _charEntryCount; ++i) _charEntries[i].HasPendingControl = false;
+        for (int i = 0; i < _jointEntryCount; ++i) _jointEntries[i].HasPendingControl = false;
+        for (int i = 0; i < _vehicleEntryCount; ++i) _vehicleEntries[i].HasPendingControl = false;
+
+        // Realign managed monotonic tick counter with the APSN v1 header's lastTickIndex (offset 32, uint64 LE).
+        if (snapshot.Length >= 40)
+        {
+            ulong restoredLastTick = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(snapshot.Slice(32, 8));
+            if (_tickActive && !_steppedThisTick)
+            {
+                _monotonicStepTick = restoredLastTick + 1UL;
+                _activeTickIndex = _monotonicStepTick;
+            }
+            else
+            {
+                _monotonicStepTick = restoredLastTick;
+            }
+        }
+
+        // Refresh managed body, character, joint & vehicle cached states from native post-restore buffers.
+        int count = _bridge!.ReadChanges(ref _nativeStateScratch);
+        if (_changedStates.Length < count) _changedStates = new Physics3DBodyState[Math.Max(count, _changedStates.Length * 2)];
+        int outBody = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            ref readonly NativePhysicsBodyState ns = ref _nativeStateScratch[i];
+            int managedSlot = (ns.Handle.Slot < (uint)_nativeSlotToManaged.Length)
+                ? _nativeSlotToManaged[ns.Handle.Slot]
+                : -1;
+            if (managedSlot < 0 || managedSlot >= _entryCount || !_entries[managedSlot].Occupied) continue;
+            ref BodyEntry entry = ref _entries[managedSlot];
+            var st = new Physics3DBodyState(
+                new Physics3DBodyHandle(_managedWorldId, (uint)managedSlot, entry.Generation),
+                new EntityRef(ns.EntityGuid.ToEntity(), ns.EntityGeneration),
+                new Vector3(ns.PosX, ns.PosY, ns.PosZ),
+                new Quaternion(ns.RotX, ns.RotY, ns.RotZ, ns.RotW),
+                new Vector3(ns.LinVelX, ns.LinVelY, ns.LinVelZ),
+                new Vector3(ns.AngVelX, ns.AngVelY, ns.AngVelZ),
+                (Physics3DBodyStateFlags)ns.Flags);
+            entry.CachedState = st;
+            _changedStates[outBody++] = st;
+        }
+        _changedCount = outBody;
+
+        RefreshCharacterStatesFromNative();
+        RefreshVehicleStatesFromNative();
+        RefreshJointStatesFromNative(events: null);
+        _jointBrokenEventCount = 0;
     }
 
     public void Dispose()

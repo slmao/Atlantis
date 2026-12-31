@@ -4495,3 +4495,162 @@ TEST_CASE("Spec 0360 C ABI v1.44 surface realism validation and live headless De
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
 }
+
+TEST_CASE("Spec 0361 C ABI v1.45 standalone zero-GPU multithreading, snapshots & batch AI worlds",
+          "[runtime_capi][physics3d][p5]") {
+  REQUIRE(atlantis_physics_is_available() == 1u);
+
+  // 1. Static build provenance works with world == nullptr.
+  AtlantisPhysicsDeterminismInfoV1 buildInfo{};
+  buildInfo.struct_size = sizeof(AtlantisPhysicsDeterminismInfoV1);
+  REQUIRE(atlantis_physics_get_determinism_info(nullptr, &buildInfo) == ATLANTIS_RESULT_OK);
+  CHECK(buildInfo.jolt_version_major == 5u);
+  CHECK(buildInfo.jolt_version_minor == 7u);
+  CHECK(buildInfo.worker_thread_count == 0u);
+  CHECK((buildInfo.flags & ATLANTIS_PHYSICS_DETERMINISM_FLAG_CROSS_PLATFORM) != 0u);
+  CHECK(std::string(buildInfo.jolt_commit_sha) == "cf16769bb0ede9c45d57d06068ff0689e9702f5c");
+
+  // 2. Standalone 0T vs 4T world_create_v2 + snapshot save/restore roundtrip.
+  const auto makeWorld = [](uint32_t workers) -> AtlantisPhysicsWorld* {
+    AtlantisPhysicsWorldConfigV2 cfg{};
+    cfg.struct_size = sizeof(AtlantisPhysicsWorldConfigV2);
+    cfg.gravity[1] = -9.81f;
+    cfg.max_bodies = 256u;
+    cfg.max_body_pairs = 1024u;
+    cfg.max_contact_constraints = 1024u;
+    cfg.temp_allocator_bytes = 2u * 1024u * 1024u;
+    cfg.worker_thread_count = workers;
+    AtlantisPhysicsWorld* w = nullptr;
+    REQUIRE(atlantis_physics_world_create_v2(&cfg, &w) == ATLANTIS_RESULT_OK);
+    REQUIRE(w != nullptr);
+    return w;
+  };
+
+  AtlantisPhysicsWorld* w0 = makeWorld(0u);
+  AtlantisPhysicsWorld* w4 = makeWorld(4u);
+  AtlantisPhysicsDeterminismInfoV1 w4Info{};
+  REQUIRE(atlantis_physics_get_determinism_info(w4, &w4Info) == ATLANTIS_RESULT_OK);
+  CHECK(w4Info.worker_thread_count == 4u);
+
+  const auto populateTwoBoxes = [](AtlantisPhysicsWorld* w, AtlantisPhysicsBodyHandle outH[2]) {
+    AtlantisPhysicsCommandV2 cmds[2]{};
+    for (int i = 0; i < 2; ++i) {
+      cmds[i].struct_size = sizeof(AtlantisPhysicsCommandV2);
+      cmds[i].kind = ATLANTIS_PHYSICS_CMD_CREATE_BODY;
+      cmds[i].entity_guid.bytes[15] = static_cast<uint8_t>(i + 1);
+      cmds[i].entity_generation = 1u;
+      cmds[i].motion_type =
+          static_cast<uint8_t>((i == 0) ? ATLANTIS_PHYSICS_MOTION_STATIC : ATLANTIS_PHYSICS_MOTION_DYNAMIC);
+      cmds[i].shape_kind = static_cast<uint8_t>(ATLANTIS_PHYSICS_SHAPE_BOX);
+      cmds[i].flags = 0x03u;  // enabled + allow_sleep
+      cmds[i].layer_bits = 1u;
+      cmds[i].collision_mask = 0xFFFFFFFFu;
+      cmds[i].mass = (i == 0) ? 0.0f : 2.0f;
+      cmds[i].gravity_factor = 1.0f;
+      cmds[i].friction = 0.5f;
+      cmds[i].position[1] = (i == 0) ? -0.5f : 3.5f;
+      cmds[i].rotation[3] = 1.0f;
+      cmds[i].shape_params[0] = (i == 0) ? 20.0f : 0.5f;
+      cmds[i].shape_params[1] = 0.5f;
+      cmds[i].shape_params[2] = (i == 0) ? 20.0f : 0.5f;
+      cmds[i].scale[0] = cmds[i].scale[1] = cmds[i].scale[2] = 1.0f;
+    }
+    uint32_t failed = 0u;
+    REQUIRE(atlantis_physics_apply_commands_v2(w, cmds, 2u, outH, &failed) == ATLANTIS_RESULT_OK);
+  };
+
+  AtlantisPhysicsBodyHandle h0[2]{}, h4[2]{};
+  populateTwoBoxes(w0, h0);
+  populateTwoBoxes(w4, h4);
+  for (uint64_t t = 1u; t <= 40u; ++t) {
+    REQUIRE(atlantis_physics_step(w0, 1.0f / 60.0f, t) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_physics_step(w4, 1.0f / 60.0f, t) == ATLANTIS_RESULT_OK);
+  }
+  uint64_t d0 = 0u, d4 = 0u;
+  REQUIRE(atlantis_physics_world_compute_digest(w0, &d0) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_physics_world_compute_digest(w4, &d4) == ATLANTIS_RESULT_OK);
+  CHECK(d0 == d4);
+
+  // Snapshot size query -> save -> step -> restore -> exact re-step parity.
+  uint32_t snapSize = 0u, snapReq = 0u;
+  CHECK(atlantis_physics_snapshot_save(w0, nullptr, 0u, &snapSize, &snapReq) == ATLANTIS_RESULT_REFUSED);
+  REQUIRE(snapReq > 64u);
+  std::vector<uint8_t> snap(snapReq);
+  REQUIRE(atlantis_physics_snapshot_save(w0, snap.data(), snapReq, &snapSize, &snapReq) == ATLANTIS_RESULT_OK);
+  REQUIRE(snapSize == snapReq);
+
+  for (uint64_t t = 41u; t <= 80u; ++t) {
+    REQUIRE(atlantis_physics_step(w0, 1.0f / 60.0f, t) == ATLANTIS_RESULT_OK);
+  }
+  uint64_t d80Ref = 0u;
+  REQUIRE(atlantis_physics_world_compute_digest(w0, &d80Ref) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_physics_snapshot_restore(w0, snap.data(), snapSize) == ATLANTIS_RESULT_OK);
+  for (uint64_t t = 41u; t <= 80u; ++t) {
+    REQUIRE(atlantis_physics_step(w0, 1.0f / 60.0f, t) == ATLANTIS_RESULT_OK);
+  }
+  uint64_t d80Replayed = 0u;
+  REQUIRE(atlantis_physics_world_compute_digest(w0, &d80Replayed) == ATLANTIS_RESULT_OK);
+  CHECK(d80Replayed == d80Ref);
+
+  atlantis_physics_world_destroy(w0);
+  atlantis_physics_world_destroy(w4);
+
+  // 3. Batch AI worlds: 8 parallel worlds, ownedByBatch destroy guard, broadcast snapshot restore.
+  AtlantisPhysicsBatchConfigV1 bCfg{};
+  bCfg.struct_size = sizeof(AtlantisPhysicsBatchConfigV1);
+  bCfg.world_count = 8u;
+  bCfg.batch_worker_threads = 4u;
+  bCfg.world_config.struct_size = sizeof(AtlantisPhysicsWorldConfigV2);
+  bCfg.world_config.gravity[1] = -9.81f;
+  bCfg.world_config.max_bodies = 128u;
+  bCfg.world_config.max_body_pairs = 512u;
+  bCfg.world_config.max_contact_constraints = 512u;
+  bCfg.world_config.temp_allocator_bytes = 1024u * 1024u;
+  AtlantisPhysicsBatch* batch = nullptr;
+  REQUIRE(atlantis_physics_batch_create(&bCfg, &batch) == ATLANTIS_RESULT_OK);
+  REQUIRE(batch != nullptr);
+
+  AtlantisPhysicsWorld* bw0 = nullptr;
+  REQUIRE(atlantis_physics_batch_get_world(batch, 0u, &bw0) == ATLANTIS_RESULT_OK);
+  REQUIRE(bw0 != nullptr);
+  // Attempting to destroy a batch-owned world directly must be safely refused without freeing.
+  atlantis_physics_world_destroy(bw0);
+  CHECK(atlantis_rt_last_error() != nullptr);
+
+  for (uint32_t i = 0u; i < 8u; ++i) {
+    AtlantisPhysicsWorld* bw = nullptr;
+    REQUIRE(atlantis_physics_batch_get_world(batch, i, &bw) == ATLANTIS_RESULT_OK);
+    AtlantisPhysicsBodyHandle bh[2]{};
+    populateTwoBoxes(bw, bh);
+  }
+  uint32_t bSnapSize = 0u, bSnapReq = 0u;
+  (void)atlantis_physics_snapshot_save(bw0, nullptr, 0u, &bSnapSize, &bSnapReq);
+  std::vector<uint8_t> bSnap(bSnapReq);
+  REQUIRE(atlantis_physics_snapshot_save(bw0, bSnap.data(), bSnapReq, &bSnapSize, &bSnapReq) == ATLANTIS_RESULT_OK);
+
+  uint32_t stepped = 0u;
+  for (uint64_t t = 1u; t <= 30u; ++t) {
+    REQUIRE(atlantis_physics_batch_step(batch, 1.0f / 60.0f, t, nullptr, 0u, &stepped) == ATLANTIS_RESULT_OK);
+    REQUIRE(stepped == 8u);
+  }
+  uint64_t digests1[8]{};
+  uint32_t dCount = 0u;
+  REQUIRE(atlantis_physics_batch_compute_digests(batch, digests1, 8u, &dCount) == ATLANTIS_RESULT_OK);
+  REQUIRE(dCount == 8u);
+  for (uint32_t i = 1u; i < 8u; ++i) CHECK(digests1[i] == digests1[0]);
+
+  const uint8_t* ptrs[1] = {bSnap.data()};
+  const uint32_t sizes[1] = {bSnapSize};
+  uint32_t restored = 0u;
+  REQUIRE(atlantis_physics_batch_restore_snapshots(batch, ptrs, sizes, 1u, &restored) == ATLANTIS_RESULT_OK);
+  REQUIRE(restored == 8u);
+
+  for (uint64_t t = 1u; t <= 30u; ++t) {
+    REQUIRE(atlantis_physics_batch_step(batch, 1.0f / 60.0f, t, nullptr, 0u, &stepped) == ATLANTIS_RESULT_OK);
+  }
+  uint64_t digests2[8]{};
+  REQUIRE(atlantis_physics_batch_compute_digests(batch, digests2, 8u, &dCount) == ATLANTIS_RESULT_OK);
+  for (uint32_t i = 0u; i < 8u; ++i) CHECK(digests2[i] == digests1[i]);
+
+  atlantis_physics_batch_destroy(batch);
+}

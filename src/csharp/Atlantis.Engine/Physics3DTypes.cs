@@ -897,11 +897,35 @@ public sealed class Physics3DSceneSyncResult
 
 public sealed class Physics3DWorldConfig
 {
+    public const uint AutoWorkerThreads = 0xFFFFFFFFu;
+
     public Vector3 Gravity { get; set; } = new(0.0f, -9.81f, 0.0f);
     public uint MaxBodies { get; set; } = 4096u;
     public uint MaxBodyPairs { get; set; } = 16384u;
     public uint MaxContactConstraints { get; set; } = 16384u;
     public uint TempAllocatorBytes { get; set; } = 10u * 1024u * 1024u;
+    // 0 = JobSystemSingleThreaded (default), 1..16 = JobSystemThreadPool, AutoWorkerThreads = hardware auto (Spec 0361 R1).
+    public uint WorkerThreadCount { get; set; } = 0u;
+}
+
+public readonly record struct Physics3DDeterminismInfo(
+    uint JoltVersionMajor,
+    uint JoltVersionMinor,
+    uint JoltVersionPatch,
+    uint WorkerThreadCount,
+    bool CrossPlatformDeterministic,
+    bool DoublePrecision,
+    string JoltCommitSha,
+    string CompilerId,
+    string TargetArch,
+    string BuildConfig);
+
+public sealed class Physics3DBatchConfig
+{
+    public uint WorldCount { get; set; } = 1u;
+    // 0 = sequential reference, 1..16 = persistent C++20 worker pool, Physics3DWorldConfig.AutoWorkerThreads = auto.
+    public uint BatchWorkerThreads { get; set; } = 0u;
+    public Physics3DWorldConfig WorldConfig { get; set; } = new();
 }
 
 // P0 Box descriptor preserved verbatim for backward compatibility.
@@ -1498,6 +1522,13 @@ public interface IPhysics3DView
     ReadOnlySpan<Physics3DVehicleState> LastVehicleStates { get; }
     bool TryGetVehicleState(Physics3DVehicleHandle handle, out Physics3DVehicleState state);
     int ReadVehicleWheelStates(Physics3DVehicleHandle handle, Span<Physics3DVehicleWheelState> outWheels, out int requiredWheels);
+
+    // P5 Determinism Provenance, Canonical Digest & APSN v1 State Snapshots (Spec 0361 R2-R5 / ADR 0395)
+    Physics3DDeterminismInfo GetDeterminismInfo();
+    ulong ComputeStateDigest();
+    int SaveSnapshot(Span<byte> outBytes, out int requiredBytes);
+    bool TryRestoreSnapshot(ReadOnlySpan<byte> snapshot, out string? error);
+    void RestoreSnapshot(ReadOnlySpan<byte> snapshot);
 }
 
 // Opt-in module contract activating Jolt 3D physics identically in Live and ReplayRunner (Spec 0344 R4 / ADR 0378 D4).
@@ -1664,6 +1695,15 @@ public sealed class DisabledPhysics3DView : IPhysics3DView
         return false;
     }
     public int ReadVehicleWheelStates(Physics3DVehicleHandle handle, Span<Physics3DVehicleWheelState> outWheels, out int requiredWheels) => throw NotEnabled();
+    public Physics3DDeterminismInfo GetDeterminismInfo() => throw NotEnabled();
+    public ulong ComputeStateDigest() => throw NotEnabled();
+    public int SaveSnapshot(Span<byte> outBytes, out int requiredBytes) => throw NotEnabled();
+    public bool TryRestoreSnapshot(ReadOnlySpan<byte> snapshot, out string? error)
+    {
+        error = "Physics3D is not enabled.";
+        return false;
+    }
+    public void RestoreSnapshot(ReadOnlySpan<byte> snapshot) => throw NotEnabled();
 
     public int ExecuteQueries(
         ReadOnlySpan<Physics3DQueryDesc> queries,

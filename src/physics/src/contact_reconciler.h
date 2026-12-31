@@ -76,6 +76,56 @@ struct ContactGeometry {
   float normalImpulse = 0.0f;
 };
 
+struct ReconcilerSnapshotState {
+  std::vector<std::pair<SubShapeContactKey, ContactGeometry>> activeSubContacts;
+  std::vector<BodyPairKey> prevActiveContactPairs;
+  std::vector<BodyPairKey> prevTriggerPairs;
+  std::vector<std::pair<BodyPairKey, std::pair<CachedBodyIdentity, CachedBodyIdentity>>> pairIdentities;
+  std::vector<std::pair<BodyPairKey, std::pair<CachedBodyIdentity, CachedBodyIdentity>>> triggerPairIdentities;
+};
+
+[[nodiscard]] inline float canonicalizeFloat(float v) noexcept {
+  return (v == 0.0f) ? 0.0f : v;
+}
+
+[[nodiscard]] inline std::uint32_t floatBitsCanonical(float v) noexcept {
+  const float c = canonicalizeFloat(v);
+  std::uint32_t bits = 0u;
+  std::memcpy(&bits, &c, sizeof(bits));
+  return bits;
+}
+
+[[nodiscard]] inline bool rawContactSnapshotLess(const RawContactSnapshot& lhs,
+                                                 const RawContactSnapshot& rhs) noexcept {
+  return std::tie(lhs.bodyId1, lhs.bodyId2, lhs.subShapeId1, lhs.subShapeId2) !=
+                 std::tie(rhs.bodyId1, rhs.bodyId2, rhs.subShapeId1, rhs.subShapeId2)
+             ? std::tie(lhs.bodyId1, lhs.bodyId2, lhs.subShapeId1, lhs.subShapeId2) <
+                   std::tie(rhs.bodyId1, rhs.bodyId2, rhs.subShapeId1, rhs.subShapeId2)
+             : std::make_tuple(floatBitsCanonical(lhs.penetrationDepth), floatBitsCanonical(lhs.normalImpulse),
+                               floatBitsCanonical(lhs.point[0]), floatBitsCanonical(lhs.point[1]),
+                               floatBitsCanonical(lhs.point[2]), floatBitsCanonical(lhs.normal[0]),
+                               floatBitsCanonical(lhs.normal[1]), floatBitsCanonical(lhs.normal[2])) <
+                   std::make_tuple(floatBitsCanonical(rhs.penetrationDepth), floatBitsCanonical(rhs.normalImpulse),
+                                   floatBitsCanonical(rhs.point[0]), floatBitsCanonical(rhs.point[1]),
+                                   floatBitsCanonical(rhs.point[2]), floatBitsCanonical(rhs.normal[0]),
+                                   floatBitsCanonical(rhs.normal[1]), floatBitsCanonical(rhs.normal[2]));
+}
+
+[[nodiscard]] inline bool contactGeomBetter(const ContactGeometry& candidate,
+                                            const ContactGeometry& existing) noexcept {
+  if (candidate.penetrationDepth != existing.penetrationDepth) {
+    return candidate.penetrationDepth > existing.penetrationDepth;
+  }
+  return std::make_tuple(floatBitsCanonical(candidate.normalImpulse), floatBitsCanonical(candidate.point[0]),
+                         floatBitsCanonical(candidate.point[1]), floatBitsCanonical(candidate.point[2]),
+                         floatBitsCanonical(candidate.normal[0]), floatBitsCanonical(candidate.normal[1]),
+                         floatBitsCanonical(candidate.normal[2])) >
+         std::make_tuple(floatBitsCanonical(existing.normalImpulse), floatBitsCanonical(existing.point[0]),
+                         floatBitsCanonical(existing.point[1]), floatBitsCanonical(existing.point[2]),
+                         floatBitsCanonical(existing.normal[0]), floatBitsCanonical(existing.normal[1]),
+                         floatBitsCanonical(existing.normal[2]));
+}
+
 [[nodiscard]] inline int compareEntityRef(const EntityRef& lhs, const EntityRef& rhs) noexcept {
   const int g = std::memcmp(lhs.guid.bytes.data(), rhs.guid.bytes.data(), 16u);
   if (g != 0) return g;
@@ -140,6 +190,50 @@ class ContactTriggerReconciler {
     triggerPairIdentities_.clear();
   }
 
+  void exportState(ReconcilerSnapshotState& out) const {
+    out.activeSubContacts.assign(activeSubContacts_.begin(), activeSubContacts_.end());
+    out.prevActiveContactPairs.assign(prevActiveContactPairs_.begin(), prevActiveContactPairs_.end());
+    out.prevTriggerPairs.assign(prevTriggerPairs_.begin(), prevTriggerPairs_.end());
+    out.pairIdentities.assign(pairIdentities_.begin(), pairIdentities_.end());
+    out.triggerPairIdentities.assign(triggerPairIdentities_.begin(), triggerPairIdentities_.end());
+  }
+
+  void restoreState(const ReconcilerSnapshotState& in, std::uint32_t targetWorldId) {
+    clearAll();
+    const auto remapHandle = [targetWorldId](BodyHandle h) noexcept {
+      if (h.isValid()) h.worldId = targetWorldId;
+      return h;
+    };
+    const auto remapIdentity = [&](CachedBodyIdentity id) noexcept {
+      id.handle = remapHandle(id.handle);
+      return id;
+    };
+    for (const auto& [skIn, geom] : in.activeSubContacts) {
+      SubShapeContactKey sk = skIn;
+      sk.a = remapHandle(sk.a);
+      sk.b = remapHandle(sk.b);
+      activeSubContacts_[sk] = geom;
+    }
+    for (BodyPairKey pk : in.prevActiveContactPairs) {
+      pk.a = remapHandle(pk.a);
+      pk.b = remapHandle(pk.b);
+      prevActiveContactPairs_.insert(pk);
+    }
+    for (BodyPairKey tk : in.prevTriggerPairs) {
+      tk.a = remapHandle(tk.a);
+      tk.b = remapHandle(tk.b);
+      prevTriggerPairs_.insert(tk);
+    }
+    for (const auto& [pkIn, ids] : in.pairIdentities) {
+      BodyPairKey pk{remapHandle(pkIn.a), remapHandle(pkIn.b)};
+      pairIdentities_[pk] = {remapIdentity(ids.first), remapIdentity(ids.second)};
+    }
+    for (const auto& [tkIn, ids] : in.triggerPairIdentities) {
+      BodyPairKey tk{remapHandle(tkIn.a), remapHandle(tkIn.b)};
+      triggerPairIdentities_[tk] = {remapIdentity(ids.first), remapIdentity(ids.second)};
+    }
+  }
+
   void reconcileStep(
       const std::unordered_map<std::uint32_t, CachedBodyIdentity>& bodyIdMap,
       const std::vector<std::uint32_t>& retiredBodyIds,
@@ -148,6 +242,10 @@ class ContactTriggerReconciler {
       const std::vector<std::pair<std::uint32_t, std::uint32_t>>& currentTriggerBodyIdPairs,
       std::vector<PhysicsEvent>& outEvents) {
     outEvents.clear();
+
+    // Canonicalize raw callback arrival order before deduplication (Spec 0361 R1 / ADR 0395 D1).
+    scratchSortedContacts_.assign(addedAndPersisted.begin(), addedAndPersisted.end());
+    std::sort(scratchSortedContacts_.begin(), scratchSortedContacts_.end(), rawContactSnapshotLess);
 
     // 1. Apply raw sub-shape removals from Jolt ContactListener.
     for (const RawContactRemoval& rem : removed) {
@@ -160,7 +258,7 @@ class ContactTriggerReconciler {
     }
 
     // 2. Apply raw sub-shape additions / persisted updates (merges LinearCast double callbacks cleanly).
-    for (const RawContactSnapshot& snap : addedAndPersisted) {
+    for (const RawContactSnapshot& snap : scratchSortedContacts_) {
       const auto it1 = bodyIdMap.find(snap.bodyId1);
       const auto it2 = bodyIdMap.find(snap.bodyId2);
       if (it1 == bodyIdMap.end() || it2 == bodyIdMap.end()) continue;
@@ -180,7 +278,7 @@ class ContactTriggerReconciler {
       geom.normalImpulse = snap.normalImpulse;
 
       auto existing = activeSubContacts_.find(sk);
-      if (existing == activeSubContacts_.end() || geom.penetrationDepth >= existing->second.penetrationDepth) {
+      if (existing == activeSubContacts_.end() || contactGeomBetter(geom, existing->second)) {
         activeSubContacts_[sk] = geom;
       }
       pairIdentities_[BodyPairKey{idA.handle, idB.handle}] = {idA, idB};
@@ -319,6 +417,7 @@ class ContactTriggerReconciler {
   std::set<BodyPairKey> prevTriggerPairs_;
   std::map<BodyPairKey, std::pair<CachedBodyIdentity, CachedBodyIdentity>> pairIdentities_;
   std::map<BodyPairKey, std::pair<CachedBodyIdentity, CachedBodyIdentity>> triggerPairIdentities_;
+  std::vector<RawContactSnapshot> scratchSortedContacts_;
 };
 
 }  // namespace atlantis::physics::detail

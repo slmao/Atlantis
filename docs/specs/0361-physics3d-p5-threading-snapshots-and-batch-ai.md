@@ -1,10 +1,10 @@
 # Spec 0361: 3D Physics Multithreading, State Snapshots, Cross-Platform Determinism & Batched AI Worlds (P5)
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
 - **Created:** 2026-12-31
 - **Related Plan(s):** [Plan 0361](../plans/0361-physics3d-p5-threading-snapshots-and-batch-ai.md)
-- **Approval:** Pending joint Spec+ADR+Plan human review
+- **Approval:** Joint Spec 0361 + ADR 0395 + Plan 0361 human sign-off ([PR #801](https://github.com/slmao/Atlantis/pull/801); additive C ABI landed at `v1.45` after [PR #798](https://github.com/slmao/Atlantis/pull/798) claimed `v1.44`)
 - **Related ADR(s):** [ADR 0395](../adr/0395-physics3d-p5-multithreading-snapshots-determinism-and-batch-worlds.md); builds on [Spec 0344](0344-physics3d-jolt-p0-foundation.md), [Spec 0348](0348-physics3d-p1-gameplay-core.md), [Spec 0350](0350-physics3d-p2-scene-assets-and-editor.md), [Spec 0354](0354-physics3d-p3-character-controller.md), [Spec 0356](0356-physics3d-p4a-joints-and-constraints.md), [Spec 0359](0359-physics3d-p4b-ragdoll-and-vehicle-constraint.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md), [ADR 0382](../adr/0382-physics3d-p1-filtering-queries-and-deterministic-events.md), [ADR 0384](../adr/0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md), [ADR 0388](../adr/0388-physics3d-p3-character-virtual-proxy-step-order-and-root-motion.md), [ADR 0390](../adr/0390-physics3d-p4a-twobody-constraints-local-entity-space-and-break-events.md), and [ADR 0393](../adr/0393-physics3d-p4b-ragdoll-hierarchy-wheeled-vehicle-and-step-hooks.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
