@@ -3,8 +3,8 @@
   "joltVersion": "5.7.0",
   "joltCommitSha": "cf16769bb0ede9c45d57d06068ff0689e9702f5c",
   "fixedDt": 0.01666666753590107,
-  "tick_60": "0xecda11baf9318aa1",
-  "tick_120": "0x17624220f9bdae6d",
-  "tick_180": "0xb1c5298571a4f6d2",
-  "tick_240": "0x85875756a4f02d60"
+  "tick_60": "0x445902841a6b7efd",
+  "tick_120": "0x3789e36c935168e1",
+  "tick_180": "0xaba45159e7dfc12b",
+  "tick_240": "0x885c7fb5954f840f"
 }

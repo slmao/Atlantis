@@ -591,18 +591,153 @@ TEST_CASE("T6b: Multi-subshape contact deduplication emits no spurious ContactEx
   CHECK(out[0].kind == PhysicsEventKind::ContactEnter);
   CHECK(out[0].penetrationDepth == Catch::Approx(0.05f));
 
-  // Step 2: Sub-shape 1 removed while sub-shape 2 persists -> ContactStay only, ZERO spurious ContactExit!
+  // Step 2: Sub-shape 1 removed while sub-shape 2 persists -> ContactStay only, ZERO spurious ContactExit,
+  // and geometry updates to this step's shallower penetration (0.03f instead of stale 0.05f)!
   std::vector<detail::RawContactSnapshot> step2{
-      {10u, 20u, 2u, 2u, {0.0f, 2.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.03f, 4.0f},
+      {10u, 20u, 2u, 2u, {1.5f, 2.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.03f, 4.0f},
   };
   std::vector<detail::RawContactRemoval> rem2{{10u, 20u, 1u, 1u}};
   rec.reconcileStep(ids, {}, step2, rem2, {}, out);
   REQUIRE(out.size() == 1u);
   CHECK(out[0].kind == PhysicsEventKind::ContactStay);
+  CHECK(out[0].penetrationDepth == Catch::Approx(0.03f));
+  CHECK(out[0].contactPoint[0] == Catch::Approx(1.5f));
 
   // Step 3: Final sub-shape 2 removed -> exactly ONE ContactExit.
   std::vector<detail::RawContactRemoval> rem3{{10u, 20u, 2u, 2u}};
   rec.reconcileStep(ids, {}, {}, rem3, {}, out);
   REQUIRE(out.size() == 1u);
   CHECK(out[0].kind == PhysicsEventKind::ContactExit);
+}
+
+TEST_CASE("T6b: ContactStay tracks per-step geometry on deep->shallow sliding, duplicates & 0T/4T/snapshot parity",
+          "[physics3d][p1]") {
+  // 1. Reconciler unit coverage: deep->shallow update, out-of-order same-step duplicates, and sleeping persistence.
+  {
+    detail::ContactTriggerReconciler recFwd;
+    detail::ContactTriggerReconciler recRev;
+    std::unordered_map<std::uint32_t, detail::CachedBodyIdentity> ids;
+    ids[10u] = detail::CachedBodyIdentity{BodyHandle{1u, 0u, 1u}, makeEntity(1u), 0u, 1u, false};
+    ids[20u] = detail::CachedBodyIdentity{BodyHandle{1u, 1u, 1u}, makeEntity(2u), 0u, 2u, false};
+
+    std::vector<PhysicsEvent> outFwd, outRev;
+    // Step 1: initial deep penetration at X = -0.5 with duplicate same-step callback in opposite arrival orders.
+    std::vector<detail::RawContactSnapshot> s1Fwd{
+        {10u, 20u, 1u, 1u, {-0.5f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.04f, 8.0f},
+        {10u, 20u, 1u, 1u, {-0.4f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.01f, 2.0f},
+    };
+    std::vector<detail::RawContactSnapshot> s1Rev{s1Fwd[1], s1Fwd[0]};
+    recFwd.reconcileStep(ids, {}, s1Fwd, {}, {}, outFwd);
+    recRev.reconcileStep(ids, {}, s1Rev, {}, {}, outRev);
+    REQUIRE(outFwd.size() == 1u);
+    REQUIRE(outRev.size() == 1u);
+    CHECK(outFwd[0].contactPoint[0] == Catch::Approx(-0.5f));
+    CHECK(outFwd[0].penetrationDepth == Catch::Approx(0.04f));
+    CHECK(outRev[0].contactPoint[0] == outFwd[0].contactPoint[0]);
+    CHECK(outRev[0].penetrationDepth == outFwd[0].penetrationDepth);
+
+    // Step 2: shallower persisted contact at X = +5.25 must overwrite step 1's deeper stale geometry.
+    std::vector<detail::RawContactSnapshot> s2Fwd{
+        {10u, 20u, 1u, 1u, {5.10f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.002f, 1.0f},
+        {10u, 20u, 1u, 1u, {5.25f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.005f, 3.0f},
+    };
+    std::vector<detail::RawContactSnapshot> s2Rev{s2Fwd[1], s2Fwd[0]};
+    recFwd.reconcileStep(ids, {}, s2Fwd, {}, {}, outFwd);
+    recRev.reconcileStep(ids, {}, s2Rev, {}, {}, outRev);
+    REQUIRE(outFwd.size() == 1u);
+    REQUIRE(outRev.size() == 1u);
+    CHECK(outFwd[0].kind == PhysicsEventKind::ContactStay);
+    CHECK(outFwd[0].contactPoint[0] == Catch::Approx(5.25f));
+    CHECK(outFwd[0].penetrationDepth == Catch::Approx(0.005f));
+    CHECK(outRev[0].contactPoint[0] == outFwd[0].contactPoint[0]);
+    CHECK(outRev[0].penetrationDepth == outFwd[0].penetrationDepth);
+
+    // Step 3: sleeping sub-contact receiving no callback persists cleanly with step 2 geometry.
+    recFwd.reconcileStep(ids, {}, {}, {}, {}, outFwd);
+    REQUIRE(outFwd.size() == 1u);
+    CHECK(outFwd[0].kind == PhysicsEventKind::ContactStay);
+    CHECK(outFwd[0].contactPoint[0] == Catch::Approx(5.25f));
+  }
+
+  // 2. Live Jolt sliding box (initial 0.04m penetration, friction=0, vx=3 m/s, 120 ticks) across 0T, 4T & snapshot restore.
+  const auto runSliding = [](std::uint32_t workers, bool doMidRestore) {
+    PhysicsWorldConfig cfg{};
+    cfg.workerThreadCount = workers;
+    auto wRes = PhysicsWorld::create(cfg);
+    REQUIRE(wRes.isOk());
+    PhysicsWorld& world = *wRes.value();
+
+    std::array<PhysicsCommandV2, 2> cmds{};
+    cmds[0].kind = PhysicsCommandKind::CreateBody;
+    cmds[0].entity = makeEntity(101u);
+    cmds[0].motionType = MotionType::Static;
+    cmds[0].shapeKind = ShapeKind::Box;
+    cmds[0].position = {0.0f, -0.5f, 0.0f};
+    cmds[0].shapeParams = {50.0f, 0.5f, 50.0f};
+    cmds[0].friction = 0.0f;
+
+    cmds[1].kind = PhysicsCommandKind::CreateBody;
+    cmds[1].entity = makeEntity(102u);
+    cmds[1].motionType = MotionType::Dynamic;
+    cmds[1].shapeKind = ShapeKind::Box;
+    cmds[1].position = {0.0f, 0.46f, 0.0f};  // 0.04m initial penetration
+    cmds[1].shapeParams = {0.5f, 0.5f, 0.5f};
+    cmds[1].mass = 2.0f;
+    cmds[1].friction = 0.0f;
+    cmds[1].linearDamping = 0.0f;
+    cmds[1].linearVelocity = {3.0f, 0.0f, 0.0f};
+
+    std::array<BodyHandle, 2> handles{};
+    REQUIRE(world.applyCommandsV2(cmds, handles).isOk());
+
+    int enters = 0;
+    int stays = 0;
+    int exits = 0;
+    float finalBoxX = 0.0f;
+    float finalContactX = 0.0f;
+    std::vector<std::uint8_t> snap;
+    for (std::uint64_t t = 1u; t <= 120u; ++t) {
+      REQUIRE(world.step(kFixedDt, t).isOk());
+      if (doMidRestore && t == 60u) {
+        std::uint32_t req = 0u;
+        (void)world.saveSnapshot({}, &req);
+        snap.resize(req);
+        REQUIRE(world.saveSnapshot(snap, &req).isOk());
+        for (std::uint64_t k = 61u; k <= 75u; ++k) REQUIRE(world.step(kFixedDt, k).isOk());
+        REQUIRE(world.restoreSnapshot(snap).isOk());
+      }
+      for (const auto& ev : readAllEvents(world)) {
+        if (ev.kind == PhysicsEventKind::ContactEnter) ++enters;
+        if (ev.kind == PhysicsEventKind::ContactStay) {
+          ++stays;
+          finalContactX = ev.contactPoint[0];
+        }
+        if (ev.kind == PhysicsEventKind::ContactExit) ++exits;
+      }
+      if (t == 120u) {
+        std::array<BodyState, 4> states{};
+        auto n = world.readChanges(states);
+        REQUIRE(n.isOk());
+        for (std::uint32_t i = 0u; i < n.value(); ++i) {
+          if (states[i].handle == handles[1]) finalBoxX = states[i].position[0];
+        }
+      }
+    }
+    return std::tuple{enters, stays, exits, finalBoxX, finalContactX, world.computeStateDigest().value()};
+  };
+
+  const auto [en0, st0, ex0, bx0, cx0, dig0] = runSliding(0u, false);
+  const auto [en4, st4, ex4, bx4, cx4, dig4] = runSliding(4u, false);
+  const auto [enR, stR, exR, bxR, cxR, digR] = runSliding(0u, true);
+
+  CHECK(en0 == 1);
+  CHECK(st0 > 60);
+  CHECK(ex0 == 0);
+  CHECK(bx0 > 5.5f);
+  CHECK(std::fabs(bx0 - cx0) < 1.0f);
+  CHECK(en4 == en0);
+  CHECK(st4 == st0);
+  CHECK(ex4 == ex0);
+  CHECK(dig4 == dig0);
+  CHECK(digR == dig0);
 }

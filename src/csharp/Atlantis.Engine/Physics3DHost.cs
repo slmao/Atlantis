@@ -43,6 +43,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public uint Generation;
         public bool Occupied;
         public bool SyncTransformToWorld;
+        public bool EnableInnerBody;
         public bool HasPendingControl;
         public Vector3 LocalScale;
         public NativePhysicsCharacterHandle NativeHandle;
@@ -247,6 +248,13 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         FlushPendingCharacterControls();
         FlushPendingJointControls();
         FlushPendingVehicleControls();
+    }
+
+    internal void RefreshAfterBatchStep(ulong tickIndex)
+    {
+        EnsureLive();
+        _monotonicStepTick = tickIndex;
+        RefreshManagedCachesAfterStep(world: null, events: null);
     }
 
     internal void OnExternalSnapshotRestored(ReadOnlySpan<byte> snapshot)
@@ -612,95 +620,201 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         System.Collections.Generic.List<Physics3DSceneSync.PreparedJointPlan> jointPlans,
         System.Collections.Generic.List<Physics3DSceneSync.PreparedVehiclePlan> vehiclePlans)
     {
-        // Destroy previously synced vehicles, joints, characters, bodies & shapes only after the new scene passed all validation.
-        for (int i = 0; i < _syncedSceneVehicles.Count; ++i)
-        {
-            Physics3DVehicleHandle oldVeh = _syncedSceneVehicles[i];
-            if (TryGetVehicleState(oldVeh, out _)) DestroyVehicle(oldVeh);
-        }
-        _syncedSceneVehicles.Clear();
+        // Flush prior pending commands so live body stats reflect the exact pre-commit world.
+        FlushInitialCommands();
 
-        for (int i = 0; i < _syncedSceneJoints.Count; ++i)
-        {
-            Physics3DJointHandle oldJoint = _syncedSceneJoints[i];
-            if (TryGetJointState(oldJoint, out _)) DestroyJoint(oldJoint);
-        }
-        _syncedSceneJoints.Clear();
-
-        for (int i = 0; i < _syncedSceneCharacters.Count; ++i)
-        {
-            Physics3DCharacterHandle oldChar = _syncedSceneCharacters[i];
-            if (TryGetCharacterState(oldChar, out _)) DestroyCharacter(oldChar);
-        }
-        _syncedSceneCharacters.Clear();
-
+        // Pre-check net post-swap body capacity before mutating the existing synced scene.
+        long oldSyncedNativeBodies = 0L;
         for (int i = 0; i < _syncedSceneBodies.Count; ++i)
         {
-            Physics3DBodyHandle oldBody = _syncedSceneBodies[i];
-            if (TryGetBodyState(oldBody, out _)) DestroyBody(oldBody);
+            if (TryGetBodyState(_syncedSceneBodies[i], out _)) oldSyncedNativeBodies++;
         }
-        _syncedSceneBodies.Clear();
-        FlushInitialCommands();
-
-        for (int i = 0; i < _syncedSceneShapes.Count; ++i)
+        for (int i = 0; i < _syncedSceneCharacters.Count; ++i)
         {
-            Physics3DShapeHandle oldShape = _syncedSceneShapes[i];
-            if (IsShapeLive(oldShape)) DestroyShape(oldShape);
+            Physics3DCharacterHandle ch = _syncedSceneCharacters[i];
+            if (TryGetCharacterState(ch, out _) && _charEntries[ch.Slot].EnableInnerBody) oldSyncedNativeBodies++;
         }
-        _syncedSceneShapes.Clear();
 
-        var entityMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DBodyHandle>(plans.Count);
-        for (int i = 0; i < plans.Count; ++i)
-        {
-            Physics3DSceneSync.PreparedBodyPlan p = plans[i];
-            Body3DCreateDesc bodyDesc = p.Desc;
-            Physics3DBodyHandle h = CreateBodyWithLocalScale(in bodyDesc, p.AuthoredLocalScale);
-            _syncedSceneBodies.Add(h);
-            entityMap[p.Entity] = h;
-        }
-        _syncedSceneShapes.AddRange(newShapes);
-        FlushInitialCommands();
-
-        var charMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DCharacterHandle>(characterPlans.Count);
+        long newNeededBodies = plans.Count;
         for (int i = 0; i < characterPlans.Count; ++i)
         {
-            Physics3DSceneSync.PreparedCharacterPlan cp = characterPlans[i];
-            Character3DCreateDesc charDesc = cp.Desc;
-            Physics3DCharacterHandle ch = CreateCharacterWithLocalScale(in charDesc, cp.AuthoredLocalScale);
-            _syncedSceneCharacters.Add(ch);
-            charMap[cp.Entity] = ch;
+            if ((characterPlans[i].Desc.Flags & Physics3DCharacterCreateFlags.EnableInnerBody) != 0) newNeededBodies++;
         }
 
+        NativePhysicsWorldStats stats = _bridge!.GetStats();
+        long retainedBodies = Math.Max(0L, (long)stats.LiveBodies - oldSyncedNativeBodies);
+        long projectedBodies = retainedBodies + newNeededBodies;
+        if (projectedBodies > stats.MaxBodies)
+        {
+            CleanupShapesQuietly(newShapes);
+            return new Physics3DSceneSyncResult(
+                false,
+                new[]
+                {
+                    new Physics3DSceneDiagnostic(
+                        "PHYS207",
+                        default,
+                        "Physics3D",
+                        $"Scene sync requires {projectedBodies} bodies ({retainedBodies} retained + {newNeededBodies} scene), exceeding world MaxBodies ({stats.MaxBodies}).")
+                },
+                0,
+                0);
+        }
+
+        // When headroom permits old + new simultaneously, create new objects first so mid-commit failures keep old handles untouched.
+        bool canStageAlongsideOld = (long)stats.LiveBodies + newNeededBodies <= stats.MaxBodies;
+        if (!canStageAlongsideOld)
+        {
+            DestroyPreviousSyncedScene();
+        }
+
+        var newBodies = new System.Collections.Generic.List<Physics3DBodyHandle>(plans.Count);
+        var newChars = new System.Collections.Generic.List<Physics3DCharacterHandle>(characterPlans.Count);
+        var newJoints = new System.Collections.Generic.List<Physics3DJointHandle>(jointPlans.Count);
+        var newVehicles = new System.Collections.Generic.List<Physics3DVehicleHandle>(vehiclePlans.Count);
+        var entityMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DBodyHandle>(plans.Count);
+        var charMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DCharacterHandle>(characterPlans.Count);
         var jointMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DJointHandle>(jointPlans.Count);
-        for (int i = 0; i < jointPlans.Count; ++i)
+        var vehicleMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DVehicleHandle>(vehiclePlans.Count);
+
+        try
         {
-            Physics3DSceneSync.PreparedJointPlan jp = jointPlans[i];
-            Joint3DCreateDesc jDesc = jp.Desc;
-            jDesc.BodyB = entityMap[jp.OwnerEntity];
-            jDesc.BodyA = jp.ConnectedEntity.IsNil ? default : entityMap[jp.ConnectedEntity];
-            Physics3DJointHandle jh = CreateJoint(in jDesc);
-            if (jp.InitialControl is Joint3DControl initCtrl)
+            for (int i = 0; i < plans.Count; ++i)
             {
-                SetJointControl(jh, in initCtrl);
+                Physics3DSceneSync.PreparedBodyPlan p = plans[i];
+                Body3DCreateDesc bodyDesc = p.Desc;
+                Physics3DBodyHandle h = CreateBodyWithLocalScale(in bodyDesc, p.AuthoredLocalScale);
+                newBodies.Add(h);
+                entityMap[p.Entity] = h;
             }
-            _syncedSceneJoints.Add(jh);
-            jointMap[jp.OwnerEntity] = jh;
+            FlushInitialCommands();
+
+            for (int i = 0; i < characterPlans.Count; ++i)
+            {
+                Physics3DSceneSync.PreparedCharacterPlan cp = characterPlans[i];
+                Character3DCreateDesc charDesc = cp.Desc;
+                Physics3DCharacterHandle ch = CreateCharacterWithLocalScale(in charDesc, cp.AuthoredLocalScale);
+                newChars.Add(ch);
+                charMap[cp.Entity] = ch;
+            }
+
+            for (int i = 0; i < jointPlans.Count; ++i)
+            {
+                Physics3DSceneSync.PreparedJointPlan jp = jointPlans[i];
+                Joint3DCreateDesc jDesc = jp.Desc;
+                jDesc.BodyB = entityMap[jp.OwnerEntity];
+                jDesc.BodyA = jp.ConnectedEntity.IsNil ? default : entityMap[jp.ConnectedEntity];
+                Physics3DJointHandle jh = CreateJoint(in jDesc);
+                if (jp.InitialControl is Joint3DControl initCtrl)
+                {
+                    SetJointControl(jh, in initCtrl);
+                }
+                newJoints.Add(jh);
+                jointMap[jp.OwnerEntity] = jh;
+            }
+
+            for (int i = 0; i < vehiclePlans.Count; ++i)
+            {
+                Physics3DSceneSync.PreparedVehiclePlan vp = vehiclePlans[i];
+                Vehicle3DCreateDesc vDesc = vp.Desc;
+                vDesc.ChassisBody = entityMap[vp.ChassisEntity];
+                Physics3DVehicleHandle vh = CreateVehicle(in vDesc);
+                newVehicles.Add(vh);
+                vehicleMap[vp.ChassisEntity] = vh;
+            }
+        }
+        catch (Exception ex)
+        {
+            DestroySyncedHandleLists(newVehicles, newJoints, newChars, newBodies, newShapes);
+            return new Physics3DSceneSyncResult(
+                false,
+                new[]
+                {
+                    new Physics3DSceneDiagnostic(
+                        "PHYS207",
+                        default,
+                        "Physics3D",
+                        $"Scene sync commit failed and temporary objects were rolled back: {ex.Message}")
+                },
+                0,
+                0);
         }
 
-        var vehicleMap = new System.Collections.Generic.Dictionary<EntityGuid, Physics3DVehicleHandle>(vehiclePlans.Count);
-        for (int i = 0; i < vehiclePlans.Count; ++i)
+        if (canStageAlongsideOld)
         {
-            Physics3DSceneSync.PreparedVehiclePlan vp = vehiclePlans[i];
-            Vehicle3DCreateDesc vDesc = vp.Desc;
-            vDesc.ChassisBody = entityMap[vp.ChassisEntity];
-            Physics3DVehicleHandle vh = CreateVehicle(in vDesc);
-            _syncedSceneVehicles.Add(vh);
-            vehicleMap[vp.ChassisEntity] = vh;
+            DestroyPreviousSyncedScene();
         }
+
+        _syncedSceneBodies.AddRange(newBodies);
+        _syncedSceneShapes.AddRange(newShapes);
+        _syncedSceneCharacters.AddRange(newChars);
+        _syncedSceneJoints.AddRange(newJoints);
+        _syncedSceneVehicles.AddRange(newVehicles);
 
         return new Physics3DSceneSyncResult(
             true, Array.Empty<Physics3DSceneDiagnostic>(), plans.Count, newShapes.Count, entityMap,
             characterPlans.Count, charMap, jointPlans.Count, jointMap, vehiclePlans.Count, vehicleMap);
+    }
+
+    private void DestroyPreviousSyncedScene()
+    {
+        DestroySyncedHandleLists(
+            _syncedSceneVehicles, _syncedSceneJoints, _syncedSceneCharacters, _syncedSceneBodies, _syncedSceneShapes);
+        _syncedSceneVehicles.Clear();
+        _syncedSceneJoints.Clear();
+        _syncedSceneCharacters.Clear();
+        _syncedSceneBodies.Clear();
+        _syncedSceneShapes.Clear();
+    }
+
+    private void DestroySyncedHandleLists(
+        System.Collections.Generic.List<Physics3DVehicleHandle> vehicles,
+        System.Collections.Generic.List<Physics3DJointHandle> joints,
+        System.Collections.Generic.List<Physics3DCharacterHandle> characters,
+        System.Collections.Generic.List<Physics3DBodyHandle> bodies,
+        System.Collections.Generic.List<Physics3DShapeHandle> shapes)
+    {
+        for (int i = 0; i < vehicles.Count; ++i)
+        {
+            if (TryGetVehicleState(vehicles[i], out _))
+            {
+                try { DestroyVehicle(vehicles[i]); } catch { }
+            }
+        }
+        for (int i = 0; i < joints.Count; ++i)
+        {
+            if (TryGetJointState(joints[i], out _))
+            {
+                try { DestroyJoint(joints[i]); } catch { }
+            }
+        }
+        for (int i = 0; i < characters.Count; ++i)
+        {
+            if (TryGetCharacterState(characters[i], out _))
+            {
+                try { DestroyCharacter(characters[i]); } catch { }
+            }
+        }
+        for (int i = 0; i < bodies.Count; ++i)
+        {
+            if (TryGetBodyState(bodies[i], out _))
+            {
+                try { DestroyBody(bodies[i]); } catch { }
+            }
+        }
+        try { FlushInitialCommands(); } catch { }
+        CleanupShapesQuietly(shapes);
+    }
+
+    private void CleanupShapesQuietly(System.Collections.Generic.List<Physics3DShapeHandle> shapes)
+    {
+        for (int i = 0; i < shapes.Count; ++i)
+        {
+            if (IsShapeLive(shapes[i]))
+            {
+                try { DestroyShape(shapes[i]); } catch { }
+            }
+        }
     }
 
     public Physics3DCharacterHandle CreateCharacter(in Character3DCreateDesc desc) =>
@@ -751,6 +865,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         ce.Generation = (ce.Generation == 0u || ce.Generation == uint.MaxValue) ? 1u : (ce.Generation + 1u);
         ce.Occupied = true;
         ce.SyncTransformToWorld = (desc.Flags & Physics3DCharacterCreateFlags.SyncTransformToWorld) != 0;
+        ce.EnableInnerBody = (desc.Flags & Physics3DCharacterCreateFlags.EnableInnerBody) != 0;
         ce.HasPendingControl = false;
         ce.LocalScale = authoredLocalScale == default ? Vector3.One : authoredLocalScale;
         ce.NativeHandle = nativeHandle;
@@ -1544,8 +1659,11 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 
     private void ClearPendingAndRefreshAfterRestore(ReadOnlySpan<byte> snapshot)
     {
+        // Reverse-undo uncommitted creates/destroys on managed handle tables (keeping Generation bumped so cancelled handles stay invalid).
+        RollbackPendingCommands(0);
         _pendingCount = 0;
         _destroySlotsCount = 0;
+        _retiredHandleCount = 0;
         _contactEventCount = 0;
         _triggerEventCount = 0;
         _jointBrokenEventCount = 0;
@@ -1618,20 +1736,28 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         FlushPendingJointControls();
         FlushPendingVehicleControls();
         _bridge!.Step(fixedDt, tickIndex);
+        RefreshManagedCachesAfterStep(world, events);
+    }
 
-        int count = _bridge.ReadChanges(ref _nativeStateScratch);
+    private void RefreshManagedCachesAfterStep(IWorldView? world, IEventBus? events)
+    {
+        int count = _bridge!.ReadChanges(ref _nativeStateScratch);
         int charCount = _charEntryCount > 0 ? _bridge.ReadCharacterStates(ref _nativeCharStateScratch) : 0;
         if (_changedStates.Length < count) _changedStates = new Physics3DBodyState[Math.Max(count, _changedStates.Length * 2)];
         if (_lastCharacterStates.Length < charCount)
             _lastCharacterStates = new Physics3DCharacterState[Math.Max(charCount, _lastCharacterStates.Length * 2)];
-        int neededSync = count + charCount;
-        if (_syncGuids.Length < neededSync)
+        if (world is not null)
         {
-            int next = Math.Max(neededSync, _syncGuids.Length * 2);
-            _syncGuids = new EntityGuid[next];
-            _syncTransforms = new TransformData[next];
+            int neededSync = count + charCount;
+            if (_syncGuids.Length < neededSync)
+            {
+                int next = Math.Max(neededSync, _syncGuids.Length * 2);
+                _syncGuids = new EntityGuid[next];
+                _syncTransforms = new TransformData[next];
+            }
         }
 
+        int outBody = 0;
         int syncCount = 0;
         for (int i = 0; i < count; ++i)
         {
@@ -1652,9 +1778,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 
             var state = new Physics3DBodyState(handle, entity, pos, rot, linVel, angVel, flags);
             entry.CachedState = state;
-            _changedStates[i] = state;
+            _changedStates[outBody++] = state;
 
-            if (entry.SyncTransformToWorld && !entity.Guid.IsNil)
+            if (world is not null && entry.SyncTransformToWorld && !entity.Guid.IsNil)
             {
                 _syncGuids[syncCount] = entity.Guid;
                 if (world.TryGetParent(entity.Guid, out EntityGuid parentGuid) && !parentGuid.IsNil &&
@@ -1670,7 +1796,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                 syncCount++;
             }
         }
-        _changedCount = count;
+        _changedCount = outBody;
 
         int outCharIdx = 0;
         for (int i = 0; i < charCount; ++i)
@@ -1686,7 +1812,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             ce.CachedState = st;
             _lastCharacterStates[outCharIdx++] = st;
 
-            if (ce.SyncTransformToWorld && !st.Entity.Guid.IsNil)
+            if (world is not null && ce.SyncTransformToWorld && !st.Entity.Guid.IsNil)
             {
                 _syncGuids[syncCount] = st.Entity.Guid;
                 if (world.TryGetParent(st.Entity.Guid, out EntityGuid parentGuid) && !parentGuid.IsNil &&
@@ -1705,14 +1831,17 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         }
         _lastCharacterStateCount = outCharIdx;
 
-        if (syncCount > 0)
+        if (world is not null && syncCount > 0)
         {
             world.SetTransforms(_syncGuids.AsSpan(0, syncCount), _syncTransforms.AsSpan(0, syncCount));
         }
 
         // Refresh vehicles & writeback synced child visual wheels and ragdoll limbs AFTER parent chassis transforms are updated.
         RefreshVehicleStatesFromNative();
-        SyncSecondaryVisualTransforms(world);
+        if (world is not null)
+        {
+            SyncSecondaryVisualTransforms(world);
+        }
 
         // Read deterministic Contact & Trigger events and publish pure-unmanaged structs onto IEventBus (Spec 0348 R4 / ADR 0382 D4).
         int eventCount = _bridge.ReadEvents(ref _nativeEventScratch);
@@ -1762,17 +1891,83 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         RefreshJointStatesFromNative(canPublish ? events : null);
     }
 
+    private void RollbackPendingCommands(int fromIndex)
+    {
+        for (int i = _pendingCount - 1; i >= fromIndex; --i)
+        {
+            ref readonly PendingCommand pc = ref _pending[i];
+            int slot = (int)pc.ManagedSlot;
+            if ((uint)slot >= (uint)_entryCount) continue;
+            ref BodyEntry e = ref _entries[slot];
+            if (e.Generation != pc.ManagedGeneration) continue;
+
+            if (pc.Kind == NativePhysicsConstants.CmdDestroyBody)
+            {
+                e.PendingDestroy = false;
+            }
+            else if (pc.Kind == NativePhysicsConstants.CmdCreateBody || pc.Kind == NativePhysicsConstants.CmdCreateBoxBody)
+            {
+                if (!e.CreatedInNative && e.Occupied)
+                {
+                    e.Occupied = false;
+                    e.PendingDestroy = false;
+                    e.NativeHandle = default;
+                    e.CachedState = default;
+                    if (_freeSlotCount == _freeSlots.Length) Array.Resize(ref _freeSlots, _freeSlots.Length * 2);
+                    _freeSlots[_freeSlotCount++] = slot;
+                }
+            }
+        }
+    }
+
+    private void FinalizeDestroyedSlots()
+    {
+        for (int i = 0; i < _destroySlotsCount; ++i)
+        {
+            int slot = _destroySlotsScratch[i];
+            ref BodyEntry e = ref _entries[slot];
+            if (e.CreatedInNative)
+            {
+                // Preserve (nativeHandle -> old managedHandle) through end-of-step Exit event translation.
+                if (_retiredHandleCount == _retiredHandles.Length)
+                    Array.Resize(ref _retiredHandles, _retiredHandles.Length * 2);
+                _retiredHandles[_retiredHandleCount++] = new RetiredHandleEntry
+                {
+                    NativeHandle = e.NativeHandle,
+                    ManagedHandle = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation),
+                };
+                if (e.NativeHandle.Slot < (uint)_nativeSlotToManaged.Length &&
+                    _nativeSlotToManaged[e.NativeHandle.Slot] == slot)
+                {
+                    _nativeSlotToManaged[e.NativeHandle.Slot] = -1;
+                }
+            }
+            e.Occupied = false;
+            e.PendingDestroy = false;
+            e.CreatedInNative = false;
+            e.NativeHandle = default;
+            var destroyedBody = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation);
+            DetachManagedVehiclesForBody(destroyedBody);
+            DetachManagedJointsForBody(destroyedBody);
+            if (_freeSlotCount == _freeSlots.Length) Array.Resize(ref _freeSlots, _freeSlots.Length * 2);
+            _freeSlots[_freeSlotCount++] = slot;
+        }
+        _destroySlotsCount = 0;
+    }
+
     private void FlushPendingCommands()
     {
         if (_pendingCount == 0) return;
 
         // Flush in contiguous slices; only splits when an operation targets a body created earlier in the same tick.
         int cursor = 0;
+        int committedCursor = 0;
         _destroySlotsCount = 0;
         try
         {
             while (cursor < _pendingCount)
             {
+                int sliceStart = cursor;
                 int sliceCount = 0;
                 bool hasCreates = false;
                 while (cursor < _pendingCount)
@@ -1841,38 +2036,16 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                         _destroySlotsScratch[_destroySlotsCount++] = (int)pc.ManagedSlot;
                     }
                 }
+                committedCursor = sliceStart + sliceCount;
             }
 
-            for (int i = 0; i < _destroySlotsCount; ++i)
-            {
-                int slot = _destroySlotsScratch[i];
-                ref BodyEntry e = ref _entries[slot];
-                if (e.CreatedInNative)
-                {
-                    // Preserve (nativeHandle -> old managedHandle) through end-of-step Exit event translation.
-                    if (_retiredHandleCount == _retiredHandles.Length)
-                        Array.Resize(ref _retiredHandles, _retiredHandles.Length * 2);
-                    _retiredHandles[_retiredHandleCount++] = new RetiredHandleEntry
-                    {
-                        NativeHandle = e.NativeHandle,
-                        ManagedHandle = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation),
-                    };
-                    if (e.NativeHandle.Slot < (uint)_nativeSlotToManaged.Length &&
-                        _nativeSlotToManaged[e.NativeHandle.Slot] == slot)
-                    {
-                        _nativeSlotToManaged[e.NativeHandle.Slot] = -1;
-                    }
-                }
-                e.Occupied = false;
-                e.PendingDestroy = false;
-                e.CreatedInNative = false;
-                e.NativeHandle = default;
-                var destroyedBody = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation);
-                DetachManagedVehiclesForBody(destroyedBody);
-                DetachManagedJointsForBody(destroyedBody);
-                if (_freeSlotCount == _freeSlots.Length) Array.Resize(ref _freeSlots, _freeSlots.Length * 2);
-                _freeSlots[_freeSlotCount++] = slot;
-            }
+            FinalizeDestroyedSlots();
+        }
+        catch
+        {
+            FinalizeDestroyedSlots();
+            RollbackPendingCommands(committedCursor);
+            throw;
         }
         finally
         {

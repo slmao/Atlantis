@@ -255,11 +255,21 @@ Result<std::uint32_t, PhysicsError> PhysicsWorldBatch::restoreSnapshots(
     return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument,
                                "restoreSnapshots count must be 1 (broadcast) or equal to worldCount."});
   }
-  // Pre-validate every non-empty snapshot envelope on owner thread before mutating any world.
+  // Pre-validate every non-empty snapshot envelope AND every target world's topologyHash on owner thread before mutating any world.
+  std::vector<std::uint64_t> expectedTopologyHashes(snapshots.size(), 0u);
   for (std::size_t i = 0u; i < snapshots.size(); ++i) {
     if (snapshots[i].empty()) continue;
     auto info = inspectSnapshot(snapshots[i]);
     if (!info.isOk()) return R::Err(info.error());
+    expectedTopologyHashes[i] = info.value().topologyHash;
+  }
+  for (std::uint32_t idx = 0u; idx < count; ++idx) {
+    const std::size_t snapIdx = broadcast ? 0u : static_cast<std::size_t>(idx);
+    if (snapshots[snapIdx].empty()) continue;
+    if (impl_->worlds[idx]->computeTopologyHashForBatch() != expectedTopologyHashes[snapIdx]) {
+      return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument,
+                                 "APSN snapshot topologyHash mismatch on batch world " + std::to_string(idx) + "."});
+    }
   }
 
   std::vector<std::uint8_t> restored(count, 0u);

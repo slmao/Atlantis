@@ -333,8 +333,189 @@ internal static class Physics3DP5Tests
         Assert(parAlloc == 0L && resetAlloc == 0L && parAlloc2 == 0L,
             $"Expected 0 B steady-state allocation across 32-world rollout & broadcast reset, got step1={parAlloc}B reset={resetAlloc}B step2={parAlloc2}B.");
 
+        // 5. Verify StepBatch managed cache/event readback (01), pending command rollback on restore (02), and atomic broadcast failure (08).
+        VerifyBatchReadbackPendingRollbackAndBroadcastFailure();
+
         Console.WriteLine(
             $"[physics3d-p5] T12d passed: 0T/4T+rewind parity=OK, 1000-box 60t (0T p50={p50_0:F2}ms/{tot_0:F1}ms, 4T p50={p50_4:F2}ms/{tot_4:F1}ms), " +
             $"32-world batch 120t (seq={seqMs:F1}ms, par4T={parMs:F1}ms, alloc={parAlloc}+{resetAlloc} B).");
+    }
+
+    private static void VerifyBatchReadbackPendingRollbackAndBroadcastFailure()
+    {
+        static float RaycastBoxCenterY(IPhysics3DView w, float halfY = 0.5f)
+        {
+            var q = Physics3DQueryDesc.Raycast(new Vector3(0.0f, 20.0f, 0.0f), -Vector3.UnitY, 40.0f, closestOnly: true);
+            Span<Physics3DQueryHit> hits = stackalloc Physics3DQueryHit[4];
+            return w.Raycast(in q, hits, out _) > 0 ? (hits[0].Point.Y - halfY) : float.NaN;
+        }
+        static byte[] SaveAll(IPhysics3DView w)
+        {
+            _ = w.SaveSnapshot(Span<byte>.Empty, out int req);
+            byte[] buf = new byte[req];
+            Assert(w.SaveSnapshot(buf, out _) == req, "SaveSnapshot failed");
+            return buf;
+        }
+        static Physics3DBatchConfig MakeCfg(uint worlds, uint workers) => new()
+        {
+            WorldCount = worlds,
+            BatchWorkerThreads = workers,
+            WorldConfig = new Physics3DWorldConfig
+            {
+                MaxBodies = 64u,
+                MaxBodyPairs = 512u,
+                MaxContactConstraints = 512u,
+                TempAllocatorBytes = 1024u * 1024u,
+            },
+        };
+
+        // (01) StepBatch refreshes TryGetBodyState, LastChangedBodies, LastContactEvents & respects activeMask pause/resume (0T & 2T).
+        foreach (uint workers in new uint[] { 0u, 2u })
+        {
+            using var batch = Physics3DBatchRunner.Create(MakeCfg(2u, workers));
+            IPhysics3DView w0 = batch.GetWorld(0);
+            IPhysics3DView w1 = batch.GetWorld(1);
+            var floor = BoxBodyCreateDesc.CreateStatic(new Vector3(0.0f, -0.5f, 0.0f), new Vector3(20.0f, 0.5f, 20.0f), new EntityRef(MakeGuid(1u), 1UL));
+            var box = BoxBodyCreateDesc.CreateDynamic(new Vector3(0.0f, 5.0f, 0.0f), new Vector3(0.5f), 2.0f, new EntityRef(MakeGuid(2u), 1UL));
+            w0.CreateBox(in floor);
+            Physics3DBodyHandle h0 = w0.CreateBox(in box);
+            w1.CreateBox(in floor);
+            Physics3DBodyHandle h1 = w1.CreateBox(in box);
+
+            for (ulong t = 1UL; t <= 30UL; ++t)
+            {
+                batch.StepBatch(FixedDt, t);
+            }
+            Assert(w0.TryGetBodyState(h0, out Physics3DBodyState st30), $"01({workers}T): TryGetBodyState failed");
+            float rayY = RaycastBoxCenterY(w0);
+            Assert(MathF.Abs(rayY - st30.Position.Y) < 0.0001f && w0.LastChangedBodies.Length == 1,
+                $"01({workers}T): cachedY={st30.Position.Y} rayY={rayY} changed={w0.LastChangedBodies.Length}");
+
+            // Pause world 1 via activeMask while world 0 falls onto floor and emits ContactEnter.
+            Assert(w1.TryGetBodyState(h1, out Physics3DBodyState w1PausedRef), "01: w1 paused baseline failed");
+            ReadOnlySpan<byte> mask = [1, 0];
+            bool sawContactEnter = false;
+            for (ulong t = 31UL; t <= 90UL; ++t)
+            {
+                Assert(batch.StepBatch(FixedDt, t, mask) == 1, "01: masked StepBatch count mismatch");
+                foreach (ref readonly PhysicsContactEvent ev in w0.LastContactEvents)
+                {
+                    if (ev.Phase == Physics3DEventPhase.Enter) sawContactEnter = true;
+                }
+            }
+            Assert(sawContactEnter, $"01({workers}T): expected ContactEnter in w0.LastContactEvents during StepBatch");
+            Assert(w1.TryGetBodyState(h1, out Physics3DBodyState w1StillPaused) && w1StillPaused.Position == w1PausedRef.Position,
+                $"01({workers}T): masked-out world 1 cached state must stay frozen");
+            // Resume world 1 cleanly.
+            batch.StepBatch(FixedDt, 91UL);
+            Assert(w1.TryGetBodyState(h1, out Physics3DBodyState w1Resumed) && w1Resumed.Position.Y < w1PausedRef.Position.Y,
+                $"01({workers}T): resumed world 1 must update cached state");
+        }
+
+        // (02) RestoreSnapshot reverses uncommitted Create/Destroy on managed tables (and keeps them on failed restore).
+        {
+            using var batch = Physics3DBatchRunner.Create(MakeCfg(2u, 0u));
+            IPhysics3DView w0 = batch.GetWorld(0);
+            IPhysics3DView w1 = batch.GetWorld(1);
+            var boxA = BoxBodyCreateDesc.CreateDynamic(new Vector3(0.0f, 5.0f, 0.0f), new Vector3(0.5f), 2.0f, new EntityRef(MakeGuid(10u), 1UL));
+            var boxB = BoxBodyCreateDesc.CreateDynamic(new Vector3(2.0f, 9.0f, 0.0f), new Vector3(0.5f), 2.0f, new EntityRef(MakeGuid(11u), 1UL));
+            Physics3DBodyHandle a0 = w0.CreateBox(in boxA);
+            Physics3DBodyHandle a1 = w1.CreateBox(in boxA);
+            batch.StepBatch(FixedDt, 1UL);
+            byte[] snap1 = SaveAll(w0);
+
+            // (a) Create-only pending -> restore cancels B, and even after slot reuse B remains permanently invalid.
+            Physics3DBodyHandle bCreateOnly = w0.CreateBox(in boxB);
+            w0.RestoreSnapshot(snap1);
+            Assert(w0.TryGetBodyState(a0, out _) && !w0.TryGetBodyState(bCreateOnly, out _),
+                "02a: create-only pending must be cancelled on restore");
+            Physics3DBodyHandle reused = w0.CreateBox(in boxB);
+            Assert(reused != bCreateOnly && !w0.TryGetBodyState(bCreateOnly, out _),
+                "02a: cancelled create handle must remain permanently invalid after slot reuse");
+            w0.RestoreSnapshot(snap1);
+
+            // (b) Destroy-only pending -> restore keeps A visible and usable for AddImpulse + step.
+            w0.DestroyBody(a0);
+            w0.RestoreSnapshot(snap1);
+            Assert(w0.TryGetBodyState(a0, out _), "02b: destroy-only pending must be undone on restore");
+
+            // (c) Create-then-destroy same handle -> restore cancels both cleanly.
+            Physics3DBodyHandle ephemeral = w0.CreateBox(in boxB);
+            w0.DestroyBody(ephemeral);
+            w0.RestoreSnapshot(snap1);
+            Assert(w0.TryGetBodyState(a0, out _) && !w0.TryGetBodyState(ephemeral, out _),
+                "02c: create-then-destroy pending must be undone cleanly on restore");
+
+            // (d) Mixed destroy(A) + create(B), failed restore keeps pending intact, then valid restore undoes both.
+            w0.DestroyBody(a0);
+            Physics3DBodyHandle phantom = w0.CreateBox(in boxB);
+            byte[] badSnap = (byte[])snap1.Clone();
+            badSnap[^1] ^= 0xFF;
+            Assert(!w0.TryRestoreSnapshot(badSnap, out _), "02d: corrupted snapshot must fail");
+            Assert(!w0.TryGetBodyState(a0, out _) && w0.TryGetBodyState(phantom, out _),
+                "02d: failed TryRestoreSnapshot must preserve pending commands untouched");
+            w0.RestoreSnapshot(snap1);
+            Assert(w0.TryGetBodyState(a0, out _) && !w0.TryGetBodyState(phantom, out _),
+                "02d: valid RestoreSnapshot must restore A and cancel phantom B");
+
+            // (e) Repeated restore + broadcast restore with pending edits across worlds.
+            w0.DestroyBody(a0);
+            Physics3DBodyHandle p0 = w0.CreateBox(in boxB);
+            Physics3DBodyHandle p1 = w1.CreateBox(in boxB);
+            Assert(batch.RestoreSnapshotAll(snap1) == 2, "02e: broadcast restore failed");
+            Assert(w0.TryGetBodyState(a0, out _) && !w0.TryGetBodyState(p0, out _) &&
+                   w1.TryGetBodyState(a1, out _) && !w1.TryGetBodyState(p1, out _),
+                "02e: broadcast restore must undo pending create/destroy on every world");
+
+            // A must accept AddImpulse and step cleanly after restore.
+            w0.AddImpulse(a0, new Vector3(5.0f, 0.0f, 0.0f));
+            batch.StepBatch(FixedDt, 2UL);
+            Assert(w0.TryGetBodyState(a0, out Physics3DBodyState aMoved) && aMoved.Position.X > 0.01f,
+                "02: restored original handle A must respond to impulse and step");
+        }
+
+        // (08) Broadcast restore failure keeps ALL worlds untouched (native == managed, 0T & 2T, mismatch at index 0 & last).
+        foreach (uint workers in new uint[] { 0u, 2u })
+        {
+            foreach (int badIdx in new[] { 0, 1 })
+            {
+                int goodIdx = badIdx == 0 ? 1 : 0;
+                using var batch = Physics3DBatchRunner.Create(MakeCfg(2u, workers));
+                IPhysics3DView wGood = batch.GetWorld(goodIdx);
+                var box = BoxBodyCreateDesc.CreateDynamic(new Vector3(0.0f, 5.0f, 0.0f), new Vector3(0.5f), 2.0f, new EntityRef(MakeGuid(20u), 1UL));
+                Physics3DBodyHandle hGood = wGood.CreateBox(in box);
+
+                batch.StepBatch(FixedDt, 1UL);
+                byte[] tick1Snap = SaveAll(wGood);
+                for (ulong t = 2UL; t <= 30UL; ++t) batch.StepBatch(FixedDt, t);
+
+                Assert(wGood.TryGetBodyState(hGood, out Physics3DBodyState beforeState), "08: pre-check state failed");
+                float nativeBefore = RaycastBoxCenterY(wGood);
+                Assert(MathF.Abs(nativeBefore - beforeState.Position.Y) < 0.0001f, "08: pre-check parity failed");
+
+                // Also queue a pending create on wGood to verify failed broadcast leaves pending queue intact.
+                Physics3DBodyHandle pendingExtra = wGood.CreateBox(
+                    BoxBodyCreateDesc.CreateDynamic(new Vector3(4.0f, 8.0f, 0.0f), new Vector3(0.5f), 1.0f, new EntityRef(MakeGuid(21u), 1UL)));
+
+                bool threw = false;
+                try { batch.RestoreSnapshotAll(tick1Snap); }
+                catch (InvalidOperationException) { threw = true; }
+                Assert(threw, $"08({workers}T,bad={badIdx}): incompatible broadcast must throw");
+
+                float nativeAfter = RaycastBoxCenterY(wGood);
+                Assert(wGood.GetStats().StepCount == 30UL, $"08({workers}T,bad={badIdx}): stepCount mutated on failed broadcast");
+                Assert(wGood.TryGetBodyState(hGood, out Physics3DBodyState afterState) &&
+                       MathF.Abs(nativeAfter - afterState.Position.Y) < 0.0001f &&
+                       MathF.Abs(nativeAfter - nativeBefore) < 0.0001f,
+                    $"08({workers}T,bad={badIdx}): native/managed diverged after failed broadcast ({nativeAfter} vs {afterState.Position.Y})");
+                Assert(wGood.TryGetBodyState(pendingExtra, out _),
+                    $"08({workers}T,bad={badIdx}): pending command on valid world must remain intact after failed broadcast");
+
+                // Next usable tick must still be 31 and flush pendingExtra cleanly.
+                batch.StepBatch(FixedDt, 31UL);
+                Assert(wGood.GetStats().StepCount == 31UL && wGood.GetStats().LiveBodies == 2u,
+                    $"08({workers}T,bad={badIdx}): subsequent tick 31 failed after rejected broadcast");
+            }
+        }
     }
 }

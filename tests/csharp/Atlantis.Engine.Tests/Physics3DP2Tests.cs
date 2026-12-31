@@ -53,6 +53,9 @@ internal static class Physics3DP2Tests
         // 2. Verify PHYS201-PHYS206 entity-level diagnostics & failed-sync rollback preservation.
         VerifyDiagnosticsAndSyncRollback();
 
+        // 2b. Verify SyncFromScene commit-stage capacity pre-check (1->3 fail, 1->2 succeed) & mid-commit fault rollback.
+        VerifyCommitCapacityAndFaultRollback();
+
         // 3. Verify explicit opt-in legacy migration (BoxCollider/TriggerBox -> BoxCollider3D).
         VerifyExplicitLegacyMigration();
 
@@ -376,6 +379,114 @@ internal static class Physics3DP2Tests
 
         public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
         public void OnShutdown(IGameContext context) { }
+    }
+
+    private static void VerifyCommitCapacityAndFaultRollback()
+    {
+        static EntityGuid MakeId(int i) => EntityGuid.Parse($"35000000-0000-4000-8000-000000009{i:d3}");
+        static (HeadlessWorldView World, ComponentStore Components) MakeBoxScene(int count, bool dynamic = false)
+        {
+            var w = new HeadlessWorldView();
+            var c = new ComponentStore();
+            var box = BoxCollider3D.Create(new Vector3(0.5f));
+            var rb = Rigidbody3D.CreateDynamic(2.0f);
+            for (int i = 1; i <= count; ++i)
+            {
+                EntityGuid id = MakeId(i);
+                w.SeedEntity(id, new TransformData(new Vector3(i * 2.0f, 3.0f, 0.0f), Vector3.Zero, Vector3.One));
+                c.Set(id, in box);
+                if (dynamic) c.Set(id, in rb);
+            }
+            return (w, c);
+        }
+
+        // 1. MaxBodies=2: 1->3 rejected cleanly while old handle stays valid & steppable; then 1->2 succeeds!
+        using (var batch = Physics3DBatchRunner.Create(new Physics3DBatchConfig
+        {
+            WorldCount = 1,
+            BatchWorkerThreads = 0,
+            WorldConfig = new Physics3DWorldConfig { MaxBodies = 2, MaxBodyPairs = 64, MaxContactConstraints = 64, TempAllocatorBytes = 512 * 1024 },
+        }))
+        {
+            IPhysics3DView w = batch.GetWorld(0);
+            var (s1, c1) = MakeBoxScene(1, dynamic: true);
+            Physics3DSceneSyncResult r1 = w.SyncFromScene(s1, c1);
+            Assert(r1.IsOk && r1.CreatedBodies == 1, "Initial Sync(1) on MaxBodies=2 must succeed");
+            Physics3DBodyHandle orig = r1.EntityBodies[MakeId(1)];
+
+            var (s3, c3) = MakeBoxScene(3);
+            Physics3DSceneSyncResult r3 = w.SyncFromScene(s3, c3);
+            Assert(!r3.IsOk && r3.Diagnostics.Count > 0, "Sync(3) on MaxBodies=2 must return IsOk=false with diagnostic");
+            Assert(w.TryGetBodyState(orig, out Physics3DBodyState beforeStep) && w.GetStats().LiveBodies == 1u,
+                "Failed Sync(3) must preserve original synced body handle and live count");
+
+            // Original scene must remain fully steppable after failed Sync(3).
+            batch.StepBatch(1.0f / 60.0f, 1UL);
+            Assert(w.TryGetBodyState(orig, out Physics3DBodyState afterStep) && afterStep.Position.Y < beforeStep.Position.Y,
+                "Preserved scene body must continue stepping after failed Sync(3)");
+
+            // Replacing 1 synced body with 2 synced bodies on MaxBodies=2 must succeed (net capacity = 2 <= 2)!
+            var (s2, c2) = MakeBoxScene(2);
+            Physics3DSceneSyncResult r2 = w.SyncFromScene(s2, c2);
+            Assert(r2.IsOk && r2.CreatedBodies == 2 && w.GetStats().LiveBodies == 2u,
+                "Sync(2) replacing Sync(1) on MaxBodies=2 must succeed (no false old+new sum rejection)");
+            Assert(!w.TryGetBodyState(orig, out _), "Replaced old body handle must become invalid after successful Sync(2)");
+        }
+
+        // 2. Retained manual body + synced scene capacity check (MaxBodies=2: 1 manual + 1 synced -> Sync(2) rejected!).
+        using (var batch = Physics3DBatchRunner.Create(new Physics3DBatchConfig
+        {
+            WorldCount = 1,
+            BatchWorkerThreads = 0,
+            WorldConfig = new Physics3DWorldConfig { MaxBodies = 2, MaxBodyPairs = 64, MaxContactConstraints = 64, TempAllocatorBytes = 512 * 1024 },
+        }))
+        {
+            IPhysics3DView w = batch.GetWorld(0);
+            Physics3DBodyHandle manual = w.CreateBox(BoxBodyCreateDesc.CreateStatic(new Vector3(0, -1, 0), new Vector3(10, 0.5f, 10)));
+            var (s1, c1) = MakeBoxScene(1);
+            Physics3DSceneSyncResult r1 = w.SyncFromScene(s1, c1);
+            Assert(r1.IsOk && w.GetStats().LiveBodies == 2u, "1 manual + 1 synced on MaxBodies=2 must succeed");
+            Physics3DBodyHandle origSynced = r1.EntityBodies[MakeId(1)];
+
+            var (s2, c2) = MakeBoxScene(2);
+            Physics3DSceneSyncResult r2 = w.SyncFromScene(s2, c2);
+            Assert(!r2.IsOk, "1 retained manual + 2 new synced on MaxBodies=2 must be rejected");
+            Assert(w.TryGetBodyState(manual, out _) && w.TryGetBodyState(origSynced, out _) && w.GetStats().LiveBodies == 2u,
+                "Rejected sync must keep both manual and prior synced bodies alive");
+        }
+
+        // 3. Downstream mid-commit failure: bodies commit first, then native CreateCharacter rejects unknown flag bits;
+        //    newly created bodies must be rolled back and the original synced handle + raycast hit must remain intact!
+        using (var batch = Physics3DBatchRunner.Create(new Physics3DBatchConfig
+        {
+            WorldCount = 1,
+            BatchWorkerThreads = 0,
+            WorldConfig = new Physics3DWorldConfig { MaxBodies = 16, MaxBodyPairs = 128, MaxContactConstraints = 128, TempAllocatorBytes = 1024 * 1024 },
+        }))
+        {
+            IPhysics3DView w = batch.GetWorld(0);
+            var (s1, c1) = MakeBoxScene(1);
+            Physics3DSceneSyncResult r1 = w.SyncFromScene(s1, c1);
+            Assert(r1.IsOk, "Initial Sync(1) for downstream commit failure test must succeed");
+            Physics3DBodyHandle orig = r1.EntityBodies[MakeId(1)];
+
+            var (sFail, cFail) = MakeBoxScene(3);
+            EntityGuid badCharEntity = MakeId(99);
+            sFail.SeedEntity(badCharEntity, new TransformData(new Vector3(0.0f, 1.0f, 0.0f), Vector3.Zero, Vector3.One));
+            CharacterController3D badChar = CharacterController3D.Create(radius: 0.35f, height: 0.719995f);
+            // Passes managed prepare (-1e-5f tolerance), rejected by native validateCharacterCreateDesc after bodies commit.
+            cFail.Set(badCharEntity, in badChar);
+
+            Physics3DSceneSyncResult rf = w.SyncFromScene(sFail, cFail);
+            Assert(!rf.IsOk && rf.Diagnostics.Count > 0,
+                "Downstream CreateCharacter commit failure must return IsOk=false with diagnostic");
+            Assert(w.TryGetBodyState(orig, out _) && w.GetStats().LiveBodies == 1u,
+                "Downstream commit failure must roll back all newly created bodies and preserve original body handle");
+            var ray = Physics3DQueryDesc.Raycast(new Vector3(2.0f, 10.0f, 0.0f), -Vector3.UnitY, 20.0f, closestOnly: true);
+            Span<Physics3DQueryHit> hits = stackalloc Physics3DQueryHit[2];
+            Assert(w.Raycast(in ray, hits, out _) == 1 && hits[0].Body == orig,
+                "Original body must remain hittable by raycast after downstream mid-commit rollback");
+        }
     }
 
     private sealed record P2TickSnapshot(
