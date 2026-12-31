@@ -238,6 +238,33 @@ enum class SpecularGiDebugMode : std::uint32_t {
   }
 }
 
+// False-color [0..1] GI diagnostic views bypass scene EV/Bloom/LUT/grading/fog so high-EV exteriors stay legible.
+[[nodiscard]] constexpr bool isFalseColorGiDebugView(GiDebugView view) noexcept {
+  switch (view) {
+    case GiDebugView::WorldWeight:
+    case GiDebugView::SurfelWeight:
+    case GiDebugView::CascadeCoverage:
+    case GiDebugView::FarFieldSkyVis:
+    case GiDebugView::SurfelBentAo:
+    case GiDebugView::SpecularWeight:
+    case GiDebugView::SpecularHitSource:
+      return true;
+    default:
+      return false;
+  }
+}
+
+[[nodiscard]] constexpr bool giDebugViewUsesFalseColorBypass(GiDebugView view, bool deferredActive,
+                                                             DiffuseGiMode diffuseMode, SpecularGiMode specularMode,
+                                                             bool hasForwardSurfaceCache) noexcept {
+  if (!isFalseColorGiDebugView(view)) return false;
+  if (view == GiDebugView::SpecularWeight || view == GiDebugView::SpecularHitSource) {
+    return deferredActive && specularMode != SpecularGiMode::Off;
+  }
+  if (deferredActive) return diffuseMode != DiffuseGiMode::Legacy;
+  return hasForwardSurfaceCache && diffuseMode == DiffuseGiMode::ProbeWorld && forwardDebugBitsFor(view) != 0U;
+}
+
 // Spec 0358 / ADR 0392 D2: Read-only per-frame GI telemetry snapshot (zero heap allocations).
 struct LiveViewGiStats {
   bool deferredActive = false;

@@ -962,3 +962,50 @@ TEST_CASE("Spec 0363 (Wave 18): Pure GI card NEE ray-budget schedule and lightin
   CHECK(classifyDiffuseGiLightingChange(s1, s2) == DiffuseGiLightingChange::Continuous);
   CHECK(classifyDiffuseGiLightingChange(s2, s2) == DiffuseGiLightingChange::None);
 }
+
+TEST_CASE("GiDebugView false-color auto-bypass classification across Deferred and Forward tiers",
+          "[renderer][diffuse_gi][debug_view]") {
+  // False-color [0..1] views: 2, 3, 5, 6, 7, 9, 10; HDR radiometric views & Off: 0, 1, 4, 8.
+  CHECK_FALSE(isFalseColorGiDebugView(GiDebugView::Off));
+  CHECK_FALSE(isFalseColorGiDebugView(GiDebugView::DiffuseGiOnly));
+  CHECK(isFalseColorGiDebugView(GiDebugView::WorldWeight));
+  CHECK(isFalseColorGiDebugView(GiDebugView::SurfelWeight));
+  CHECK_FALSE(isFalseColorGiDebugView(GiDebugView::SurfelGiOnly));
+  CHECK(isFalseColorGiDebugView(GiDebugView::CascadeCoverage));
+  CHECK(isFalseColorGiDebugView(GiDebugView::FarFieldSkyVis));
+  CHECK(isFalseColorGiDebugView(GiDebugView::SurfelBentAo));
+  CHECK_FALSE(isFalseColorGiDebugView(GiDebugView::SpecularGiOnly));
+  CHECK(isFalseColorGiDebugView(GiDebugView::SpecularWeight));
+  CHECK(isFalseColorGiDebugView(GiDebugView::SpecularHitSource));
+
+  // Deferred High (ProbeSurfel + Hybrid): all 7 false-color modes bypass, HDR views (1/4/8) & Off keep scene EV.
+  for (std::uint32_t m = 0U; m < kGiDebugViewCount; ++m) {
+    const auto v = static_cast<GiDebugView>(m);
+    CHECK(giDebugViewUsesFalseColorBypass(v, true, DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid, false) ==
+          isFalseColorGiDebugView(v));
+  }
+  // Deferred Low (ProbeWorld, Specular Off): specular false-color views do NOT bypass because they render beauty.
+  CHECK(giDebugViewUsesFalseColorBypass(GiDebugView::CascadeCoverage, true, DiffuseGiMode::ProbeWorld,
+                                        SpecularGiMode::Off, false));
+  CHECK_FALSE(giDebugViewUsesFalseColorBypass(GiDebugView::SpecularWeight, true, DiffuseGiMode::ProbeWorld,
+                                              SpecularGiMode::Off, false));
+  CHECK_FALSE(giDebugViewUsesFalseColorBypass(GiDebugView::SpecularHitSource, true, DiffuseGiMode::ProbeWorld,
+                                              SpecularGiMode::Off, false));
+  // Deferred GI Off (Legacy + Spec Off): never bypasses.
+  CHECK_FALSE(giDebugViewUsesFalseColorBypass(GiDebugView::CascadeCoverage, true, DiffuseGiMode::Legacy,
+                                              SpecularGiMode::Off, false));
+
+  // Forward Low (ProbeWorld + surface cache): only Forward-supported false-color modes (2, 5, 6) bypass.
+  CHECK(giDebugViewUsesFalseColorBypass(GiDebugView::WorldWeight, false, DiffuseGiMode::ProbeWorld,
+                                        SpecularGiMode::Off, true));
+  CHECK(giDebugViewUsesFalseColorBypass(GiDebugView::CascadeCoverage, false, DiffuseGiMode::ProbeWorld,
+                                        SpecularGiMode::Off, true));
+  CHECK(giDebugViewUsesFalseColorBypass(GiDebugView::FarFieldSkyVis, false, DiffuseGiMode::ProbeWorld,
+                                        SpecularGiMode::Off, true));
+  CHECK_FALSE(giDebugViewUsesFalseColorBypass(GiDebugView::SurfelWeight, false, DiffuseGiMode::ProbeWorld,
+                                              SpecularGiMode::Off, true));
+  CHECK_FALSE(giDebugViewUsesFalseColorBypass(GiDebugView::SurfelBentAo, false, DiffuseGiMode::ProbeWorld,
+                                              SpecularGiMode::Off, true));
+  CHECK_FALSE(giDebugViewUsesFalseColorBypass(GiDebugView::CascadeCoverage, false, DiffuseGiMode::ProbeWorld,
+                                              SpecularGiMode::Off, false));
+}
