@@ -1547,10 +1547,14 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     }
     if (view.volumetricFog.ready() && !falseColorGiDebug) {
       const bool hasWorldProbe = out.deferredHasProbeWorldGi || out.forwardHasProbeWorldGi;
+      const bool hasBom = (out.deferredHasProbeWorldGi && view.deferredLive.probeWorld.useSurfaceCache &&
+                           view.deferredLive.probeWorld.bomUploaded) ||
+                          (out.forwardHasProbeWorldGi && view.forwardProbeWorld.useSurfaceCache &&
+                           view.forwardProbeWorld.bomUploaded);
       out.volumetricFog.emplace(view.volumetricFog.prepareFrame(
           input.effects.volumetricFog, out.unjitteredCamera, input.extent, input.hasDirectionalLight,
           out.localShadow.has_value(), hasWorldProbe, input.effects.blackSkyBackground, input.sceneGeneration,
-          input.cameraIdentity, /*allowTemporal=*/true));
+          input.cameraIdentity, /*allowTemporal=*/true, hasBom));
     }
   } else if (view.volumetricFog.ready() || view.volumetricFog.unavailable) {
     view.volumetricFog.retire();

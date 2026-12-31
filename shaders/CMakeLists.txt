@@ -1836,9 +1836,10 @@ if(ATLANTIS_HOST_DESKTOP)
     ID "diffuse_gi/light_surfaces" NAME "diffuse_gi_light_surfaces"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/light_surfaces.comp.slang"
-    COMPUTE_BINDINGS "0:ubo,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:rw_ssbo"
+    COMPUTE_BINDINGS "0:ubo,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:rw_ssbo,7:ro_ssbo"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
       "${_atlantis_shader_src_root}/common/local_light_area.slang"
       "${_deferred_src}/camera.slang"
       "${_atlantis_common_directional}"
@@ -2024,10 +2025,11 @@ if(ATLANTIS_HOST_DESKTOP)
     ID "volumetric_fog/inject" NAME "volumetric_fog_inject"
     SUBDIR volumetric_fog
     SOURCE "${_volumetric_fog_src}/volumetric_fog_inject.comp.slang"
-    COMPUTE_BINDINGS "0:ubo,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo"
+    COMPUTE_BINDINGS "0:ubo,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:ro_ssbo"
     SOURCE_DEPENDENCY
       "${_volumetric_fog_src}/volumetric_fog_common.slang"
       "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
       "${_atlantis_shader_src_root}/common/local_light_area.slang"
       "${_deferred_src}/camera.slang"
       "${_atlantis_common_directional}"

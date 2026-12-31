@@ -28,6 +28,7 @@ inline constexpr std::uint32_t kVolFogFlagHasLocalShadow = 1U << 1;
 inline constexpr std::uint32_t kVolFogFlagHasWorldProbe = 1U << 2;
 inline constexpr std::uint32_t kVolFogFlagHistoryValid = 1U << 3;
 inline constexpr std::uint32_t kVolFogFlagBlackSky = 1U << 4;
+inline constexpr std::uint32_t kVolFogFlagHasBom = 1U << 5;
 
 struct ViewVolumetricFogSettings {
   bool enabled = false;
@@ -180,7 +181,7 @@ struct VolumetricFogResources {
                                                       rhi::Extent2D viewportExtent, bool hasShadowMap,
                                                       bool hasLocalShadow, bool hasWorldProbe, bool blackSkyBackground,
                                                       std::uint64_t sceneGeneration, std::uint64_t cameraIdentity,
-                                                      bool allowTemporal);
+                                                      bool allowTemporal, bool hasBom = false);
 
   void commitFrame(const ViewCameraState& unjitteredCamera, std::uint64_t sceneGeneration,
                    std::uint64_t cameraIdentity) noexcept;

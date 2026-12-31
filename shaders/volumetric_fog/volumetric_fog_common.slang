@@ -9,6 +9,7 @@ static const uint kVolFogFlagHasLocalShadow = 1u << 1;
 static const uint kVolFogFlagHasWorldProbe  = 1u << 2;
 static const uint kVolFogFlagHistoryValid   = 1u << 3;
 static const uint kVolFogFlagBlackSky       = 1u << 4;
+static const uint kVolFogFlagHasBom         = 1u << 5;
 
 // 256-byte parameter block uploaded per frame (matches atlantis::renderer::VolumetricFogParamsGpu).
 struct VolumetricFogParams {
