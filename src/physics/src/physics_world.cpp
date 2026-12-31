@@ -4577,6 +4577,14 @@ Result<bool, PhysicsError> PhysicsWorld::restoreSnapshotFromBatchWorker(std::spa
 #endif
 }
 
+std::uint64_t PhysicsWorld::computeTopologyHashForBatch() const noexcept {
+#if ATLANTIS_PHYSICS_HAS_JOLT
+  return (impl_ && impl_->physicsSystem) ? impl_->computeTopologyHash() : 0u;
+#else
+  return 0u;
+#endif
+}
+
 PhysicsWorldStats PhysicsWorld::stats() const noexcept {
   PhysicsWorldStats s{};
 #if ATLANTIS_PHYSICS_HAS_JOLT

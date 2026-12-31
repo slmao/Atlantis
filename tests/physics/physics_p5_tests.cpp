@@ -626,6 +626,69 @@ TEST_CASE("P5 T12a: PhysicsWorldBatch 24-world parallel stepping, activeMask & b
   }
 }
 
+TEST_CASE("P5 T12a: PhysicsWorldBatch restoreSnapshots pre-validates all world topologies atomically (0T & 4T)",
+          "[physics][p5]") {
+  for (std::uint32_t workers : {0u, 4u}) {
+    for (std::uint32_t badIdx : {0u, 3u}) {
+      constexpr std::uint32_t kCount = 4u;
+      PhysicsBatchConfig cfg{};
+      cfg.worldCount = kCount;
+      cfg.batchWorkerThreads = workers;
+      cfg.worldConfig.maxBodies = 64u;
+      cfg.worldConfig.tempAllocatorBytes = 1024u * 1024u;
+      auto bRes = PhysicsWorldBatch::create(cfg);
+      REQUIRE(bRes.isOk());
+      PhysicsWorldBatch& batch = *bRes.value();
+
+      const std::uint32_t goodIdx = (badIdx == 0u) ? 1u : 0u;
+      for (std::uint32_t i = 0u; i < kCount; ++i) {
+        if (i == badIdx) continue;  // leave badIdx empty so topologyHash mismatches template!
+        std::array<PhysicsCommandV2, 2> initCmds = {
+            makeBoxCmd(1u, MotionType::Static, {0.0f, -0.5f, 0.0f}, {20.0f, 0.5f, 20.0f}, 0.0f),
+            makeBoxCmd(2u, MotionType::Dynamic, {0.0f, 5.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 2.0f),
+        };
+        std::array<BodyHandle, 2> hs{};
+        REQUIRE(batch.world(i)->applyCommandsV2(initCmds, hs).isOk());
+      }
+
+      REQUIRE(batch.stepBatch(kDt, 1u).isOk());
+      std::uint32_t req = 0u;
+      (void)batch.world(goodIdx)->saveSnapshot({}, &req);
+      std::vector<std::uint8_t> tick1Snap(req);
+      REQUIRE(batch.world(goodIdx)->saveSnapshot(tick1Snap, &req).isOk());
+
+      for (std::uint64_t t = 2u; t <= 30u; ++t) {
+        REQUIRE(batch.stepBatch(kDt, t).isOk());
+      }
+      std::vector<std::uint64_t> digestsBefore(kCount, 0u);
+      REQUIRE(batch.computeDigests(digestsBefore).isOk());
+
+      // Broadcast restore must reject before mutating ANY world!
+      const std::array<std::span<const std::uint8_t>, 1> broadcast = {tick1Snap};
+      auto rBroadcast = batch.restoreSnapshots(broadcast);
+      REQUIRE_FALSE(rBroadcast.isOk());
+      CHECK(rBroadcast.error().code == PhysicsErrorCode::InvalidArgument);
+
+      // Per-world restore with one mismatched world must also reject atomically!
+      std::array<std::span<const std::uint8_t>, kCount> perWorld{tick1Snap, tick1Snap, tick1Snap, tick1Snap};
+      auto rPerWorld = batch.restoreSnapshots(perWorld);
+      REQUIRE_FALSE(rPerWorld.isOk());
+      CHECK(rPerWorld.error().code == PhysicsErrorCode::InvalidArgument);
+
+      std::vector<std::uint64_t> digestsAfter(kCount, 0u);
+      REQUIRE(batch.computeDigests(digestsAfter).isOk());
+      for (std::uint32_t i = 0u; i < kCount; ++i) {
+        CHECK(batch.world(i)->stats().stepCount == 30u);
+        CHECK(digestsAfter[i] == digestsBefore[i]);
+      }
+      // All worlds remain cleanly steppable at tick 31.
+      auto s31 = batch.stepBatch(kDt, 31u);
+      REQUIRE(s31.isOk());
+      CHECK(s31.value() == kCount);
+    }
+  }
+}
+
 TEST_CASE("P5 T12c: Cross-platform 240-tick multi-feature canonical determinism golden (0T & 4T)",
           "[physics][p5][determinism]") {
   const std::filesystem::path goldenPath =

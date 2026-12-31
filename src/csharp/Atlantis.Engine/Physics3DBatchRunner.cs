@@ -40,7 +40,7 @@ public sealed class Physics3DBatchRunner : IDisposable
         return _worlds[index];
     }
 
-    // Flushes pending commands on active worlds and advances all active worlds in parallel (0 B/tick steady-state).
+    // Flushes pending commands on active worlds, advances them in parallel, and refreshes managed caches on owner thread (0 B/tick steady-state).
     public int StepBatch(float fixedDeltaTime, ulong tickIndex, ReadOnlySpan<byte> activeMask = default)
     {
         EnsureLive();
@@ -53,7 +53,13 @@ public sealed class Physics3DBatchRunner : IDisposable
             if (hasMask && activeMask[i] == 0) continue;
             _worlds[i].FlushPendingBeforeBatchStep();
         }
-        return _batch!.StepBatch(fixedDeltaTime, tickIndex, activeMask);
+        int stepped = _batch!.StepBatch(fixedDeltaTime, tickIndex, activeMask);
+        for (int i = 0; i < _worlds.Length; ++i)
+        {
+            if (hasMask && activeMask[i] == 0) continue;
+            _worlds[i].RefreshAfterBatchStep(tickIndex);
+        }
+        return stepped;
     }
 
     // Computes canonical 64-bit FNV-1a state digests for all worlds into caller-owned outDigests.

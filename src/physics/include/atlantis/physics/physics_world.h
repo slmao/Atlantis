@@ -165,6 +165,7 @@ class PhysicsWorld {
   [[nodiscard]] Result<std::uint32_t, PhysicsError> stepFromBatchWorker(float fixedDt, std::uint64_t tickIndex);
   [[nodiscard]] Result<bool, PhysicsError> restoreSnapshotFromBatchWorker(std::span<const std::uint8_t> snapshot);
   [[nodiscard]] Result<std::uint64_t, PhysicsError> computeStateDigestFromBatchWorker() const;
+  [[nodiscard]] std::uint64_t computeTopologyHashForBatch() const noexcept;
 
   std::unique_ptr<Impl> impl_;
 };

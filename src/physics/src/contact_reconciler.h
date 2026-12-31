@@ -257,7 +257,9 @@ class ContactTriggerReconciler {
       activeSubContacts_.erase(sk);
     }
 
-    // 2. Apply raw sub-shape additions / persisted updates (merges LinearCast double callbacks cleanly).
+    // 2. Merge same-step callbacks per SubShapeContactKey (deduping LinearCast/MT duplicates),
+    //    then overwrite activeSubContacts_ with this step's geometry so sliding contacts never retain stale older poses.
+    std::map<SubShapeContactKey, ContactGeometry> stepSubContacts;
     for (const RawContactSnapshot& snap : scratchSortedContacts_) {
       const auto it1 = bodyIdMap.find(snap.bodyId1);
       const auto it2 = bodyIdMap.find(snap.bodyId2);
@@ -277,11 +279,14 @@ class ContactTriggerReconciler {
       geom.penetrationDepth = snap.penetrationDepth;
       geom.normalImpulse = snap.normalImpulse;
 
-      auto existing = activeSubContacts_.find(sk);
-      if (existing == activeSubContacts_.end() || contactGeomBetter(geom, existing->second)) {
-        activeSubContacts_[sk] = geom;
+      auto existing = stepSubContacts.find(sk);
+      if (existing == stepSubContacts.end() || contactGeomBetter(geom, existing->second)) {
+        stepSubContacts[sk] = geom;
       }
       pairIdentities_[BodyPairKey{idA.handle, idB.handle}] = {idA, idB};
+    }
+    for (const auto& [sk, geom] : stepSubContacts) {
+      activeSubContacts_[sk] = geom;
     }
 
     // 3. Force-clear any active solid sub-contacts touching bodies destroyed or disabled before this step.
