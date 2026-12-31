@@ -18,6 +18,23 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 {
     private static int s_nextManagedWorldId;
 
+    private enum EcsBindingState : byte
+    {
+        Unbound = 0,
+        PendingObserve = 1,
+        BoundLive = 2,
+    }
+
+    private struct SyncCandidate
+    {
+        public EntityRef Entity;
+        public Vector3 Pos;
+        public Quaternion Rot;
+        public Vector3 LocalScale;
+        public int Slot;
+        public byte Kind; // 0 = body, 1 = character, 2 = secondary visual
+    }
+
     private struct BodyEntry
     {
         public uint Generation;
@@ -27,6 +44,11 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public bool SyncTransformToWorld;
         public Physics3DMotionType MotionType;
         public Vector3 LocalScale;
+        public EntityRef BoundEntity;
+        public EcsBindingState BindingState;
+        public IWorldView? BoundWorld;
+        public ulong CachedBindingTick;
+        public EntityBindingState CachedBinding;
         public NativePhysicsBodyHandle NativeHandle;
         public Physics3DBodyState CachedState;
     }
@@ -46,6 +68,11 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         public bool EnableInnerBody;
         public bool HasPendingControl;
         public Vector3 LocalScale;
+        public EntityRef BoundEntity;
+        public EcsBindingState BindingState;
+        public IWorldView? BoundWorld;
+        public ulong CachedBindingTick;
+        public EntityBindingState CachedBinding;
         public NativePhysicsCharacterHandle NativeHandle;
         public NativePhysicsCharacterControl PendingControl;
         public Physics3DCharacterState CachedState;
@@ -187,6 +214,13 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     private int _changedCount;
     private EntityGuid[] _syncGuids = new EntityGuid[64];
     private TransformData[] _syncTransforms = new TransformData[64];
+    private EntityGuid[] _bindingQueryGuids = new EntityGuid[64];
+    private EntityBindingState[] _bindingQueryStates = new EntityBindingState[64];
+    private int[] _bindingQuerySlots = new int[64];
+    private byte[] _bindingQueryKinds = new byte[64];
+    private SyncCandidate[] _syncCandidates = new SyncCandidate[64];
+    private int[] _deferredParentedIndices = new int[32];
+    private IWorldView? _syncingWorld;
 
     private NativePhysicsEvent[] _nativeEventScratch = new NativePhysicsEvent[64];
     private PhysicsContactEvent[] _contactEvents = new PhysicsContactEvent[32];
@@ -315,6 +349,8 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _bridge = nextBridge;
         _managedWorldId = NextWorldId();
         _sceneGeneration++;
+        Array.Clear(_entries, 0, _entryCount);
+        Array.Clear(_charEntries, 0, _charEntryCount);
         _entryCount = 0;
         _freeSlotCount = 0;
         _shapeEntryCount = 0;
@@ -365,6 +401,137 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         _activeTickIndex = ++_monotonicStepTick;
         _tickActive = true;
         _steppedThisTick = false;
+        ReconcileEcsBindingsAtBeginTick(world);
+    }
+
+    private EcsBindingState ResolveInitialBindingState(EntityRef entity, out IWorldView? boundWorld)
+    {
+        boundWorld = null;
+        if (entity.Guid.IsNil || entity.Generation == 0UL) return EcsBindingState.Unbound;
+        // SyncFromScene already verified live entity refs on _syncingWorld; mid-tick creates promote in StepAndSync's O(1) batch.
+        if (_syncingWorld is not null)
+        {
+            boundWorld = _syncingWorld;
+            return EcsBindingState.BoundLive;
+        }
+        return EcsBindingState.PendingObserve;
+    }
+
+    private void EnsureBindingQueryScratch(int needed)
+    {
+        if (_bindingQueryGuids.Length >= needed) return;
+        int next = Math.Max(needed, _bindingQueryGuids.Length * 2);
+        Array.Resize(ref _bindingQueryGuids, next);
+        Array.Resize(ref _bindingQueryStates, next);
+        Array.Resize(ref _bindingQuerySlots, next);
+        Array.Resize(ref _bindingQueryKinds, next);
+    }
+
+    private void EnsureSyncCandidateScratch(int needed)
+    {
+        if (_syncCandidates.Length >= needed) return;
+        Array.Resize(ref _syncCandidates, Math.Max(needed, _syncCandidates.Length * 2));
+    }
+
+    // Single batched O(1) ECS lifecycle + hierarchy check at fixed-tick start (Spec 0364 R1-R2 / ADR 0397 D1-D2).
+    private void ReconcileEcsBindingsAtBeginTick(IWorldView world)
+    {
+        if (_disposed || _bridge is null) return;
+        int qCount = 0;
+        for (int i = 0; i < _entryCount; ++i)
+        {
+            ref readonly BodyEntry e = ref _entries[i];
+            if (!e.Occupied || e.PendingDestroy || e.BindingState == EcsBindingState.Unbound) continue;
+            if (e.BindingState == EcsBindingState.BoundLive && !ReferenceEquals(e.BoundWorld, world)) continue;
+            EnsureBindingQueryScratch(qCount + 1);
+            _bindingQueryGuids[qCount] = e.BoundEntity.Guid;
+            _bindingQuerySlots[qCount] = i;
+            _bindingQueryKinds[qCount] = 0;
+            qCount++;
+        }
+        for (int i = 0; i < _charEntryCount; ++i)
+        {
+            ref readonly CharacterEntry ce = ref _charEntries[i];
+            if (!ce.Occupied || ce.BindingState == EcsBindingState.Unbound) continue;
+            if (ce.BindingState == EcsBindingState.BoundLive && !ReferenceEquals(ce.BoundWorld, world)) continue;
+            EnsureBindingQueryScratch(qCount + 1);
+            _bindingQueryGuids[qCount] = ce.BoundEntity.Guid;
+            _bindingQuerySlots[qCount] = i;
+            _bindingQueryKinds[qCount] = 1;
+            qCount++;
+        }
+        if (qCount == 0) return;
+
+        world.GetEntityBindingStates(_bindingQueryGuids.AsSpan(0, qCount), _bindingQueryStates.AsSpan(0, qCount));
+
+        bool anyBodyRetired = false;
+        for (int i = 0; i < qCount; ++i)
+        {
+            ref readonly EntityBindingState st = ref _bindingQueryStates[i];
+            int slot = _bindingQuerySlots[i];
+            if (_bindingQueryKinds[i] == 0)
+            {
+                ref BodyEntry e = ref _entries[slot];
+                if (!e.Occupied || e.PendingDestroy) continue;
+                bool aliveMatch = st.Exists && st.Generation == e.BoundEntity.Generation;
+                if (e.BindingState == EcsBindingState.PendingObserve)
+                {
+                    if (aliveMatch)
+                    {
+                        e.BindingState = EcsBindingState.BoundLive;
+                        e.BoundWorld = world;
+                    }
+                    e.CachedBinding = st;
+                    e.CachedBindingTick = _activeTickIndex;
+                }
+                else if (e.BindingState == EcsBindingState.BoundLive && ReferenceEquals(e.BoundWorld, world))
+                {
+                    if (!aliveMatch)
+                    {
+                        DestroyBody(new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation));
+                        anyBodyRetired = true;
+                    }
+                    else
+                    {
+                        e.CachedBinding = st;
+                        e.CachedBindingTick = _activeTickIndex;
+                    }
+                }
+            }
+            else
+            {
+                ref CharacterEntry ce = ref _charEntries[slot];
+                if (!ce.Occupied) continue;
+                bool aliveMatch = st.Exists && st.Generation == ce.BoundEntity.Generation;
+                if (ce.BindingState == EcsBindingState.PendingObserve)
+                {
+                    if (aliveMatch)
+                    {
+                        ce.BindingState = EcsBindingState.BoundLive;
+                        ce.BoundWorld = world;
+                    }
+                    ce.CachedBinding = st;
+                    ce.CachedBindingTick = _activeTickIndex;
+                }
+                else if (ce.BindingState == EcsBindingState.BoundLive && ReferenceEquals(ce.BoundWorld, world))
+                {
+                    if (!aliveMatch)
+                    {
+                        DestroyCharacter(new Physics3DCharacterHandle(_managedWorldId, (uint)slot, ce.Generation));
+                    }
+                    else
+                    {
+                        ce.CachedBinding = st;
+                        ce.CachedBindingTick = _activeTickIndex;
+                    }
+                }
+            }
+        }
+
+        if (anyBodyRetired)
+        {
+            FlushPendingCommands();
+        }
     }
 
     internal void ExecuteTickStepIfPending()
@@ -436,6 +603,10 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         e.SyncTransformToWorld = desc.SyncTransformToWorld;
         e.MotionType = desc.MotionType;
         e.LocalScale = authoredLocalScale == default ? Vector3.One : authoredLocalScale;
+        e.BoundEntity = desc.Entity;
+        e.BindingState = ResolveInitialBindingState(desc.Entity, out e.BoundWorld);
+        e.CachedBindingTick = 0UL;
+        e.CachedBinding = default;
         e.NativeHandle = default;
 
         var handle = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation);
@@ -610,7 +781,16 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         string? resolvedManifest = string.IsNullOrWhiteSpace(physicsShapesManifestPath)
             ? DefaultShapesManifestPath
             : physicsShapesManifestPath;
-        return Physics3DSceneSync.SyncIntoHost(this, world, components, resolvedManifest);
+        IWorldView? prevSyncWorld = _syncingWorld;
+        _syncingWorld = world;
+        try
+        {
+            return Physics3DSceneSync.SyncIntoHost(this, world, components, resolvedManifest);
+        }
+        finally
+        {
+            _syncingWorld = prevSyncWorld;
+        }
     }
 
     internal Physics3DSceneSyncResult CommitSyncedScene(
@@ -868,6 +1048,10 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         ce.EnableInnerBody = (desc.Flags & Physics3DCharacterCreateFlags.EnableInnerBody) != 0;
         ce.HasPendingControl = false;
         ce.LocalScale = authoredLocalScale == default ? Vector3.One : authoredLocalScale;
+        ce.BoundEntity = desc.Entity;
+        ce.BindingState = ResolveInitialBindingState(desc.Entity, out ce.BoundWorld);
+        ce.CachedBindingTick = 0UL;
+        ce.CachedBinding = default;
         ce.NativeHandle = nativeHandle;
         EnsureNativeCharSlotMap((int)nativeHandle.Slot + 1);
         _nativeCharSlotToManaged[nativeHandle.Slot] = slot;
@@ -890,6 +1074,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             _nativeCharSlotToManaged[native.Slot] = -1;
         ce.Occupied = false;
         ce.HasPendingControl = false;
+        ce.BindingState = EcsBindingState.Unbound;
+        ce.BoundWorld = null;
+        ce.CachedBindingTick = 0UL;
         ce.NativeHandle = default;
         if (_freeCharSlotCount == _freeCharSlots.Length)
             Array.Resize(ref _freeCharSlots, _freeCharSlots.Length * 2);
@@ -1758,7 +1945,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
         }
 
         int outBody = 0;
-        int syncCount = 0;
+        int candCount = 0;
         for (int i = 0; i < count; ++i)
         {
             ref readonly NativePhysicsBodyState ns = ref _nativeStateScratch[i];
@@ -1782,18 +1969,16 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 
             if (world is not null && entry.SyncTransformToWorld && !entity.Guid.IsNil)
             {
-                _syncGuids[syncCount] = entity.Guid;
-                if (world.TryGetParent(entity.Guid, out EntityGuid parentGuid) && !parentGuid.IsNil &&
-                    world.TryGetWorldMatrix(parentGuid, out Matrix4x4 parentWorld))
+                EnsureSyncCandidateScratch(candCount + 1);
+                _syncCandidates[candCount++] = new SyncCandidate
                 {
-                    Physics3DTransformMath.TryWorldPoseToParentLocal(
-                        pos, rot, in parentWorld, entry.LocalScale, out _syncTransforms[syncCount]);
-                }
-                else
-                {
-                    _syncTransforms[syncCount] = new TransformData(pos, Physics3DMath.QuaternionToAdr0050Euler(rot), entry.LocalScale);
-                }
-                syncCount++;
+                    Entity = entity,
+                    Pos = pos,
+                    Rot = rot,
+                    LocalScale = entry.LocalScale,
+                    Slot = managedSlot,
+                    Kind = 0,
+                };
             }
         }
         _changedCount = outBody;
@@ -1814,26 +1999,138 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
 
             if (world is not null && ce.SyncTransformToWorld && !st.Entity.Guid.IsNil)
             {
-                _syncGuids[syncCount] = st.Entity.Guid;
-                if (world.TryGetParent(st.Entity.Guid, out EntityGuid parentGuid) && !parentGuid.IsNil &&
-                    world.TryGetWorldMatrix(parentGuid, out Matrix4x4 parentWorld))
+                EnsureSyncCandidateScratch(candCount + 1);
+                _syncCandidates[candCount++] = new SyncCandidate
                 {
-                    Physics3DTransformMath.TryWorldPoseToParentLocal(
-                        st.Position, st.Rotation, in parentWorld, ce.LocalScale, out _syncTransforms[syncCount]);
-                }
-                else
-                {
-                    _syncTransforms[syncCount] = new TransformData(
-                        st.Position, Physics3DMath.QuaternionToAdr0050Euler(st.Rotation), ce.LocalScale);
-                }
-                syncCount++;
+                    Entity = st.Entity,
+                    Pos = st.Position,
+                    Rot = st.Rotation,
+                    LocalScale = ce.LocalScale,
+                    Slot = managedSlot,
+                    Kind = 1,
+                };
             }
         }
         _lastCharacterStateCount = outCharIdx;
 
-        if (world is not null && syncCount > 0)
+        if (world is not null && candCount > 0)
         {
-            world.SetTransforms(_syncGuids.AsSpan(0, syncCount), _syncTransforms.AsSpan(0, syncCount));
+            // Batch-fetch binding state only for candidates created during OnFixedTick (steady-state roots reuse BeginTick cache).
+            int uncachedCount = 0;
+            for (int i = 0; i < candCount; ++i)
+            {
+                ref readonly SyncCandidate c = ref _syncCandidates[i];
+                ulong cachedTick = c.Kind == 0 ? _entries[c.Slot].CachedBindingTick : _charEntries[c.Slot].CachedBindingTick;
+                if (cachedTick == _activeTickIndex) continue;
+                EnsureBindingQueryScratch(uncachedCount + 1);
+                _bindingQueryGuids[uncachedCount] = c.Entity.Guid;
+                _bindingQuerySlots[uncachedCount] = c.Slot;
+                _bindingQueryKinds[uncachedCount] = c.Kind;
+                uncachedCount++;
+            }
+            if (uncachedCount > 0)
+            {
+                world.GetEntityBindingStates(
+                    _bindingQueryGuids.AsSpan(0, uncachedCount), _bindingQueryStates.AsSpan(0, uncachedCount));
+                for (int i = 0; i < uncachedCount; ++i)
+                {
+                    int slot = _bindingQuerySlots[i];
+                    ref readonly EntityBindingState st = ref _bindingQueryStates[i];
+                    if (_bindingQueryKinds[i] == 0)
+                    {
+                        ref BodyEntry e = ref _entries[slot];
+                        if (e.BindingState == EcsBindingState.PendingObserve &&
+                            st.Exists && st.Generation == e.BoundEntity.Generation)
+                        {
+                            e.BindingState = EcsBindingState.BoundLive;
+                            e.BoundWorld = world;
+                        }
+                        e.CachedBinding = st;
+                        e.CachedBindingTick = _activeTickIndex;
+                    }
+                    else
+                    {
+                        ref CharacterEntry ce = ref _charEntries[slot];
+                        if (ce.BindingState == EcsBindingState.PendingObserve &&
+                            st.Exists && st.Generation == ce.BoundEntity.Generation)
+                        {
+                            ce.BindingState = EcsBindingState.BoundLive;
+                            ce.BoundWorld = world;
+                        }
+                        ce.CachedBinding = st;
+                        ce.CachedBindingTick = _activeTickIndex;
+                    }
+                }
+            }
+
+            int rootSyncCount = 0;
+            int parentedCount = 0;
+            for (int i = 0; i < candCount; ++i)
+            {
+                ref readonly SyncCandidate c = ref _syncCandidates[i];
+                EntityBindingState st = c.Kind == 0 ? _entries[c.Slot].CachedBinding : _charEntries[c.Slot].CachedBinding;
+                if (!st.Exists || (c.Entity.Generation != 0UL && st.Generation != c.Entity.Generation))
+                {
+                    continue;
+                }
+                if (!st.HasParent)
+                {
+                    _syncGuids[rootSyncCount] = c.Entity.Guid;
+                    _syncTransforms[rootSyncCount] = new TransformData(
+                        c.Pos, Physics3DMath.QuaternionToAdr0050Euler(c.Rot), c.LocalScale);
+                    rootSyncCount++;
+                }
+                else
+                {
+                    if (parentedCount == _deferredParentedIndices.Length)
+                        Array.Resize(ref _deferredParentedIndices, _deferredParentedIndices.Length * 2);
+                    _deferredParentedIndices[parentedCount++] = i;
+                }
+            }
+
+            if (rootSyncCount > 0)
+            {
+                world.SetTransforms(_syncGuids.AsSpan(0, rootSyncCount), _syncTransforms.AsSpan(0, rootSyncCount));
+            }
+
+            // Re-query parent world matrices in one batch AFTER root transforms commit so moving/reparented parents stay exact.
+            if (parentedCount > 0)
+            {
+                EnsureBindingQueryScratch(parentedCount);
+                for (int i = 0; i < parentedCount; ++i)
+                {
+                    _bindingQueryGuids[i] = _syncCandidates[_deferredParentedIndices[i]].Entity.Guid;
+                }
+                world.GetEntityBindingStates(
+                    _bindingQueryGuids.AsSpan(0, parentedCount), _bindingQueryStates.AsSpan(0, parentedCount));
+
+                int childSyncCount = 0;
+                for (int i = 0; i < parentedCount; ++i)
+                {
+                    ref readonly SyncCandidate c = ref _syncCandidates[_deferredParentedIndices[i]];
+                    ref readonly EntityBindingState st = ref _bindingQueryStates[i];
+                    if (!st.Exists || (c.Entity.Generation != 0UL && st.Generation != c.Entity.Generation))
+                    {
+                        continue;
+                    }
+                    _syncGuids[childSyncCount] = c.Entity.Guid;
+                    if (st.HasParent && st.HasParentWorldMatrix)
+                    {
+                        Physics3DTransformMath.TryWorldPoseToParentLocal(
+                            c.Pos, c.Rot, in st.ParentWorldMatrix, c.LocalScale, out _syncTransforms[childSyncCount]);
+                    }
+                    else
+                    {
+                        _syncTransforms[childSyncCount] = new TransformData(
+                            c.Pos, Physics3DMath.QuaternionToAdr0050Euler(c.Rot), c.LocalScale);
+                    }
+                    childSyncCount++;
+                }
+                if (childSyncCount > 0)
+                {
+                    world.SetTransforms(_syncGuids.AsSpan(0, childSyncCount), _syncTransforms.AsSpan(0, childSyncCount));
+                }
+            }
         }
 
         // Refresh vehicles & writeback synced child visual wheels and ragdoll limbs AFTER parent chassis transforms are updated.
@@ -1911,6 +2208,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                 {
                     e.Occupied = false;
                     e.PendingDestroy = false;
+                    e.BindingState = EcsBindingState.Unbound;
+                    e.BoundWorld = null;
+                    e.CachedBindingTick = 0UL;
                     e.NativeHandle = default;
                     e.CachedState = default;
                     if (_freeSlotCount == _freeSlots.Length) Array.Resize(ref _freeSlots, _freeSlots.Length * 2);
@@ -1945,6 +2245,9 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             e.Occupied = false;
             e.PendingDestroy = false;
             e.CreatedInNative = false;
+            e.BindingState = EcsBindingState.Unbound;
+            e.BoundWorld = null;
+            e.CachedBindingTick = 0UL;
             e.NativeHandle = default;
             var destroyedBody = new Physics3DBodyHandle(_managedWorldId, (uint)slot, e.Generation);
             DetachManagedVehiclesForBody(destroyedBody);
@@ -2361,29 +2664,7 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
     private void SyncSecondaryVisualTransforms(IWorldView world)
     {
         if (_bridge is null || !_bridge.SupportsP4B) return;
-        int secCount = 0;
-
-        void AppendWorldPose(EntityGuid guid, Vector3 pos, Quaternion rot, Vector3 localScale)
-        {
-            if (guid.IsNil || !world.Exists(guid)) return;
-            if (secCount == _syncGuids.Length)
-            {
-                int next = Math.Max(secCount + 16, _syncGuids.Length * 2);
-                Array.Resize(ref _syncGuids, next);
-                Array.Resize(ref _syncTransforms, next);
-            }
-            _syncGuids[secCount] = guid;
-            if (world.TryGetParent(guid, out EntityGuid parentGuid) && !parentGuid.IsNil &&
-                world.TryGetWorldMatrix(parentGuid, out Matrix4x4 parentWorld))
-            {
-                Physics3DTransformMath.TryWorldPoseToParentLocal(pos, rot, in parentWorld, localScale, out _syncTransforms[secCount]);
-            }
-            else
-            {
-                _syncTransforms[secCount] = new TransformData(pos, Physics3DMath.QuaternionToAdr0050Euler(rot), localScale);
-            }
-            secCount++;
-        }
+        int candCount = 0;
 
         for (int i = 0; i < _vehicleEntryCount; ++i)
         {
@@ -2397,11 +2678,17 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
             {
                 if (!ve.SyncWheelFlags[wi]) continue;
                 ref readonly NativePhysicsVehicleWheelState ws = ref _nativeVehicleWheelStateScratch[wi];
-                AppendWorldPose(
-                    ws.VisualEntity.ToEntity(),
-                    new Vector3(ws.WorldPosX, ws.WorldPosY, ws.WorldPosZ),
-                    new Quaternion(ws.WorldRotX, ws.WorldRotY, ws.WorldRotZ, ws.WorldRotW),
-                    ve.WheelLocalScales[wi]);
+                EntityGuid guid = ws.VisualEntity.ToEntity();
+                if (guid.IsNil) continue;
+                EnsureSyncCandidateScratch(candCount + 1);
+                _syncCandidates[candCount++] = new SyncCandidate
+                {
+                    Entity = new EntityRef(guid, ws.VisualEntityGeneration),
+                    Pos = new Vector3(ws.WorldPosX, ws.WorldPosY, ws.WorldPosZ),
+                    Rot = new Quaternion(ws.WorldRotX, ws.WorldRotY, ws.WorldRotZ, ws.WorldRotW),
+                    LocalScale = ve.WheelLocalScales[wi],
+                    Kind = 2,
+                };
             }
         }
 
@@ -2418,12 +2705,50 @@ internal sealed class Physics3DHost : IPhysics3DView, IDisposable
                 if (!re.SyncPartFlags[pi]) continue;
                 ref readonly NativePhysicsRagdollPartState ps = ref _nativeRagdollPartStateScratch[pi];
                 if ((ps.Flags & 2u) == 0u) continue;
-                AppendWorldPose(
-                    ps.Entity.ToEntity(),
-                    new Vector3(ps.PosX, ps.PosY, ps.PosZ),
-                    new Quaternion(ps.RotX, ps.RotY, ps.RotZ, ps.RotW),
-                    re.PartLocalScales[pi]);
+                EntityGuid guid = ps.Entity.ToEntity();
+                if (guid.IsNil) continue;
+                EnsureSyncCandidateScratch(candCount + 1);
+                _syncCandidates[candCount++] = new SyncCandidate
+                {
+                    Entity = new EntityRef(guid, ps.EntityGeneration),
+                    Pos = new Vector3(ps.PosX, ps.PosY, ps.PosZ),
+                    Rot = new Quaternion(ps.RotX, ps.RotY, ps.RotZ, ps.RotW),
+                    LocalScale = re.PartLocalScales[pi],
+                    Kind = 2,
+                };
             }
+        }
+
+        if (candCount == 0) return;
+
+        EnsureBindingQueryScratch(candCount);
+        for (int i = 0; i < candCount; ++i) _bindingQueryGuids[i] = _syncCandidates[i].Entity.Guid;
+        world.GetEntityBindingStates(_bindingQueryGuids.AsSpan(0, candCount), _bindingQueryStates.AsSpan(0, candCount));
+
+        if (_syncGuids.Length < candCount)
+        {
+            int next = Math.Max(candCount, _syncGuids.Length * 2);
+            _syncGuids = new EntityGuid[next];
+            _syncTransforms = new TransformData[next];
+        }
+        int secCount = 0;
+        for (int i = 0; i < candCount; ++i)
+        {
+            ref readonly SyncCandidate c = ref _syncCandidates[i];
+            ref readonly EntityBindingState st = ref _bindingQueryStates[i];
+            if (!st.Exists || (c.Entity.Generation != 0UL && st.Generation != c.Entity.Generation)) continue;
+            _syncGuids[secCount] = c.Entity.Guid;
+            if (st.HasParent && st.HasParentWorldMatrix)
+            {
+                Physics3DTransformMath.TryWorldPoseToParentLocal(
+                    c.Pos, c.Rot, in st.ParentWorldMatrix, c.LocalScale, out _syncTransforms[secCount]);
+            }
+            else
+            {
+                _syncTransforms[secCount] = new TransformData(
+                    c.Pos, Physics3DMath.QuaternionToAdr0050Euler(c.Rot), c.LocalScale);
+            }
+            secCount++;
         }
 
         if (secCount > 0)

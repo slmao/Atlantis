@@ -4654,3 +4654,128 @@ TEST_CASE("Spec 0361 C ABI v1.45 standalone zero-GPU multithreading, snapshots &
 
   atlantis_physics_batch_destroy(batch);
 }
+
+TEST_CASE("Spec 0364 C ABI v1.46 live headless batched entity binding states & hierarchy",
+          "[runtime_capi][gpu][headless][physics3d][spec0364]") {
+  const AtlantisGuid worldScene = makeGuid("f8b9b61e-16e2-412c-9f7d-a8450fdf218f");
+  const AtlantisGuid rootNode1 = makeGuid("b9c197ee-eca7-4f98-9439-601b0621d4f6");
+  const AtlantisGuid parentNode3 = makeGuid("c63c51d7-4cd0-45c2-9777-07a75c953baf");
+  const AtlantisGuid childNode4 = makeGuid("91e1d0f0-6485-4fd8-a08d-489665d02ac5");
+  const AtlantisGuid missingGuid = makeGuid("36400000-0000-4000-8000-00000000dead");
+  const AtlantisGuid dynGuid = makeGuid("36400000-0000-4000-8000-000000000001");
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI v1.46 Batch Binding States";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = worldScene;
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 160u;
+  opts.headless_height = 90u;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  // Argument validation & zero-count no-op.
+  CHECK(atlantis_rt_get_entity_binding_states(nullptr, &rootNode1, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_get_entity_binding_states(rt, nullptr, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  AtlantisEntityBindingStateV1 badOut{};
+  badOut.struct_size = 4u;
+  CHECK(atlantis_rt_get_entity_binding_states(rt, &rootNode1, &badOut, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  // Mixed single-call query: root, parent, parented child, missing entity.
+  const AtlantisGuid batchGuids[4] = {rootNode1, parentNode3, childNode4, missingGuid};
+  AtlantisEntityBindingStateV1 states[4]{};
+  for (auto& s : states) s.struct_size = sizeof(AtlantisEntityBindingStateV1);
+  REQUIRE(atlantis_rt_get_entity_binding_states(rt, batchGuids, states, 4u) == ATLANTIS_RESULT_OK);
+
+  CHECK(states[0].flags == (ATLANTIS_ENTITY_BINDING_FLAG_EXISTS | ATLANTIS_ENTITY_BINDING_FLAG_ACTIVE));
+  CHECK(states[0].generation >= 1u);
+  CHECK(states[1].flags == (ATLANTIS_ENTITY_BINDING_FLAG_EXISTS | ATLANTIS_ENTITY_BINDING_FLAG_ACTIVE));
+  CHECK(states[1].generation >= 1u);
+  CHECK(states[2].flags == (ATLANTIS_ENTITY_BINDING_FLAG_EXISTS | ATLANTIS_ENTITY_BINDING_FLAG_ACTIVE |
+                            ATLANTIS_ENTITY_BINDING_FLAG_HAS_PARENT |
+                            ATLANTIS_ENTITY_BINDING_FLAG_HAS_PARENT_WORLD_MATRIX));
+  CHECK(states[2].generation >= 1u);
+  CHECK(std::memcmp(states[2].parent_guid.bytes, parentNode3.bytes, 16u) == 0);
+  // world_scene node 3 initial position = (1.0, -0.5, 0.0) in column-major translation [12..14].
+  CHECK(states[2].parent_world_col_major[12] == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(states[2].parent_world_col_major[13] == Catch::Approx(-0.5f).margin(1e-4f));
+  CHECK(states[2].parent_world_col_major[14] == Catch::Approx(0.0f).margin(1e-4f));
+  CHECK(states[3].flags == 0u);
+  CHECK(states[3].generation == 0u);
+
+  // Move parent node 3 and verify child's parent_world_col_major updates immediately on next query.
+  AtlantisTransform movedParent{};
+  movedParent.struct_size = sizeof(AtlantisTransform);
+  movedParent.position[0] = 7.5f;
+  movedParent.position[1] = 2.25f;
+  movedParent.position[2] = -4.0f;
+  movedParent.scale[0] = movedParent.scale[1] = movedParent.scale[2] = 1.0f;
+  REQUIRE(atlantis_rt_set_entity_transform(rt, &parentNode3, &movedParent) == ATLANTIS_RESULT_OK);
+
+  AtlantisEntityBindingStateV1 childMoved{};
+  childMoved.struct_size = sizeof(AtlantisEntityBindingStateV1);
+  REQUIRE(atlantis_rt_get_entity_binding_states(rt, &childNode4, &childMoved, 1u) == ATLANTIS_RESULT_OK);
+  CHECK((childMoved.flags & ATLANTIS_ENTITY_BINDING_FLAG_HAS_PARENT_WORLD_MATRIX) != 0u);
+  CHECK(childMoved.parent_world_col_major[12] == Catch::Approx(7.5f).margin(1e-4f));
+  CHECK(childMoved.parent_world_col_major[13] == Catch::Approx(2.25f).margin(1e-4f));
+  CHECK(childMoved.parent_world_col_major[14] == Catch::Approx(-4.0f).margin(1e-4f));
+
+  // Inactive flag reflects atlantis_rt_set_entity_active cleanly.
+  REQUIRE(atlantis_rt_set_entity_active(rt, &rootNode1, 0u, states[0].generation) == ATLANTIS_RESULT_OK);
+  AtlantisEntityBindingStateV1 rootInactive{};
+  rootInactive.struct_size = sizeof(AtlantisEntityBindingStateV1);
+  REQUIRE(atlantis_rt_get_entity_binding_states(rt, &rootNode1, &rootInactive, 1u) == ATLANTIS_RESULT_OK);
+  CHECK(rootInactive.flags == ATLANTIS_ENTITY_BINDING_FLAG_EXISTS);
+  CHECK(rootInactive.generation == states[0].generation);
+
+  // Spawn -> destroy -> respawn increments generation cleanly.
+  AtlantisSpawnEntityDesc spawnDesc{};
+  spawnDesc.struct_size = sizeof(AtlantisSpawnEntityDesc);
+  spawnDesc.entity_guid = dynGuid;
+  spawnDesc.transform.struct_size = sizeof(AtlantisTransform);
+  spawnDesc.transform.scale[0] = spawnDesc.transform.scale[1] = spawnDesc.transform.scale[2] = 1.0f;
+  spawnDesc.active = 1u;
+  uint64_t gen1 = 0u, gen2 = 0u;
+  REQUIRE(atlantis_rt_spawn_entity(rt, &spawnDesc, &gen1) == ATLANTIS_RESULT_OK);
+  AtlantisEntityBindingStateV1 dynSt{};
+  dynSt.struct_size = sizeof(AtlantisEntityBindingStateV1);
+  REQUIRE(atlantis_rt_get_entity_binding_states(rt, &dynGuid, &dynSt, 1u) == ATLANTIS_RESULT_OK);
+  CHECK(dynSt.flags == (ATLANTIS_ENTITY_BINDING_FLAG_EXISTS | ATLANTIS_ENTITY_BINDING_FLAG_ACTIVE));
+  CHECK(dynSt.generation == gen1);
+
+  REQUIRE(atlantis_rt_destroy_entity(rt, &dynGuid, gen1) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_entity_binding_states(rt, &dynGuid, &dynSt, 1u) == ATLANTIS_RESULT_OK);
+  CHECK(dynSt.flags == 0u);
+  CHECK(dynSt.generation == 0u);
+
+  REQUIRE(atlantis_rt_spawn_entity(rt, &spawnDesc, &gen2) == ATLANTIS_RESULT_OK);
+  CHECK(gen2 > gen1);
+  REQUIRE(atlantis_rt_get_entity_binding_states(rt, &dynGuid, &dynSt, 1u) == ATLANTIS_RESULT_OK);
+  CHECK(dynSt.flags == (ATLANTIS_ENTITY_BINDING_FLAG_EXISTS | ATLANTIS_ENTITY_BINDING_FLAG_ACTIVE));
+  CHECK(dynSt.generation == gen2);
+
+  // Destroying parentNode3 clears HAS_PARENT on surviving childNode4 cleanly while retiring parentNode3.
+  REQUIRE(atlantis_rt_destroy_entity(rt, &parentNode3, states[1].generation) == ATLANTIS_RESULT_OK);
+  const AtlantisGuid postDestroyGuids[2] = {parentNode3, childNode4};
+  AtlantisEntityBindingStateV1 postDestroy[2]{};
+  for (auto& s : postDestroy) s.struct_size = sizeof(AtlantisEntityBindingStateV1);
+  REQUIRE(atlantis_rt_get_entity_binding_states(rt, postDestroyGuids, postDestroy, 2u) == ATLANTIS_RESULT_OK);
+  CHECK(postDestroy[0].flags == 0u);
+  CHECK(postDestroy[0].generation == 0u);
+  CHECK(postDestroy[1].flags == (ATLANTIS_ENTITY_BINDING_FLAG_EXISTS | ATLANTIS_ENTITY_BINDING_FLAG_ACTIVE));
+  CHECK(postDestroy[1].generation == states[2].generation);
+
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}

@@ -1,9 +1,9 @@
 # Plan 0364: 3D Physics ECS Generation-Bound Lifecycle Retirement, Batched Entity Hierarchy C ABI & `APSN` v2 Geometry Topology Validation
 
 - **Spec:** [Spec 0364](../specs/0364-physics3d-entity-lifecycle-batch-hierarchy-and-snapshot-geometry.md)
-- **Status:** In Review
+- **Status:** Implemented
 - **Author:** AI Agent
-- **Joint Human Review:** Pending — requesting joint Spec 0364 + ADR 0397 + Plan 0364 approval to authorize M1–M5 implementation
+- **Joint Human Review:** Approved jointly with Spec 0364 & ADR 0397 ([PR #809](https://github.com/slmao/Atlantis/pull/809), 2027-01-01)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Link [Spec 0364](../specs/0364-physics3d-entity-lifecycle-batch-hierarchy-and-snapshot-geometry.md) requirements and [ADR 0397](../adr/0397-physics3d-entity-binding-retirement-batch-hierarchy-capi-and-snapshot-geometry-hash.md) decisions rather than restating them.
@@ -45,10 +45,10 @@ Implement Spec 0364 / ADR 0397 across native physics, Runtime/C ABI `v1.46`, and
 
 ## Verification Checklist
 
-- [ ] **T13a — ECS Binding Retirement (`05 / 05b`, `tests/csharp/`):** Destroy-only keeps `Exists == false`; destroy+respawn preserves `Y = 50`; ghost collider is un-hittable; old-generation `ContactExit`/`TriggerExit` emitted once; sleeping body & `CharacterController3D` retired cleanly; unseeded standalone physics preserved.
-- [ ] **T13b — `O(1)` Batched Hierarchy C ABI `v1.46` (`07`, `tests/runtime/capi/`, `tests/csharp/`, `tests/tools/`):** Strict C11 layout/linkage checks for `AtlantisEntityBindingStateV1` (`104 B`) & `atlantis_rt_get_entity_binding_states`; `project_model` `1.46.` probe; Live `GameHost` `1 / 100 / 1,000` moving roots constant `O(1)` boundary crossings; reparent / parent-delete / moving-parent verified; `0 B/tick` steady-state allocation preserved.
-- [ ] **T13c — `APSN` v2 Immutable Geometry Validation (`03`, `tests/physics/`, `tests/csharp/`):** Rejects box-size, shape-kind, localCenter, scale, cooked-shape, character-capsule, joint/vehicle mismatches and synthetic v1 blobs atomically; compatible pose-differing & 32-world batch broadcast restores succeed.
-- [ ] **Multi-platform, review repro & regression:** `Atlantis_Physics3D_Repro_5b32ec3.zip` verified (`00`–`06` + `08` PASS; `07` Live counter verified), all `-L physics3d`, `editor_app`, `csharp: rules`, Windows Release/Debug + relocated SDK (`v1.46.0`), Linux x64 GCC 13 + `lavapipe` Fatal-VVL (local + CI, cross-platform golden match), Android `arm64-v8a`, performance gate applicability & docs hygiene verified.
+- [x] **T13a — ECS Binding Retirement (`05 / 05b`, `tests/csharp/`):** Destroy-only keeps `Exists == false`; destroy+respawn preserves `Y = 50`; ghost collider is un-hittable; old-generation `ContactExit`/`TriggerExit` emitted once; sleeping body & `CharacterController3D` retired cleanly; unseeded standalone physics preserved.
+- [x] **T13b — `O(1)` Batched Hierarchy C ABI `v1.46` (`07`, `tests/runtime/capi/`, `tests/csharp/`, `tests/tools/`):** Strict C11 layout/linkage checks for `AtlantisEntityBindingStateV1` (`104 B`) & `atlantis_rt_get_entity_binding_states`; `project_model` `1.46.` probe; Live `GameHost` `1 / 100 / 1,000` moving roots constant `O(1)` boundary crossings (`88 / 88 / 88`); reparent / parent-delete / moving-parent verified; `0 B/tick` steady-state allocation preserved.
+- [x] **T13c — `APSN` v2 Immutable Geometry Validation (`03`, `tests/physics/`, `tests/csharp/`):** Rejects box-size, shape-kind, localCenter, scale, cooked-shape, character-capsule, joint/vehicle mismatches and synthetic v1 blobs atomically; compatible pose-differing & 32-world batch broadcast restores succeed.
+- [x] **Multi-platform, review repro & regression:** `Atlantis_Physics3D_Repro_5b32ec3.zip` verified (`00`–`06` + `08` PASS; `07` Live `O(1)` counter verified), all `-L physics3d` (46/46), `editor_app` (5/5), `csharp: rules`, Windows Release/Debug (30/30) + relocated SDK (`v1.46.0`), Linux x64 GCC 13 + `lavapipe` Fatal-VVL (59/59 local + CI on PR, cross-platform golden match), Android `arm64-v8a` (Clang 21 + `llvm-nm` export), performance gate applicability & docs hygiene verified.
 
 ## Rollback Plan
 

@@ -402,6 +402,7 @@ struct PhysicsWorld::Impl {
     std::uint32_t collisionMask = 0xFFFFFFFFu;
     std::uint32_t tagId = 0u;
     std::uint32_t colliderId = 0u;
+    std::uint64_t geometryHash = 0u;
     std::array<float, 3> pendingForce{0.0f, 0.0f, 0.0f};
     std::array<float, 3> kinematicTargetPos{0.0f, 0.0f, 0.0f};
     std::array<float, 4> kinematicTargetRot{0.0f, 0.0f, 0.0f, 1.0f};
@@ -414,6 +415,7 @@ struct PhysicsWorld::Impl {
     bool occupied = false;
     ShapeKind kind = ShapeKind::ConvexHull;
     bool isDynamicCompatible = false;
+    std::uint64_t geometryHash = 0u;
     JPH::ShapeRefC shape;
   };
 
@@ -463,6 +465,7 @@ struct PhysicsWorld::Impl {
     EntityRef entityB{};
     std::uint32_t tagId = 0u;
     std::uint64_t disabledPairKey = 0u;
+    std::uint64_t bindingHash = 0u;
     float breakForce = 0.0f;
     float breakTorque = 0.0f;
     JointState latestState{};
@@ -477,6 +480,7 @@ struct PhysicsWorld::Impl {
     RagdollMode mode = RagdollMode::Dynamic;
     std::uint32_t tagId = 0u;
     std::uint32_t partCount = 0u;
+    std::uint64_t structureHash = 0u;
     std::vector<std::uint32_t> partBodySlots;
     std::vector<EntityRef> partEntities;
     std::vector<std::uint64_t> disabledPairKeys;
@@ -513,6 +517,7 @@ struct PhysicsWorld::Impl {
     BodyHandle chassisBody{};
     EntityRef chassisEntity{};
     std::uint32_t wheelCollisionMask = 0xFFFFFFFFu;
+    std::uint64_t configHash = 0u;
     std::vector<EntityRef> wheelEntities;
     VehicleControlInput pendingControl{};
     VehicleState latestState{};
@@ -667,6 +672,7 @@ struct PhysicsWorld::Impl {
 
   [[nodiscard]] std::uint64_t computeTopologyHash() const noexcept {
     detail::Fnv1a64 h;
+    h.updateU32(kSnapshotFormatVersion);
     h.updateU32(config.maxBodies);
     h.updateU32(static_cast<std::uint32_t>(slots.size()));
     for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(slots.size()); ++i) {
@@ -680,6 +686,7 @@ struct PhysicsWorld::Impl {
       h.updateU8(s.isCharacterInnerProxy ? 1u : 0u);
       h.updateU8(s.isRagdollPart ? 1u : 0u);
       h.updateU32(s.joltId.GetIndexAndSequenceNumber());
+      h.updateU64(s.geometryHash);
     }
     h.updateU32(static_cast<std::uint32_t>(characterSlots.size()));
     for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(characterSlots.size()); ++i) {
@@ -689,6 +696,14 @@ struct PhysicsWorld::Impl {
       h.updateU32(i);
       h.updateU32(cs.generation);
       h.updateU8(cs.enableInnerBody ? 1u : 0u);
+      h.updateFloat(cs.radius);
+      h.updateFloat(cs.height);
+      h.updateFloat(cs.maxSlopeRadians);
+      h.updateFloat(cs.maxStepHeight);
+      h.updateFloat(cs.stickToFloorStepDown);
+      h.updateU32(cs.layerBits);
+      h.updateU32(cs.collisionMask);
+      h.updateU32(cs.innerBodyHandle.isValid() ? cs.innerBodyHandle.slot : 0xFFFFFFFFu);
     }
     h.updateU32(static_cast<std::uint32_t>(jointSlots.size()));
     for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(jointSlots.size()); ++i) {
@@ -698,6 +713,7 @@ struct PhysicsWorld::Impl {
       h.updateU32(i);
       h.updateU32(js.generation);
       h.updateU32(static_cast<std::uint32_t>(js.kind));
+      h.updateU64(js.bindingHash);
     }
     h.updateU32(static_cast<std::uint32_t>(ragdollSlots.size()));
     for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(ragdollSlots.size()); ++i) {
@@ -707,6 +723,7 @@ struct PhysicsWorld::Impl {
       h.updateU32(i);
       h.updateU32(rs.generation);
       h.updateU32(rs.partCount);
+      h.updateU64(rs.structureHash);
     }
     h.updateU32(static_cast<std::uint32_t>(vehicleSlots.size()));
     for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(vehicleSlots.size()); ++i) {
@@ -716,6 +733,7 @@ struct PhysicsWorld::Impl {
       h.updateU32(i);
       h.updateU32(vs.generation);
       h.updateU32(static_cast<std::uint32_t>(vs.wheelEntities.size()));
+      h.updateU64(vs.configHash);
     }
     return h.value();
   }
@@ -1583,6 +1601,27 @@ Result<std::uint32_t, PhysicsError> PhysicsWorld::applyCommandsV3(
         slot.collisionMask = cmd.collisionMask;
         slot.tagId = cmd.tagId;
         slot.colliderId = cmd.colliderId;
+        {
+          detail::Fnv1a64 gh;
+          gh.updateU8(static_cast<std::uint8_t>(shapeKind));
+          if (isComplexShapeKind(shapeKind)) {
+            gh.updateU64(impl_->shapeSlots[cmd.shapeHandle.slot].geometryHash);
+          } else {
+            gh.updateFloat3(cmd.shapeParams);
+          }
+          gh.updateFloat3(cmd.localCenter);
+          gh.updateFloat3(cmd.scale);
+          gh.updateU32(cmd.layerBits);
+          gh.updateU32(cmd.collisionMask);
+          gh.updateU8(static_cast<std::uint8_t>(cmd.motionQuality));
+          gh.updateFloat(isDynamic ? cmd.mass : 0.0f);
+          gh.updateFloat(cmd.friction);
+          gh.updateFloat(cmd.restitution);
+          gh.updateFloat(cmd.linearDamping);
+          gh.updateFloat(cmd.angularDamping);
+          gh.updateFloat(cmd.gravityFactor);
+          slot.geometryHash = gh.value();
+        }
         slot.entity = cmd.entity;
         slot.joltId = body->GetID();
         slot.teleportedSinceLastStep = false;
@@ -1758,6 +1797,13 @@ Result<ShapeHandle, PhysicsError> PhysicsWorld::createShapeFromBlob(std::span<co
   slot.occupied = true;
   slot.kind = info.shapeKind;
   slot.isDynamicCompatible = info.isDynamicCompatible;
+  {
+    detail::Fnv1a64 sh;
+    sh.updateU8(static_cast<std::uint8_t>(info.shapeKind));
+    sh.updateU8(info.isDynamicCompatible ? 1u : 0u);
+    sh.updateBytes(blob.data(), blob.size());
+    slot.geometryHash = sh.value();
+  }
   slot.shape = restored.value();
   return R::Ok(ShapeHandle{impl_->worldId, slotIdx, slot.generation});
 #endif
@@ -2939,6 +2985,15 @@ Result<CharacterHandle, PhysicsError> PhysicsWorld::createCharacter(const Charac
     bSlot.collisionMask = desc.collisionMask;
     bSlot.tagId = desc.tagId;
     bSlot.colliderId = desc.colliderId;
+    {
+      detail::Fnv1a64 gh;
+      gh.updateU8(static_cast<std::uint8_t>(ShapeKind::Capsule));
+      gh.updateFloat(desc.radius);
+      gh.updateFloat(desc.height);
+      gh.updateU32(desc.layerBits);
+      gh.updateU32(desc.collisionMask);
+      bSlot.geometryHash = gh.value();
+    }
     bSlot.entity = desc.entity;
     bSlot.joltId = innerId;
     ++impl_->liveCount;
@@ -3266,6 +3321,38 @@ Result<JointHandle, PhysicsError> PhysicsWorld::createJoint(const JointCreateDes
       bodyAIsWorld ? 0u
                    : detail::makeBodyPairKey(impl_->slots[desc.bodyA.slot].joltId.GetIndexAndSequenceNumber(),
                                              slotB.joltId.GetIndexAndSequenceNumber());
+  {
+    detail::Fnv1a64 bh;
+    bh.updateU32(static_cast<std::uint32_t>(desc.kind));
+    bh.updateU32(static_cast<std::uint32_t>(desc.space));
+    bh.updateU32(desc.flags);
+    bh.updateU8(bodyAIsWorld ? 1u : 0u);
+    if (!bodyAIsWorld) {
+      bh.updateU32(desc.bodyA.slot);
+      bh.updateU32(desc.bodyA.generation);
+    }
+    bh.updateU32(desc.bodyB.slot);
+    bh.updateU32(desc.bodyB.generation);
+    bh.updateFloat3(desc.anchorA);
+    bh.updateFloat3(desc.anchorB);
+    bh.updateFloat3(desc.axisA);
+    bh.updateFloat3(desc.normalA);
+    bh.updateFloat3(desc.axisB);
+    bh.updateFloat3(desc.normalB);
+    for (float v : desc.limitsMin) bh.updateFloat(v);
+    for (float v : desc.limitsMax) bh.updateFloat(v);
+    bh.updateU32(static_cast<std::uint32_t>(desc.springMode));
+    bh.updateFloat3(desc.springFrequency);
+    bh.updateFloat3(desc.springDamping);
+    for (float v : desc.maxFriction) bh.updateFloat(v);
+    bh.updateFloat(desc.motorFrequency);
+    bh.updateFloat(desc.motorDamping);
+    bh.updateFloat(desc.motorMaxForce);
+    bh.updateFloat(desc.motorMaxTorque);
+    bh.updateFloat(desc.breakForce);
+    bh.updateFloat(desc.breakTorque);
+    js.bindingHash = bh.value();
+  }
   js.activeDisabledPair = false;
   if (js.configDisablesCollision && enabled) {
     impl_->contactListener.addDisabledBodyPair(js.disabledPairKey);
@@ -3489,6 +3576,19 @@ Result<RagdollHandle, PhysicsError> PhysicsWorld::createRagdoll(const RagdollCre
     bSlot.collisionMask = pd.collisionMask;
     bSlot.tagId = desc.tagId;
     bSlot.colliderId = i;
+    {
+      detail::Fnv1a64 gh;
+      gh.updateU8(static_cast<std::uint8_t>(pd.shapeKind));
+      gh.updateFloat3(pd.shapeParams);
+      gh.updateU32(pd.layerBits);
+      gh.updateU32(pd.collisionMask);
+      gh.updateFloat(pd.mass);
+      gh.updateFloat(pd.friction);
+      gh.updateFloat(pd.restitution);
+      gh.updateFloat(pd.linearDamping);
+      gh.updateFloat(pd.angularDamping);
+      bSlot.geometryHash = gh.value();
+    }
     bSlot.entity = pd.entity;
     bSlot.joltId = bid;
     ++impl_->liveCount;
@@ -3503,6 +3603,29 @@ Result<RagdollHandle, PhysicsError> PhysicsWorld::createRagdoll(const RagdollCre
     std::array<float, 4> nq{};
     (void)tryNormalizeQuat(pd.rotation, nq);
     rs.targetPoses.push_back(RagdollPartPose{pd.position, nq});
+  }
+  {
+    detail::Fnv1a64 rh;
+    rh.updateU32(partCount);
+    rh.updateU32(desc.flags);
+    for (std::uint32_t i = 0u; i < partCount; ++i) {
+      const RagdollPartDesc& pd = desc.parts[i];
+      rh.updateU32(rs.partBodySlots[i]);
+      rh.updateI32(pd.parentIndex);
+      rh.updateU32(static_cast<std::uint32_t>(pd.jointKind));
+      rh.updateFloat3({pd.jointPosition[0] - pd.position[0], pd.jointPosition[1] - pd.position[1],
+                       pd.jointPosition[2] - pd.position[2]});
+      rh.updateFloat3(pd.jointTwistAxis);
+      rh.updateFloat3(pd.jointPlaneAxis);
+      rh.updateFloat(pd.twistMinRadians);
+      rh.updateFloat(pd.twistMaxRadians);
+      rh.updateFloat(pd.normalHalfConeRadians);
+      rh.updateFloat(pd.planeHalfConeRadians);
+      rh.updateFloat(pd.motorFrequency);
+      rh.updateFloat(pd.motorDamping);
+      rh.updateFloat(pd.motorMaxTorque);
+    }
+    rs.structureHash = rh.value();
   }
 
   // Register self-collision suppression pairs via P1ContactListener without breaking BitmaskGroupFilter.
@@ -3737,6 +3860,70 @@ Result<VehicleHandle, PhysicsError> PhysicsWorld::createVehicle(const VehicleCre
   vs.chassisBody = desc.chassisBody;
   vs.chassisEntity = chassisSlot.entity;
   vs.wheelCollisionMask = desc.wheelCollisionMask;
+  {
+    detail::Fnv1a64 vh;
+    vh.updateU32(desc.chassisBody.slot);
+    vh.updateU32(desc.chassisBody.generation);
+    vh.updateU32(desc.flags);
+    vh.updateU32(static_cast<std::uint32_t>(desc.collisionTesterKind));
+    vh.updateU32(desc.wheelCollisionMask);
+    vh.updateFloat3(desc.up);
+    vh.updateFloat3(desc.forward);
+    vh.updateFloat(desc.maxPitchRollAngleRadians);
+    vh.updateFloat(desc.collisionTesterRadius);
+    vh.updateFloat(desc.engineMaxTorque);
+    vh.updateFloat(desc.engineMinRpm);
+    vh.updateFloat(desc.engineMaxRpm);
+    vh.updateFloat(desc.engineInertia);
+    vh.updateFloat(desc.engineAngularDamping);
+    vh.updateU32(static_cast<std::uint32_t>(desc.transmissionMode));
+    vh.updateFloat(desc.shiftUpRpm);
+    vh.updateFloat(desc.shiftDownRpm);
+    vh.updateFloat(desc.clutchStrength);
+    vh.updateFloat(desc.switchTime);
+    vh.updateFloat(desc.differentialLimitedSlipRatio);
+    vh.updateU32(desc.differentialCount);
+    for (std::uint32_t d = 0u; d < desc.differentialCount; ++d) {
+      const auto& df = desc.differentials[d];
+      vh.updateI32(df.leftWheel);
+      vh.updateI32(df.rightWheel);
+      vh.updateFloat(df.differentialRatio);
+      vh.updateFloat(df.leftRightSplit);
+      vh.updateFloat(df.limitedSlipRatio);
+      vh.updateFloat(df.engineTorqueRatio);
+    }
+    vh.updateU32(desc.antiRollBarCount);
+    for (std::uint32_t a = 0u; a < desc.antiRollBarCount; ++a) {
+      const auto& ab = desc.antiRollBars[a];
+      vh.updateI32(ab.leftWheel);
+      vh.updateI32(ab.rightWheel);
+      vh.updateFloat(ab.stiffness);
+    }
+    vh.updateU32(static_cast<std::uint32_t>(desc.wheels.size()));
+    for (const VehicleWheelDesc& wd : desc.wheels) {
+      vh.updateFloat3(wd.position);
+      vh.updateFloat3(wd.suspensionForcePoint);
+      vh.updateFloat3(wd.suspensionDirection);
+      vh.updateFloat3(wd.steeringAxis);
+      vh.updateFloat3(wd.wheelUp);
+      vh.updateFloat3(wd.wheelForward);
+      vh.updateFloat(wd.suspensionMinLength);
+      vh.updateFloat(wd.suspensionMaxLength);
+      vh.updateFloat(wd.suspensionPreloadLength);
+      vh.updateFloat(wd.suspensionFrequency);
+      vh.updateFloat(wd.suspensionDamping);
+      vh.updateFloat(wd.radius);
+      vh.updateFloat(wd.width);
+      vh.updateFloat(wd.inertia);
+      vh.updateFloat(wd.angularDamping);
+      vh.updateFloat(wd.maxSteerAngleRadians);
+      vh.updateFloat(wd.maxBrakeTorque);
+      vh.updateFloat(wd.maxHandBrakeTorque);
+      vh.updateFloat(wd.longitudinalFrictionScale);
+      vh.updateFloat(wd.lateralFrictionScale);
+    }
+    vs.configHash = vh.value();
+  }
   vs.wheelEntities.clear();
   vs.wheelEntities.reserve(desc.wheels.size());
   for (const VehicleWheelDesc& wd : desc.wheels) vs.wheelEntities.push_back(wd.visualEntity);

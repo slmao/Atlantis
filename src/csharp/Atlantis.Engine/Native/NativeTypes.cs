@@ -1639,3 +1639,24 @@ internal unsafe struct NativeSurfaceRealismV1
         WaterRainIntensity = s.WaterRainIntensity,
     };
 }
+
+// 104-byte sequential layout matching AtlantisEntityBindingStateV1 in atlantis_runtime_capi.h (Spec 0364 R1 / C ABI v1.46).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeEntityBindingStateV1
+{
+    public const uint FlagExists = 1u << 0;
+    public const uint FlagActive = 1u << 1;
+    public const uint FlagHasParent = 1u << 2;
+    public const uint FlagHasParentWorldMatrix = 1u << 3;
+
+    public uint StructSize;
+    public uint Flags;
+    public ulong Generation;
+    public NativeGuid ParentGuid;
+    public float M0, M1, M2, M3;
+    public float M4, M5, M6, M7;
+    public float M8, M9, M10, M11;
+    public float M12, M13, M14, M15;
+    public uint Reserved0;
+    public uint Reserved1;
+}

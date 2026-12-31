@@ -348,9 +348,15 @@ Result<SnapshotInfo, PhysicsError> parseAndValidateApsnSnapshot(std::span<const 
   info.characterPayloadBytes = r.readU32();
   info.atlantisPayloadBytes = r.readU32();
   info.payloadChecksum = r.readU64();
-  if (!r.ok() || info.formatVersion != kSnapshotFormatVersion || info.headerSize != kApsnHeaderBytes) {
+  if (!r.ok() || info.headerSize != kApsnHeaderBytes) {
     return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument,
-                               "APSN snapshot has unsupported format version or header size."});
+                               "APSN snapshot has invalid header size."});
+  }
+  if (info.formatVersion != kSnapshotFormatVersion) {
+    return R::Err(PhysicsError{PhysicsErrorCode::InvalidArgument,
+                               "Unsupported APSN snapshot formatVersion (expected " +
+                                   std::to_string(kSnapshotFormatVersion) + ", got " +
+                                   std::to_string(info.formatVersion) + ")."});
   }
   const std::uint64_t expectedTotal = static_cast<std::uint64_t>(kApsnHeaderBytes) +
                                       static_cast<std::uint64_t>(info.joltPayloadBytes) +

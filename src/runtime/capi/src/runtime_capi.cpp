@@ -319,6 +319,7 @@ struct AtlantisRuntime {
   InputTracker input;
   mutable std::vector<atlantis::asset_system::EntityGuid> guidScratch;
   mutable std::vector<atlantis::world::access::BulkTransformValue> transformScratch;
+  mutable std::vector<atlantis::runtime::EntityBindingStateBatchItem> bindingStateScratch;
   std::vector<atlantis::runtime::LifecycleBatchOp> lifecycleScratch;
   std::vector<atlantis::runtime::PlayAnimationBatchItem> animPlayBatchScratch;
   std::vector<atlantis::runtime::AnimationPoseCommand> animPoseBatchScratch;
@@ -4235,6 +4236,54 @@ int32_t atlantis_rt_clear_surface_realism(AtlantisRuntime* rt) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_surface_realism");
+  }
+}
+
+int32_t atlantis_rt_get_entity_binding_states(const AtlantisRuntime* rt, const AtlantisGuid* guids,
+                                              AtlantisEntityBindingStateV1* out_states, uint32_t count) {
+  static_assert(sizeof(AtlantisEntityBindingStateV1) == 104u,
+                "AtlantisEntityBindingStateV1 C11/C# layout size mismatch");
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (guids == nullptr || out_states == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "guids or out_states is null");
+    }
+
+    rt->guidScratch.resize(count);
+    for (uint32_t i = 0u; i < count; ++i) {
+      if (out_states[i].struct_size != sizeof(AtlantisEntityBindingStateV1)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                        "out_states[" + std::to_string(i) + "] struct_size mismatch");
+      }
+      auto entity = parseGuidArg(&guids[i]);
+      if (entity.isErr()) return entity.error();
+      rt->guidScratch[i] = entity.value();
+    }
+
+    rt->bindingStateScratch.resize(count);
+    const auto res = rt->app->getEntityBindingStatesBatch(rt->guidScratch, rt->bindingStateScratch);
+    if (res.isErr()) return mapLifecycleError(res.error(), "getEntityBindingStatesBatch failed");
+
+    for (uint32_t i = 0u; i < count; ++i) {
+      const auto& src = rt->bindingStateScratch[i];
+      AtlantisEntityBindingStateV1& dst = out_states[i];
+      dst.struct_size = sizeof(AtlantisEntityBindingStateV1);
+      dst.flags = src.flags;
+      dst.generation = src.generation;
+      for (std::size_t b = 0u; b < 16u; ++b) {
+        dst.parent_guid.bytes[b] = static_cast<uint8_t>(src.parentGuid.bytes[b]);
+      }
+      std::memcpy(dst.parent_world_col_major, src.parentWorldColMajor.data(), sizeof(float) * 16u);
+      dst.reserved[0] = 0u;
+      dst.reserved[1] = 0u;
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_binding_states");
   }
 }
 

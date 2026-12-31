@@ -1,9 +1,9 @@
 # ADR 0397: Physics3D ECS Binding Retirement, Batched Entity Hierarchy C ABI `v1.46` & `APSN` v2 Geometry Fingerprinting
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 - **Deciders:** slmao
-- **Acceptance:** Pending human review
+- **Acceptance:** Approved jointly with Spec 0364 & Plan 0364 ([PR #809](https://github.com/slmao/Atlantis/pull/809), 2027-01-01)
 - **Related Spec:** [Spec 0364](../specs/0364-physics3d-entity-lifecycle-batch-hierarchy-and-snapshot-geometry.md)
 - **Related Plan:** [Plan 0364](../plans/0364-physics3d-entity-lifecycle-batch-hierarchy-and-snapshot-geometry.md)
 - **Amends / Builds On:** Amends [ADR 0395](0395-physics3d-p5-multithreading-snapshots-determinism-and-batch-worlds.md) D2 (`APSN` `formatVersion` `1 -> 2` and immutable geometry hashing); builds on [ADR 0378](0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md) and [ADR 0384](0384-physics3d-p2-scene-binding-cooked-shapes-and-editor-wireframe.md)

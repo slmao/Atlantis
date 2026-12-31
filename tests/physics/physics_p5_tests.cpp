@@ -453,7 +453,8 @@ TEST_CASE("P5 T12a: APSN v1 snapshot save/restore bit-exact rollback & atomic co
 
   auto infoRes = inspectSnapshot(snap80);
   REQUIRE(infoRes.isOk());
-  REQUIRE(infoRes.value().formatVersion == 1u);
+  REQUIRE(infoRes.value().formatVersion == kSnapshotFormatVersion);
+  REQUIRE(infoRes.value().formatVersion == 2u);
   REQUIRE(infoRes.value().hasStepped);
   REQUIRE(infoRes.value().stepCount == 80u);
   REQUIRE(infoRes.value().lastTickIndex == 80u);
@@ -732,5 +733,271 @@ TEST_CASE("P5 T12c: Cross-platform 240-tick multi-feature canonical determinism 
     for (std::size_t i = 0u; i < 4u; ++i) {
       REQUIRE(observed[i] == expected[i]);
     }
+  }
+}
+
+TEST_CASE("Spec 0364 T13c: APSN v2 immutable geometry & binding topology validation", "[physics][p5][spec0364]") {
+  const auto saveAll = [](PhysicsWorld& w) -> std::vector<std::uint8_t> {
+    std::uint32_t req = 0u;
+    auto sz = w.saveSnapshot({}, &req);
+    REQUIRE(!sz.isOk());
+    REQUIRE(sz.error().code == PhysicsErrorCode::BufferTooSmall);
+    std::vector<std::uint8_t> buf(req);
+    auto ok = w.saveSnapshot(buf, &req);
+    REQUIRE(ok.isOk());
+    REQUIRE(ok.value() == req);
+    return buf;
+  };
+  const auto makeV3Box = [](std::uint32_t id, std::array<float, 3> pos, std::array<float, 3> halfExtents,
+                            std::array<float, 3> localCenter = {0.0f, 0.0f, 0.0f},
+                            std::array<float, 3> scale = {1.0f, 1.0f, 1.0f},
+                            ShapeKind kind = ShapeKind::Box,
+                            ShapeHandle shape = {}) noexcept {
+    PhysicsCommandV3 c{};
+    c.kind = PhysicsCommandKind::CreateBody;
+    c.entity = makeEntity(id);
+    c.shapeHandle = shape;
+    c.motionType = MotionType::Dynamic;
+    c.shapeKind = kind;
+    c.allowSleep = true;
+    c.enabled = true;
+    c.layerBits = 1u;
+    c.collisionMask = 0xFFFFFFFFu;
+    c.mass = 2.0f;
+    c.gravityFactor = 1.0f;
+    c.friction = 0.5f;
+    c.position = pos;
+    c.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+    c.localCenter = localCenter;
+    c.shapeParams = halfExtents;
+    c.scale = scale;
+    return c;
+  };
+  const auto makeCookedHull = [](float half) -> std::vector<std::uint8_t> {
+    const std::array<float, 24> verts = {
+        -half, -half, -half,  half, -half, -half, -half,  half, -half,  half,  half, -half,
+        -half, -half,  half,  half, -half,  half, -half,  half,  half,  half,  half,  half,
+    };
+    ShapeCookDesc desc{};
+    desc.kind = ShapeKind::ConvexHull;
+    desc.verticesXyz = verts;
+    auto blob = cookShapeToBlob(desc);
+    REQUIRE(blob.isOk());
+    return std::move(blob.value());
+  };
+
+  // 1. Box half-extents mismatch (0.5 vs 1.5), ShapeKind (Box vs Sphere), localCenter & scale must refuse atomically.
+  {
+    auto wa = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto wb = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto wc = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto wd = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto we = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto wf = PhysicsWorld::create(PhysicsWorldConfig{});
+    REQUIRE((wa.isOk() && wb.isOk() && wc.isOk() && wd.isOk() && we.isOk() && wf.isOk()));
+
+    const PhysicsCommandV3 baseCmd = makeV3Box(1u, {0.0f, 5.0f, 0.0f}, {0.5f, 0.5f, 0.5f});
+    const PhysicsCommandV3 bigBox = makeV3Box(1u, {0.0f, 10.0f, 0.0f}, {1.5f, 1.5f, 1.5f});
+    const PhysicsCommandV3 sphereCmd = makeV3Box(1u, {0.0f, 10.0f, 0.0f}, {0.5f, 0.0f, 0.0f},
+                                                 {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, ShapeKind::Sphere);
+    const PhysicsCommandV3 offsetCmd = makeV3Box(1u, {0.0f, 10.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, {0.0f, 0.25f, 0.0f});
+    const PhysicsCommandV3 scaledCmd = makeV3Box(1u, {0.0f, 10.0f, 0.0f}, {0.5f, 0.5f, 0.5f},
+                                                 {0.0f, 0.0f, 0.0f}, {1.5f, 1.0f, 1.0f});
+    const PhysicsCommandV3 diffPoseSameGeom = makeV3Box(1u, {4.0f, 18.0f, -3.0f}, {0.5f, 0.5f, 0.5f});
+
+    REQUIRE(wa.value()->applyCommandsV3(std::span<const PhysicsCommandV3>(&baseCmd, 1u)).isOk());
+    REQUIRE(wb.value()->applyCommandsV3(std::span<const PhysicsCommandV3>(&bigBox, 1u)).isOk());
+    REQUIRE(wc.value()->applyCommandsV3(std::span<const PhysicsCommandV3>(&sphereCmd, 1u)).isOk());
+    REQUIRE(wd.value()->applyCommandsV3(std::span<const PhysicsCommandV3>(&offsetCmd, 1u)).isOk());
+    REQUIRE(we.value()->applyCommandsV3(std::span<const PhysicsCommandV3>(&scaledCmd, 1u)).isOk());
+    REQUIRE(wf.value()->applyCommandsV3(std::span<const PhysicsCommandV3>(&diffPoseSameGeom, 1u)).isOk());
+
+    for (PhysicsWorld* w : {wa.value().get(), wb.value().get(), wc.value().get(), wd.value().get(), we.value().get(),
+                            wf.value().get()}) {
+      REQUIRE(w->step(kDt, 1u).isOk());
+    }
+    const std::vector<std::uint8_t> snapA = saveAll(*wa.value());
+
+    for (PhysicsWorld* badTarget : {wb.value().get(), wc.value().get(), wd.value().get(), we.value().get()}) {
+      const std::uint64_t digestBefore = badTarget->computeStateDigest().value();
+      auto res = badTarget->restoreSnapshot(snapA);
+      REQUIRE(!res.isOk());
+      CHECK(res.error().code == PhysicsErrorCode::InvalidArgument);
+      CHECK(badTarget->computeStateDigest().value() == digestBefore);
+    }
+
+    // Identical geometry with different initial pose/velocity must succeed cleanly!
+    REQUIRE(wf.value()->step(kDt, 2u).isOk());
+    REQUIRE(wf.value()->restoreSnapshot(snapA).isOk());
+    CHECK(wf.value()->computeStateDigest().value() == wa.value()->computeStateDigest().value());
+
+    // Synthetic APSN v1 header (patch u16 formatVersion bytes [4..5] from 2 to 1; [6..7] is u16 headerSize=64).
+    std::vector<std::uint8_t> v1Blob = snapA;
+    v1Blob[4] = 1u;
+    v1Blob[5] = 0u;
+    auto inspectV1 = inspectSnapshot(v1Blob);
+    REQUIRE(!inspectV1.isOk());
+    CHECK(inspectV1.error().code == PhysicsErrorCode::InvalidArgument);
+    CHECK(inspectV1.error().message.find("formatVersion") != std::string::npos);
+
+    const std::uint64_t wfDigestBefore = wf.value()->computeStateDigest().value();
+    auto restoreV1 = wf.value()->restoreSnapshot(v1Blob);
+    REQUIRE(!restoreV1.isOk());
+    CHECK(restoreV1.error().code == PhysicsErrorCode::InvalidArgument);
+    CHECK(restoreV1.error().message.find("formatVersion") != std::string::npos);
+    CHECK(wf.value()->computeStateDigest().value() == wfDigestBefore);
+  }
+
+  // 2. Cooked .aphysshape content mismatch (0.5m hull vs 1.5m hull) must refuse atomically.
+  {
+    auto wa = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto wb = PhysicsWorld::create(PhysicsWorldConfig{});
+    REQUIRE((wa.isOk() && wb.isOk()));
+    const auto hullSmall = makeCookedHull(0.5f);
+    const auto hullLarge = makeCookedHull(1.5f);
+    auto sA = wa.value()->createShapeFromBlob(hullSmall);
+    auto sB = wb.value()->createShapeFromBlob(hullLarge);
+    REQUIRE((sA.isOk() && sB.isOk()));
+
+    const PhysicsCommandV3 cA = makeV3Box(1u, {0.0f, 5.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 0.0f},
+                                          {1.0f, 1.0f, 1.0f}, ShapeKind::ConvexHull, sA.value());
+    const PhysicsCommandV3 cB = makeV3Box(1u, {0.0f, 5.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 0.0f},
+                                          {1.0f, 1.0f, 1.0f}, ShapeKind::ConvexHull, sB.value());
+    REQUIRE(wa.value()->applyCommandsV3(std::span<const PhysicsCommandV3>(&cA, 1u)).isOk());
+    REQUIRE(wb.value()->applyCommandsV3(std::span<const PhysicsCommandV3>(&cB, 1u)).isOk());
+    REQUIRE(wa.value()->step(kDt, 1u).isOk());
+    REQUIRE(wb.value()->step(kDt, 1u).isOk());
+
+    const auto snap = saveAll(*wa.value());
+    const std::uint64_t digestBefore = wb.value()->computeStateDigest().value();
+    auto res = wb.value()->restoreSnapshot(snap);
+    REQUIRE(!res.isOk());
+    CHECK(res.error().code == PhysicsErrorCode::InvalidArgument);
+    CHECK(wb.value()->computeStateDigest().value() == digestBefore);
+  }
+
+  // 3. CharacterVirtual capsule radius/height mismatch must refuse atomically.
+  {
+    auto wa = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto wb = PhysicsWorld::create(PhysicsWorldConfig{});
+    REQUIRE((wa.isOk() && wb.isOk()));
+    CharacterCreateDesc chA{};
+    chA.entity = makeEntity(10u);
+    chA.position = {0.0f, 2.0f, 0.0f};
+    chA.radius = 0.35f;
+    chA.height = 1.8f;
+    CharacterCreateDesc chB = chA;
+    chB.radius = 0.55f;
+    REQUIRE(wa.value()->createCharacter(chA).isOk());
+    REQUIRE(wb.value()->createCharacter(chB).isOk());
+    REQUIRE(wa.value()->step(kDt, 1u).isOk());
+    REQUIRE(wb.value()->step(kDt, 1u).isOk());
+
+    const auto snap = saveAll(*wa.value());
+    const std::uint64_t digestBefore = wb.value()->computeStateDigest().value();
+    auto res = wb.value()->restoreSnapshot(snap);
+    REQUIRE(!res.isOk());
+    CHECK(res.error().code == PhysicsErrorCode::InvalidArgument);
+    CHECK(wb.value()->computeStateDigest().value() == digestBefore);
+  }
+
+  // 4. Joint binding & vehicle configuration mismatch must refuse atomically.
+  {
+    auto wa = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto wb = PhysicsWorld::create(PhysicsWorldConfig{});
+    REQUIRE((wa.isOk() && wb.isOk()));
+    const auto makeJointScene = [&](PhysicsWorld& w, float breakForce) {
+      std::array<PhysicsCommandV2, 2> cmds = {
+          makeBoxCmd(1u, MotionType::Static, {0.0f, 3.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 0.0f),
+          makeBoxCmd(2u, MotionType::Dynamic, {0.0f, 2.0f, 0.0f}, {0.4f, 0.4f, 0.4f}, 5.0f),
+      };
+      std::array<BodyHandle, 2> hs{};
+      REQUIRE(w.applyCommandsV2(cmds, hs).isOk());
+      JointCreateDesc j{};
+      j.kind = JointKind::Fixed;
+      j.bodyA = hs[0];
+      j.bodyB = hs[1];
+      j.anchorA = {0.0f, -0.5f, 0.0f};
+      j.anchorB = {0.0f, 0.4f, 0.0f};
+      j.breakForce = breakForce;
+      j.flags = toMask(JointCreateFlags::Default);
+      REQUIRE(w.createJoint(j).isOk());
+    };
+    makeJointScene(*wa.value(), 250.0f);
+    makeJointScene(*wb.value(), 900.0f);
+    REQUIRE(wa.value()->step(kDt, 1u).isOk());
+    REQUIRE(wb.value()->step(kDt, 1u).isOk());
+
+    const auto snap = saveAll(*wa.value());
+    const std::uint64_t digestBefore = wb.value()->computeStateDigest().value();
+    auto res = wb.value()->restoreSnapshot(snap);
+    REQUIRE(!res.isOk());
+    CHECK(res.error().code == PhysicsErrorCode::InvalidArgument);
+    CHECK(wb.value()->computeStateDigest().value() == digestBefore);
+  }
+  {
+    auto wa = PhysicsWorld::create(PhysicsWorldConfig{});
+    auto wb = PhysicsWorld::create(PhysicsWorldConfig{});
+    REQUIRE((wa.isOk() && wb.isOk()));
+    const auto makeVehicleScene = [&](PhysicsWorld& w, float wheelRadius) {
+      PhysicsCommandV2 chassis = makeBoxCmd(1u, MotionType::Dynamic, {0.0f, 1.2f, 0.0f}, {0.9f, 0.35f, 2.0f}, 1200.0f);
+      std::array<BodyHandle, 1> hs{};
+      REQUIRE(w.applyCommandsV2(std::span<const PhysicsCommandV2>(&chassis, 1u), hs).isOk());
+      std::array<VehicleWheelDesc, 2> wheels{};
+      wheels[0].position = {-0.8f, -0.1f, 1.0f};
+      wheels[1].position = {0.8f, -0.1f, 1.0f};
+      for (auto& wh : wheels) {
+        wh.radius = wheelRadius;
+        wh.width = 0.24f;
+        wh.suspensionMinLength = 0.15f;
+        wh.suspensionMaxLength = 0.45f;
+      }
+      VehicleCreateDesc v{};
+      v.chassisBody = hs[0];
+      v.wheels = wheels;
+      REQUIRE(w.createVehicle(v).isOk());
+    };
+    makeVehicleScene(*wa.value(), 0.36f);
+    makeVehicleScene(*wb.value(), 0.55f);
+    REQUIRE(wa.value()->step(kDt, 1u).isOk());
+    REQUIRE(wb.value()->step(kDt, 1u).isOk());
+
+    const auto snap = saveAll(*wa.value());
+    const std::uint64_t digestBefore = wb.value()->computeStateDigest().value();
+    auto res = wb.value()->restoreSnapshot(snap);
+    REQUIRE(!res.isOk());
+    CHECK(res.error().code == PhysicsErrorCode::InvalidArgument);
+    CHECK(wb.value()->computeStateDigest().value() == digestBefore);
+  }
+
+  // 5. Batch broadcast restore must atomically refuse when one world differs in box size (0.5 vs 1.5).
+  {
+    PhysicsBatchConfig cfg{};
+    cfg.worldCount = 2u;
+    cfg.batchWorkerThreads = 2u;
+    cfg.worldConfig.maxBodies = 32u;
+    cfg.worldConfig.tempAllocatorBytes = 1024u * 1024u;
+    auto bRes = PhysicsWorldBatch::create(cfg);
+    REQUIRE(bRes.isOk());
+    PhysicsWorldBatch& batch = *bRes.value();
+
+    const PhysicsCommandV2 c0 = makeBoxCmd(1u, MotionType::Dynamic, {0.0f, 5.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 2.0f);
+    const PhysicsCommandV2 c1 = makeBoxCmd(1u, MotionType::Dynamic, {0.0f, 10.0f, 0.0f}, {1.5f, 1.5f, 1.5f}, 2.0f);
+    REQUIRE(batch.world(0)->applyCommandsV2(std::span<const PhysicsCommandV2>(&c0, 1u)).isOk());
+    REQUIRE(batch.world(1)->applyCommandsV2(std::span<const PhysicsCommandV2>(&c1, 1u)).isOk());
+    REQUIRE(batch.stepBatch(kDt, 1u).isOk());
+    const auto snap0 = saveAll(*batch.world(0));
+    REQUIRE(batch.stepBatch(kDt, 2u).isOk());
+
+    std::array<std::uint64_t, 2> beforeDigests{};
+    REQUIRE(batch.computeDigests(beforeDigests).isOk());
+    const std::array<std::span<const std::uint8_t>, 1> broadcast = {snap0};
+    auto r = batch.restoreSnapshots(broadcast);
+    REQUIRE(!r.isOk());
+    CHECK(r.error().code == PhysicsErrorCode::InvalidArgument);
+    std::array<std::uint64_t, 2> afterDigests{};
+    REQUIRE(batch.computeDigests(afterDigests).isOk());
+    CHECK(afterDigests[0] == beforeDigests[0]);
+    CHECK(afterDigests[1] == beforeDigests[1]);
   }
 }
