@@ -43,6 +43,7 @@ internal sealed class LoadedProjectGraph
     public required HashSet<string> TriggerZoneGuids { get; init; }
     public required HashSet<string> TransparentMaterialGuids { get; init; }
     public required Dictionary<string, List<string>> MaterialTextureRels { get; init; }
+    public required Dictionary<string, List<string>> MaterialTextureGuids { get; init; }
     public required string InputClosureSha256 { get; init; }
 }
 
@@ -163,9 +164,11 @@ internal static class OptimizationAnalyzer
 
         var transparentMats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var matTexRels = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var matTexGuids = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (CatalogAssetEntry e in catalogByGuid.Values.Where(static x => x.Type == "material" && File.Exists(x.FullPath)))
         {
             var texList = new List<string>();
+            var guidList = new List<string>();
             foreach (string raw in File.ReadAllLines(e.FullPath, Encoding.UTF8))
             {
                 string l = raw.Trim();
@@ -177,8 +180,20 @@ internal static class OptimizationAnalyzer
                     string tok = l[start..].Split(new[] { ' ', '\t', '"', '\'' }, StringSplitOptions.RemoveEmptyEntries)[0].Replace('\\', '/');
                     if (!texList.Contains(tok, StringComparer.OrdinalIgnoreCase)) texList.Add(tok);
                 }
+                // Match GUID-based material texture bindings (e.g. `texture: <guid>`, `normal_texture: <guid>`).
+                int colon = l.IndexOf(':');
+                if (colon > 0 && l[..colon].Contains("texture", StringComparison.OrdinalIgnoreCase))
+                {
+                    string val = l[(colon + 1)..].Trim().Split(new[] { ' ', '\t', '"', '\'' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+                    if (Guid.TryParse(val, out Guid parsedGuid))
+                    {
+                        string gNorm = parsedGuid.ToString("D").ToLowerInvariant();
+                        if (!guidList.Contains(gNorm, StringComparer.OrdinalIgnoreCase)) guidList.Add(gNorm);
+                    }
+                }
             }
             matTexRels[e.Guid] = texList;
+            matTexGuids[e.Guid] = guidList;
         }
 
         // Content-addressed closure digest detects same-mtime content mutations deterministically (Spec 0378 R1).
@@ -200,6 +215,7 @@ internal static class OptimizationAnalyzer
             TriggerZoneGuids = zoneGuids,
             TransparentMaterialGuids = transparentMats,
             MaterialTextureRels = matTexRels,
+            MaterialTextureGuids = matTexGuids,
             InputClosureSha256 = closureSha,
         });
     }
@@ -326,6 +342,10 @@ internal static class OptimizationAnalyzer
                     {
                         if (g.CatalogByRel.TryGetValue(rel, out CatalogAssetEntry? te)) reachable.Add(te.Guid);
                     }
+                }
+                if (g.MaterialTextureGuids.TryGetValue(n.MaterialGuid, out List<string>? texGuids))
+                {
+                    foreach (string tg in texGuids) reachable.Add(tg);
                 }
             }
         }

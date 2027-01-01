@@ -188,8 +188,9 @@ public static class OptimizationPipeline
                 PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(optDir, "optimization_state.json"), JsonSerializer.Serialize(stateDoc, IndentedJson) + "\n");
                 PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(optDir, "optimization_report.json"), JsonSerializer.Serialize(report, IndentedJson) + "\n");
 
-                // Register optimization_state.json in runtimeData so packaging remains self-describing.
+                // Register optimization_state.json in both atlantis.project.json runtimeData and Windows Launcher.csproj Content so both targets package it.
                 EnsureRuntimeDataEntry(Path.Combine(stagingDir, "atlantis.project.json"), "gameplay/optimization/optimization_state.json");
+                EnsureLauncherContentEntry(stagingDir, "gameplay/optimization/optimization_state.json");
             }
 
             if (cacheEntryDir is not null && !opts.DisableAll)
@@ -412,6 +413,14 @@ public static class OptimizationPipeline
                 { ok = false; errors.Add($"Material '{kv.Key}' references missing texture '{texRel}'."); }
             }
         }
+        foreach (var kv in g.MaterialTextureGuids)
+        {
+            foreach (string texGuid in kv.Value)
+            {
+                if (!g.CatalogByGuid.TryGetValue(texGuid, out CatalogAssetEntry? te) || !File.Exists(te.FullPath))
+                { ok = false; errors.Add($"Material '{kv.Key}' references missing texture GUID '{texGuid}'."); }
+            }
+        }
         return ok;
     }
 
@@ -444,6 +453,26 @@ public static class OptimizationPipeline
             foreach (string s in existing) sortedArr.Add(s);
             obj["runtimeData"] = sortedArr;
             PrototypeSceneIngestor.WriteUtf8Lf(projJsonPath, obj.ToJsonString(IndentedJson) + "\n");
+        }
+    }
+
+    private static void EnsureLauncherContentEntry(string stagingDir, string relPath)
+    {
+        string launcherDir = Path.Combine(stagingDir, "src", "Launcher");
+        if (!Directory.Exists(launcherDir)) return;
+        foreach (string csproj in Directory.GetFiles(launcherDir, "*.csproj"))
+        {
+            string xml = File.ReadAllText(csproj, Encoding.UTF8);
+            if (xml.Contains(relPath, StringComparison.Ordinal)) continue;
+            string item =
+                $"    <Content Include=\"../../{relPath}\"\n" +
+                $"             Link=\"{relPath}\"\n" +
+                $"             CopyToOutputDirectory=\"Always\"\n" +
+                $"             CopyToPublishDirectory=\"Always\" />\n";
+            int closeIdx = xml.IndexOf("</ItemGroup>", StringComparison.Ordinal);
+            if (closeIdx < 0) continue;
+            string updated = xml[..closeIdx] + item + xml[closeIdx..];
+            PrototypeSceneIngestor.WriteUtf8Lf(csproj, updated.Replace("\r\n", "\n"));
         }
     }
 
