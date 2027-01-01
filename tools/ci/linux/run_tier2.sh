@@ -4,6 +4,7 @@ set -euo pipefail
 # Tier 2 Linux CI: Headless Vulkan + Fatal VVL on Mesa lavapipe, DISPLAY unset (Spec 0333 R2).
 BUILD_DIR="${1:?usage: run_tier2.sh <debug-build-dir> [artifact-dir]}"
 ARTIFACT_DIR="${2:-${BUILD_DIR}/ci-artifacts/tier2}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
 unset DISPLAY WAYLAND_DISPLAY
 export ATLANTIS_VVL_FATAL=1
@@ -112,5 +113,10 @@ ctest --test-dir "${BUILD_DIR}" --output-on-failure \
 echo "=== 8. Atlantis.Mcp live integration on integrated_showcase_demo ==="
 ctest --test-dir "${BUILD_DIR}" --output-on-failure \
   -R "^mcp: live integration on integrated_showcase_demo$"
+
+echo "=== 9. GI Algorithm Reference smoke (Fatal VVL on lavapipe, Spec 0371) ==="
+python3 "${REPO_ROOT}/tools/perf/gi_reference/run.py" \
+  --build-dir "${BUILD_DIR}" --config "" --profile smoke \
+  --out "${ARTIFACT_DIR}/gi-reference"
 
 echo "=== Tier 2 passed (VVL = 0) ==="
