@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import pathlib
 import platform
@@ -38,25 +39,44 @@ def load_p3_config(path: pathlib.Path) -> dict:
     return cfg
 
 
-def compute_paired_gain(groups: list[tuple[float, float]]) -> dict:
-    """Compute per-group paired (base - cand) / base improvements, median, and consistency count."""
+def _is_pos_finite(v: object) -> bool:
+    try:
+        fv = float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(fv) and fv > 0.0
+
+
+def compute_paired_gain(groups: list[tuple[float, float]], min_improvement_pct: float | None = None) -> dict:
+    """Compute per-group paired (base - cand) / base improvements, median, and threshold consistency (Spec 0384 R2 / B5)."""
     if not groups:
-        return {"groups": 0, "groupImprovementsPct": [], "medianImprovementPct": None, "consistentGroups": 0, "maxRegressionPct": None}
+        return {
+            "groups": 0,
+            "rawGroups": [],
+            "groupImprovementsPct": [],
+            "medianImprovementPct": None,
+            "consistentGroups": 0,
+            "groupsMeetingThreshold": 0,
+            "maxRegressionPct": None,
+        }
     improvements: list[float] = []
     for base_val, cand_val in groups:
-        if base_val <= 0.0:
-            raise ValueError(f"Paired baseline value must be > 0 (got {base_val}).")
-        improvements.append(((base_val - cand_val) / base_val) * 100.0)
+        if not _is_pos_finite(base_val) or not _is_pos_finite(cand_val):
+            raise ValueError(f"Paired values must be positive and finite (got baseline={base_val}, candidate={cand_val}).")
+        improvements.append(((float(base_val) - float(cand_val)) / float(base_val)) * 100.0)
     med = statistics.median(improvements)
     consistent = sum(1 for pct in improvements if pct > 0.0)
+    thresh = 0.0 if min_improvement_pct is None else float(min_improvement_pct)
+    meeting = sum(1 for pct in improvements if pct >= thresh) if min_improvement_pct is not None else consistent
     worst_delta = min(improvements)
     max_reg = max(0.0, -worst_delta)
     return {
         "groups": len(groups),
-        "rawGroups": [{"baseline": round(a, 6), "candidate": round(b, 6)} for a, b in groups],
+        "rawGroups": [{"baseline": round(float(a), 6), "candidate": round(float(b), 6)} for a, b in groups],
         "groupImprovementsPct": [round(x, 4) for x in improvements],
         "medianImprovementPct": round(med, 4),
         "consistentGroups": consistent,
+        "groupsMeetingThreshold": meeting,
         "maxRegressionPct": round(max_reg, 4),
     }
 
@@ -102,14 +122,17 @@ def evaluate_soak_drift(
     max_rss_drift_pct: float = 5.0,
     p95_budget_ms: float | None = None,
     p99_budget_ms: float | None = None,
+    window_minutes: float = 5.0,
+    require_resident: bool = True,
 ) -> dict:
-    """Compare first vs last soak window P95 frame time & median RSS; track fullDurationMet honestly."""
+    """Compare first vs last monotonic soak window P95 & RSS; reject zero/missing/non-resident samples (Spec 0384 R2 / M3)."""
     errors: list[str] = []
     if len(samples) < 2:
         return {
             "ok": False,
             "windowDriftOk": False,
             "fullDurationMet": False,
+            "residentSingleProcess": False,
             "durationMinutes": round(duration_minutes, 4),
             "requiredMinutes": required_minutes,
             "sampleCount": len(samples),
@@ -120,16 +143,52 @@ def evaluate_soak_drift(
     if crashes > 0:
         errors.append(f"Soak observed {crashes} non-zero exits.")
 
-    win = max(1, len(samples) // 3)
-    first_w = samples[:win]
-    last_w = samples[-win:]
+    # Reject zero, negative, or non-finite frameP95Ms/frameP99Ms/peakWorkingSetBytes (M3).
+    for idx, s in enumerate(samples):
+        if not _is_pos_finite(s.get("frameP95Ms")):
+            errors.append(f"Soak sample #{idx + 1} has invalid/non-positive frameP95Ms ({s.get('frameP95Ms')}).")
+        if not _is_pos_finite(s.get("frameP99Ms")):
+            errors.append(f"Soak sample #{idx + 1} has invalid/non-positive frameP99Ms ({s.get('frameP99Ms')}).")
+        if not _is_pos_finite(s.get("peakWorkingSetBytes")):
+            errors.append(f"Soak sample #{idx + 1} has invalid/non-positive peakWorkingSetBytes ({s.get('peakWorkingSetBytes')}).")
+
+    resident = all(s.get("residentSingleProcess", False) is True for s in samples)
+    if require_resident and not resident:
+        errors.append("Soak samples are not from a single-process resident run (residentSingleProcess != true).")
+
+    if errors:
+        return {
+            "ok": False,
+            "windowDriftOk": False,
+            "fullDurationMet": duration_minutes + 1e-6 >= required_minutes,
+            "residentSingleProcess": resident,
+            "durationMinutes": round(duration_minutes, 4),
+            "requiredMinutes": required_minutes,
+            "sampleCount": len(samples),
+            "crashes": crashes,
+            "errors": errors,
+            "samples": samples,
+        }
+
+    # Split first/last windows by monotonic elapsedSec (>= 2*window_minutes) when timestamps exist, else first/last third.
+    has_ts = all(_is_pos_finite(s.get("elapsedSec")) for s in samples)
+    win_sec = max(1.0, float(window_minutes) * 60.0)
+    if has_ts and float(samples[-1]["elapsedSec"]) >= 2.0 * win_sec:
+        total_sec = float(samples[-1]["elapsedSec"])
+        first_w = [s for s in samples if float(s["elapsedSec"]) <= win_sec] or samples[:1]
+        last_w = [s for s in samples if float(s["elapsedSec"]) >= total_sec - win_sec] or samples[-1:]
+    else:
+        win = max(1, len(samples) // 3)
+        first_w = samples[:win]
+        last_w = samples[-win:]
+
     first_p95 = statistics.median(float(s["frameP95Ms"]) for s in first_w)
     last_p95 = statistics.median(float(s["frameP95Ms"]) for s in last_w)
     first_rss = statistics.median(float(s["peakWorkingSetBytes"]) for s in first_w)
     last_rss = statistics.median(float(s["peakWorkingSetBytes"]) for s in last_w)
 
-    p95_drift = ((last_p95 - first_p95) / first_p95 * 100.0) if first_p95 > 0.0 else 0.0
-    rss_drift = ((last_rss - first_rss) / first_rss * 100.0) if first_rss > 0.0 else 0.0
+    p95_drift = (last_p95 - first_p95) / first_p95 * 100.0
+    rss_drift = (last_rss - first_rss) / first_rss * 100.0
 
     if p95_drift > max_p95_drift_pct:
         errors.append(f"Soak P95 drifted +{p95_drift:.2f}% > {max_p95_drift_pct:.2f}%.")
@@ -150,10 +209,11 @@ def evaluate_soak_drift(
         "ok": window_ok and full_met,
         "windowDriftOk": window_ok,
         "fullDurationMet": full_met,
+        "residentSingleProcess": resident,
         "durationMinutes": round(duration_minutes, 4),
         "requiredMinutes": required_minutes,
         "sampleCount": len(samples),
-        "windowSize": win,
+        "windowSize": len(first_w),
         "firstWindowP95Ms": round(first_p95, 4),
         "lastWindowP95Ms": round(last_p95, 4),
         "p95DriftPct": round(p95_drift, 4),
@@ -210,14 +270,33 @@ def check_package_closure(
     }
 
 
+def evaluate_hr1k_workload_report(doc: dict, required_units: int = 1000) -> tuple[bool, list[str]]:
+    """Validate live HR-1K sustained 301..900 window telemetry with real GPU binding (Spec 0384 R2/R3 M2)."""
+    errs: list[str] = []
+    if doc.get("schema") != "atlantis.workload_telemetry/1":
+        errs.append(f"Unexpected workload telemetry schema '{doc.get('schema')}'.")
+    if doc.get("gpuTelemetryAvailable") is not True:
+        errs.append("HR-1K workload telemetry lacks live GPU context (gpuTelemetryAvailable != true).")
+    if int(doc.get("windowTicksChecked", 0)) < 600:
+        errs.append(f"HR-1K sustained 301..900 window checked only {doc.get('windowTicksChecked', 0)}/600 ticks.")
+    for fld in ("minLogicalActive301To900", "minSceneBound301To900", "minSubmittedActors301To900"):
+        val = doc.get(fld)
+        if val is None or int(val) < required_units:
+            errs.append(f"HR-1K {fld}={val} < required {required_units}.")
+    return len(errs) == 0, errs
+
+
 def evaluate_device_verdicts(device_id: str, cfg: dict, evidence: dict) -> dict:
-    """Compute the 3 strictly separated BR-P3 verdicts for one device without conflation or extrapolation."""
+    """Compute the 3 strictly separated BR-P3 verdicts with zero missing-evidence pass paths (Spec 0384 R2 / B5)."""
     dev_cfg = cfg["devices"][device_id]
     pair_cfg = cfg["pairedBenchmark"]
-    ls_cfg = cfg["launchAndSoak"]
     p95_budget = 1000.0 / float(dev_cfg["targetFps"])
     p99_budget = float(dev_cfg["frameP99BudgetMs"])
     max_reg = float(pair_cfg["maxRegressionPct"])
+    req_groups = int(pair_cfg["groups"])
+    min_cons = int(pair_cfg["minConsistentGroups"])
+    opt_thresh = float(pair_cfg["autoOptMinImprovementPct"])
+    mig_thresh = float(pair_cfg["migrationMinImprovementPct"])
 
     blocked_reason = evidence.get("blockedReason")
     if blocked_reason:
@@ -238,8 +317,19 @@ def evaluate_device_verdicts(device_id: str, cfg: dict, evidence: dict) -> dict:
         nd_failures.append("Relocated package closure failed.")
     if evidence.get("vvlErrors", 1) != 0:
         nd_failures.append(f"Validation build reported VVL errors ({evidence.get('vvlErrors')}).")
+    vvl_confirmed = evidence.get("vvlLoadedConfirmed")
+    if vvl_confirmed is False:
+        nd_failures.append("Vulkan Validation Layers were not confirmed loaded during Validation run.")
+    elif vvl_confirmed is not True:
+        nd_inconclusive.append("Missing vvlLoadedConfirmed evidence.")
     if not evidence.get("visualParityPassed", False):
         nd_failures.append("Visual SSIM/MAE gate failed.")
+
+    hr1k_wl_ok = evidence.get("hr1kWorkloadPassed")
+    if hr1k_wl_ok is False:
+        nd_failures.append("HR-1K sustained 301..900 concurrent unit & live GPU telemetry gate failed.")
+    elif hr1k_wl_ok is not True:
+        nd_inconclusive.append("Missing live HR-1K 301..900 workload telemetry evidence.")
 
     workloads = evidence.get("timingWorkloads", {})
     for wl in ("hr_play", "hr_1k"):
@@ -249,15 +339,18 @@ def evaluate_device_verdicts(device_id: str, cfg: dict, evidence: dict) -> dict:
             continue
         n1_p95s = wdata.get("n1GroupFrameP95Ms", [])
         n1_p99s = wdata.get("n1GroupFrameP99Ms", [])
-        if len(n1_p95s) < int(pair_cfg["groups"]):
-            nd_inconclusive.append(f"Workload '{wl}' has {len(n1_p95s)} < {pair_cfg['groups']} timing groups.")
+        if len(n1_p95s) < req_groups or len(n1_p99s) < req_groups or len(n1_p95s) != len(n1_p99s):
+            nd_inconclusive.append(f"Workload '{wl}' has incomplete timing groups (P95={len(n1_p95s)}, P99={len(n1_p99s)}, need {req_groups}).")
             continue
-        p95_pass = sum(1 for v in n1_p95s if v <= p95_budget)
-        p99_pass = sum(1 for v in n1_p99s if v <= p99_budget)
-        if p95_pass < int(pair_cfg["minConsistentGroups"]):
-            nd_failures.append(f"{wl} N1 P95 met budget in {p95_pass}/{len(n1_p95s)} groups (budget {p95_budget:.3f}ms).")
-        if p99_pass < int(pair_cfg["minConsistentGroups"]):
-            nd_failures.append(f"{wl} N1 P99 met budget in {p99_pass}/{len(n1_p99s)} groups (budget {p99_budget:.3f}ms).")
+        if not all(_is_pos_finite(v) for v in n1_p95s) or not all(_is_pos_finite(v) for v in n1_p99s):
+            nd_failures.append(f"Workload '{wl}' contains non-positive or non-finite frame timing samples.")
+            continue
+        # Per-group joint (P95 <= budget AND P99 <= budget) intersection count (B5).
+        joint_pass = sum(1 for p95, p99 in zip(n1_p95s, n1_p99s) if float(p95) <= p95_budget and float(p99) <= p99_budget)
+        if joint_pass < min_cons:
+            nd_failures.append(
+                f"{wl} N1 met joint (P95<={p95_budget:.3f}ms && P99<={p99_budget:.3f}ms) in {joint_pass}/{len(n1_p95s)} groups (need >= {min_cons})."
+            )
 
     launch = evidence.get("launch")
     if not launch:
@@ -270,6 +363,8 @@ def evaluate_device_verdicts(device_id: str, cfg: dict, evidence: dict) -> dict:
         nd_inconclusive.append("Soak measurements missing.")
     elif not soak.get("windowDriftOk"):
         nd_failures.append("Soak stability gate failed: " + "; ".join(soak.get("errors", [])))
+    elif soak.get("residentSingleProcess") is not True:
+        nd_failures.append("Soak was not executed as a single-process resident run.")
     elif not soak.get("fullDurationMet"):
         nd_inconclusive.append(
             f"Soak smoke passed drift ({soak.get('durationMinutes')}m) but full {soak.get('requiredMinutes')}m window is required for release PASS."
@@ -280,7 +375,7 @@ def evaluate_device_verdicts(device_id: str, cfg: dict, evidence: dict) -> dict:
     elif nd_inconclusive:
         nd_verdict = {"status": "INCONCLUSIVE", "reason": "; ".join(nd_inconclusive)}
     else:
-        nd_verdict = {"status": "PASS", "reason": f"{device_id} relocated delivery, VVL=0, visual SSIM/MAE, frame budgets, launch & full soak all passed."}
+        nd_verdict = {"status": "PASS", "reason": f"{device_id} relocated delivery, VVL=0 confirmed, HR-1K telemetry, visual SSIM/MAE, joint frame budgets, launch & full resident soak all passed."}
 
     # --- Verdict 2: auto_opt_effective ---
     ao_failures: list[str] = []
@@ -289,28 +384,44 @@ def evaluate_device_verdicts(device_id: str, cfg: dict, evidence: dict) -> dict:
         ao_failures.append("N0 vs N1 semantic parity failed.")
     if not evidence.get("visualParityPassed", False):
         ao_failures.append("N0 vs N1 visual parity failed.")
+    if evidence.get("o1EnabledInN1") is False:
+        ao_failures.append("O1 optimization toggle is disabled in packaged N1 (o1EnabledInN1=false).")
 
     opt_paired = evidence.get("autoOptPaired")
-    if not opt_paired or opt_paired.get("groups", 0) < int(pair_cfg["groups"]):
+    if not opt_paired or opt_paired.get("groups", 0) < req_groups:
         ao_inconclusive.append("Insufficient paired N0 vs N1 groups for auto_opt_effective.")
     else:
-        med = float(opt_paired["medianImprovementPct"])
-        cons = int(opt_paired["consistentGroups"])
-        if med < float(pair_cfg["autoOptMinImprovementPct"]):
-            ao_failures.append(f"Primary bottleneck median improvement {med:.2f}% < {pair_cfg['autoOptMinImprovementPct']:.1f}%.")
-        if cons < int(pair_cfg["minConsistentGroups"]):
-            ao_failures.append(f"Only {cons}/{opt_paired['groups']} paired groups improved (need >= {pair_cfg['minConsistentGroups']}).")
+        raw_g = opt_paired.get("rawGroups")
+        imps = opt_paired.get("groupImprovementsPct")
+        if not isinstance(raw_g, list) or len(raw_g) < req_groups:
+            ao_inconclusive.append("autoOptPaired missing raw per-group N0/N1 baseline/candidate values.")
+        else:
+            try:
+                re_opt = compute_paired_gain([(float(x["baseline"]), float(x["candidate"])) for x in raw_g], min_improvement_pct=opt_thresh)
+                med = float(re_opt["medianImprovementPct"])
+                meeting = int(re_opt["groupsMeetingThreshold"])
+                if med < opt_thresh:
+                    ao_failures.append(f"Primary bottleneck median improvement {med:.2f}% < {opt_thresh:.1f}%.")
+                if meeting < min_cons:
+                    ao_failures.append(f"Only {meeting}/{re_opt['groups']} paired groups met >= {opt_thresh:.1f}% improvement (need >= {min_cons}).")
+            except Exception as exc:
+                ao_failures.append(f"Invalid autoOptPaired raw groups: {exc}")
+        _ = imps
 
-    # Enforce <= 5% non-regression across package bytes, peak RSS, launch, and live GPU frame P95.
+    # Require ALL secondary metrics explicitly present (None -> INCONCLUSIVE) and <= 5% regression (B5).
     for key, label in (
         ("packageSizeRegressionPct", "package size"),
         ("peakRssRegressionPct", "peak RSS"),
         ("liveFrameP95RegressionPct", "live HR-1K frame P95"),
     ):
         val = evidence.get(key)
-        if val is not None and float(val) > max_reg:
+        if val is None or not math.isfinite(float(val)):
+            ao_inconclusive.append(f"Missing secondary metric '{label}' ({key}).")
+        elif float(val) > max_reg:
             ao_failures.append(f"N1 {label} regressed +{float(val):.2f}% > {max_reg:.1f}%.")
-    if launch and not launch.get("ok"):
+    if not launch:
+        ao_inconclusive.append("Missing secondary launch regression evidence.")
+    elif not launch.get("ok"):
         ao_failures.append("N1 launch regressed > 5%.")
 
     if ao_failures:
@@ -322,7 +433,7 @@ def evaluate_device_verdicts(device_id: str, cfg: dict, evidence: dict) -> dict:
             "status": "PASS",
             "reason": (
                 f"Pre-registered {dev_cfg['primaryBottleneckMetric']} improved {opt_paired['medianImprovementPct']:.2f}% "
-                f"({opt_paired['consistentGroups']}/{opt_paired['groups']} groups), zero semantic/visual/secondary regressions."
+                f"with >= {min_cons}/{opt_paired['groups']} groups meeting >= {opt_thresh:.1f}%, zero semantic/visual/secondary regressions."
             ),
         }
 
@@ -330,26 +441,38 @@ def evaluate_device_verdicts(device_id: str, cfg: dict, evidence: dict) -> dict:
     mig = evidence.get("migrationPaired")
     if mig is None:
         mg_verdict = {"status": "INCOMPARABLE", "reason": "No comparable same-device paired browser Three.js (T) vs N1 timing data provided."}
+    elif not evidence.get("semanticParityPassed", False) or not evidence.get("visualParityPassed", False):
+        mg_verdict = {"status": "FAIL", "reason": "Migration gain invalidated because semantic or visual parity failed."}
     elif not mig.get("comparable", False):
         mg_verdict = {"status": "INCOMPARABLE", "reason": mig.get("reason", "T and N1 measurement conditions are not comparable.")}
-    elif mig.get("hr1k", {}).get("groups", 0) < int(pair_cfg["groups"]):
-        mg_verdict = {"status": "INCONCLUSIVE", "reason": "Insufficient paired T vs N1 groups."}
     else:
-        hr1k = mig["hr1k"]
-        hr_play_reg = float(mig.get("hrPlayRegressionPct", 0.0))
-        med = float(hr1k["medianImprovementPct"])
-        cons = int(hr1k["consistentGroups"])
-        errs: list[str] = []
-        if med < float(pair_cfg["migrationMinImprovementPct"]):
-            errs.append(f"T->N1 HR-1K median gain {med:.2f}% < {pair_cfg['migrationMinImprovementPct']:.1f}%.")
-        if cons < int(pair_cfg["minConsistentGroups"]):
-            errs.append(f"Only {cons}/{hr1k['groups']} T->N1 groups improved (need >= {pair_cfg['minConsistentGroups']}).")
-        if hr_play_reg > max_reg:
-            errs.append(f"HR-Play regressed +{hr_play_reg:.2f}% > {max_reg:.1f}%.")
-        if errs:
-            mg_verdict = {"status": "FAIL", "reason": "; ".join(errs)}
+        hr1k = mig.get("hr1k") or {}
+        raw_g = hr1k.get("rawGroups")
+        hr_play_reg = mig.get("hrPlayRegressionPct")
+        if hr1k.get("groups", 0) < req_groups or not isinstance(raw_g, list) or len(raw_g) < req_groups:
+            mg_verdict = {"status": "INCONCLUSIVE", "reason": "Missing raw per-group T vs N1 timing samples for HR-1K migration verdict."}
+        elif hr_play_reg is None or not math.isfinite(float(hr_play_reg)):
+            mg_verdict = {"status": "INCONCLUSIVE", "reason": "Missing explicit hrPlayRegressionPct secondary metric for migration verdict."}
         else:
-            mg_verdict = {"status": "PASS", "reason": f"Comparable T->N1 HR-1K gain {med:.2f}% ({cons}/{hr1k['groups']} groups), HR-Play within budget."}
+            errs: list[str] = []
+            try:
+                re_mig = compute_paired_gain([(float(x["baseline"]), float(x["candidate"])) for x in raw_g], min_improvement_pct=mig_thresh)
+                med = float(re_mig["medianImprovementPct"])
+                meeting = int(re_mig["groupsMeetingThreshold"])
+                if med < mig_thresh:
+                    errs.append(f"T->N1 HR-1K median gain {med:.2f}% < {mig_thresh:.1f}%.")
+                if meeting < min_cons:
+                    errs.append(f"Only {meeting}/{re_mig['groups']} T->N1 groups met >= {mig_thresh:.1f}% gain (need >= {min_cons}).")
+            except Exception as exc:
+                errs.append(f"Invalid migration rawGroups: {exc}")
+                med = 0.0
+                meeting = 0
+            if float(hr_play_reg) > max_reg:
+                errs.append(f"HR-Play regressed +{float(hr_play_reg):.2f}% > {max_reg:.1f}%.")
+            if errs:
+                mg_verdict = {"status": "FAIL", "reason": "; ".join(errs)}
+            else:
+                mg_verdict = {"status": "PASS", "reason": f"Comparable T->N1 HR-1K gain {med:.2f}% ({meeting}/{len(raw_g)} groups >= {mig_thresh:.1f}%), HR-Play within budget."}
 
     return {
         "device": device_id,
@@ -432,10 +555,13 @@ def probe_android_a1(sdk_dir: pathlib.Path, project_dir: pathlib.Path, work_dir:
             "adbPath": adb,
             "onlineDevices": [],
         }
+    # Probe never runs live adb install/launch/capture; always keep A1 explicitly BLOCKED instead of falling into empty-evidence FAIL (M4).
+    if apk_build_status != "Build PASS":
+        reason = f"Android device(s) {devices} detected, but live A1 runner requires prebuilt Android APK ({apk_build_status}: {apk_reason})."
+    else:
+        reason = f"Android device(s) {devices} detected and APK {apk_build_status}, but live A1 adb execution runner was not executed."
     return {
-        "blockedReason": f"Android device(s) {devices} detected, but live A1 runner requires prebuilt Android APK ({apk_build_status}: {apk_reason})."
-        if apk_build_status != "Build PASS"
-        else None,
+        "blockedReason": reason,
         "apkBuildStatus": apk_build_status,
         "apkBuildReason": apk_reason,
         "adbPath": adb,
@@ -477,6 +603,11 @@ def _run_harbor_live(
     timing_json: pathlib.Path | None = None,
     captures: list[tuple[int, pathlib.Path]] | None = None,
     max_frames: int | None = None,
+    schedule_path: pathlib.Path | None = None,
+    soak_cycles: int | None = None,
+    soak_seconds: float | None = None,
+    soak_report: pathlib.Path | None = None,
+    timeout: int = 240,
 ) -> subprocess.CompletedProcess:
     cmd = [
         str(exe_path),
@@ -491,6 +622,8 @@ def _run_harbor_live(
     ]
     if workload:
         cmd.extend(["--workload", workload])
+    if schedule_path is not None:
+        cmd.extend(["--schedule", str(schedule_path)])
     run_env = dict(env)
     if validation:
         run_env["VK_LOADER_DEBUG"] = "layer"
@@ -505,9 +638,15 @@ def _run_harbor_live(
         cmd.extend(["--timing-json", str(timing_json)])
     if max_frames is not None:
         cmd.extend(["--max-frames", str(max_frames)])
+    if soak_cycles is not None and soak_cycles > 0:
+        cmd.extend(["--soak-cycles", str(soak_cycles)])
+    if soak_seconds is not None and soak_seconds > 0.0:
+        cmd.extend(["--soak-seconds", f"{soak_seconds:.3f}"])
+    if soak_report is not None:
+        cmd.extend(["--soak-report", str(soak_report)])
     for tick, png_path in captures or []:
         cmd.extend(["--capture-frame", f"{tick}:{png_path}"])
-    return _run_checked(cmd, cwd=cwd, env=run_env, timeout=240)
+    return _run_checked(cmd, cwd=cwd, env=run_env, timeout=timeout)
 
 
 def _run_cli_json(cli_dll: pathlib.Path, args: list[str]) -> tuple[int, dict]:
@@ -640,11 +779,31 @@ def run_live_campaign(args: argparse.Namespace) -> int:
             window_size=int(cfg["visualGate"]["ssimWindowSize"]),
             diff_dir=diff_dir,
             diff_gain=int(cfg["visualGate"]["diffAmplifyGain"]),
+            expected_ticks=ticks,
         )
         (vis_dir / "visual_parity_report.json").write_text(json.dumps(vrep, indent=2) + "\n", encoding="utf-8")
         visual_reports[wl_key] = vrep
 
     visual_ok = all(r["ok"] for r in visual_reports.values())
+    hr1k_wl_doc = json.loads((out_dir / "parity" / "hr_1k_n1.workload.json").read_text(encoding="utf-8"))
+    hr1k_wl_ok, hr1k_wl_errs = evaluate_hr1k_workload_report(
+        hr1k_wl_doc, int(cfg["workloads"]["hr_1k"]["requiredConcurrentUnits"])
+    )
+    (out_dir / "parity" / "vvl_summary.json").write_text(
+        json.dumps(
+            {
+                "schema": "atlantis.p3_vvl_summary/1",
+                "vvlErrors": vvl_errors,
+                "vvlLoadedConfirmed": vvl_loaded_any,
+                "hr1kWorkloadPassed": hr1k_wl_ok,
+                "hr1kWorkloadErrors": hr1k_wl_errs,
+                "goldenHrPlaySweepDigest": json.loads((harbor_proto / "golden_traces" / "SweepAlt.trace.json").read_text(encoding="utf-8"))["finalDigest"],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
     # 4. Timing build (--no-validation): paired interleaved N0 vs N1 groups for live GameHost & O1 gameplay kernel.
     orders = cfg["pairedBenchmark"]["interleaveOrders"]
@@ -683,19 +842,24 @@ def run_live_campaign(args: argparse.Namespace) -> int:
                 p95_med = statistics.median(float(x["frameP95Ms"]) for x in run_timings)
                 p99_med = statistics.median(float(x["frameP99Ms"]) for x in run_timings)
                 rss_med = int(statistics.median(int(x["peakWorkingSetBytes"]) for x in run_timings))
-                # Paired O1 gameplay-step kernel timing in the exact same interleaved order.
-                o1_args = ["optimize-bench-o1", "--project", str(n0_proj), "--kernel", arm.lower(), "--policy", "SweepAlt", "--warmup", "5", "--runs", "11"]
+                # Paired gameplay-step kernel timing against each arm's ACTUAL packaged project (--kernel auto, Spec 0384 R1 / B2).
+                arm_proj = n0_proj if arm == "N0" else n1_proj
+                o1_args = ["optimize-bench-o1", "--project", str(arm_proj), "--kernel", "auto", "--policy", "SweepAlt", "--warmup", "5", "--runs", "11"]
                 if wl_arg:
                     o1_args.extend(["--workload", wl_arg])
                 rc_o1, o1_res = _run_cli_json(cli_dll, o1_args)
                 if rc_o1 != 0:
                     raise RuntimeError(f"optimize-bench-o1 failed ({wl_key} {arm}): {o1_res}")
+                expected_o1 = arm == "N1"
+                if bool(o1_res["data"].get("useOptimizedKernel")) != expected_o1:
+                    raise RuntimeError(f"Package O1 state mismatch on {arm}: expected useOptimizedKernel={expected_o1}, got {o1_res['data']}")
                 o1_p50 = float(o1_res["data"]["p50Ms"])
                 grp_rec["arms"][arm] = {
                     "frameP95Ms": round(p95_med, 4),
                     "frameP99Ms": round(p99_med, 4),
                     "peakWorkingSetBytes": rss_med,
                     "gameplayStepP50Ms": round(o1_p50, 4),
+                    "useOptimizedKernel": bool(o1_res["data"]["useOptimizedKernel"]),
                     "maxAllocBytes": int(o1_res["data"]["maxAllocBytes"]),
                     "runs": run_timings,
                 }
@@ -717,8 +881,10 @@ def run_live_campaign(args: argparse.Namespace) -> int:
             "n1GroupFrameP95Ms": g_n1_p95,
             "n0GroupFrameP99Ms": g_n0_p99,
             "n1GroupFrameP99Ms": g_n1_p99,
+            "n0GroupPeakRssBytes": [g["arms"]["N0"]["peakWorkingSetBytes"] for g in raw_groups],
+            "n1GroupPeakRssBytes": [g["arms"]["N1"]["peakWorkingSetBytes"] for g in raw_groups],
             "liveFrameP95Paired": compute_paired_gain(list(zip(g_n0_p95, g_n1_p95))),
-            "gameplayStepPaired": compute_paired_gain(o1_groups),
+            "gameplayStepPaired": compute_paired_gain(o1_groups, min_improvement_pct=float(cfg["pairedBenchmark"]["autoOptMinImprovementPct"])),
             "groups": raw_groups,
         }
         (wl_perf_dir / "summary.json").write_text(json.dumps(wl_summary, indent=2) + "\n", encoding="utf-8")
@@ -756,43 +922,52 @@ def run_live_campaign(args: argparse.Namespace) -> int:
     launch_eval = evaluate_launch_drift(cold_n0, cold_n1, warm_n0, warm_n1, float(cfg["launchAndSoak"]["maxLaunchRegressionPct"]), launch_runs)
     (launch_dir / "launch_summary.json").write_text(json.dumps(launch_eval, indent=2) + "\n", encoding="utf-8")
 
-    # 6. Soak stability window on relocated N1 HR-1K.
+    # 6. Single-process resident soak stability window on relocated N1 HR-1K (Spec 0384 R2 / M3).
     soak_dir = out_dir / "perf" / "soak"
     soak_dir.mkdir(parents=True, exist_ok=True)
     soak_target_sec = max(0.0, float(args.soak_minutes) * 60.0)
-    soak_samples: list[dict] = []
+    soak_replay = soak_dir / "harbor_resident_soak.replay.json"
+    _write_replay_file(soak_replay, proj_meta["entrySceneGuid"], 100_000_000)
+    soak_raw_path = soak_dir / "resident_soak_raw.json"
     soak_start = time.monotonic()
-    cycle = 0
-    while cycle < 4 or (time.monotonic() - soak_start) < soak_target_sec:
-        cycle += 1
-        tj = soak_dir / f"cycle_{cycle:04d}.timing.json"
-        r = _run_harbor_live(exe_n1, relocated_cwd, rel_env, replay_path, res_w1, "SweepAlt", "hr_1k", validation=False, timing_json=tj)
-        td = json.loads(tj.read_text(encoding="utf-8")) if tj.exists() else {}
-        soak_samples.append({
-            "cycle": cycle,
-            "elapsedSec": round(time.monotonic() - soak_start, 2),
-            "exitCode": r.returncode,
-            "frameP50Ms": float(td.get("frameP50Ms", 0.0)),
-            "frameP95Ms": float(td.get("frameP95Ms", 0.0)),
-            "frameP99Ms": float(td.get("frameP99Ms", 0.0)),
-            "peakWorkingSetBytes": int(td.get("peakWorkingSetBytes", 0)),
-            "gcGen2Collections": int(td.get("gcGen2Collections", 0)),
-        })
-        if r.returncode != 0:
-            break
+    soak_proc = _run_harbor_live(
+        exe_n1,
+        relocated_cwd,
+        rel_env,
+        soak_replay,
+        res_w1,
+        "SweepAlt",
+        "hr_1k",
+        validation=False,
+        soak_cycles=4,
+        soak_seconds=soak_target_sec,
+        soak_report=soak_raw_path,
+        timeout=max(600, int(soak_target_sec) + 300),
+    )
     soak_elapsed_min = (time.monotonic() - soak_start) / 60.0
+    if soak_proc.returncode != 0 or not soak_raw_path.exists():
+        soak_samples = [{"cycle": 1, "exitCode": soak_proc.returncode or 1, "residentSingleProcess": False, "frameP95Ms": 0.0, "frameP99Ms": 0.0, "peakWorkingSetBytes": 0}]
+        soak_dur_min = soak_elapsed_min
+    else:
+        soak_raw = json.loads(soak_raw_path.read_text(encoding="utf-8"))
+        soak_samples = soak_raw.get("samples", [])
+        soak_dur_min = float(soak_raw.get("durationSeconds", 0.0)) / 60.0
     soak_eval = evaluate_soak_drift(
         soak_samples,
-        duration_minutes=soak_elapsed_min,
+        duration_minutes=soak_dur_min,
         required_minutes=float(cfg["launchAndSoak"]["defaultSoakMinutes"]),
         max_p95_drift_pct=float(cfg["launchAndSoak"]["maxSoakP95DriftPct"]),
         max_rss_drift_pct=float(cfg["launchAndSoak"]["maxSoakRssDriftPct"]),
         p95_budget_ms=1000.0 / float(cfg["devices"]["W1"]["targetFps"]),
         p99_budget_ms=float(cfg["devices"]["W1"]["frameP99BudgetMs"]),
+        window_minutes=float(cfg["launchAndSoak"].get("soakWindowMinutes", 5.0)),
+        require_resident=True,
     )
     (soak_dir / "soak_summary.json").write_text(json.dumps(soak_eval, indent=2) + "\n", encoding="utf-8")
 
-    # 7. Closed-loop auto-optimization demo (P3.4): 3 mandatory rejections + 1 retained N1 + holdout + baseline recovery.
+    # 7. Closed-loop auto-optimization demo (P3.4): 3 mandatory rejections (infra-safe) + live N0 recovery + retained N1 + unseen holdout (B4).
+    opt_thresh = float(cfg["pairedBenchmark"]["autoOptMinImprovementPct"])
+    hr1k_paired = compute_paired_gain(o1_hr1k_groups, min_improvement_pct=opt_thresh)
     closed_loop = run_closed_loop_demo(
         cfg=cfg,
         cli_dll=cli_dll,
@@ -804,8 +979,9 @@ def run_live_campaign(args: argparse.Namespace) -> int:
         exe_n0=exe_n0,
         exe_n1=exe_n1,
         n0_vis_dir=out_dir / "visual" / "hr_play" / "n0",
-        n1_vis_report=visual_reports["hr_play"],
-        auto_opt_paired=compute_paired_gain(o1_hr1k_groups),
+        n1_vis_reports=visual_reports,
+        n0_hr_play_digest=json.loads((out_dir / "parity" / "hr_play_n0.trace.json").read_text(encoding="utf-8"))["finalDigest"],
+        auto_opt_paired=hr1k_paired,
         replay_path=replay_path,
         res_w1=res_w1,
         relocated_cwd=relocated_cwd,
@@ -820,9 +996,11 @@ def run_live_campaign(args: argparse.Namespace) -> int:
         bp = pathlib.Path(args.browser_timing_json)
         if bp.exists():
             migration_paired = json.loads(bp.read_text(encoding="utf-8"))
+            (out_dir / "perf" / "browser_migration.json").write_text(json.dumps(migration_paired, indent=2) + "\n", encoding="utf-8")
 
-    # 9. Honest Android A1 probe.
+    # 9. Honest Android A1 probe persisted as raw artifact for independent recompute.
     a1_probe = probe_android_a1(sdk_dir, n1_proj, out_dir)
+    (out_dir / "a1_probe.json").write_text(json.dumps(a1_probe, indent=2) + "\n", encoding="utf-8")
 
     # 10. Compute strictly separated 3 verdicts per device.
     med_rss_n0 = statistics.median(n0_peak_rss) if n0_peak_rss else 1
@@ -838,8 +1016,10 @@ def run_live_campaign(args: argparse.Namespace) -> int:
         "vvlErrors": vvl_errors,
         "vvlLoadedConfirmed": vvl_loaded_any,
         "visualParityPassed": visual_ok,
+        "hr1kWorkloadPassed": hr1k_wl_ok,
+        "o1EnabledInN1": bool(ve_data.get("data", {}).get("o1EnabledInN1", False)),
         "timingWorkloads": timing_workloads,
-        "autoOptPaired": compute_paired_gain(o1_hr1k_groups),
+        "autoOptPaired": hr1k_paired,
         "packageSizeRegressionPct": round(pkg_reg_pct, 4),
         "peakRssRegressionPct": round(rss_reg_pct, 4),
         "liveFrameP95RegressionPct": round(live_reg_pct, 4),
@@ -901,7 +1081,8 @@ def run_closed_loop_demo(
     exe_n0: pathlib.Path,
     exe_n1: pathlib.Path,
     n0_vis_dir: pathlib.Path,
-    n1_vis_report: dict,
+    n1_vis_reports: dict[str, dict],
+    n0_hr_play_digest: str,
     auto_opt_paired: dict,
     replay_path: pathlib.Path,
     res_w1: str,
@@ -909,34 +1090,48 @@ def run_closed_loop_demo(
     rel_env: dict[str, str],
     out_dir: pathlib.Path,
 ) -> dict:
-    """Execute P3.4 closed-loop: 3 mandatory fault rejections + baseline recovery + 1 retained N1 + holdout."""
+    """Execute P3.4 closed-loop separating infra failures from metric rejections, live N0 recovery & unseen holdout (Spec 0384 R2 / B4)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     n0_digest = _sha256_dir(n0_proj)
     active_baseline_dir = out_dir / "active_baseline"
     shutil.copytree(n0_proj, active_baseline_dir, dirs_exist_ok=True)
     dispositions: list[dict] = []
+    infra_errors: list[str] = []
 
-    def recover_and_verify_n0() -> bool:
+    def recover_and_verify_n0(tag: str) -> bool:
         shutil.rmtree(active_baseline_dir, ignore_errors=True)
         shutil.copytree(n0_proj, active_baseline_dir, dirs_exist_ok=True)
-        return _sha256_dir(active_baseline_dir) == n0_digest
+        if _sha256_dir(active_baseline_dir) != n0_digest:
+            return False
+        rec_trace = out_dir / f"recovery_{tag}.trace.json"
+        r_rec = _run_harbor_live(exe_n0, relocated_cwd, rel_env, replay_path, res_w1, "SweepAlt", None, validation=False, trace_out=rec_trace)
+        if r_rec.returncode != 0 or not rec_trace.exists():
+            return False
+        return json.loads(rec_trace.read_text(encoding="utf-8")).get("finalDigest") == n0_hr_play_digest
 
-    # Fault 1: semantic_divergence (mutated behavior_ir action damage -> rejected by optimize-verify).
+    # Fault 1: semantic_divergence -> must be rejected by optimize-verify/select (not usage/process crash).
     bad_sem = out_dir / "cand_1_semantic_fault"
     shutil.copytree(n1_proj, bad_sem, dirs_exist_ok=True)
     ir_p = bad_sem / "gameplay" / "behavior" / "behavior_ir.json"
     ir_p.write_text(ir_p.read_text(encoding="utf-8").replace('"damage": 34', '"damage": 99', 1), encoding="utf-8")
     rc_sem, res_sem = _run_cli_json(cli_dll, ["optimize-verify", "--baseline", str(n0_proj), "--candidate", str(bad_sem), "--prototype", str(harbor_proto)])
-    sem_rejected = rc_sem != 0 and not res_sem.get("ok", True)
+    sem_valid_domain = rc_sem == 1 and res_sem.get("code") == "OPT_VERIFY_FAILED" and res_sem.get("data", {}).get("semanticPassed") is False
+    if rc_sem not in (0, 1) or not isinstance(res_sem, dict) or "ok" not in res_sem:
+        sem_disp = "INFRA_ERROR"
+        infra_errors.append(f"cand_1_semantic_fault verify infra error (rc={rc_sem}).")
+    elif sem_valid_domain:
+        sem_disp = "REJECTED"
+    else:
+        sem_disp = "UNEXPECTED_PASS"
     dispositions.append({
         "candidate": "cand_1_semantic_fault",
         "faultKind": "semantic_divergence",
-        "disposition": "REJECTED" if sem_rejected else "UNEXPECTED_PASS",
-        "reason": res_sem.get("message", "semantic divergence detected"),
-        "recoveredToN0": recover_and_verify_n0(),
+        "disposition": sem_disp,
+        "reason": res_sem.get("message", "semantic divergence check"),
+        "recoveredToN0": recover_and_verify_n0("cand1") if sem_disp == "REJECTED" else False,
     })
 
-    # Fault 2: visual_degradation (real live Vulkan capture with mutated harbor floor material -> rejected by compare_frames SSIM/MAE).
+    # Fault 2: visual_degradation -> publish & capture MUST succeed and produce a decoded PNG failing SSIM/MAE (never INFRA_ERROR as REJECTED).
     bad_vis = out_dir / "cand_2_visual_fault"
     shutil.copytree(n1_proj, bad_vis, dirs_exist_ok=True)
     mat_p = bad_vis / "assets" / "materials" / "harborrush_mat0.material.txt"
@@ -951,78 +1146,147 @@ def run_closed_loop_demo(
     bad_vis_pkg = out_dir / "cand_2_visual_pkg"
     pub_vis = _run_checked([str(proj_tool), "publish", "--project", str(bad_vis), "--out", str(bad_vis_pkg), "--target", "windows", "--config", "Release", "--sdk", str(sdk_dir)], timeout=300)
     vis_fault_png = out_dir / "cand_2_tick_600.png"
-    if pub_vis.returncode == 0:
-        _run_harbor_live(bad_vis_pkg / "HarborRush.exe", relocated_cwd, rel_env, replay_path, res_w1, "SweepAlt", None, validation=True, captures=[(600, vis_fault_png)])
-    vis_check = compare_frames.compare_frame_pairs(
-        [(600, n0_vis_dir / "tick_600.png", vis_fault_png)],
-        min_ssim=float(cfg["visualGate"]["n0VsN1MinSsim"]),
-        max_mae_255=float(cfg["visualGate"]["n0VsN1MaxChannelMae255"]),
-        min_ticks=1,
-        diff_dir=out_dir / "cand_2_diff",
-    )
-    vis_rejected = not vis_check["ok"]
+    vis_check: dict = {"ok": False, "worstSsim": None, "worstChannelMae255": None, "errors": []}
+    if pub_vis.returncode != 0:
+        vis_disp = "INFRA_ERROR"
+        vis_reason = f"Visual fault publish failed (rc={pub_vis.returncode})."
+        infra_errors.append(vis_reason)
+    else:
+        cap_proc = _run_harbor_live(bad_vis_pkg / "HarborRush.exe", relocated_cwd, rel_env, replay_path, res_w1, "SweepAlt", None, validation=True, captures=[(600, vis_fault_png)])
+        if cap_proc.returncode != 0 or not vis_fault_png.exists():
+            vis_disp = "INFRA_ERROR"
+            vis_reason = f"Visual fault capture failed (rc={cap_proc.returncode}, pngExists={vis_fault_png.exists()})."
+            infra_errors.append(vis_reason)
+        else:
+            vis_check = compare_frames.compare_frame_pairs(
+                [(600, n0_vis_dir / "tick_600.png", vis_fault_png)],
+                min_ssim=float(cfg["visualGate"]["n0VsN1MinSsim"]),
+                max_mae_255=float(cfg["visualGate"]["n0VsN1MaxChannelMae255"]),
+                min_ticks=1,
+                diff_dir=out_dir / "cand_2_diff",
+            )
+            frame0 = vis_check["frames"][0] if vis_check.get("frames") else {}
+            if frame0.get("error") or vis_check.get("worstSsim") is None:
+                vis_disp = "INFRA_ERROR"
+                vis_reason = frame0.get("error", "Visual fault PNG decode error.")
+                infra_errors.append(vis_reason)
+            elif not vis_check["ok"]:
+                vis_disp = "REJECTED"
+                vis_reason = "; ".join(vis_check["errors"])
+            else:
+                vis_disp = "UNEXPECTED_PASS"
+                vis_reason = "Visual fault unexpectedly passed SSIM/MAE thresholds."
     dispositions.append({
         "candidate": "cand_2_visual_fault",
         "faultKind": "visual_degradation",
-        "disposition": "REJECTED" if vis_rejected else "UNEXPECTED_PASS",
-        "worstSsim": vis_check["worstSsim"],
-        "worstChannelMae255": vis_check["worstChannelMae255"],
-        "reason": "; ".join(vis_check["errors"]) or "visual gate failed",
-        "recoveredToN0": recover_and_verify_n0(),
+        "disposition": vis_disp,
+        "worstSsim": vis_check.get("worstSsim"),
+        "worstChannelMae255": vis_check.get("worstChannelMae255"),
+        "reason": vis_reason,
+        "recoveredToN0": recover_and_verify_n0("cand2") if vis_disp == "REJECTED" else False,
     })
 
-    # Fault 3: performance_regression (measured candidate worse than baseline threshold -> rejected).
-    # Run paired measurement comparing fast N1 baseline against unoptimized N0 kernel (measuring regression > 5%).
-    rc_fast, fast_res = _run_cli_json(cli_dll, ["optimize-bench-o1", "--project", str(n0_proj), "--kernel", "n1", "--workload", "hr_1k", "--policy", "SweepAlt", "--warmup", "5", "--runs", "11"])
-    rc_slow, slow_res = _run_cli_json(cli_dll, ["optimize-bench-o1", "--project", str(n0_proj), "--kernel", "n0", "--workload", "hr_1k", "--policy", "SweepAlt", "--warmup", "5", "--runs", "11"])
-    fast_ms = float(fast_res["data"]["p50Ms"]) if rc_fast == 0 else 1.0
-    slow_ms = float(slow_res["data"]["p50Ms"]) if rc_slow == 0 else 2.0
-    reg_pct = ((slow_ms - fast_ms) / fast_ms * 100.0) if fast_ms > 0.0 else 0.0
-    perf_rejected = reg_pct > float(cfg["pairedBenchmark"]["maxRegressionPct"])
+    # Fault 3: performance_regression -> build real --disable O1 candidate, evaluate through production optimize-select AND measured bench (no fallback constants!).
+    bad_perf = out_dir / "cand_3_perf_regression"
+    rc_bp, bp_res = _run_cli_json(cli_dll, ["optimize-apply", "--project", str(n0_proj), "--out", str(bad_perf), "--disable", "O1", "--overwrite"])
+    rc_sel_bp, sel_bp_res = (
+        _run_cli_json(cli_dll, ["optimize-select", "--baseline", str(n1_proj), "--candidates", str(bad_perf), "--prototype", str(harbor_proto)])
+        if rc_bp == 0
+        else (rc_bp, bp_res)
+    )
+    rc_fast, fast_res = _run_cli_json(cli_dll, ["optimize-bench-o1", "--project", str(n1_proj), "--kernel", "auto", "--workload", "hr_1k", "--policy", "SweepAlt", "--warmup", "5", "--runs", "11"])
+    rc_slow, slow_res = (
+        _run_cli_json(cli_dll, ["optimize-bench-o1", "--project", str(bad_perf), "--kernel", "auto", "--workload", "hr_1k", "--policy", "SweepAlt", "--warmup", "5", "--runs", "11"])
+        if rc_bp == 0
+        else (rc_bp, bp_res)
+    )
+    fast_ms: float | None = None
+    slow_ms: float | None = None
+    reg_pct: float | None = None
+    if rc_bp != 0 or rc_sel_bp != 0 or rc_fast != 0 or rc_slow != 0:
+        perf_disp = "INFRA_ERROR"
+        perf_reason = f"Performance regression evaluation subprocess failed (rc={rc_bp}/{rc_sel_bp}/{rc_fast}/{rc_slow})."
+        infra_errors.append(perf_reason)
+    else:
+        fast_ms = float(fast_res["data"]["p50Ms"])
+        slow_ms = float(slow_res["data"]["p50Ms"])
+        sel_rejected = bool(sel_bp_res.get("data", {}).get("retainedBaselineN0", False)) and int(sel_bp_res.get("data", {}).get("rejectedCount", 0)) == 1
+        if not (_is_pos_finite(fast_ms) and _is_pos_finite(slow_ms)):
+            perf_disp = "INFRA_ERROR"
+            perf_reason = f"Non-positive measured timing (fast={fast_ms}, slow={slow_ms})."
+            infra_errors.append(perf_reason)
+        else:
+            reg_pct = ((slow_ms - fast_ms) / fast_ms) * 100.0
+            if reg_pct > float(cfg["pairedBenchmark"]["maxRegressionPct"]) and sel_rejected:
+                perf_disp = "REJECTED"
+                perf_reason = f"Measured primary metric regressed +{reg_pct:.2f}% > {cfg['pairedBenchmark']['maxRegressionPct']:.1f}% and production optimize-select retained baseline."
+            else:
+                perf_disp = "UNEXPECTED_PASS"
+                perf_reason = f"regPct={reg_pct:.2f}%, selRejected={sel_rejected}."
     dispositions.append({
         "candidate": "cand_3_perf_regression",
         "faultKind": "performance_regression",
-        "disposition": "REJECTED" if perf_rejected else "UNEXPECTED_PASS",
-        "baselineMs": round(fast_ms, 4),
-        "candidateMs": round(slow_ms, 4),
-        "regressionPct": round(reg_pct, 2),
-        "reason": f"Measured primary metric regressed +{reg_pct:.2f}% > {cfg['pairedBenchmark']['maxRegressionPct']:.1f}%.",
-        "recoveredToN0": recover_and_verify_n0(),
+        "disposition": perf_disp,
+        "baselineMs": round(fast_ms, 4) if fast_ms is not None else None,
+        "candidateMs": round(slow_ms, 4) if slow_ms is not None else None,
+        "regressionPct": round(reg_pct, 2) if reg_pct is not None else None,
+        "reason": perf_reason,
+        "recoveredToN0": recover_and_verify_n0("cand3") if perf_disp == "REJECTED" else False,
     })
 
-    # Candidate 4: valid measured N1 candidate retained.
+    # Candidate 4: valid measured N1 candidate retained only if BOTH hr_play and hr_1k visual + paired threshold + selector pass.
+    opt_thresh = float(cfg["pairedBenchmark"]["autoOptMinImprovementPct"])
+    min_cons = int(cfg["pairedBenchmark"]["minConsistentGroups"])
+    both_vis_ok = bool(n1_vis_reports.get("hr_play", {}).get("ok")) and bool(n1_vis_reports.get("hr_1k", {}).get("ok"))
+    rc_sel_n1, sel_n1_res = _run_cli_json(cli_dll, ["optimize-select", "--baseline", str(n0_proj), "--candidates", str(n1_proj), "--prototype", str(harbor_proto)])
+    sel_n1_ok = rc_sel_n1 == 0 and sel_n1_res.get("data", {}).get("retainedBaselineN0") is False
     n1_ok = (
-        n1_vis_report["ok"]
-        and auto_opt_paired.get("medianImprovementPct", 0.0) >= float(cfg["pairedBenchmark"]["autoOptMinImprovementPct"])
-        and auto_opt_paired.get("consistentGroups", 0) >= int(cfg["pairedBenchmark"]["minConsistentGroups"])
+        both_vis_ok
+        and sel_n1_ok
+        and float(auto_opt_paired.get("medianImprovementPct") or 0.0) >= opt_thresh
+        and int(auto_opt_paired.get("groupsMeetingThreshold", 0)) >= min_cons
     )
     dispositions.append({
         "candidate": "cand_4_harbor_n1",
         "faultKind": None,
         "disposition": "RETAINED" if n1_ok else "REJECTED",
         "medianImprovementPct": auto_opt_paired.get("medianImprovementPct"),
-        "worstSsim": n1_vis_report.get("worstSsim"),
-        "reason": "Passed semantic, 12-tick visual SSIM/MAE, and paired >=15% improvement gates." if n1_ok else "Did not satisfy all promotion gates.",
+        "groupsMeetingThreshold": auto_opt_paired.get("groupsMeetingThreshold"),
+        "hrPlayWorstSsim": n1_vis_reports.get("hr_play", {}).get("worstSsim"),
+        "hr1kWorstSsim": n1_vis_reports.get("hr_1k", {}).get("worstSsim"),
+        "selectorAccepted": sel_n1_ok,
+        "reason": "Passed production optimize-select, HR-Play + HR-1K 12-tick visual SSIM/MAE, and paired >=15% (4/5 groups) gates." if n1_ok else "Did not satisfy all promotion gates.",
         "recoveredToN0": False,
     })
 
-    # Holdout wave/policy verification on retained N1 vs N0 (BarrageSouth).
-    holdout_policy = cfg["workloads"]["holdout"]["policy"]
+    # Unseen holdout schedule verification on retained N1 vs N0 (never visible to optimize-select).
+    ho_cfg = cfg["workloads"]["holdout"]
+    holdout_policy = ho_cfg["policy"]
+    holdout_sched_path = out_dir / "unseen_holdout.schedule.json"
+    ho_sched_text = json.dumps(ho_cfg["scheduleDocument"], indent=2) + "\n"
+    holdout_sched_path.write_text(ho_sched_text, encoding="utf-8")
+    ho_sched_sha = hashlib.sha256(ho_sched_text.encode("utf-8")).hexdigest()
     ho_n0 = out_dir / "holdout_n0.trace.json"
     ho_n1 = out_dir / "holdout_n1.trace.json"
-    r_ho0 = _run_harbor_live(exe_n0, relocated_cwd, rel_env, replay_path, res_w1, holdout_policy, None, validation=True, trace_out=ho_n0)
-    r_ho1 = _run_harbor_live(exe_n1, relocated_cwd, rel_env, replay_path, res_w1, holdout_policy, None, validation=True, trace_out=ho_n1)
-    holdout_ok = (
-        r_ho0.returncode == 0
-        and r_ho1.returncode == 0
-        and json.loads(ho_n0.read_text(encoding="utf-8"))["finalDigest"] == json.loads(ho_n1.read_text(encoding="utf-8"))["finalDigest"]
-    )
+    r_ho0 = _run_harbor_live(exe_n0, relocated_cwd, rel_env, replay_path, res_w1, holdout_policy, None, validation=True, trace_out=ho_n0, schedule_path=holdout_sched_path)
+    r_ho1 = _run_harbor_live(exe_n1, relocated_cwd, rel_env, replay_path, res_w1, holdout_policy, None, validation=True, trace_out=ho_n1, schedule_path=holdout_sched_path)
+    holdout_ok = False
+    if r_ho0.returncode == 0 and r_ho1.returncode == 0 and ho_n0.exists() and ho_n1.exists():
+        d0 = json.loads(ho_n0.read_text(encoding="utf-8"))
+        d1 = json.loads(ho_n1.read_text(encoding="utf-8"))
+        holdout_ok = (
+            d0.get("finalDigest") == d1.get("finalDigest")
+            and d0.get("tickDigests") == d1.get("tickDigests")
+            and d0.get("scheduleSha256") == ho_sched_sha
+            and d1.get("scheduleSha256") == ho_sched_sha
+        )
 
     rejected_kinds = [d["faultKind"] for d in dispositions if d["disposition"] == "REJECTED" and d["faultKind"]]
     retained = [d["candidate"] for d in dispositions if d["disposition"] == "RETAINED"]
     all_recovered = all(d["recoveredToN0"] for d in dispositions if d["disposition"] == "REJECTED")
     ok = (
-        set(cfg["closedLoop"]["requiredRejections"]).issubset(set(rejected_kinds))
+        len(infra_errors) == 0
+        and set(cfg["closedLoop"]["requiredRejections"]).issubset(set(rejected_kinds))
         and len(retained) >= int(cfg["closedLoop"]["minRetainedCandidates"])
         and all_recovered
         and holdout_ok
@@ -1031,27 +1295,126 @@ def run_closed_loop_demo(
     return {
         "schema": "atlantis.p3_closed_loop_report/1",
         "ok": ok,
+        "infraErrors": infra_errors,
         "evaluatedCandidates": len(dispositions),
         "maxExplorationCandidates": int(cfg["closedLoop"]["maxExplorationCandidates"]),
         "rejectedFaultKinds": rejected_kinds,
         "retainedCandidates": retained,
         "allRejectionsRecoveredToN0": all_recovered,
-        "holdout": {"policy": holdout_policy, "passed": holdout_ok},
+        "holdout": {"schedule": ho_cfg["schedule"], "policy": holdout_policy, "scheduleSha256": ho_sched_sha, "passed": holdout_ok},
         "dispositions": dispositions,
     }
 
 
+def _require_json(path: pathlib.Path, label: str) -> dict:
+    if not path.exists():
+        raise FileNotFoundError(f"Missing required raw artifact '{label}' at '{path}'.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def recompute_verdicts_from_run_dir(run_dir: pathlib.Path, cfg: dict) -> dict:
-    """Independently recompute W1 & A1 verdicts from saved raw artifacts in run_dir."""
-    verdict_path = run_dir / "verdict.json"
-    if not verdict_path.exists():
-        raise FileNotFoundError(f"Missing verdict artifact '{verdict_path}'.")
-    saved = json.loads(verdict_path.read_text(encoding="utf-8"))
-    w1_v = evaluate_device_verdicts("W1", cfg, saved["w1Evidence"])
-    a1_v = evaluate_device_verdicts("A1", cfg, saved["a1Probe"])
+    """Independently reconstruct W1 & A1 verdicts strictly from raw disk artifacts (never trusting saved w1Evidence, Spec 0384 R2 / B5)."""
+    saved = _require_json(run_dir / "verdict.json", "verdict.json")
+    closure = _require_json(run_dir / "packages" / "closure.json", "packages/closure.json")
+    opt_ver = _require_json(run_dir / "optimizer" / "verify.json", "optimizer/verify.json")
+    vvl_sum = _require_json(run_dir / "parity" / "vvl_summary.json", "parity/vvl_summary.json")
+    tr_play_n0 = _require_json(run_dir / "parity" / "hr_play_n0.trace.json", "parity/hr_play_n0.trace.json")
+    tr_play_n1 = _require_json(run_dir / "parity" / "hr_play_n1.trace.json", "parity/hr_play_n1.trace.json")
+    tr_1k_n0 = _require_json(run_dir / "parity" / "hr_1k_n0.trace.json", "parity/hr_1k_n0.trace.json")
+    tr_1k_n1 = _require_json(run_dir / "parity" / "hr_1k_n1.trace.json", "parity/hr_1k_n1.trace.json")
+    wl_1k_n1 = _require_json(run_dir / "parity" / "hr_1k_n1.workload.json", "parity/hr_1k_n1.workload.json")
+    vis_play = _require_json(run_dir / "visual" / "hr_play" / "visual_parity_report.json", "visual/hr_play/visual_parity_report.json")
+    vis_1k = _require_json(run_dir / "visual" / "hr_1k" / "visual_parity_report.json", "visual/hr_1k/visual_parity_report.json")
+    perf_play = _require_json(run_dir / "perf" / "hr_play" / "summary.json", "perf/hr_play/summary.json")
+    perf_1k = _require_json(run_dir / "perf" / "hr_1k" / "summary.json", "perf/hr_1k/summary.json")
+    launch_raw = _require_json(run_dir / "perf" / "launch" / "launch_summary.json", "perf/launch/launch_summary.json")
+    soak_raw = _require_json(run_dir / "perf" / "soak" / "resident_soak_raw.json", "perf/soak/resident_soak_raw.json")
+    a1_probe = _require_json(run_dir / "a1_probe.json", "a1_probe.json")
+
+    sem_ok = (
+        bool(opt_ver.get("ok"))
+        and tr_play_n0.get("finalDigest") == tr_play_n1.get("finalDigest")
+        and tr_play_n0.get("tickDigests") == tr_play_n1.get("tickDigests")
+        and tr_1k_n0.get("finalDigest") == tr_1k_n1.get("finalDigest")
+        and tr_1k_n0.get("tickDigests") == tr_1k_n1.get("tickDigests")
+        and (not vvl_sum.get("goldenHrPlaySweepDigest") or tr_play_n1.get("finalDigest") == vvl_sum["goldenHrPlaySweepDigest"])
+    )
+    min_cap = int(cfg["visualGate"]["minCaptureTicks"])
+    vis_ok = (
+        bool(vis_play.get("ok"))
+        and int(vis_play.get("comparedFrames", 0)) >= min_cap
+        and all(f.get("ok") for f in vis_play.get("frames", []))
+        and bool(vis_1k.get("ok"))
+        and int(vis_1k.get("comparedFrames", 0)) >= min_cap
+        and all(f.get("ok") for f in vis_1k.get("frames", []))
+    )
+    hr1k_wl_ok, _ = evaluate_hr1k_workload_report(wl_1k_n1, int(cfg["workloads"]["hr_1k"]["requiredConcurrentUnits"]))
+    clos_ok = bool(closure.get("n0", {}).get("ok")) and bool(closure.get("n1", {}).get("ok"))
+    n0_bytes = float(closure.get("n0", {}).get("totalBytes", 0))
+    n1_bytes = float(closure.get("n1", {}).get("totalBytes", 0))
+    pkg_reg = ((n1_bytes - n0_bytes) / n0_bytes * 100.0) if n0_bytes > 0.0 else 0.0
+
+    # Recompute paired O1 gain, live P95 regression, RSS regression, launch & resident soak from raw sample arrays.
+    opt_thresh = float(cfg["pairedBenchmark"]["autoOptMinImprovementPct"])
+    raw_o1_pairs = [(float(g["arms"]["N0"]["gameplayStepP50Ms"]), float(g["arms"]["N1"]["gameplayStepP50Ms"])) for g in perf_1k.get("groups", [])]
+    auto_opt_paired = compute_paired_gain(raw_o1_pairs, min_improvement_pct=opt_thresh)
+
+    n0_rss = [float(g["arms"]["N0"]["peakWorkingSetBytes"]) for g in perf_1k.get("groups", [])]
+    n1_rss = [float(g["arms"]["N1"]["peakWorkingSetBytes"]) for g in perf_1k.get("groups", [])]
+    rss_reg = ((statistics.median(n1_rss) - statistics.median(n0_rss)) / statistics.median(n0_rss) * 100.0) if n0_rss and statistics.median(n0_rss) > 0 else None
+
+    n0_p95 = [float(g["arms"]["N0"]["frameP95Ms"]) for g in perf_1k.get("groups", [])]
+    n1_p95 = [float(g["arms"]["N1"]["frameP95Ms"]) for g in perf_1k.get("groups", [])]
+    live_reg = ((statistics.median(n1_p95) - statistics.median(n0_p95)) / statistics.median(n0_p95) * 100.0) if n0_p95 and statistics.median(n0_p95) > 0 else None
+
+    cold_d = launch_raw.get("cold") or {}
+    warm_d = launch_raw.get("warm") or {}
+    launch_eval = evaluate_launch_drift(
+        [float(x) for x in cold_d.get("n0SamplesMs", [])],
+        [float(x) for x in cold_d.get("n1SamplesMs", [])],
+        [float(x) for x in warm_d.get("n0SamplesMs", [])],
+        [float(x) for x in warm_d.get("n1SamplesMs", [])],
+        float(cfg["launchAndSoak"]["maxLaunchRegressionPct"]),
+        int(cfg["launchAndSoak"]["minColdLaunchRuns"]),
+    )
+    soak_eval = evaluate_soak_drift(
+        soak_raw.get("samples", []),
+        duration_minutes=float(soak_raw.get("durationSeconds", 0.0)) / 60.0,
+        required_minutes=float(cfg["launchAndSoak"]["defaultSoakMinutes"]),
+        max_p95_drift_pct=float(cfg["launchAndSoak"]["maxSoakP95DriftPct"]),
+        max_rss_drift_pct=float(cfg["launchAndSoak"]["maxSoakRssDriftPct"]),
+        p95_budget_ms=1000.0 / float(cfg["devices"]["W1"]["targetFps"]),
+        p99_budget_ms=float(cfg["devices"]["W1"]["frameP99BudgetMs"]),
+        window_minutes=float(cfg["launchAndSoak"].get("soakWindowMinutes", 5.0)),
+        require_resident=True,
+    )
+
+    mig_path = run_dir / "perf" / "browser_migration.json"
+    mig_paired = json.loads(mig_path.read_text(encoding="utf-8")) if mig_path.exists() else None
+
+    rebuilt_w1_ev = {
+        "semanticParityPassed": sem_ok,
+        "packageClosurePassed": clos_ok,
+        "vvlErrors": int(vvl_sum.get("vvlErrors", 1)),
+        "vvlLoadedConfirmed": bool(vvl_sum.get("vvlLoadedConfirmed", False)),
+        "visualParityPassed": vis_ok,
+        "hr1kWorkloadPassed": hr1k_wl_ok,
+        "o1EnabledInN1": bool(opt_ver.get("data", {}).get("o1EnabledInN1", False)),
+        "timingWorkloads": {"hr_play": perf_play, "hr_1k": perf_1k},
+        "autoOptPaired": auto_opt_paired,
+        "packageSizeRegressionPct": round(pkg_reg, 4),
+        "peakRssRegressionPct": round(rss_reg, 4) if rss_reg is not None else None,
+        "liveFrameP95RegressionPct": round(live_reg, 4) if live_reg is not None else None,
+        "launch": launch_eval,
+        "soak": soak_eval,
+        "migrationPaired": mig_paired,
+    }
+    w1_v = evaluate_device_verdicts("W1", cfg, rebuilt_w1_ev)
+    a1_v = evaluate_device_verdicts("A1", cfg, a1_probe)
     return {
         "schema": "atlantis.p3_recomputed_verdict/1",
         "runId": saved.get("runId"),
+        "recomputedFromRawArtifacts": True,
         "matchesSaved": (w1_v == saved["devices"]["W1"] and a1_v == saved["devices"]["A1"]),
         "devices": {"W1": w1_v, "A1": a1_v},
     }

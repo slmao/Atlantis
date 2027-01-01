@@ -153,6 +153,17 @@ public static class PrototypeProjectScaffolder
                     return WorkspaceResult<PrototypeImportReport>.Fail("PB_UNBOUND_BEHAVIOR_ENTITY",
                         $"Behavior IR references entityGuid '{refGuid}' not bound in manifest entityBindings.", "behaviorIr");
             }
+            // Reject scaled actor HP/reward values that overflow shared Int32 bounds at import time (Spec 0384 R3 / M8).
+            try
+            {
+                BehaviorIrEngine.ValidateScheduleActorBounds(behaviorIr, schedule);
+                foreach (var kv in workloadSources)
+                    BehaviorIrEngine.ValidateScheduleActorBounds(behaviorIr, RuleDocumentCodec.LoadSchedule(kv.Value));
+            }
+            catch (InvalidDataException ex)
+            {
+                return WorkspaceResult<PrototypeImportReport>.Fail("PB_INVALID_BEHAVIOR_IR", ex.Message, "behaviorIr");
+            }
         }
 
         string schedLfSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(schedPath);
@@ -638,7 +649,7 @@ public static class PrototypeProjectScaffolder
     private static string BuildBehaviorIrSimulationCs(PrototypeManifest m, string entrySceneRel, BehaviorIrDocument ir)
     {
         string createSig = ir.Version >= 2
-            ? "public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null, bool recordTickDigests = true)"
+            ? "public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null, bool recordTickDigests = true, bool? useOptimizedKernel = null)"
             : "public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false)";
         string schedExpr = ir.Version >= 2
             ? "string schedPath = string.IsNullOrWhiteSpace(scheduleOverridePath) ? Path.Combine(projectDir, \"gameplay\", \"schedules\", \"baseline.schedule.json\") : Path.GetFullPath(scheduleOverridePath);\n        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);"
@@ -646,7 +657,8 @@ public static class PrototypeProjectScaffolder
         string loadBlock = ir.Version >= 2
             ? "        var (worldPos, worldMats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(\n" +
               "            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));\n" +
-              "        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats, useOptimizedKernel: true, recordTickDigests: recordTickDigests);\n"
+              "        bool effectiveO1 = useOptimizedKernel ?? BehaviorIrEngine.ReadO1OptimizedKernelFromProject(projectDir, defaultValue: false);\n" +
+              "        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats, useOptimizedKernel: effectiveO1, recordTickDigests: recordTickDigests);\n"
             : "        Dictionary<string, double[]> worldPos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(\n" +
               "            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));\n" +
               "        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode);\n";
@@ -1024,7 +1036,6 @@ public static class Program
         string policy = "NoOp";
         string? traceOut = null;
         string? projectRoot = FindProjectRoot();
-        string? executionSourceOverride = null;
         ulong seed = {{m.Name}}Simulation.DefaultSeed;
         var captures = new Dictionary<ulong, string>();
 
@@ -1052,7 +1063,6 @@ public static class Program
                 captures[cTick] = cPath;
             else if (a == "--policy" && i + 1 < args.Length) policy = args[++i];
             else if (a == "--trace-out" && i + 1 < args.Length) traceOut = args[++i];
-            else if (a == "--execution-source" && i + 1 < args.Length) executionSourceOverride = args[++i];
             else if (a == "--project-root" && i + 1 < args.Length) projectRoot = args[++i];
             else if (a == "--seed" && i + 1 < args.Length && ulong.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong s)) seed = s;
             else if (a == "--catalog" && i + 1 < args.Length) hostOpts.CatalogPath = args[++i];
@@ -1088,7 +1098,7 @@ public static class Program
                 }
                 else
                 {
-                    var mod = new {{m.Name}}Module(projectRoot, policy, traceOut, seed, executionSourceOverride ?? "offline_module");
+                    var mod = new {{m.Name}}Module(projectRoot, policy, traceOut, seed, "offline_module");
                     mod.RunHeadlessToCompletion();
                     Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "{{m.Name}}", summary = mod.LastSummary }));
                 }
@@ -1102,7 +1112,7 @@ public static class Program
         }
 
         LoadHostDefaults(projectRoot, hostOpts);
-        string execSource = executionSourceOverride ?? (hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed");
+        string execSource = hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed";
         var liveMod = new {{m.Name}}Module(projectRoot, policy, traceOut, seed, execSource, exitOnComplete, captures);
         return GameHost.Run(liveMod, hostOpts);
     }
@@ -1181,7 +1191,21 @@ public static class Program
 }
 """;
 
-    // Generic v2 IGameModule: pooled 3D actor instance rendering, Pause/Restart, win/loss HUD & workload telemetry (Spec 0375 / Spec 0376).
+    private static (float MinX, float MinY, float MaxX, float MaxY)? MapTouchZoneToRect(string? touchZone)
+    {
+        if (string.IsNullOrWhiteSpace(touchZone)) return null;
+        return touchZone.Trim().ToLowerInvariant() switch
+        {
+            "top_half" or "north_half" or "top" => (0.0f, 0.0f, 1.0f, 0.5f),
+            "bottom_half" or "south_half" or "bottom" => (0.0f, 0.5f, 1.0f, 1.0f),
+            "left_half" or "left" => (0.0f, 0.0f, 0.5f, 1.0f),
+            "right_half" or "right" => (0.5f, 0.0f, 1.0f, 1.0f),
+            "full" => (0.0f, 0.0f, 1.0f, 1.0f),
+            _ => null,
+        };
+    }
+
+    // Generic v2 IGameModule: pooled 3D actor rendering, touch/keyboard bindings, Pause/Restart, resident soak & honest workload telemetry (Specs 0376 / 0384).
     private static string BuildBehaviorIrV2ModuleCs(PrototypeManifest m, BehaviorIrDocument ir)
     {
         var bindLines = new StringBuilder();
@@ -1191,6 +1215,12 @@ public static class Program
             {
                 string keys = string.Join(", ", ib.KeyHints.Select(MapKeyHintToKeyCode));
                 bindLines.Append("        map.BindAction(\"").Append(ib.ActionId).Append("\", ").Append(keys).Append(");\n");
+                var rect = MapTouchZoneToRect(ib.TouchZone);
+                if (rect.HasValue)
+                {
+                    bindLines.Append(FormattableString.Invariant(
+                        $"        map.BindTouchAction(\"{ib.ActionId}\", {rect.Value.MinX:0.###}f, {rect.Value.MinY:0.###}f, {rect.Value.MaxX:0.###}f, {rect.Value.MaxY:0.###}f);\n"));
+                }
             }
         }
         else
@@ -1199,7 +1229,9 @@ public static class Program
                 bindLines.Append("        map.BindAction(\"").Append(a.Id).Append("\", ").Append(MapKeyHintToKeyCode(a.KeyHint)).Append(");\n");
         }
         bindLines.Append("        map.BindAction(\"pause\", KeyCode.P);\n");
+        bindLines.Append("        map.BindTouchAction(\"pause\", 0.86f, 0.0f, 0.93f, 0.12f);\n");
         bindLines.Append("        map.BindAction(\"restart\", KeyCode.R);\n");
+        bindLines.Append("        map.BindTouchAction(\"restart\", 0.93f, 0.0f, 1.0f, 0.12f);\n");
         string defaultPolicy = ir.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal).FirstOrDefault() ?? "NoOp";
 
         return $$"""
@@ -1207,7 +1239,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Numerics;
+using System.Text;
+using System.Text.Json;
 using Atlantis.Engine;
 using Atlantis.Gameplay;
 using Atlantis.Rules.Core;
@@ -1226,7 +1261,7 @@ public partial struct WritableNodeConfig
     public int SlotIndex;
 }
 
-// Generic v2 IGameModule driving BehaviorIrEngine with pooled live 3D actor rendering, Pause/Restart, HUD & workload telemetry (Spec 0376).
+// Generic v2 IGameModule driving BehaviorIrEngine with pooled live 3D actor rendering, touch/KBM input, Pause/Restart, resident soak & workload telemetry (Specs 0376 / 0384).
 public sealed class {{m.Name}}Module : IGameModule
 {
     private readonly string? _configuredProjectRoot;
@@ -1242,9 +1277,14 @@ public sealed class {{m.Name}}Module : IGameModule
     private readonly string _workloadName;
     private readonly int _viewportW;
     private readonly int _viewportH;
+    private readonly int _soakTargetCycles;
+    private readonly double _soakTargetSeconds;
+    private readonly string? _soakReportPath;
     private readonly Queue<string> _pendingActions = new();
     private readonly List<BehaviorIrCheckpoint> _checkpoints = new(16);
     private readonly List<BehaviorWorkloadSample> _workloadSamples = new(256);
+    private readonly List<double> _cycleFrameMs = new(2048);
+    private readonly List<object> _soakSamples = new(32);
     private readonly Dictionary<ulong, string> _captureRequests;
     private readonly Dictionary<EntityGuid, TransformData> _baseTransforms = new();
     private readonly Dictionary<string, (AssetGuid Mesh, AssetGuid Material)> _actorTemplates = new(StringComparer.Ordinal);
@@ -1257,16 +1297,28 @@ public sealed class {{m.Name}}Module : IGameModule
     private string? _resolvedProjectRoot;
     private BehaviorIrEngine? _engine;
     private bool _traceWritten;
+    private bool _soakReportWritten;
+    private bool _hadLiveContext;
     private int _updateCalls;
+    private int _minLogicalWindow = int.MaxValue;
+    private int _minBoundWindow = int.MaxValue;
+    private int _minSubmittedActorsWindow = int.MaxValue;
+    private int _windowTicksChecked;
+    private int _soakCyclesCompleted;
+    private long _soakStartTimestamp;
+    private long _lastUpdateTimestamp;
+    private int _cycleGc0Start, _cycleGc1Start, _cycleGc2Start;
 
     public BehaviorIrEngine? Engine => _engine;
     public ulong Tick => _engine?.Tick ?? 0UL;
     public IReadOnlyDictionary<string, long>? Variables => _engine?.Variables;
     public BehaviorIrRunSummary? LastSummary { get; private set; }
     public IReadOnlyList<BehaviorWorkloadSample> WorkloadSamples => _workloadSamples;
+    public int SoakCyclesCompleted => _soakCyclesCompleted;
+    private bool IsResidentSoak => _soakTargetCycles > 0 || _soakTargetSeconds > 0.0;
 
     public {{m.Name}}Module()
-        : this(null, "{{defaultPolicy}}", null, BehaviorIrEngine.DefaultSeed, OperatingSystem.IsAndroid() ? "android_activity" : "gamehost_windowed", false, null)
+        : this(null, OperatingSystem.IsAndroid() ? "Interactive" : "{{defaultPolicy}}", null, BehaviorIrEngine.DefaultSeed, OperatingSystem.IsAndroid() ? "android_activity" : "gamehost_windowed", false, null)
     {
     }
 
@@ -1283,7 +1335,10 @@ public sealed class {{m.Name}}Module : IGameModule
         string? workloadReportPath = null,
         string? workloadName = null,
         int viewportWidth = 1280,
-        int viewportHeight = 720)
+        int viewportHeight = 720,
+        int soakTargetCycles = 0,
+        double soakTargetSeconds = 0.0,
+        string? soakReportPath = null)
     {
         _configuredProjectRoot = projectRoot;
         _policy = policy;
@@ -1299,6 +1354,9 @@ public sealed class {{m.Name}}Module : IGameModule
         _workloadName = string.IsNullOrWhiteSpace(workloadName) ? "baseline" : workloadName!;
         _viewportW = viewportWidth > 0 ? viewportWidth : 1280;
         _viewportH = viewportHeight > 0 ? viewportHeight : 720;
+        _soakTargetCycles = Math.Max(0, soakTargetCycles);
+        _soakTargetSeconds = Math.Max(0.0, soakTargetSeconds);
+        _soakReportPath = soakReportPath;
     }
 
     public static InputActionMap CreateDefaultInputActions()
@@ -1316,6 +1374,8 @@ public sealed class {{m.Name}}Module : IGameModule
     {
         _checkpoints.Clear();
         _workloadSamples.Clear();
+        _cycleFrameMs.Clear();
+        _soakSamples.Clear();
         _pendingActions.Clear();
         _baseTransforms.Clear();
         _actorTemplates.Clear();
@@ -1323,7 +1383,19 @@ public sealed class {{m.Name}}Module : IGameModule
         _freeActorPool.Clear();
         _defaultActorTemplate = null;
         _traceWritten = false;
+        _soakReportWritten = false;
+        _hadLiveContext = ctx is not null;
         _updateCalls = 0;
+        _minLogicalWindow = int.MaxValue;
+        _minBoundWindow = int.MaxValue;
+        _minSubmittedActorsWindow = int.MaxValue;
+        _windowTicksChecked = 0;
+        _soakCyclesCompleted = 0;
+        _soakStartTimestamp = Stopwatch.GetTimestamp();
+        _lastUpdateTimestamp = 0L;
+        _cycleGc0Start = GC.CollectionCount(0);
+        _cycleGc1Start = GC.CollectionCount(1);
+        _cycleGc2Start = GC.CollectionCount(2);
         LastSummary = null;
 
         string root = ResolveProjectRoot(_configuredProjectRoot);
@@ -1371,11 +1443,14 @@ public sealed class {{m.Name}}Module : IGameModule
 
         if (_interactiveMode && context is not null)
         {
-            if (context.Actions.WasActionJustPressed("pause"))
-                _engine.SetPaused(!_engine.IsPaused);
             if (context.Actions.WasActionJustPressed("restart"))
             {
                 ResetLiveRun(context);
+                return;
+            }
+            if (context.Actions.WasActionJustPressed("pause"))
+            {
+                _engine.SetPaused(!_engine.IsPaused);
                 return;
             }
         }
@@ -1406,18 +1481,35 @@ public sealed class {{m.Name}}Module : IGameModule
 
         if (context is not null)
         {
+            _hadLiveContext = true;
             SyncVisualFeedback(context);
             SyncActorInstances(context);
         }
 
-        if (_workloadReportPath is not null && ShouldSampleWorkloadTick(t, _engine.Document.TotalTicks))
+        // O(1) zero-alloc per-tick sustained-window assertions across every tick 301..900 (Spec 0384 R3 / M2).
+        if (t >= 301UL && t <= 900UL)
         {
-            int boundCount = context is not null ? _liveActorEntities.Count : (_defaultActorTemplate.HasValue ? _engine.GetActiveActorCount() : 0);
-            int submitted = context is not null ? (int)context.Diagnostics.LastFrameStats.SubmittedDrawItems : boundCount;
-            _workloadSamples.Add(_engine.CaptureWorkloadSample(_activeCamera, _viewportW, _viewportH, boundCount, submitted, tickMs, allocDelta));
+            int logicalNow = _engine.GetActiveActorCount();
+            if (logicalNow < _minLogicalWindow) _minLogicalWindow = logicalNow;
+            if (context is not null)
+            {
+                int boundNow = _liveActorEntities.Count;
+                if (boundNow < _minBoundWindow) _minBoundWindow = boundNow;
+                if (boundNow < _minSubmittedActorsWindow) _minSubmittedActorsWindow = boundNow;
+            }
+            _windowTicksChecked++;
         }
 
-        if (t == _engine.Document.TotalTicks)
+        if (_workloadReportPath is not null && ShouldSampleWorkloadTick(t, _engine.Document.TotalTicks))
+        {
+            // Offline runs without a live GPU context emit null for sceneBound/submittedInstances instead of fabricating counts (M2).
+            int? boundCount = context is not null ? _liveActorEntities.Count : null;
+            int? submittedActors = context is not null ? _liveActorEntities.Count : null;
+            int? totalSceneDraws = context is not null ? (int)context.Diagnostics.LastFrameStats.SubmittedDrawItems : null;
+            _workloadSamples.Add(_engine.CaptureWorkloadSample(_activeCamera, _viewportW, _viewportH, boundCount, submittedActors, tickMs, allocDelta, totalSceneDrawItems: totalSceneDraws));
+        }
+
+        if (t == _engine.Document.TotalTicks && !IsResidentSoak)
             FinalizeSummaryAndTrace();
     }
 
@@ -1425,6 +1517,16 @@ public sealed class {{m.Name}}Module : IGameModule
     {
         if (_engine is null || context is null) return;
         _updateCalls++;
+        if (IsResidentSoak)
+        {
+            long nowTs = Stopwatch.GetTimestamp();
+            if (_lastUpdateTimestamp > 0L)
+            {
+                double dtMs = (nowTs - _lastUpdateTimestamp) * 1000.0 / Stopwatch.Frequency;
+                if (double.IsFinite(dtMs) && dtMs > 0.0) _cycleFrameMs.Add(dtMs);
+            }
+            _lastUpdateTimestamp = nowTs;
+        }
         DrawLiveHud(context);
 
         if (_updateCalls > 1 && _captureRequests.Count > 0)
@@ -1444,6 +1546,25 @@ public sealed class {{m.Name}}Module : IGameModule
             }
         }
 
+        if (IsResidentSoak && _engine.Tick >= _engine.Document.TotalTicks)
+        {
+            RecordCompletedSoakCycle(isLive: true);
+            double elapsedSec = (Stopwatch.GetTimestamp() - _soakStartTimestamp) / (double)Stopwatch.Frequency;
+            bool cyclesDone = _soakTargetCycles <= 0 || _soakCyclesCompleted >= _soakTargetCycles;
+            bool secondsDone = _soakTargetSeconds <= 0.0 || elapsedSec >= _soakTargetSeconds;
+            if (cyclesDone && secondsDone)
+            {
+                FinalizeSummaryAndTrace();
+                WriteResidentSoakReport(elapsedSec);
+                context.RequestExit();
+            }
+            else
+            {
+                ResetLiveRun(context);
+            }
+            return;
+        }
+
         if (_exitOnComplete && _engine.Tick >= _engine.Document.TotalTicks && _captureRequests.Count == 0 && _updateCalls > 1)
             context.RequestExit();
     }
@@ -1452,6 +1573,8 @@ public sealed class {{m.Name}}Module : IGameModule
     {
         if (_engine is not null && LastSummary is null)
             FinalizeSummaryAndTrace();
+        if (IsResidentSoak && !_soakReportWritten && _soakSamples.Count > 0)
+            WriteResidentSoakReport((Stopwatch.GetTimestamp() - _soakStartTimestamp) / (double)Stopwatch.Frequency);
         _pendingActions.Clear();
         _baseTransforms.Clear();
         _liveActorEntities.Clear();
@@ -1464,28 +1587,137 @@ public sealed class {{m.Name}}Module : IGameModule
         OnStart(null!);
         float fixedDt = 1.0f / {{m.Name}}Simulation.TickRateHz;
         ulong total = _engine!.Document.TotalTicks;
-        for (ulong i = 0UL; i < total; ++i)
-            OnFixedTick(null!, fixedDt);
+        if (IsResidentSoak)
+        {
+            int targetCycles = Math.Max(1, _soakTargetCycles);
+            while (true)
+            {
+                long cycTs = Stopwatch.GetTimestamp();
+                for (ulong i = 0UL; i < total; ++i)
+                    OnFixedTick(null!, fixedDt);
+                double cycMs = (Stopwatch.GetTimestamp() - cycTs) * 1000.0 / Stopwatch.Frequency;
+                _cycleFrameMs.Add(Math.Max(0.0001, cycMs / Math.Max(1UL, total)));
+                RecordCompletedSoakCycle(isLive: false);
+                double elapsedSec = (Stopwatch.GetTimestamp() - _soakStartTimestamp) / (double)Stopwatch.Frequency;
+                if (_soakCyclesCompleted >= targetCycles && elapsedSec >= _soakTargetSeconds)
+                {
+                    FinalizeSummaryAndTrace();
+                    WriteResidentSoakReport(elapsedSec);
+                    break;
+                }
+                ResetLiveRun(null);
+            }
+        }
+        else
+        {
+            for (ulong i = 0UL; i < total; ++i)
+                OnFixedTick(null!, fixedDt);
+        }
         OnShutdown(null!);
     }
 
-    private void ResetLiveRun(IGameContext context)
+    private void RecordCompletedSoakCycle(bool isLive)
+    {
+        _soakCyclesCompleted++;
+        double elapsedSec = (Stopwatch.GetTimestamp() - _soakStartTimestamp) / (double)Stopwatch.Frequency;
+        double[] sorted = _cycleFrameMs.ToArray();
+        Array.Sort(sorted);
+        double Pct(double q) => sorted.Length == 0 ? 0.0 : sorted[(int)Math.Min(sorted.Length - 1, Math.Max(0, Math.Ceiling(sorted.Length * q) - 1))];
+        double p50 = Pct(0.50);
+        double p95 = Pct(0.95);
+        double p99 = Pct(0.99);
+        double maxMs = sorted.Length == 0 ? 0.0 : sorted[^1];
+        long workingSet = 0L, peakWorkingSet = 0L;
+        try
+        {
+            using Process proc = Process.GetCurrentProcess();
+            proc.Refresh();
+            workingSet = proc.WorkingSet64;
+            peakWorkingSet = proc.PeakWorkingSet64;
+        }
+        catch { }
+        int gc0 = Math.Max(0, GC.CollectionCount(0) - _cycleGc0Start);
+        int gc1 = Math.Max(0, GC.CollectionCount(1) - _cycleGc1Start);
+        int gc2 = Math.Max(0, GC.CollectionCount(2) - _cycleGc2Start);
+        int pooled = 0;
+        foreach (var stack in _freeActorPool.Values) pooled += stack.Count;
+
+        _soakSamples.Add(new
+        {
+            cycle = _soakCyclesCompleted,
+            elapsedSec = Math.Round(elapsedSec, 4),
+            exitCode = 0,
+            residentSingleProcess = true,
+            isLiveHost = isLive,
+            frameCount = sorted.Length,
+            frameP50Ms = Math.Round(p50, 4),
+            frameP95Ms = Math.Round(p95, 4),
+            frameP99Ms = Math.Round(p99, 4),
+            frameMaxMs = Math.Round(maxMs, 4),
+            workingSetBytes = workingSet,
+            peakWorkingSetBytes = workingSet > 0L ? workingSet : peakWorkingSet,
+            processPeakWorkingSetBytes = peakWorkingSet,
+            managedHeapBytes = GC.GetTotalMemory(false),
+            gcGen0Collections = gc0,
+            gcGen1Collections = gc1,
+            gcGen2Collections = gc2,
+            activeActorEntities = _liveActorEntities.Count,
+            pooledActorEntities = pooled,
+            finalScore = _engine?.Variables.TryGetValue("score", out long sc) == true ? sc : 0L,
+        });
+    }
+
+    private void WriteResidentSoakReport(double durationSeconds)
+    {
+        if (_soakReportWritten || string.IsNullOrWhiteSpace(_soakReportPath)) return;
+        _soakReportWritten = true;
+        var doc = new
+        {
+            schema = "atlantis.resident_soak_report/1",
+            prototypeName = {{m.Name}}Simulation.PrototypeName,
+            workload = _workloadName,
+            policy = _policy,
+            residentSingleProcess = true,
+            processId = Environment.ProcessId,
+            usesOptimizedKernel = _engine?.UsesOptimizedKernel ?? false,
+            durationSeconds = Math.Round(durationSeconds, 4),
+            cyclesCompleted = _soakCyclesCompleted,
+            samples = _soakSamples,
+        };
+        string full = Path.GetFullPath(_soakReportPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+    }
+
+    private void ResetLiveRun(IGameContext? context)
     {
         _engine!.Reset();
         _checkpoints.Clear();
         _workloadSamples.Clear();
+        _cycleFrameMs.Clear();
         _pendingActions.Clear();
         _traceWritten = false;
+        _lastUpdateTimestamp = 0L;
+        _minLogicalWindow = int.MaxValue;
+        _minBoundWindow = int.MaxValue;
+        _minSubmittedActorsWindow = int.MaxValue;
+        _windowTicksChecked = 0;
+        _cycleGc0Start = GC.CollectionCount(0);
+        _cycleGc1Start = GC.CollectionCount(1);
+        _cycleGc2Start = GC.CollectionCount(2);
         LastSummary = null;
-        foreach (var kv in _liveActorEntities)
+        if (context is not null)
         {
-            context.Commands.SetActive(kv.Value.Guid, false);
-            if (!_freeActorPool.TryGetValue(kv.Value.Key, out Stack<EntityGuid>? stack))
+            foreach (var kv in _liveActorEntities)
             {
-                stack = new Stack<EntityGuid>();
-                _freeActorPool[kv.Value.Key] = stack;
+                context.Commands.SetActive(kv.Value.Guid, false);
+                if (!_freeActorPool.TryGetValue(kv.Value.Key, out Stack<EntityGuid>? stack))
+                {
+                    stack = new Stack<EntityGuid>();
+                    _freeActorPool[kv.Value.Key] = stack;
+                }
+                stack.Push(kv.Value.Guid);
             }
-            stack.Push(kv.Value.Guid);
         }
         _liveActorEntities.Clear();
     }
@@ -1630,8 +1862,16 @@ public sealed class {{m.Name}}Module : IGameModule
         if (_engine is null || _resolvedProjectRoot is null) return;
         if (_workloadReportPath is not null)
         {
+            int? minLog = _windowTicksChecked > 0 ? _minLogicalWindow : null;
+            int? minBnd = _hadLiveContext && _windowTicksChecked > 0 ? _minBoundWindow : null;
+            int? minSub = _hadLiveContext && _windowTicksChecked > 0 ? _minSubmittedActorsWindow : null;
             BehaviorIrEngine.WriteWorkloadReport(
-                _workloadReportPath, {{m.Name}}Simulation.PrototypeName, _workloadName, _policy, _viewportW, _viewportH, _workloadSamples);
+                _workloadReportPath, {{m.Name}}Simulation.PrototypeName, _workloadName, _policy, _viewportW, _viewportH, _workloadSamples,
+                gpuTelemetryAvailable: _hadLiveContext,
+                minLogicalActive301To900: minLog,
+                minSceneBound301To900: minBnd,
+                minSubmittedActors301To900: minSub,
+                windowTicksChecked: _windowTicksChecked);
         }
         if (!_traceWritten && !string.IsNullOrWhiteSpace(_traceOutPath))
         {
@@ -1647,15 +1887,18 @@ public sealed class {{m.Name}}Module : IGameModule
                 _traceOutPath!,
                 _seed,
                 _engine.TickDigests,
-                _executionSource);
+                _executionSource,
+                importRecordSha256: null,
+                schedulePathOverride: _scheduleOverridePath);
             _traceWritten = true;
             return;
         }
         LastSummary = new BehaviorIrRunSummary(
             _policy,
-            _engine.RollingDigest,
+            _engine.RecordsTickDigests ? _engine.RollingDigest : null,
             _engine.Tick,
-            new Dictionary<string, long>(_engine.Variables, StringComparer.Ordinal));
+            new Dictionary<string, long>(_engine.Variables, StringComparer.Ordinal),
+            DigestRecorded: _engine.RecordsTickDigests);
     }
 
     private static string ResolveProjectRoot(string? explicitRoot)
@@ -1687,6 +1930,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Atlantis.Engine;
 using Atlantis.Gameplay;
@@ -1695,7 +1939,7 @@ using {{m.Name}}.GameLogic;
 
 namespace {{m.Name}}.Launcher;
 
-// Standalone zero-Authoring v2 launcher driving live GameHost or offline --headless-run with workload/input flags (Spec 0376).
+// Standalone zero-Authoring v2 launcher driving live GameHost or offline --headless-run with non-spoofable provenance, resident soak & workload flags (Specs 0376 / 0384).
 public static class Program
 {
     public static int Main(string[] args)
@@ -1705,11 +1949,13 @@ public static class Program
         string policy = "NoOp";
         string? traceOut = null;
         string? projectRoot = FindProjectRoot();
-        string? executionSourceOverride = null;
         string? scheduleOverride = null;
         string? inputStreamPath = null;
         string? workloadReportPath = null;
         string? workloadName = null;
+        int soakCycles = 0;
+        double soakSeconds = 0.0;
+        string? soakReportPath = null;
         ulong seed = {{m.Name}}Simulation.DefaultSeed;
         var captures = new Dictionary<ulong, string>();
 
@@ -1737,11 +1983,13 @@ public static class Program
                 captures[cTick] = cPath;
             else if (a == "--policy" && i + 1 < args.Length) policy = args[++i];
             else if (a == "--trace-out" && i + 1 < args.Length) traceOut = args[++i];
-            else if (a == "--execution-source" && i + 1 < args.Length) executionSourceOverride = args[++i];
             else if (a == "--schedule" && i + 1 < args.Length) scheduleOverride = args[++i];
             else if (a == "--workload" && i + 1 < args.Length) workloadName = args[++i];
             else if (a == "--input-stream" && i + 1 < args.Length) inputStreamPath = args[++i];
             else if (a == "--workload-report" && i + 1 < args.Length) workloadReportPath = args[++i];
+            else if (a == "--soak-cycles" && i + 1 < args.Length && int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sc) && sc > 0) soakCycles = sc;
+            else if (a == "--soak-seconds" && i + 1 < args.Length && double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out double ss) && ss > 0.0) soakSeconds = ss;
+            else if (a == "--soak-report" && i + 1 < args.Length) soakReportPath = args[++i];
             else if (a == "--project-root" && i + 1 < args.Length) projectRoot = args[++i];
             else if (a == "--seed" && i + 1 < args.Length && ulong.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong s)) seed = s;
             else if (a == "--catalog" && i + 1 < args.Length) hostOpts.CatalogPath = args[++i];
@@ -1784,17 +2032,34 @@ public static class Program
             {
                 if (string.Equals(policy, "all", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (soakCycles > 0 || soakSeconds > 0.0)
+                    {
+                        Console.Error.WriteLine("[{{m.Name}}] --soak-cycles/--soak-seconds cannot be combined with --policy all.");
+                        return GameHost.ExitInitOrConfigError;
+                    }
                     string outDir = traceOut ?? Path.Combine(projectRoot, ".atlantis", "headless_traces");
-                    IReadOnlyList<BehaviorIrRunSummary> runs = {{m.Name}}Simulation.RunAllPoliciesAndWriteTraces(projectRoot, outDir, seed);
-                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "{{m.Name}}", runs }));
+                    BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectRoot, {{m.Name}}Simulation.BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+                    var runs = new List<BehaviorIrRunSummary>(ir.Policies.Count);
+                    foreach (string pol in ir.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+                    {
+                        string polTrace = Path.Combine(outDir, $"{pol}.trace.json");
+                        string? polWlReport = ResolvePerPolicyWorkloadReportPath(workloadReportPath, pol);
+                        var mod = new {{m.Name}}Module(
+                            projectRoot, pol, polTrace, seed, "offline_module",
+                            false, null, scheduleOverride, inputStreamPath, polWlReport, workloadName, vpW, vpH);
+                        mod.RunHeadlessToCompletion();
+                        runs.Add(mod.LastSummary ?? throw new InvalidDataException($"Policy '{pol}' produced no summary."));
+                    }
+                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "{{m.Name}}", workload = workloadName ?? "baseline", runs }));
                 }
                 else
                 {
                     var mod = new {{m.Name}}Module(
-                        projectRoot, policy, traceOut, seed, executionSourceOverride ?? "offline_module",
-                        false, null, scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH);
+                        projectRoot, policy, traceOut, seed, "offline_module",
+                        false, null, scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH,
+                        soakCycles, soakSeconds, soakReportPath);
                     mod.RunHeadlessToCompletion();
-                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "{{m.Name}}", summary = mod.LastSummary }));
+                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "{{m.Name}}", summary = mod.LastSummary, soakCyclesCompleted = mod.SoakCyclesCompleted }));
                 }
                 return 0;
             }
@@ -1805,12 +2070,31 @@ public static class Program
             }
         }
 
+        if (string.Equals(policy, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("[{{m.Name}}] --policy all is only supported with --headless-run.");
+            return GameHost.ExitInitOrConfigError;
+        }
+
         LoadHostDefaults(projectRoot, hostOpts);
-        string execSource = executionSourceOverride ?? (hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed");
+        string execSource = hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed";
         var liveMod = new {{m.Name}}Module(
             projectRoot, policy, traceOut, seed, execSource, exitOnComplete, captures,
-            scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH);
+            scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH,
+            soakCycles, soakSeconds, soakReportPath);
         return GameHost.Run(liveMod, hostOpts);
+    }
+
+    private static string? ResolvePerPolicyWorkloadReportPath(string? basePath, string policy)
+    {
+        if (string.IsNullOrWhiteSpace(basePath)) return null;
+        if (basePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            string dir = Path.GetDirectoryName(basePath) ?? ".";
+            string stem = Path.GetFileNameWithoutExtension(basePath);
+            return Path.Combine(dir, $"{stem}.{policy}.json");
+        }
+        return Path.Combine(basePath, $"{policy}.workload.json");
     }
 
     private static void LoadHostDefaults(string projectRoot, GameHostOptions opts)

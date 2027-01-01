@@ -250,12 +250,20 @@ public static class Program
         return Emit(OptimizationPipeline.Select(baseline, cands, opts.GetValueOrDefault("--prototype"), OptInt(opts, "--max-candidates") ?? 6), asJson);
     }
 
-    // Single-process O1 micro-probe & real-project timing runner invoked across independent processes by run_opt_bench.py (Spec 0378 R3).
+    // Single-process O1 micro-probe & real-project timing runner; --kernel auto reads packaged optimization_state.json (Specs 0378 / 0384 R1 B2).
     private static int RunOptimizeBenchO1(Dictionary<string, string> opts, HashSet<string> flags, bool asJson)
     {
         string projDir = Req(opts, "--project");
-        string kernel = (opts.GetValueOrDefault("--kernel") ?? "n1").ToLowerInvariant();
-        bool useOpt = kernel != "n0";
+        string kernel = (opts.GetValueOrDefault("--kernel") ?? "auto").ToLowerInvariant();
+        if (kernel is not ("auto" or "n0" or "n1"))
+            throw new UsageException($"Option '--kernel' must be 'auto', 'n0', or 'n1', got '{kernel}'.");
+        bool projectO1State = BehaviorIrEngine.ReadO1OptimizedKernelFromProject(projDir, defaultValue: false);
+        bool useOpt = kernel switch
+        {
+            "n0" => false,
+            "n1" => true,
+            _ => projectO1State,
+        };
         bool withDigests = flags.Contains("--with-digests");
         int warmup = OptInt(opts, "--warmup") ?? 10;
         int runs = OptInt(opts, "--runs") ?? 21;
@@ -315,9 +323,14 @@ public static class Program
         double p95 = samples[(int)Math.Min(samples.Length - 1, Math.Ceiling(samples.Length * 0.95) - 1)];
         var data = new
         {
+            projectDir = Path.GetFullPath(projDir),
             kernel,
+            useOptimizedKernel = useOpt,
+            o1StateInProject = projectO1State,
             withDigests,
+            digestRecorded = withDigests,
             policy,
+            workload = string.IsNullOrWhiteSpace(workload) ? "baseline" : workload,
             spawnCount = sched.Items.Count,
             totalTicks = ir.TotalTicks,
             warmup,
@@ -326,7 +339,7 @@ public static class Program
             p95Ms = Math.Round(p95, 4),
             minAllocBytes = allocMin,
             maxAllocBytes = allocMax,
-            rollingDigest = eng.RollingDigest,
+            rollingDigest = withDigests ? eng.RollingDigest : null,
             score = eng.Variables.GetValueOrDefault("score"),
         };
         return Emit(WorkspaceResult<object>.Success(data), asJson);

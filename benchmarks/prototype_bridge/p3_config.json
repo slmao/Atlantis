@@ -18,9 +18,39 @@
       "requiredConcurrentUnits": 1000
     },
     "holdout": {
-      "schedule": "gameplay/schedules/baseline.schedule.json",
+      "schedule": "unseen_holdout_pincer",
       "policy": "BarrageSouth",
-      "totalTicks": 1800
+      "totalTicks": 1800,
+      "scheduleDocument": {
+        "schema": "atlantis.rules.schedule/1",
+        "handlerRegistryVersion": 1,
+        "tickRateHz": 60,
+        "scheduleEndTick": 1620,
+        "tailObservationTicks": 180,
+        "maxItemsPerTick": 4,
+        "items": [
+          { "itemId": "ho_01", "phaseId": "phase_1", "subGroupId": "ho_pincer_a", "atTick": 45, "kind": "barge", "lane": 2, "maxHp": 76, "reward": 28, "maxDwellTicks": 460 },
+          { "itemId": "ho_02", "phaseId": "phase_1", "subGroupId": "ho_pincer_a", "atTick": 75, "kind": "skiff", "lane": 37, "maxHp": 42, "reward": 16, "maxDwellTicks": 420 },
+          { "itemId": "ho_03", "phaseId": "phase_1", "subGroupId": "ho_pincer_a", "atTick": 120, "kind": "skiff", "lane": 5, "maxHp": 40, "reward": 15, "maxDwellTicks": 430 },
+          { "itemId": "ho_04", "phaseId": "phase_1", "subGroupId": "ho_pincer_a", "atTick": 165, "kind": "barge", "lane": 34, "maxHp": 78, "reward": 29, "maxDwellTicks": 470 },
+          { "itemId": "ho_05", "phaseId": "phase_1", "subGroupId": "ho_pincer_a", "atTick": 210, "kind": "skiff", "lane": 19, "maxHp": 44, "reward": 17, "maxDwellTicks": 410 },
+          { "itemId": "ho_06", "phaseId": "phase_1", "subGroupId": "ho_pincer_a", "atTick": 260, "kind": "barge", "lane": 22, "maxHp": 74, "reward": 26, "maxDwellTicks": 455 },
+          { "itemId": "ho_07", "phaseId": "phase_1", "subGroupId": "ho_pincer_b", "atTick": 345, "kind": "skiff", "lane": 31, "maxHp": 40, "reward": 15, "maxDwellTicks": 400 },
+          { "itemId": "ho_08", "phaseId": "phase_1", "subGroupId": "ho_pincer_b", "atTick": 390, "kind": "barge", "lane": 8, "maxHp": 75, "reward": 27, "maxDwellTicks": 445 },
+          { "itemId": "ho_09", "phaseId": "phase_1", "subGroupId": "ho_pincer_b", "atTick": 440, "kind": "skiff", "lane": 28, "maxHp": 41, "reward": 16, "maxDwellTicks": 395 },
+          { "itemId": "ho_10", "phaseId": "phase_1", "subGroupId": "ho_pincer_b", "atTick": 495, "kind": "barge", "lane": 11, "maxHp": 80, "reward": 30, "maxDwellTicks": 460 },
+          { "itemId": "ho_11", "phaseId": "phase_2", "subGroupId": "ho_surge_a", "atTick": 640, "kind": "skiff", "lane": 35, "maxHp": 45, "reward": 18, "maxDwellTicks": 390 },
+          { "itemId": "ho_12", "phaseId": "phase_2", "subGroupId": "ho_surge_a", "atTick": 685, "kind": "barge", "lane": 3, "maxHp": 78, "reward": 29, "maxDwellTicks": 430 },
+          { "itemId": "ho_13", "phaseId": "phase_2", "subGroupId": "ho_surge_a", "atTick": 730, "kind": "skiff", "lane": 26, "maxHp": 42, "reward": 16, "maxDwellTicks": 385 },
+          { "itemId": "ho_14", "phaseId": "phase_2", "subGroupId": "ho_surge_a", "atTick": 780, "kind": "barge", "lane": 14, "maxHp": 82, "reward": 31, "maxDwellTicks": 440 },
+          { "itemId": "ho_15", "phaseId": "phase_2", "subGroupId": "ho_surge_a", "atTick": 835, "kind": "skiff", "lane": 38, "maxHp": 44, "reward": 17, "maxDwellTicks": 380 },
+          { "itemId": "ho_16", "phaseId": "phase_2", "subGroupId": "ho_surge_b", "atTick": 950, "kind": "barge", "lane": 29, "maxHp": 76, "reward": 28, "maxDwellTicks": 420 },
+          { "itemId": "ho_17", "phaseId": "phase_2", "subGroupId": "ho_surge_b", "atTick": 1005, "kind": "skiff", "lane": 6, "maxHp": 40, "reward": 15, "maxDwellTicks": 375 },
+          { "itemId": "ho_18", "phaseId": "phase_2", "subGroupId": "ho_surge_b", "atTick": 1060, "kind": "barge", "lane": 33, "maxHp": 80, "reward": 30, "maxDwellTicks": 415 },
+          { "itemId": "ho_19", "phaseId": "phase_2", "subGroupId": "ho_surge_b", "atTick": 1120, "kind": "skiff", "lane": 17, "maxHp": 43, "reward": 16, "maxDwellTicks": 370 },
+          { "itemId": "ho_20", "phaseId": "phase_2", "subGroupId": "ho_surge_b", "atTick": 1185, "kind": "barge", "lane": 24, "maxHp": 78, "reward": 29, "maxDwellTicks": 405 }
+        ]
+      }
     }
   },
   "captureTicks": [1, 60, 180, 301, 450, 600, 750, 900, 1080, 1320, 1560, 1800],

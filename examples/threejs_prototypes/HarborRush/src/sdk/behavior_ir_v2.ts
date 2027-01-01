@@ -173,8 +173,67 @@ export interface GltfNodeLike {
 
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
+const INT32_MAX = 2147483647;
+const INT32_MIN = -2147483648;
 const U64_MASK = 0xffffffffffffffffn;
 const XORSHIFT_MULT = 0x2545f4914f6cdd1dn;
+
+export interface FixedStepClockState {
+  lastTs: number | null;
+  accumMs: number;
+}
+
+// Pause-safe, remainder-preserving fixed-step clock avoiding slow-frame tick loss and post-pause bursts (Spec 0384 R3 / M7).
+export function advanceFixedStepClock(
+  state: FixedStepClockState,
+  ts: number,
+  fixedStepMs: number,
+  paused: boolean,
+  maxStepsPerFrame = 8,
+): number {
+  if (state.lastTs === null) {
+    state.lastTs = ts;
+    return 0;
+  }
+  const dt = Math.max(0, ts - state.lastTs);
+  state.lastTs = ts;
+  if (paused) {
+    state.accumMs = 0;
+    return 0;
+  }
+  state.accumMs += dt;
+  const totalReady = Math.floor((state.accumMs + 1e-9) / fixedStepMs);
+  if (totalReady <= 0) return 0;
+  if (totalReady <= maxStepsPerFrame) {
+    state.accumMs = Math.max(0, state.accumMs - totalReady * fixedStepMs);
+    return totalReady;
+  }
+  // Cap per-frame spiral-of-death work while retaining sub-tick remainder phase.
+  state.accumMs = Math.max(0, state.accumMs - totalReady * fixedStepMs);
+  return maxStepsPerFrame;
+}
+
+// Shared TS/C# Int32 safe-range rounding preventing cross-runtime overflow divergence (Spec 0384 R3 / M8).
+export function computeScaledInt32(baseValue: number, scale: number, minValue: number, fieldLabel: string): number {
+  const raw = baseValue * scale;
+  if (!Number.isFinite(raw)) {
+    throw new Error(`[BIR_OVERFLOW] Scaled ${fieldLabel} (${baseValue} * ${scale}) is non-finite.`);
+  }
+  const rounded = Math.sign(raw) * Math.floor(Math.abs(raw) + 0.5);
+  if (rounded > INT32_MAX || rounded < INT32_MIN) {
+    throw new Error(`[BIR_OVERFLOW] Scaled ${fieldLabel} (${baseValue} * ${scale} = ${rounded}) exceeds shared Int32 bounds [${minValue}, ${INT32_MAX}].`);
+  }
+  return Math.max(minValue, rounded);
+}
+
+export function validateScheduleActorBounds(ir: BehaviorIrDocument, schedule: BehaviorScheduleDocument): void {
+  for (const item of schedule.items) {
+    const kind = item.kind ?? "default";
+    const at = ir.actorTypes?.[kind];
+    computeScaledInt32(item.maxHp, at?.hpScale ?? 1.0, 1, `actor '${item.itemId}' maxHp`);
+    computeScaledInt32(item.reward, at?.rewardScale ?? 1.0, 0, `actor '${item.itemId}' reward`);
+  }
+}
 
 export function normalizeUtf8LfNoBom(text: string): string {
   const noBom = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -422,6 +481,7 @@ export class BehaviorIrRuntime {
   readonly variables: Record<string, number> = {};
   readonly actors: BehaviorActorState[] = [];
   readonly tickDigests: string[] = [];
+  readonly recordTickDigests: boolean;
   tick = 0;
   rollingDigest = "0".repeat(64);
   lastTickDigest = "0".repeat(16);
@@ -451,6 +511,7 @@ export class BehaviorIrRuntime {
       hashFn?: (text: string) => string;
       worldMatrices?: Record<string, Float32Array>;
       interactiveMode?: boolean;
+      recordTickDigests?: boolean;
     },
   ) {
     this.ir = ir;
@@ -458,6 +519,8 @@ export class BehaviorIrRuntime {
     this.worldPos = worldPos;
     this.policy = policy;
     this.hashFn = options?.hashFn ?? sha256HexUtf8;
+    this.recordTickDigests = options?.recordTickDigests ?? true;
+    validateScheduleActorBounds(ir, schedule);
 
     const driver = ir.policies[policy];
     if (driver) this.policyDriver = driver;
@@ -545,8 +608,8 @@ export class BehaviorIrRuntime {
       const hpScale = at?.hpScale ?? 1.0;
       const speedScale = at?.speedScale ?? 1.0;
       const rewardScale = at?.rewardScale ?? 1.0;
-      const hp = Math.max(1, Math.round(item.maxHp * hpScale));
-      const reward = Math.max(0, Math.round(item.reward * rewardScale));
+      const hp = computeScaledInt32(item.maxHp, hpScale, 1, `actor '${item.itemId}' maxHp`);
+      const reward = computeScaledInt32(item.reward, rewardScale, 0, `actor '${item.itemId}' reward`);
       const vx = (this.spawnDeltaX / Math.max(1.0, item.maxDwellTicks)) * speedScale;
       this.actors.push({ itemId: item.itemId, kind, lane: item.lane, x: spawn.spawnX, y: spawn.spawnY, z, hp, reward, vxPerTick: vx, active: true });
       this.addVar(spawn.onSpawnIncrementVar, 1);
@@ -617,8 +680,8 @@ export class BehaviorIrRuntime {
       }
     }
 
-    // 5. Dual per-tick independent & rolling SHA-256 digests.
-    this.advanceDigests();
+    // 5. Dual per-tick independent & rolling SHA-256 digests (skipped when recordTickDigests=false in timing mode, m1).
+    if (this.recordTickDigests) this.advanceDigests();
   }
 
   captureCheckpoint(): BehaviorCheckpointRaw {

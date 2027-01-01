@@ -2,15 +2,18 @@
 import type * as THREE from "three";
 import {
   BehaviorIrRuntime,
+  advanceFixedStepClock,
   formatCheckpointDigestInput,
   formatFinalDigestInput,
   mat4Invert,
   resolveGltfWorldTransformsByGuid,
   sha256HexUtf8,
+  validateScheduleActorBounds,
   type BehaviorInputBinding,
   type BehaviorIrDocument,
   type BehaviorPresentationDef,
   type BehaviorScheduleDocument,
+  type FixedStepClockState,
 } from "./behavior_ir_v2.js";
 import { serializeThreeSceneToGltf, type GltfExportDiagnostic } from "./gltf_serialize.js";
 
@@ -74,6 +77,7 @@ export interface PrototypePlayOptions {
   scene: THREE.Scene;
   camera: THREE.Camera;
   policy?: string;
+  recordTickDigests?: boolean;
   onTick?: (rt: BehaviorIrRuntime) => void;
 }
 
@@ -226,6 +230,14 @@ export class PrototypeBuilder {
         }
       }
       try {
+        validateScheduleActorBounds(behavior, schedule);
+        if (this.rules.workloads) {
+          for (const wkSched of Object.values(this.rules.workloads)) validateScheduleActorBounds(behavior, wkSched);
+        }
+      } catch (err) {
+        errors.push({ code: "BIR_OVERFLOW", severity: "error", nodeName: "behavior.actorTypes", message: String(err) });
+      }
+      try {
         const { matrices } = resolveGltfWorldTransformsByGuid(ser.gltf as { nodes?: Array<Record<string, unknown>> }, bindingList);
         if (behavior.version >= 2) {
           for (const tz of behavior.triggerZones) {
@@ -258,22 +270,23 @@ export class PrototypeBuilder {
     const bindingList = [...this.bindings.entries()].map(([nodeName, b]) => ({ nodeName, entityGuid: b.entityGuid }));
     const { positions, matrices } = resolveGltfWorldTransformsByGuid(ser.gltf as { nodes?: Array<Record<string, unknown>> }, bindingList);
     const policy = opts.policy ?? Object.keys(this.rules.behavior.policies)[0];
-    const rt = new BehaviorIrRuntime(this.rules.behavior, this.rules.schedule, positions, policy, { worldMatrices: matrices, interactiveMode: policy === "Interactive" });
+    const rt = new BehaviorIrRuntime(this.rules.behavior, this.rules.schedule, positions, policy, {
+      worldMatrices: matrices,
+      interactiveMode: policy === "Interactive",
+      recordTickDigests: opts.recordTickDigests ?? false,
+    });
 
     const fixedStepMs = 1000 / this.config.tickRateHz;
-    let accum = 0;
-    let lastTs: number | null = null;
+    const clock: FixedStepClockState = { lastTs: null, accumMs: 0 };
     let rafId = 0;
     let stopped = false;
 
     const frame = (ts: number): void => {
       if (stopped) return;
-      if (lastTs !== null) accum = Math.min(accum + (ts - lastTs), fixedStepMs * 4);
-      lastTs = ts;
-      while (accum >= fixedStepMs && rt.tick < rt.ir.totalTicks) {
+      const steps = advanceFixedStepClock(clock, ts, fixedStepMs, rt.paused, 8);
+      for (let i = 0; i < steps && rt.tick < rt.ir.totalTicks && !rt.paused; ++i) {
         rt.stepTick();
         opts.onTick?.(rt);
-        accum -= fixedStepMs;
       }
       opts.renderer.render(opts.scene, opts.camera);
       rafId = requestAnimationFrame(frame);

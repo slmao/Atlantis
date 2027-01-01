@@ -91,18 +91,28 @@ public static class OptimizationPipeline
 
         try
         {
-            // Check content-addressed cache keyed by DeviceCacheKey before running transforms.
+            // Asset-only content-addressed cache: always copies fresh src/ from input, then overlays cached transformed assets & optimization metadata (Spec 0384 R1 / B3).
             string? cacheEntryDir = !string.IsNullOrWhiteSpace(opts.CacheDir)
                 ? Path.Combine(Path.GetFullPath(opts.CacheDir!), deviceKey[..24])
                 : null;
             string? cacheReportPath = cacheEntryDir is not null ? Path.Combine(cacheEntryDir, "gameplay", "optimization", "optimization_report.json") : null;
-            if (cacheEntryDir is not null && Directory.Exists(cacheEntryDir) && File.Exists(cacheReportPath))
+            string? cacheAssetsDir = cacheEntryDir is not null ? Path.Combine(cacheEntryDir, "assets") : null;
+            if (cacheEntryDir is not null && Directory.Exists(cacheEntryDir) && File.Exists(cacheReportPath) && Directory.Exists(cacheAssetsDir))
             {
-                CopyDirectoryClean(cacheEntryDir, stagingDir);
+                OptimizationApplyReport cachedRep = JsonSerializer.Deserialize<OptimizationApplyReport>(
+                    File.ReadAllText(cacheReportPath, Encoding.UTF8), IndentedJson)!;
+                CopyDirectoryClean(srcFull, stagingDir);
+                foreach (string pruned in cachedRep.PrunedFiles)
+                {
+                    string targetDel = Path.Combine(stagingDir, pruned.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(targetDel)) File.Delete(targetDel);
+                }
+                CopyDirectoryClean(cacheAssetsDir, Path.Combine(stagingDir, "assets"));
+                CopyDirectoryClean(Path.Combine(cacheEntryDir, "gameplay", "optimization"), Path.Combine(stagingDir, "gameplay", "optimization"));
+                EnsureRuntimeDataEntry(Path.Combine(stagingDir, "atlantis.project.json"), "gameplay/optimization/optimization_state.json");
+                EnsureLauncherContentEntry(stagingDir, "gameplay/optimization/optimization_state.json");
                 var commitCached = PrototypeProjectScaffolder.CommitStagingDirectory(stagingDir, outFull, opts.Overwrite);
                 if (!commitCached.Ok) return WorkspaceResult<OptimizationApplyReport>.Fail(commitCached.Code, commitCached.Message);
-                OptimizationApplyReport cachedRep = JsonSerializer.Deserialize<OptimizationApplyReport>(
-                    File.ReadAllText(Path.Combine(outFull, "gameplay", "optimization", "optimization_report.json"), Encoding.UTF8), IndentedJson)!;
                 return WorkspaceResult<OptimizationApplyReport>.Success(cachedRep with { SourceProjectDir = srcFull, OutputProjectDir = outFull, CacheHit = true });
             }
 
@@ -195,8 +205,10 @@ public static class OptimizationPipeline
 
             if (cacheEntryDir is not null && !opts.DisableAll)
             {
+                // Persist only transformed assets/ + gameplay/optimization/ so warm cache hits never revert edited C# source files (Spec 0384 R1 / B3).
                 string cacheTmp = cacheEntryDir + ".tmp_" + Guid.NewGuid().ToString("N")[..8];
-                CopyDirectoryClean(stagingDir, cacheTmp);
+                CopyDirectoryClean(Path.Combine(stagingDir, "assets"), Path.Combine(cacheTmp, "assets"));
+                CopyDirectoryClean(Path.Combine(stagingDir, "gameplay", "optimization"), Path.Combine(cacheTmp, "gameplay", "optimization"));
                 if (!Directory.Exists(cacheEntryDir))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(cacheEntryDir)!);
@@ -219,7 +231,7 @@ public static class OptimizationPipeline
         }
     }
 
-    // Verifies asset closure, protected entity immutability, zero-divergence semantic parity (N0 vs N1), and O1 speedup/allocation budget.
+    // Verifies asset closure, protected entity immutability, immutable N0-derived semantic matrix (all policies, workloads & inputStreams), and real packaged O1 timing (Spec 0384 R1 / B1 / B2).
     public static WorkspaceResult<OptimizationVerifyReport> Verify(
         string baselineN0Dir,
         string candidateN1Dir,
@@ -233,66 +245,221 @@ public static class OptimizationPipeline
         LoadedProjectGraph n0 = n0Res.Data!;
         LoadedProjectGraph n1 = n1Res.Data!;
 
-        // 1. Asset closure check: every mesh, material, texture, and runtimeData file referenced by N1 must exist on disk & catalog.
-        bool closureOk = VerifyAssetClosure(n1, errors);
+        // 1. Asset closure check: all N0 runtimeData entries + N1 runtimeData + catalog/scene/material links must exist intact in N1.
+        bool closureOk = VerifyAssetClosure(n0, n1, errors);
 
         // 2. Protected entity check: every protected entity GUID, parent, and TRS in .scene.txt must be verbatim identical.
         bool protOk = VerifyProtectedEntities(n0, n1, errors);
 
-        // 3. Semantic equivalence check across all Behavior IR policies (N0 reference kernel vs N1 optimized kernel) + optional strict prototype gate.
-        bool semanticOk = true;
-        int verifiedPolicies = 0, divergentTicks = 0;
+        // 3. Semantic equivalence matrix derived strictly from immutable N0 + optional prototype manifest; fails closed on missing IR or 0 coverage (B1).
+        bool semanticOk = false;
+        int verifiedPolicies = 0, verifiedWorkloads = 0, verifiedInputStreams = 0, divergentTicks = 0;
         double n0Ms = 0.0, n1Ms = 0.0;
         long steadyAlloc = 0L;
+        bool n0UseO1 = false, n1UseO1 = false;
+
+        PrototypeManifest? protoManifest = null;
+        if (prototypeDir is not null)
+        {
+            var mRes = PrototypeContractCodec.LoadManifest(Path.Combine(Path.GetFullPath(prototypeDir), "prototype.manifest.json"));
+            if (!mRes.Ok) errors.Add($"Failed to load prototype manifest: {mRes.Code} {mRes.Message}");
+            else protoManifest = mRes.Data;
+        }
 
         string irN0Path = Path.Combine(n0.ProjectDir, "gameplay", "behavior", "behavior_ir.json");
         string irN1Path = Path.Combine(n1.ProjectDir, "gameplay", "behavior", "behavior_ir.json");
-        if (File.Exists(irN0Path) && File.Exists(irN1Path))
+        bool n0HasIr = File.Exists(irN0Path) || protoManifest?.BehaviorIrPath is not null;
+
+        if (!n0HasIr)
+        {
+            errors.Add("OPT_PATH_A_UNSUPPORTED: Baseline project lacks declarative Behavior IR; automated semantic verification requires an explicit parity verifier.");
+        }
+        else if (!File.Exists(irN0Path))
+        {
+            errors.Add("Baseline N0 missing required 'gameplay/behavior/behavior_ir.json'.");
+        }
+        else if (!File.Exists(irN1Path))
+        {
+            errors.Add("Candidate N1 missing required 'gameplay/behavior/behavior_ir.json' (cannot skip semantic verification).");
+        }
+        else
         {
             try
             {
+                n0UseO1 = BehaviorIrEngine.ReadO1OptimizedKernelFromProject(n0.ProjectDir, defaultValue: false);
+                n1UseO1 = BehaviorIrEngine.ReadO1OptimizedKernelFromProject(n1.ProjectDir, defaultValue: false);
+
                 BehaviorIrDocument ir0 = BehaviorIrCodec.Load(irN0Path);
                 BehaviorIrDocument ir1 = BehaviorIrCodec.Load(irN1Path);
-                RuleScheduleDocument sc0 = RuleDocumentCodec.LoadSchedule(Path.Combine(n0.ProjectDir, "gameplay", "schedules", "baseline.schedule.json"));
-                RuleScheduleDocument sc1 = RuleDocumentCodec.LoadSchedule(Path.Combine(n1.ProjectDir, "gameplay", "schedules", "baseline.schedule.json"));
                 var (pos0, mat0) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(n0.EntrySceneFull);
                 var (pos1, mat1) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(n1.EntrySceneFull);
 
-                foreach (string policy in ir0.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+                // Collect mandatory schedule relative paths strictly from immutable N0 + prototype manifest.
+                var scheduleRels = new SortedSet<string>(StringComparer.Ordinal) { "gameplay/schedules/baseline.schedule.json" };
+                string n0SchedDir = Path.Combine(n0.ProjectDir, "gameplay", "schedules");
+                if (Directory.Exists(n0SchedDir))
                 {
-                    var e0 = new BehaviorIrEngine(ir0, sc0, pos0, policy, false, mat0, useOptimizedKernel: false, recordTickDigests: true);
-                    var e1 = new BehaviorIrEngine(ir1, sc1, pos1, policy, false, mat1, useOptimizedKernel: true, recordTickDigests: true);
-                    for (ulong t = 1UL; t <= ir0.TotalTicks; ++t)
-                    {
-                        e0.StepTick();
-                        e1.StepTick();
-                        if (e0.LastTickDigest != e1.LastTickDigest) divergentTicks++;
-                    }
-                    if (e0.RollingDigest != e1.RollingDigest)
-                    {
-                        semanticOk = false;
-                        errors.Add($"Policy '{policy}' rollingDigest diverged between N0 and N1 (divergentTicks={divergentTicks}).");
-                    }
-                    verifiedPolicies++;
+                    foreach (string f in Directory.GetFiles(n0SchedDir, "*.schedule.json"))
+                        scheduleRels.Add("gameplay/schedules/" + Path.GetFileName(f));
+                }
+                if (protoManifest?.Workloads is not null)
+                {
+                    foreach (string rel in protoManifest.Workloads.Values)
+                        scheduleRels.Add(rel.Replace('\\', '/'));
                 }
 
-                // Measure O1 timing & steady-state allocation on the first policy in timing mode (recordTickDigests=false).
-                string benchPolicy = ir0.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal).First();
-                var t0 = new BehaviorIrEngine(ir0, sc0, pos0, benchPolicy, false, mat0, useOptimizedKernel: false, recordTickDigests: false);
-                var t1 = new BehaviorIrEngine(ir1, sc1, pos1, benchPolicy, false, mat1, useOptimizedKernel: true, recordTickDigests: false);
-                for (ulong t = 1UL; t <= ir0.TotalTicks; ++t) { t0.StepTick(); t1.StepTick(); } // warmup
-                t0.Reset(); t1.Reset();
+                // Collect mandatory input stream relative paths strictly from immutable N0 + prototype manifest.
+                var inputRels = new SortedSet<string>(StringComparer.Ordinal);
+                string n0InDir = Path.Combine(n0.ProjectDir, "gameplay", "inputs");
+                if (Directory.Exists(n0InDir))
+                {
+                    foreach (string f in Directory.GetFiles(n0InDir, "*.input.json"))
+                        inputRels.Add("gameplay/inputs/" + Path.GetFileName(f));
+                }
+                if (protoManifest?.InputStreams is not null)
+                {
+                    foreach (string rel in protoManifest.InputStreams.Values)
+                        inputRels.Add(rel.Replace('\\', '/'));
+                }
 
-                long ts0 = Stopwatch.GetTimestamp();
-                for (ulong t = 1UL; t <= ir0.TotalTicks; ++t) t0.StepTick();
-                n0Ms = (Stopwatch.GetTimestamp() - ts0) * 1000.0 / Stopwatch.Frequency;
+                string[] sortedPolicies = ir0.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+                if (sortedPolicies.Length == 0)
+                    errors.Add("Baseline Behavior IR declares zero policies.");
 
-                long allocStart = GC.GetAllocatedBytesForCurrentThread();
-                long ts1 = Stopwatch.GetTimestamp();
-                for (ulong t = 1UL; t <= ir1.TotalTicks; ++t) t1.StepTick();
-                long ts1End = Stopwatch.GetTimestamp();
-                steadyAlloc = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - allocStart);
-                n1Ms = (ts1End - ts1) * 1000.0 / Stopwatch.Frequency;
+                bool matrixOk = sortedPolicies.Length > 0;
+                RuleScheduleDocument? timingSched0 = null, timingSched1 = null;
+                int timingSchedCount = -1;
+
+                foreach (string sRel in scheduleRels)
+                {
+                    string s0Path = Path.Combine(n0.ProjectDir, sRel.Replace('/', Path.DirectorySeparatorChar));
+                    string s1Path = Path.Combine(n1.ProjectDir, sRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(s0Path)) { matrixOk = false; errors.Add($"Baseline N0 missing schedule '{sRel}'."); continue; }
+                    if (!File.Exists(s1Path)) { matrixOk = false; errors.Add($"Candidate N1 missing mandatory schedule '{sRel}'."); continue; }
+
+                    RuleScheduleDocument sc0 = RuleDocumentCodec.LoadSchedule(s0Path);
+                    RuleScheduleDocument sc1 = RuleDocumentCodec.LoadSchedule(s1Path);
+                    // Prefer primary 1K-class workload (100..1500 items) for fast, stable O1 timing; fall back to largest schedule otherwise.
+                    bool betterTiming = timingSched0 is null
+                        || (sc0.Items.Count >= 100 && sc0.Items.Count <= 1500 && !(timingSchedCount >= 100 && timingSchedCount <= 1500))
+                        || (!(timingSchedCount >= 100 && timingSchedCount <= 1500) && sc0.Items.Count > timingSchedCount);
+                    if (betterTiming)
+                    {
+                        timingSchedCount = sc0.Items.Count;
+                        timingSched0 = sc0;
+                        timingSched1 = sc1;
+                    }
+
+                    bool isBaseline = string.Equals(sRel, "gameplay/schedules/baseline.schedule.json", StringComparison.Ordinal);
+                    IEnumerable<string> policiesToRun = isBaseline
+                        ? sortedPolicies
+                        : new[] { sortedPolicies.FirstOrDefault(static p => !string.Equals(p, "NoOp", StringComparison.Ordinal)) ?? sortedPolicies[0] };
+                    bool fullDigestMode = isBaseline || sc0.Items.Count <= 1200;
+
+                    foreach (string policy in policiesToRun)
+                    {
+                        var e0 = new BehaviorIrEngine(ir0, sc0, pos0, policy, false, mat0, useOptimizedKernel: n0UseO1, recordTickDigests: fullDigestMode);
+                        var e1 = new BehaviorIrEngine(ir1, sc1, pos1, policy, false, mat1, useOptimizedKernel: n1UseO1, recordTickDigests: fullDigestMode);
+                        int peak0 = 0, peak1 = 0;
+                        int polDiv = 0;
+                        for (ulong t = 1UL; t <= ir0.TotalTicks; ++t)
+                        {
+                            e0.StepTick();
+                            e1.StepTick();
+                            int a0 = e0.GetActiveActorCount(), a1 = e1.GetActiveActorCount();
+                            if (a0 > peak0) peak0 = a0;
+                            if (a1 > peak1) peak1 = a1;
+                            if (fullDigestMode)
+                            {
+                                if (e0.LastTickDigest != e1.LastTickDigest) polDiv++;
+                            }
+                            else if (a0 != a1)
+                            {
+                                polDiv++;
+                            }
+                        }
+                        bool varsMatch = e0.Variables.Count == e1.Variables.Count
+                            && e0.Variables.All(kv => e1.Variables.TryGetValue(kv.Key, out long v1) && v1 == kv.Value);
+                        bool digestMatch = !fullDigestMode || e0.RollingDigest == e1.RollingDigest;
+                        divergentTicks += polDiv;
+                        if (polDiv > 0 || !digestMatch || !varsMatch || peak0 != peak1)
+                        {
+                            matrixOk = false;
+                            errors.Add($"Schedule '{sRel}' policy '{policy}' diverged between N0 and N1 (divergentTicks={polDiv}, peakActive={peak0} vs {peak1}, varsMatch={varsMatch}).");
+                        }
+                        if (isBaseline) verifiedPolicies++;
+                    }
+                    verifiedWorkloads++;
+                }
+
+                // Verify all N0-declared inputStreams on baseline schedule using each project's real kernel.
+                string baseSched0Path = Path.Combine(n0.ProjectDir, "gameplay", "schedules", "baseline.schedule.json");
+                string baseSched1Path = Path.Combine(n1.ProjectDir, "gameplay", "schedules", "baseline.schedule.json");
+                if (File.Exists(baseSched0Path) && File.Exists(baseSched1Path) && sortedPolicies.Length > 0)
+                {
+                    RuleScheduleDocument bsc0 = RuleDocumentCodec.LoadSchedule(baseSched0Path);
+                    RuleScheduleDocument bsc1 = RuleDocumentCodec.LoadSchedule(baseSched1Path);
+                    string streamPolicy = sortedPolicies.Contains("NoOp", StringComparer.Ordinal) ? "NoOp" : sortedPolicies[0];
+                    foreach (string inRel in inputRels)
+                    {
+                        string i0Path = Path.Combine(n0.ProjectDir, inRel.Replace('/', Path.DirectorySeparatorChar));
+                        string i1Path = Path.Combine(n1.ProjectDir, inRel.Replace('/', Path.DirectorySeparatorChar));
+                        if (!File.Exists(i1Path)) { matrixOk = false; errors.Add($"Candidate N1 missing mandatory input stream '{inRel}'."); continue; }
+                        var ev0 = BehaviorIrEngine.LoadInputStream(i0Path);
+                        var ev1 = BehaviorIrEngine.LoadInputStream(i1Path);
+                        var e0 = new BehaviorIrEngine(ir0, bsc0, pos0, streamPolicy, false, mat0, useOptimizedKernel: n0UseO1, recordTickDigests: true);
+                        var e1 = new BehaviorIrEngine(ir1, bsc1, pos1, streamPolicy, false, mat1, useOptimizedKernel: n1UseO1, recordTickDigests: true);
+                        e0.SetInputStream(ev0);
+                        e1.SetInputStream(ev1);
+                        int stDiv = 0;
+                        for (ulong t = 1UL; t <= ir0.TotalTicks; ++t)
+                        {
+                            e0.StepTick();
+                            e1.StepTick();
+                            if (e0.LastTickDigest != e1.LastTickDigest) stDiv++;
+                        }
+                        divergentTicks += stDiv;
+                        if (stDiv > 0 || e0.RollingDigest != e1.RollingDigest)
+                        {
+                            matrixOk = false;
+                            errors.Add($"Input stream '{inRel}' diverged between N0 and N1 (divergentTicks={stDiv}).");
+                        }
+                        verifiedInputStreams++;
+                    }
+                }
+
+                // Measure real packaged N0 vs N1 runtime (using each project's actual o1OptimizedKernel flag) in timing mode (B2).
+                if (timingSched0 is not null && timingSched1 is not null && sortedPolicies.Length > 0)
+                {
+                    string benchPolicy = sortedPolicies.FirstOrDefault(static p => !string.Equals(p, "NoOp", StringComparison.Ordinal)) ?? sortedPolicies[0];
+                    var t0 = new BehaviorIrEngine(ir0, timingSched0, pos0, benchPolicy, false, mat0, useOptimizedKernel: n0UseO1, recordTickDigests: false);
+                    var t1 = new BehaviorIrEngine(ir1, timingSched1, pos1, benchPolicy, false, mat1, useOptimizedKernel: n1UseO1, recordTickDigests: false);
+                    t0.Reset(); t1.Reset();
+                    for (ulong t = 1UL; t <= ir0.TotalTicks; ++t) { t0.StepTick(); t1.StepTick(); }
+                    double[] s0 = new double[3], s1 = new double[3];
+                    long maxAlloc = 0L;
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        t0.Reset();
+                        long ts0 = Stopwatch.GetTimestamp();
+                        for (ulong t = 1UL; t <= ir0.TotalTicks; ++t) t0.StepTick();
+                        s0[r] = (Stopwatch.GetTimestamp() - ts0) * 1000.0 / Stopwatch.Frequency;
+
+                        t1.Reset();
+                        long allocStart = GC.GetAllocatedBytesForCurrentThread();
+                        long ts1 = Stopwatch.GetTimestamp();
+                        for (ulong t = 1UL; t <= ir1.TotalTicks; ++t) t1.StepTick();
+                        long ts1End = Stopwatch.GetTimestamp();
+                        long alloc = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - allocStart);
+                        if (alloc > maxAlloc) maxAlloc = alloc;
+                        s1[r] = (ts1End - ts1) * 1000.0 / Stopwatch.Frequency;
+                    }
+                    Array.Sort(s0);
+                    Array.Sort(s1);
+                    n0Ms = s0[1];
+                    n1Ms = s1[1];
+                    steadyAlloc = maxAlloc;
+                }
 
                 if (prototypeDir is not null)
                 {
@@ -303,12 +470,19 @@ public static class OptimizationPipeline
                         var gate = ParityGateVerifier.VerifyAgainstPrototype(prototypeDir, tmpCand, options: new ParityVerifyOptions(Strict: true));
                         if (!gate.Ok)
                         {
-                            semanticOk = false;
+                            matrixOk = false;
                             errors.Add($"Strict prototype parity gate failed: {gate.Code} {gate.Message}");
                         }
                     }
                     finally { if (Directory.Exists(tmpCand)) try { Directory.Delete(tmpCand, recursive: true); } catch { } }
                 }
+
+                semanticOk = matrixOk
+                    && verifiedPolicies == sortedPolicies.Length
+                    && verifiedPolicies > 0
+                    && verifiedWorkloads == scheduleRels.Count
+                    && verifiedInputStreams == inputRels.Count
+                    && divergentTicks == 0;
             }
             catch (Exception ex)
             {
@@ -320,20 +494,21 @@ public static class OptimizationPipeline
         long beforeBytes = n0.CatalogByGuid.Values.Sum(static e => e.Bytes);
         long afterBytes = n1.CatalogByGuid.Values.Sum(static e => e.Bytes);
         double speedupPct = n0Ms > 0.0 ? ((n0Ms - n1Ms) / n0Ms) * 100.0 : 0.0;
-        bool pass = closureOk && protOk && semanticOk && divergentTicks == 0 && errors.Count == 0;
+        bool pass = closureOk && protOk && semanticOk && verifiedPolicies > 0 && divergentTicks == 0 && errors.Count == 0;
         var report = new OptimizationVerifyReport(
             OptimizationVerifyReport.SchemaId,
             pass ? "PASS" : "FAIL",
             semanticOk, closureOk, protOk, verifiedPolicies, divergentTicks,
             beforeBytes, afterBytes,
             Math.Round(n0Ms, 4), Math.Round(n1Ms, 4), Math.Round(speedupPct, 2),
-            steadyAlloc, errors);
+            steadyAlloc, errors,
+            verifiedWorkloads, verifiedInputStreams, n0UseO1, n1UseO1);
         return pass
             ? WorkspaceResult<OptimizationVerifyReport>.Success(report)
             : new WorkspaceResult<OptimizationVerifyReport>(false, "OPT_VERIFY_FAILED", string.Join("; ", errors), report);
     }
 
-    // Evaluates up to maxCandidates candidates, rejecting regressions/defects and retaining N0 if none strictly improves.
+    // Evaluates up to maxCandidates candidates, rejecting regressions (>5% on ANY metric) and retaining N0 if none strictly improves (Spec 0384 R1 / B2).
     public static WorkspaceResult<OptimizationSelectReport> Select(
         string baselineN0Dir,
         IReadOnlyList<string> candidateDirs,
@@ -358,17 +533,22 @@ public static class OptimizationPipeline
                 continue;
             }
             double byteSavingsPct = vRep.BeforeBytes > 0 ? ((double)(vRep.BeforeBytes - vRep.AfterBytes) / vRep.BeforeBytes) * 100.0 : 0.0;
-            bool improved = byteSavingsPct > 0.0 || vRep.O1SpeedupPct > 0.0;
-            bool regressed = vRep.AfterBytes > vRep.BeforeBytes * 1.05;
-            if (!improved || regressed)
+            bool o1TransitionedOn = !vRep.O1EnabledInN0 && vRep.O1EnabledInN1;
+            bool improved = byteSavingsPct > 0.0 || (o1TransitionedOn && vRep.O1SpeedupPct > 0.0);
+            bool bytesRegressed = vRep.AfterBytes > vRep.BeforeBytes * 1.05;
+            bool runtimeRegressed = vRep.O1SpeedupPct < -5.0;
+            if (!improved || bytesRegressed || runtimeRegressed)
             {
                 rejected++;
-                string reason = regressed ? "Asset payload regressed >5%." : "No measurable payload or O1 runtime improvement over N0.";
+                string reason = bytesRegressed ? "Asset payload regressed >5%."
+                    : runtimeRegressed ? $"Runtime regressed {Math.Abs(vRep.O1SpeedupPct):F1}% > 5%."
+                    : "No genuine payload or enabled-O1 runtime improvement over N0.";
                 evals.Add(new OptimizationCandidateEvaluation(cand, "REJECTED", false, 0.0, reason, vRep));
                 continue;
             }
-            double score = Math.Round(byteSavingsPct + Math.Max(0.0, vRep.O1SpeedupPct), 2);
-            evals.Add(new OptimizationCandidateEvaluation(cand, "PASS", true, score, $"Improved (bytes={byteSavingsPct:F1}%, o1={vRep.O1SpeedupPct:F1}%).", vRep));
+            double o1Credit = o1TransitionedOn ? Math.Max(0.0, vRep.O1SpeedupPct) : 0.0;
+            double score = Math.Round(byteSavingsPct + o1Credit, 2);
+            evals.Add(new OptimizationCandidateEvaluation(cand, "PASS", true, score, $"Improved (bytes={byteSavingsPct:F1}%, o1={vRep.O1SpeedupPct:F1}%, o1Active={vRep.O1EnabledInN1}).", vRep));
             if (score > bestScore)
             {
                 bestScore = score;
@@ -386,38 +566,46 @@ public static class OptimizationPipeline
             evals));
     }
 
-    private static bool VerifyAssetClosure(LoadedProjectGraph g, List<string> errors)
+    private static bool VerifyAssetClosure(LoadedProjectGraph n0, LoadedProjectGraph n1, List<string> errors)
     {
         bool ok = true;
-        foreach (string rel in g.RuntimeData)
+        var n1RuntimeSet = new HashSet<string>(n1.RuntimeData, StringComparer.Ordinal);
+        foreach (string reqRel in n0.RuntimeData)
         {
-            string full = Path.Combine(g.ProjectDir, rel.Replace('/', Path.DirectorySeparatorChar));
+            if (!n1RuntimeSet.Contains(reqRel))
+            { ok = false; errors.Add($"Candidate N1 dropped baseline runtimeData entry '{reqRel}'."); }
+            string full = Path.Combine(n1.ProjectDir, reqRel.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(full)) { ok = false; errors.Add($"Missing baseline runtimeData file in N1: '{reqRel}'."); }
+        }
+        foreach (string rel in n1.RuntimeData)
+        {
+            string full = Path.Combine(n1.ProjectDir, rel.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(full)) { ok = false; errors.Add($"Missing runtimeData file '{rel}'."); }
         }
-        foreach (CatalogAssetEntry e in g.CatalogByGuid.Values)
+        foreach (CatalogAssetEntry e in n1.CatalogByGuid.Values)
         {
             if (!File.Exists(e.FullPath)) { ok = false; errors.Add($"Catalog entry '{e.Guid}' missing file '{e.RelPath}'."); }
         }
-        foreach (SceneNodeRecord n in g.SceneNodes)
+        foreach (SceneNodeRecord n in n1.SceneNodes)
         {
-            if (n.MeshGuid is not null && !g.CatalogByGuid.ContainsKey(n.MeshGuid))
+            if (n.MeshGuid is not null && !n1.CatalogByGuid.ContainsKey(n.MeshGuid))
             { ok = false; errors.Add($"Scene node {n.NodeId} references missing mesh '{n.MeshGuid}'."); }
-            if (n.MaterialGuid is not null && !g.CatalogByGuid.ContainsKey(n.MaterialGuid))
+            if (n.MaterialGuid is not null && !n1.CatalogByGuid.ContainsKey(n.MaterialGuid))
             { ok = false; errors.Add($"Scene node {n.NodeId} references missing material '{n.MaterialGuid}'."); }
         }
-        foreach (var kv in g.MaterialTextureRels)
+        foreach (var kv in n1.MaterialTextureRels)
         {
             foreach (string texRel in kv.Value)
             {
-                if (!g.CatalogByRel.ContainsKey(texRel) || !File.Exists(Path.Combine(g.ProjectDir, "assets", texRel.Replace('/', Path.DirectorySeparatorChar))))
+                if (!n1.CatalogByRel.ContainsKey(texRel) || !File.Exists(Path.Combine(n1.ProjectDir, "assets", texRel.Replace('/', Path.DirectorySeparatorChar))))
                 { ok = false; errors.Add($"Material '{kv.Key}' references missing texture '{texRel}'."); }
             }
         }
-        foreach (var kv in g.MaterialTextureGuids)
+        foreach (var kv in n1.MaterialTextureGuids)
         {
             foreach (string texGuid in kv.Value)
             {
-                if (!g.CatalogByGuid.TryGetValue(texGuid, out CatalogAssetEntry? te) || !File.Exists(te.FullPath))
+                if (!n1.CatalogByGuid.TryGetValue(texGuid, out CatalogAssetEntry? te) || !File.Exists(te.FullPath))
                 { ok = false; errors.Add($"Material '{kv.Key}' references missing texture GUID '{texGuid}'."); }
             }
         }

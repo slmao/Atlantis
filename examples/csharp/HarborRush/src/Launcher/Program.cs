@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Atlantis.Engine;
 using Atlantis.Gameplay;
@@ -10,7 +11,7 @@ using HarborRush.GameLogic;
 
 namespace HarborRush.Launcher;
 
-// Standalone zero-Authoring v2 launcher driving live GameHost or offline --headless-run with workload/input flags (Spec 0376).
+// Standalone zero-Authoring v2 launcher driving live GameHost or offline --headless-run with non-spoofable provenance, resident soak & workload flags (Specs 0376 / 0384).
 public static class Program
 {
     public static int Main(string[] args)
@@ -20,11 +21,13 @@ public static class Program
         string policy = "NoOp";
         string? traceOut = null;
         string? projectRoot = FindProjectRoot();
-        string? executionSourceOverride = null;
         string? scheduleOverride = null;
         string? inputStreamPath = null;
         string? workloadReportPath = null;
         string? workloadName = null;
+        int soakCycles = 0;
+        double soakSeconds = 0.0;
+        string? soakReportPath = null;
         ulong seed = HarborRushSimulation.DefaultSeed;
         var captures = new Dictionary<ulong, string>();
 
@@ -52,11 +55,13 @@ public static class Program
                 captures[cTick] = cPath;
             else if (a == "--policy" && i + 1 < args.Length) policy = args[++i];
             else if (a == "--trace-out" && i + 1 < args.Length) traceOut = args[++i];
-            else if (a == "--execution-source" && i + 1 < args.Length) executionSourceOverride = args[++i];
             else if (a == "--schedule" && i + 1 < args.Length) scheduleOverride = args[++i];
             else if (a == "--workload" && i + 1 < args.Length) workloadName = args[++i];
             else if (a == "--input-stream" && i + 1 < args.Length) inputStreamPath = args[++i];
             else if (a == "--workload-report" && i + 1 < args.Length) workloadReportPath = args[++i];
+            else if (a == "--soak-cycles" && i + 1 < args.Length && int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sc) && sc > 0) soakCycles = sc;
+            else if (a == "--soak-seconds" && i + 1 < args.Length && double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out double ss) && ss > 0.0) soakSeconds = ss;
+            else if (a == "--soak-report" && i + 1 < args.Length) soakReportPath = args[++i];
             else if (a == "--project-root" && i + 1 < args.Length) projectRoot = args[++i];
             else if (a == "--seed" && i + 1 < args.Length && ulong.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong s)) seed = s;
             else if (a == "--catalog" && i + 1 < args.Length) hostOpts.CatalogPath = args[++i];
@@ -99,17 +104,34 @@ public static class Program
             {
                 if (string.Equals(policy, "all", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (soakCycles > 0 || soakSeconds > 0.0)
+                    {
+                        Console.Error.WriteLine("[HarborRush] --soak-cycles/--soak-seconds cannot be combined with --policy all.");
+                        return GameHost.ExitInitOrConfigError;
+                    }
                     string outDir = traceOut ?? Path.Combine(projectRoot, ".atlantis", "headless_traces");
-                    IReadOnlyList<BehaviorIrRunSummary> runs = HarborRushSimulation.RunAllPoliciesAndWriteTraces(projectRoot, outDir, seed);
-                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "HarborRush", runs }));
+                    BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectRoot, HarborRushSimulation.BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+                    var runs = new List<BehaviorIrRunSummary>(ir.Policies.Count);
+                    foreach (string pol in ir.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+                    {
+                        string polTrace = Path.Combine(outDir, $"{pol}.trace.json");
+                        string? polWlReport = ResolvePerPolicyWorkloadReportPath(workloadReportPath, pol);
+                        var mod = new HarborRushModule(
+                            projectRoot, pol, polTrace, seed, "offline_module",
+                            false, null, scheduleOverride, inputStreamPath, polWlReport, workloadName, vpW, vpH);
+                        mod.RunHeadlessToCompletion();
+                        runs.Add(mod.LastSummary ?? throw new InvalidDataException($"Policy '{pol}' produced no summary."));
+                    }
+                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "HarborRush", workload = workloadName ?? "baseline", runs }));
                 }
                 else
                 {
                     var mod = new HarborRushModule(
-                        projectRoot, policy, traceOut, seed, executionSourceOverride ?? "offline_module",
-                        false, null, scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH);
+                        projectRoot, policy, traceOut, seed, "offline_module",
+                        false, null, scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH,
+                        soakCycles, soakSeconds, soakReportPath);
                     mod.RunHeadlessToCompletion();
-                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "HarborRush", summary = mod.LastSummary }));
+                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "HarborRush", summary = mod.LastSummary, soakCyclesCompleted = mod.SoakCyclesCompleted }));
                 }
                 return 0;
             }
@@ -120,12 +142,31 @@ public static class Program
             }
         }
 
+        if (string.Equals(policy, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("[HarborRush] --policy all is only supported with --headless-run.");
+            return GameHost.ExitInitOrConfigError;
+        }
+
         LoadHostDefaults(projectRoot, hostOpts);
-        string execSource = executionSourceOverride ?? (hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed");
+        string execSource = hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed";
         var liveMod = new HarborRushModule(
             projectRoot, policy, traceOut, seed, execSource, exitOnComplete, captures,
-            scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH);
+            scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH,
+            soakCycles, soakSeconds, soakReportPath);
         return GameHost.Run(liveMod, hostOpts);
+    }
+
+    private static string? ResolvePerPolicyWorkloadReportPath(string? basePath, string policy)
+    {
+        if (string.IsNullOrWhiteSpace(basePath)) return null;
+        if (basePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            string dir = Path.GetDirectoryName(basePath) ?? ".";
+            string stem = Path.GetFileNameWithoutExtension(basePath);
+            return Path.Combine(dir, $"{stem}.{policy}.json");
+        }
+        return Path.Combine(basePath, $"{policy}.workload.json");
     }
 
     private static void LoadHostDefaults(string projectRoot, GameHostOptions opts)
