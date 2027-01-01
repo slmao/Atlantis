@@ -28,8 +28,8 @@ groupshared uint gHalfVar[64];
 
 static const float kSpecInvalidPrevDepth = -65504.0;
 
-// Spec 0335 / ADR 0369: 2x2 bilinear disocclusion-aware history fetch (nearest for mirrors < 0.08 to keep sharp edges).
-bool fetchSpecHistorySample(uint halfW, uint halfH, float2 prevUv, float roughness, float currHitDist,
+// Spec 0335 / ADR 0369 & Spec 0366 R2: 2x2 bilinear disocclusion-aware history fetch (nearest for mirrors < 0.08).
+bool fetchSpecHistorySample(uint halfW, uint halfH, float2 prevUv, float roughness, float currHitDist, uint currHitSrc,
                             out UnpackedSpecSample outPrev, out float outPrevVar) {
     outPrev.radiance = float3(0.0);
     outPrev.hitDist = 0.0;
@@ -74,7 +74,9 @@ bool fetchSpecHistorySample(uint halfW, uint halfH, float2 prevUv, float roughne
             if (cand.age == 0u || cand.confidence <= 0.01 || !all(isfinite(cand.radiance))) continue;
             if (roughness < 0.14) {
                 float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
-                if (distRel >= 0.45) continue;
+                // Spec 0366 R2: tolerate SSR<->ROMA hit-distance step on glossy 0.08..0.14 boundary transitions.
+                float maxDistRel = (cand.hitSource != currHitSrc) ? 0.70 : 0.45;
+                if (distRel >= maxDistRel) continue;
             }
             float bw = ((dx == 0) ? (1.0 - f.x) : f.x) * ((dy == 0) ? (1.0 - f.y) : f.y);
             float w = max(bw, 0.02) * cand.confidence;
@@ -133,7 +135,7 @@ float3 specViewToWorld(SpecularGiParams sp, float3 v) {
 
 float specEdgeFade(float2 uv) {
     float2 m = min(uv, 1.0 - uv);
-    return smoothstep(0.005, 0.045, min(m.x, m.y));
+    return smoothstep(0.01, 0.09, min(m.x, m.y));
 }
 
 bool fetchSsrDonor(SpecularGiParams sp, int2 hitPx, float3 donorViewPos, float maxVal, out float3 outColor) {
@@ -329,8 +331,10 @@ bool traceScreenSpaceSpecular(SpecularGiParams sp, int2 startPx, float3 centerVi
         if (!fetchSsrDonor(sp, hitPx, donorPos, maxVal, hitColor)) break;
 
         float distFade = 1.0 - smoothstep(maxDist * 0.80, maxDist, hitDist);
+        // Spec 0366 R2: fade camera-facing glossy SSR smoothly into world cache before maxUv truncation.
+        float camFade = lerp(1.0, 1.0 - smoothstep(0.12, 0.55, viewDir.z), smoothstep(0.08, 0.18, roughness));
         outRad = hitColor;
-        outConf = specEdgeFade(hitUv) * distFade;
+        outConf = specEdgeFade(hitUv) * distFade * camFade;
         outDist = hitDist;
         return outConf > 0.01;
     }
@@ -505,15 +509,17 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
             int3 hitVoxel = int3(0, 0, 0);
             float hitT = 0.0;
 
-            // Exact continuous per-ray bounded BOM-DDA for smooth/glossy off-screen reflections (roughness < 0.26)
-            // eliminates 16-axis ROMA directional Voronoi faceting on mirrors & brushed metals without slowing rough Bistro roads.
+            // Spec 0366 R1 (documented perf fallback for <=106% Bistro trace parity): roughness-adaptive bounded BOM-DDA
+            // (<0.26: 96 steps; 0.26..0.40: 32 steps with ROMA continuation on MaxSteps).
             float3 cellSize = (2.0 * nearHalf) / float(n);
             float cellH = max(max(cellSize.x, cellSize.y), cellSize.z);
-            if (roughness < 0.26) {
+            if (roughness < 0.40) {
+                uint ddaSteps = (roughness < 0.26) ? 96u : 32u;
                 RomaTraceHit ddaHit = traceBomDdaBounded(bomWords, nearCenter, nearHalf, n, wpc,
-                                                         safeOrigin, worldR, 96u);
-                // Skip immediate curved-surface self-voxel hits (back-facing or same-surface pure-metal shell).
-                if (ddaHit.status == kTraceHit && ddaHit.tWorld < 1.6 * cellH && wp.surfaceCacheInfo.x > 0u) {
+                                                         safeOrigin, worldR, ddaSteps);
+                // Skip immediate curved-surface self-voxel hits on smooth/mirror surfaces.
+                if (roughness < 0.26 && ddaHit.status == kTraceHit && ddaHit.tWorld < 1.6 * cellH &&
+                    wp.surfaceCacheInfo.x > 0u) {
                     float3 selfHitN;
                     float4 selfProbe = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic,
                                                                          surfaceLitRadiance, ddaHit.cell, n, wpc,
@@ -602,7 +608,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
                         }
                         if (recW > 1e-4) filtRad = recSum / recW;
                     }
-                    if (nearResolved && roughness < 0.26 && all(isfinite(hitN)) && dot(hitN, hitN) > 0.5 &&
+                    if (nearResolved && roughness < 0.40 && all(isfinite(hitN)) && dot(hitN, hitN) > 0.5 &&
                         hitFacing >= -0.15) {
                         float3 hitPos = safeOrigin + worldR * hitT;
                         float3 g = (hitPos - (nearCenter - nearHalf)) / cellSize - 0.5;
@@ -621,7 +627,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
                         }
                         if (roughness >= 0.12) {
                             // Cone-radius 4-tap coplanar prefilter suppresses single-voxel variance on brushed/glossy reflectors.
-                            int stepV = clamp(int(round(hitT * roughness * 0.45 / max(cellH, 1e-3))), 1, 3);
+                            int stepV = clamp(int(round(hitT * roughness * 0.45 / max(cellH, 1e-3))), 1, 4);
                             float3 sumR = s.rgb * 1.4;
                             float sumW = 1.4;
                             int3 offs[4] = { axisA * stepV, -axisA * stepV, axisB * stepV, -axisB * stepV };
@@ -759,14 +765,16 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 
         if (surfDynamic) {
             float2 surfUv = (float2(fullPx) + 0.5) / float2(sp.extentAndHalf.xy);
-            foundPrev = fetchSpecHistorySample(halfW, halfH, surfUv - surfMv, roughness, currHitDist, prev, prevVar);
+            foundPrev = fetchSpecHistorySample(halfW, halfH, surfUv - surfMv, roughness, currHitDist, currHitSrc,
+                                               prev, prevVar);
         } else {
             for (int attempt = 0; attempt < 2; ++attempt) {
                 float3 rpWorld = (attempt == 0) ? reprojVirt : worldPos;
                 float4 prevClip = mul(sp.prevViewProj, float4(rpWorld, 1.0));
                 if (all(isfinite(prevClip)) && prevClip.w > 0.05 && prevClip.z >= 0.0 && prevClip.z < prevClip.w) {
                     float2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
-                    if (fetchSpecHistorySample(halfW, halfH, prevUv, roughness, currHitDist, prev, prevVar)) {
+                    if (fetchSpecHistorySample(halfW, halfH, prevUv, roughness, currHitDist, currHitSrc,
+                                               prev, prevVar)) {
                         foundPrev = true;
                         break;
                     }
@@ -797,6 +805,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
                 if (roughness >= 0.12 && prev.age >= 4u && !dynLight) {
                     float currLum = dot(currRad, float3(0.2126, 0.7152, 0.0722));
                     float maxLum = prevLum * 2.4 + 0.30;
+                    // Spec 0366 R3: tighten steady-state GGX tail firefly clamping using Welford std-dev.
+                    if (roughness >= 0.14 && prev.age >= 6u && !surfDynamic) {
+                        float prevSigma = sqrt(max(prevVar, 0.0));
+                        maxLum = min(maxLum, prevLum + max(3.0 * prevSigma, 0.35 * prevLum + 0.12));
+                    }
                     if (currLum > maxLum && currLum > 1e-5) {
                         float excess = currLum - maxLum;
                         float compLum = maxLum + excess / (1.0 + excess / max(maxLum, 0.1));

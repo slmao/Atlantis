@@ -1006,6 +1006,54 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
     CHECK(meanMrp[0] < 12.0f);  // Energy-bounded MRP highlight (no point-singularity explosion)
   }
 
+  // 15. Spec 0366 (Wave 20): Mid-roughness (0.35) bounded BOM-DDA reflection & chroma-aware SVGF hue preservation
+  //     against an equal-luminance red/green split wall behind the camera.
+  {
+    const std::array<RoomBox, 4> slabsSplitEqualLuma{{
+        {.bmin = {-3.2f, -2.2f, -3.2f}, .bmax = {3.2f, -1.95f, 3.2f}, .normal = {0, 1, 0}, .albedo = {0.2f, 0.2f, 0.2f}},
+        {.bmin = {-3.2f, -2.0f, -3.2f}, .bmax = {3.2f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.2f, 0.2f, 0.2f}},
+        // Behind-camera left half (x <= 0): pure red (luma ~ 0.893).
+        {.bmin = {-3.2f, -2.0f, 2.95f}, .bmax = {-0.02f, 2.0f, 3.2f}, .normal = {0, 0, -1},
+         .albedo = {0.9f, 0.04f, 0.04f}, .emissive = {4.2f, 0.04f, 0.04f}, .flags = 1U},
+        // Behind-camera right half (x >= 0): pure green (luma ~ 0.894, equal luma to red half!).
+        {.bmin = {0.02f, -2.0f, 2.95f}, .bmax = {3.2f, 2.0f, 3.2f}, .normal = {0, 0, -1},
+         .albedo = {0.04f, 0.9f, 0.04f}, .emissive = {0.04f, 1.25f, 0.04f}, .flags = 1U},
+    }};
+    const auto splitCache = buildRoomSurfaceCache(cfg, slabsSplitEqualLuma, 10U, 41U);
+    const auto midSpec = runFrames(&splitCache, drawsGlossyMidBack, camFrontWall, 10U, 8, DiffuseGiMode::ProbeSurfel,
+                                   SpecularGiMode::Hybrid, SpecularGiDebugMode::SpecularGiOnly, nullptr, -1.0f, false,
+                                   GiQualityTier::High, true);
+    for (const auto& px : midSpec) {
+      REQUIRE((std::isfinite(px[0]) && std::isfinite(px[1]) && std::isfinite(px[2])));
+    }
+    const auto leftRed = regionMean(midSpec, kExt, 25, 40, 58, 88);
+    const auto rightGreen = regionMean(midSpec, kExt, 102, 40, 135, 88);
+    INFO("Wave 20 mid-roughness split: leftRed=(" << leftRed[0] << "," << leftRed[1] << "," << leftRed[2]
+                                                  << ") rightGreen=(" << rightGreen[0] << "," << rightGreen[1] << ","
+                                                  << rightGreen[2] << ")");
+    CHECK(leftRed[0] > 0.35f);
+    CHECK(leftRed[0] > leftRed[1] * 2.5f);
+    CHECK(rightGreen[1] > 0.20f);
+    CHECK(rightGreen[1] > rightGreen[0] * 1.8f);
+
+    // Spatial consistency check on the planar mid-roughness red zone (no 16-axis Voronoi blowup).
+    double sumR = 0.0;
+    double sumR2 = 0.0;
+    int cnt = 0;
+    for (int y = 44; y < 84; ++y) {
+      for (int x = 28; x < 54; ++x) {
+        const double r = midSpec[std::size_t(y) * kExt.width + std::size_t(x)][0];
+        sumR += r;
+        sumR2 += r * r;
+        ++cnt;
+      }
+    }
+    const double meanR = sumR / std::max(cnt, 1);
+    const double stdR = std::sqrt(std::max(sumR2 / std::max(cnt, 1) - meanR * meanR, 0.0));
+    INFO("Wave 20 mid-roughness spatial CV=" << (stdR / std::max(meanR, 1e-4)));
+    CHECK((stdR / std::max(meanR, 1e-4)) < 0.25);
+  }
+
   view.retire();
   pipeline.shutdown();
 }
