@@ -987,3 +987,43 @@ TEST_CASE("Spec 0329: resolveProjectTextureCookOptions routes Desktop to BC7, Mo
   CHECK(stampWin.find("tex_format=bc7\n") != std::string::npos);
   CHECK(stampAndroid.find("tex_format=astc4x4\n") != std::string::npos);
 }
+
+TEST_CASE("Spec 0373: stageProjectRuntimeData and computePackageContentSha256 catch same-length binary edits",
+          "[project_cli][spec0373]") {
+  TempDir tmp("spec0373_rtdata");
+  const fs::path projRoot = tmp.path / "proj";
+  const fs::path pkgRoot = tmp.path / "pkg";
+  REQUIRE(writeFile(projRoot / "gameplay" / "behavior" / "behavior_ir.json", "{\"v\":1}\n"));
+  REQUIRE(writeFile(projRoot / "gameplay" / "schedules" / "baseline.schedule.json", "{\"s\":1}\n"));
+  REQUIRE(writeFile(projRoot / "custom_data" / "blob.bin", "AAAA"));
+  REQUIRE(writeFile(pkgRoot / "cooked" / "mesh.amesh", "BIN1"));
+  REQUIRE(writeFile(pkgRoot / "atlantis.project.json", "{}"));
+
+  pm::ProjectManifest proj;
+  proj.runtimeData = {"gameplay/behavior/behavior_ir.json", "gameplay/schedules", "custom_data/blob.bin"};
+  const auto staged = pcli::stageProjectRuntimeData(projRoot, proj, pkgRoot);
+  REQUIRE(staged.isOk());
+  REQUIRE(staged.value().size() == 3);
+  CHECK(readFile(pkgRoot / "gameplay" / "behavior" / "behavior_ir.json") == "{\"v\":1}\n");
+  CHECK(readFile(pkgRoot / "gameplay" / "schedules" / "baseline.schedule.json") == "{\"s\":1}\n");
+  CHECK(readFile(pkgRoot / "custom_data" / "blob.bin") == "AAAA");
+
+  const std::string sha1 = pcli::computePackageContentSha256(pkgRoot, staged.value());
+  REQUIRE(sha1.size() == 64);
+  CHECK(sha1 == pcli::computePackageContentSha256(pkgRoot, staged.value()));
+
+  // Same-length binary mutation in cooked/ and in runtimeData must both invalidate contentSha256 (R15).
+  REQUIRE(writeFile(pkgRoot / "cooked" / "mesh.amesh", "BIN2"));
+  const std::string sha2 = pcli::computePackageContentSha256(pkgRoot, staged.value());
+  CHECK(sha2 != sha1);
+
+  REQUIRE(writeFile(pkgRoot / "custom_data" / "blob.bin", "AAAB"));
+  const std::string sha3 = pcli::computePackageContentSha256(pkgRoot, staged.value());
+  CHECK(sha3 != sha2);
+
+  // Authoring/bridge assemblies remain rejected in staged packages.
+  REQUIRE(writeFile(pkgRoot / "Atlantis.PrototypeBridge.dll", "x"));
+  const auto forbidden = pcli::findForbiddenPublishedAuthoringBinary(pkgRoot);
+  REQUIRE(forbidden.has_value());
+  CHECK(*forbidden == "Atlantis.PrototypeBridge.dll");
+}

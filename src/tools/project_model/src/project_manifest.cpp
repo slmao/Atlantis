@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 namespace atlantis::tools::project_model {
@@ -176,6 +177,27 @@ ResultType parseProjectManifest(std::string_view jsonText) {
     manifest.generateMipmaps = gm->asBool();
   }
 
+  // Spec 0373 R1 / ADR 0403 D1: optional runtimeData array of safe relative file/directory paths.
+  if (const JsonValue* rd = root.find("runtimeData"); rd != nullptr) {
+    if (!rd->isArray()) {
+      return ResultType::Err(makeError(ProjectManifestErrorCode::InvalidField,
+                                       "runtimeData must be an array of safe relative paths"));
+    }
+    std::set<std::string> seen;
+    for (const JsonValue& item : rd->asArray()) {
+      if (!item.isString() || item.asString().empty()) {
+        return ResultType::Err(makeError(ProjectManifestErrorCode::InvalidField,
+                                         "runtimeData entries must be non-empty strings"));
+      }
+      const std::string& rel = item.asString();
+      if (!isSafeRelativePath(rel)) {
+        return ResultType::Err(makeError(ProjectManifestErrorCode::InvalidRelativePath,
+                                         "runtimeData entry must be a safe relative forward-slash path: " + rel));
+      }
+      if (seen.insert(rel).second) manifest.runtimeData.push_back(rel);
+    }
+  }
+
   return ResultType::Ok(std::move(manifest));
 }
 
@@ -214,6 +236,15 @@ ValidateResult validateProjectOnDisk(const std::filesystem::path& projectRoot, c
   if (auto e = checkExists(manifest.entryScene, false)) return ValidateResult::Err(*e);
   if (auto e = checkExists(manifest.gameplay.launcherProject, false)) return ValidateResult::Err(*e);
   if (auto e = checkExists(manifest.gameplay.logicProject, false)) return ValidateResult::Err(*e);
+
+  for (const std::string& rel : manifest.runtimeData) {
+    const std::filesystem::path p = projectRoot / std::filesystem::path(rel);
+    if (!std::filesystem::exists(p, ec) ||
+        (!std::filesystem::is_regular_file(p, ec) && !std::filesystem::is_directory(p, ec))) {
+      return ValidateResult::Err(
+          makeError(ProjectManifestErrorCode::MissingFile, "missing runtimeData path: " + rel));
+    }
+  }
 
   std::string catalogText;
   ProjectManifestError readErr;

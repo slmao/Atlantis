@@ -38,12 +38,12 @@ public static class PulseCorridorSimulation
         return summaries;
     }
 
-    public static BehaviorIrEngine CreateEngine(string projectDir, string policy)
+    public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false)
     {
         RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json"));
         BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
         Dictionary<string, double[]> worldPos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(
             Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));
-        return new BehaviorIrEngine(ir, sched, worldPos, policy);
+        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode);
     }
 }

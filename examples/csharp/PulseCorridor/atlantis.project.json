@@ -11,5 +11,13 @@
     "launcherProject": "src/Launcher/PulseCorridor.Launcher.csproj",
     "logicProject": "src/GameLogic/PulseCorridor.GameLogic.csproj",
     "logicAssembly": "PulseCorridor.GameLogic"
-  }
+  },
+  "runtimeData": [
+    "assets/scenes/pulsecorridor_level.scene.txt",
+    "gameplay/behavior/behavior_ir.json",
+    "gameplay/parity/entity_map.json",
+    "gameplay/parity/import_record.json",
+    "gameplay/protection/baseline.protection.json",
+    "gameplay/schedules/baseline.schedule.json"
+  ]
 }

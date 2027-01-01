@@ -59,16 +59,27 @@ public sealed record ParityTraceDocument(
     string SceneSha256,
     IReadOnlyList<ParityCheckpoint> Checkpoints,
     string FinalDigest,
-    string? BehaviorIrSha256 = null)
+    string? BehaviorIrSha256 = null,
+    string? ExecutionSource = null,
+    string? ImportRecordSha256 = null,
+    IReadOnlyList<string>? TickDigests = null)
 {
     public const string SchemaId = "atlantis.parity_trace/1";
+    public const string SchemaIdV2 = "atlantis.parity_trace/2";
 }
+
+public sealed record ParityVerifyOptions(
+    double Epsilon = ParityGateVerifier.DefaultEpsilon,
+    bool Strict = false,
+    string? ImportRecordPath = null,
+    string? RequireExecutionSource = null);
 
 public sealed record PrototypeImportOptions(
     string PrototypeDir,
     string OutputProjectDir,
     string? GltfImporterExe = null,
-    bool Overwrite = false);
+    bool Overwrite = false,
+    bool PreserveCustomCode = true);
 
 public sealed record PrototypeImportReport(
     string Schema,
@@ -87,7 +98,8 @@ public sealed record PrototypeImportReport(
     string ScheduleSha256,
     string ProtectionSha256,
     string? BehaviorIrSha256 = null,
-    int TriggerZoneCount = 0)
+    int TriggerZoneCount = 0,
+    string? ImportRecordSha256 = null)
 {
     public const string SchemaId = "atlantis.prototype_import_report/1";
 }
@@ -269,9 +281,11 @@ public static class PrototypeContractCodec
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
             string? schema = null, protoName = null, policy = null, schedSha = null, protSha = null, sceneSha = null, irSha = null, finalDigest = null;
+            string? execSource = null, importRecSha = null;
             int? tickRate = null;
             ulong? totalTicks = null, seed = null;
             List<ParityCheckpoint>? checkpoints = null;
+            List<string>? tickDigests = null;
 
             while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
             {
@@ -289,10 +303,13 @@ public static class PrototypeContractCodec
                     case "tickRateHz": tickRate = ReadPositiveInt(ref reader, prop, 1, 1000); break;
                     case "totalTicks": totalTicks = ReadPositiveUlong(ref reader, prop, 1UL, MaxReasonableTicks); break;
                     case "seed": seed = ReadNonNegUlong(ref reader, prop); break;
+                    case "executionSource": execSource = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, prop); break;
+                    case "importRecordSha256": importRecSha = reader.TokenType == JsonTokenType.Null ? null : ReadSha256(ref reader, prop); break;
                     case "scheduleSha256": schedSha = ReadSha256(ref reader, prop); break;
                     case "protectionSha256": protSha = ReadSha256(ref reader, prop); break;
                     case "sceneSha256": sceneSha = ReadSha256(ref reader, prop); break;
                     case "behaviorIrSha256": irSha = reader.TokenType == JsonTokenType.Null ? null : ReadSha256(ref reader, prop); break;
+                    case "tickDigests": tickDigests = reader.TokenType == JsonTokenType.Null ? null : ReadTickDigests(ref reader, prop); break;
                     case "checkpoints": checkpoints = ReadCheckpoints(ref reader); break;
                     case "finalDigest": finalDigest = ReadSha256(ref reader, prop); break;
                     default:
@@ -301,17 +318,28 @@ public static class PrototypeContractCodec
             }
 
             EnsureNoTrailingTokens(ref reader, "PB_TRACE_TRAILING");
-            if (schema != ParityTraceDocument.SchemaId)
-                return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_SCHEMA", $"Expected schema '{ParityTraceDocument.SchemaId}', got '{schema}'.", "schema");
+            if (schema is not (ParityTraceDocument.SchemaId or ParityTraceDocument.SchemaIdV2))
+                return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_SCHEMA", $"Expected schema '{ParityTraceDocument.SchemaId}' or '{ParityTraceDocument.SchemaIdV2}', got '{schema}'.", "schema");
             if (protoName is null || policy is null || !tickRate.HasValue || !totalTicks.HasValue || !seed.HasValue
                 || schedSha is null || protSha is null || sceneSha is null || checkpoints is null || finalDigest is null)
                 return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_MISSING", "Parity trace is missing required fields.");
             if (checkpoints.Count == 0)
                 return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_EMPTY", "Parity trace must contain at least one checkpoint.", "checkpoints");
+            if (schema == ParityTraceDocument.SchemaIdV2)
+            {
+                if (string.IsNullOrWhiteSpace(execSource))
+                    return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_MISSING", "Parity trace v2 requires non-empty 'executionSource'.", "executionSource");
+                if (tickDigests is null || (ulong)tickDigests.Count != totalTicks.Value)
+                    return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_TICK_DIGESTS", $"Parity trace v2 requires tickDigests.Length == totalTicks ({totalTicks.Value}), got {tickDigests?.Count ?? 0}.", "tickDigests");
+            }
+            else if (tickDigests is not null && (ulong)tickDigests.Count != totalTicks.Value)
+            {
+                return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_TICK_DIGESTS", $"tickDigests.Length ({tickDigests.Count}) != totalTicks ({totalTicks.Value}).", "tickDigests");
+            }
 
             return WorkspaceResult<ParityTraceDocument>.Success(new ParityTraceDocument(
                 schema, protoName, policy, tickRate.Value, totalTicks.Value, seed.Value,
-                schedSha, protSha, sceneSha, checkpoints, finalDigest, irSha));
+                schedSha, protSha, sceneSha, checkpoints, finalDigest, irSha, execSource, importRecSha, tickDigests));
         }
         catch (ContractException ex)
         {
@@ -639,6 +667,31 @@ public static class PrototypeContractCodec
         if (!Hex64Pattern.IsMatch(s))
             throw new ContractException("PB_INVALID_SHA256", $"'{fp}' must be a 64-char hex SHA-256.", fp);
         return s;
+    }
+
+    private static List<string> ReadTickDigests(ref Utf8JsonReader reader, string fp)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new ContractException("PB_TRACE_JSON", $"'{fp}' must be an array of 16-char hex digests.", fp);
+        var list = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            string s = ReadRequiredString(ref reader, fp).ToLowerInvariant();
+            if (s.Length != 16 || !IsLowerHex(s))
+                throw new ContractException("PB_INVALID_TICK_DIGEST", $"'{fp}[{list.Count}]' must be a 16-char lowercase hex SHA-256 prefix.", $"{fp}[{list.Count}]");
+            list.Add(s);
+        }
+        return list;
+    }
+
+    private static bool IsLowerHex(string s)
+    {
+        for (int i = 0; i < s.Length; ++i)
+        {
+            char c = s[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        }
+        return true;
     }
 
     private static string ParseLowerGuid(string text, string fp)
