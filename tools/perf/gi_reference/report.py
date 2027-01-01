@@ -520,7 +520,17 @@ def generate_report(
     return ` (${{sign}}${{(v * 100).toFixed(2)}}%)`;
   }}
 
-  const bomText = (b) => (b && b.roma_resolution) ? `${{b.roma_resolution}}^3` + (b.nominal_voxel_m ? ` / ${{b.nominal_voxel_m.toFixed(3)}} m` : "") : "N/A";
+  const bomText = (b) => {{
+    if (!b || !b.roma_resolution) return "N/A";
+    const vxyz = b.voxel_size_xyz;
+    if (Array.isArray(vxyz) && vxyz.length === 3) {{
+      const lo = Math.min(...vxyz), hi = Math.max(...vxyz);
+      return hi - lo <= 5e-4
+        ? `${{b.roma_resolution}}^3 / ${{vxyz[0].toFixed(3)}} m`
+        : `${{b.roma_resolution}}^3 / ${{vxyz[0].toFixed(3)}}x${{vxyz[1].toFixed(3)}}x${{vxyz[2].toFixed(3)}} m`;
+    }}
+    return `${{b.roma_resolution}}^3` + (b.nominal_voxel_m ? ` / ${{b.nominal_voxel_m.toFixed(3)}} m` : "");
+  }};
   const klList = s.known_limitations || [];
   if (klList.length) {{
     const klBox = document.getElementById("kl-content");

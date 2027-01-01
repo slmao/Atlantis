@@ -857,6 +857,7 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     std::uint32_t surfelCapacity = 0;
     std::array<std::uint32_t, 3> probeDims{};
     float probeSpacing = 0.0f;
+    std::array<float, 3> volumeHalfExtents{};
   };
 
   auto runFreshSequence = [&](int stopFrame, const std::set<int>& readFrames, WorldProbeDebugMode finalReadMode,
@@ -993,6 +994,7 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
       if (needFinalStats) {
         stats.probeDims = pw.config.gridDims;
         stats.probeSpacing = pw.config.spacing;
+        stats.volumeHalfExtents = pw.config.effectiveHalfExtents();
         stats.surfelCapacity = pw.surfelEnabled ? pw.surfelMaxCount : 0U;
         stats.activeSurfels = frameActiveSurfels;
         stats.surfelOverflow = frameSurfelOverflow;
@@ -1111,6 +1113,12 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     man.generation.romaResolution = summary.romaResolution;
     man.generation.probeDims = stats.probeDims;
     man.generation.probeSpacing = stats.probeSpacing;
+    man.generation.volumeHalfExtents = stats.volumeHalfExtents;
+    if (summary.romaResolution > 0U) {
+      const float invN = 2.0f / static_cast<float>(summary.romaResolution);
+      man.generation.voxelSizeXyz = {stats.volumeHalfExtents[0] * invN, stats.volumeHalfExtents[1] * invN,
+                                     stats.volumeHalfExtents[2] * invN};
+    }
     man.generation.staggeredStride = 1U;
     man.generation.multiBounceBeta = 0.0f;
     man.generation.traceMode = traceMode;

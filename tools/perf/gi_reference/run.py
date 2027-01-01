@@ -456,7 +456,7 @@ def main() -> int:
             ("mesh_room", "front", ["--scene", "mesh_room", "--camera", "front", "--backend", "bvh", "--direct-mode", "area-mc", "--width", str(args.width), "--height", str(args.height)],
              ["--scene", "mesh_room", "--camera", "front"], ["W-DDA", "W-ROMA", "S-ROMA", "S-ADAPT"], 1024),
             ("pbr_material_demo", "active", ["--scene-guid", PBR_MATERIAL_DEMO_GUID, "--case", "pbr_material_demo", "--camera", "active", "--backend", "bvh", "--width", str(args.width), "--height", str(args.height)],
-             ["--scene-guid", PBR_MATERIAL_DEMO_GUID, "--case", "pbr_material_demo", "--camera", "active"], ["W-ROMA", "S-ADAPT"], 2048),
+             ["--scene-guid", PBR_MATERIAL_DEMO_GUID, "--case", "pbr_material_demo", "--camera", "active"], ["W-DDA", "W-ROMA", "S-ROMA", "S-ADAPT"], 2048),
         ]
 
         selected_cases: list[tuple[str, str, list[str], list[str], list[str], int]] = []
@@ -560,7 +560,7 @@ def main() -> int:
             run_capture(
                 "full:ctrl:t90:gpu",
                 ["--scene", "cornell", "--case", "cornell_light_step", "--camera", "front", "--variant", "S-ADAPT",
-                 "--width", str(args.width), "--height", str(args.height), "--frames", "48", "--capture-frames", "16,17-48", "--sequence", "light-step"],
+                 "--width", str(args.width), "--height", str(args.height), "--frames", "50", "--capture-frames", "16,17-50", "--sequence", "light-step"],
             )
 
     repro = {
