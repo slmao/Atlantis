@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>PulseCorridor — Declarative Three.js Prototype (Path B)</title>
+  <style>
+    body { margin: 0; background: #09111e; color: #e2e8f0; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud { position: fixed; top: 12px; left: 12px; background: rgba(9,17,30,0.84); padding: 10px 14px; border-radius: 8px; font-size: 13px; }
+    button { margin-right: 6px; padding: 4px 10px; border-radius: 4px; border: 1px solid #34d399; background: #0f172a; color: #d1fae5; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div><strong>PulseCorridor (Behavior IR Prototype)</strong> — <span id="stats">loading...</span></div>
+    <div style="margin-top:6px;">
+      <button id="btn-left">Overdrive Left [1]</button>
+      <button id="btn-right">Overdrive Right [2]</button>
+    </div>
+  </div>
+  <script type="module" src="./src/browser/main.ts"></script>
+</body>
+</html>

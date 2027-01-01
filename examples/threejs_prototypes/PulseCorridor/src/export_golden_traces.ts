@@ -1,0 +1,91 @@
+// Headless Node exporter emitting atlantis.parity_trace/1 golden traces via shared BehaviorIrRuntime (Spec 0368 R4).
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  BehaviorIrRuntime,
+  formatCheckpointDigestInput,
+  formatFinalDigestInput,
+  resolveGltfWorldPositionsByGuid,
+  type BehaviorIrDocument,
+  type BehaviorScheduleDocument,
+} from "../../shared/behavior_ir_runtime.ts";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SEED = 20270101;
+
+function sha256Hex(text: string): string {
+  return crypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function readUtf8Lf(filePath: string): string {
+  return fs.readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
+}
+
+function main(): void {
+  const manifest = JSON.parse(readUtf8Lf(path.join(ROOT, "prototype.manifest.json")));
+  const gltfPath = path.join(ROOT, manifest.scene.gltfPath);
+  const schedPath = path.join(ROOT, manifest.rules.schedulePath);
+  const protPath = path.join(ROOT, manifest.rules.protectionPath);
+  const irPath = path.join(ROOT, manifest.behaviorIr);
+
+  const schedText = readUtf8Lf(schedPath);
+  const protText = readUtf8Lf(protPath);
+  const gltfText = readUtf8Lf(gltfPath);
+  const irText = readUtf8Lf(irPath);
+
+  const schedule: BehaviorScheduleDocument = JSON.parse(schedText);
+  const ir: BehaviorIrDocument = JSON.parse(irText);
+  const gltf = JSON.parse(gltfText);
+  const worldPos = resolveGltfWorldPositionsByGuid(gltf, manifest.entityBindings);
+
+  const schedSha = sha256Hex(schedText);
+  const protSha = sha256Hex(protText);
+  const sceneSha = sha256Hex(gltfText);
+  const outDir = path.join(ROOT, manifest.goldenTraceDir);
+  fs.mkdirSync(outDir, { recursive: true });
+
+  for (const policy of manifest.policies as string[]) {
+    const rt = new BehaviorIrRuntime(ir, schedule, worldPos, policy);
+    const checkpoints: Array<{
+      tick: number;
+      stateDigest: string;
+      counters: Record<string, number>;
+      entities: Array<{ entityGuid: string; position: [number, number, number]; active: boolean }>;
+    }> = [];
+
+    for (let t = 1; t <= ir.totalTicks; ++t) {
+      rt.stepTick();
+      if (t % ir.checkpointIntervalTicks === 0 || t === ir.totalTicks) {
+        const cp = rt.captureCheckpoint();
+        checkpoints.push({
+          tick: cp.tick,
+          stateDigest: sha256Hex(formatCheckpointDigestInput(cp)),
+          counters: cp.counters,
+          entities: cp.entities,
+        });
+      }
+    }
+
+    const finalDigest = sha256Hex(formatFinalDigestInput(checkpoints));
+    const traceDoc = {
+      schema: "atlantis.parity_trace/1",
+      prototypeName: manifest.name,
+      policy,
+      tickRateHz: ir.tickRateHz,
+      totalTicks: ir.totalTicks,
+      seed: SEED,
+      scheduleSha256: schedSha,
+      protectionSha256: protSha,
+      sceneSha256: sceneSha,
+      checkpoints,
+      finalDigest,
+    };
+    fs.writeFileSync(path.join(outDir, `${policy}.trace.json`), JSON.stringify(traceDoc, null, 2) + "\n", "utf8");
+    const v = rt.variables;
+    console.log(`[TRACE] ${policy}: cleared=${v.cleared} breached=${v.breached} score=${v.score} pulses=${v.pulsesFired} integrity=${v.integrity} digest=${finalDigest.slice(0, 12)}`);
+  }
+}
+
+main();

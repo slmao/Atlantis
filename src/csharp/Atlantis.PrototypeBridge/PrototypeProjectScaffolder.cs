@@ -31,14 +31,18 @@ public static class PrototypeProjectScaffolder
         if (!manifestRes.Ok) return WorkspaceResult<PrototypeImportReport>.Fail(manifestRes.Code, manifestRes.Message, manifestRes.FieldPath);
         PrototypeManifest m = manifestRes.Data!;
 
-        // Resolve and validate schedule, protection, simulation entry, and all golden traces before staging any writes.
-        string schedPath, protPath, goldenDir, simPath;
+        // Resolve and validate schedule, protection, optional simulation entry, optional Behavior IR, and all golden traces before staging writes.
+        string schedPath, protPath, goldenDir;
+        string? simPath = null, behaviorIrPath = null;
         try
         {
             schedPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.Rules.SchedulePath, "rules.schedulePath");
             protPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.Rules.ProtectionPath, "rules.protectionPath");
             goldenDir = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.GoldenTraceDir, "goldenTraceDir");
-            simPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.SimulationEntry, "simulationEntry");
+            if (m.SimulationEntry is not null)
+                simPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.SimulationEntry, "simulationEntry");
+            if (m.BehaviorIrPath is not null)
+                behaviorIrPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.BehaviorIrPath, "behaviorIr");
         }
         catch (ContractException ex)
         {
@@ -47,7 +51,8 @@ public static class PrototypeProjectScaffolder
 
         if (!File.Exists(schedPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_SCHEDULE_NOT_FOUND", $"Schedule file not found: '{m.Rules.SchedulePath}'.", "rules.schedulePath");
         if (!File.Exists(protPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_PROTECTION_NOT_FOUND", $"Protection file not found: '{m.Rules.ProtectionPath}'.", "rules.protectionPath");
-        if (!File.Exists(simPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_SIM_NOT_FOUND", $"Simulation entry not found: '{m.SimulationEntry}'.", "simulationEntry");
+        if (simPath is not null && !File.Exists(simPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_SIM_NOT_FOUND", $"Simulation entry not found: '{m.SimulationEntry}'.", "simulationEntry");
+        if (behaviorIrPath is not null && !File.Exists(behaviorIrPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_BEHAVIOR_IR_NOT_FOUND", $"Behavior IR file not found: '{m.BehaviorIrPath}'.", "behaviorIr");
 
         RuleScheduleDocument schedule;
         RuleProtectionDocument protection;
@@ -80,6 +85,42 @@ public static class PrototypeProjectScaffolder
                     $"Writable entity '{we.Label}' ({we.EntityGuid}) is missing from manifest entityBindings.", "entityBindings");
         }
 
+        BehaviorIrDocument? behaviorIr = null;
+        if (behaviorIrPath is not null)
+        {
+            try
+            {
+                behaviorIr = BehaviorIrCodec.Load(behaviorIrPath);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException or FormatException)
+            {
+                return WorkspaceResult<PrototypeImportReport>.Fail("PB_INVALID_BEHAVIOR_IR", ex.Message, "behaviorIr");
+            }
+            if (behaviorIr.TickRateHz != m.TickRateHz || behaviorIr.TotalTicks != m.TotalTicks)
+                return WorkspaceResult<PrototypeImportReport>.Fail("PB_BEHAVIOR_IR_MISMATCH",
+                    $"Behavior IR timing ({behaviorIr.TickRateHz}Hz/{behaviorIr.TotalTicks}t) != manifest ({m.TickRateHz}Hz/{m.TotalTicks}t).", "behaviorIr");
+
+            var irPolicySet = new HashSet<string>(behaviorIr.Policies.Keys, StringComparer.Ordinal);
+            foreach (string policy in m.Policies)
+            {
+                if (!irPolicySet.Contains(policy))
+                    return WorkspaceResult<PrototypeImportReport>.Fail("PB_BEHAVIOR_IR_POLICY",
+                        $"Manifest policy '{policy}' is missing from Behavior IR policies.", "policies");
+            }
+            if (irPolicySet.Count != m.Policies.Count)
+                return WorkspaceResult<PrototypeImportReport>.Fail("PB_BEHAVIOR_IR_POLICY",
+                    $"Behavior IR declares {irPolicySet.Count} policies but manifest declares {m.Policies.Count}.", "policies");
+
+            foreach (string refGuid in EnumerateBehaviorEntityGuids(behaviorIr))
+            {
+                if (!boundGuids.Contains(refGuid))
+                    return WorkspaceResult<PrototypeImportReport>.Fail("PB_UNBOUND_BEHAVIOR_ENTITY",
+                        $"Behavior IR references entityGuid '{refGuid}' not bound in manifest entityBindings.", "behaviorIr");
+            }
+        }
+
+        string schedLfSha = Sha256FileUtf8Lf(schedPath);
+        string protLfSha = Sha256FileUtf8Lf(protPath);
         var goldenTraces = new List<(string Policy, string SourcePath)>(m.Policies.Count);
         foreach (string policy in m.Policies)
         {
@@ -93,9 +134,11 @@ public static class PrototypeProjectScaffolder
                 return WorkspaceResult<PrototypeImportReport>.Fail("PB_TRACE_MISMATCH", $"Trace '{policy}' policy '{td.Policy}' != '{policy}'.");
             if (td.TickRateHz != m.TickRateHz || td.TotalTicks != m.TotalTicks)
                 return WorkspaceResult<PrototypeImportReport>.Fail("PB_TRACE_MISMATCH", $"Trace '{policy}' timing ({td.TickRateHz}Hz/{td.TotalTicks}t) != manifest ({m.TickRateHz}Hz/{m.TotalTicks}t).");
-            if (!string.Equals(td.ScheduleSha256, schedule.Sha256Hex, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(td.ScheduleSha256, schedule.Sha256Hex, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(td.ScheduleSha256, schedLfSha, StringComparison.OrdinalIgnoreCase))
                 return WorkspaceResult<PrototypeImportReport>.Fail("PB_TRACE_PROVENANCE", $"Trace '{policy}' scheduleSha256 does not match '{m.Rules.SchedulePath}'.");
-            if (!string.Equals(td.ProtectionSha256, protection.Sha256Hex, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(td.ProtectionSha256, protection.Sha256Hex, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(td.ProtectionSha256, protLfSha, StringComparison.OrdinalIgnoreCase))
                 return WorkspaceResult<PrototypeImportReport>.Fail("PB_TRACE_PROVENANCE", $"Trace '{policy}' protectionSha256 does not match '{m.Rules.ProtectionPath}'.");
             goldenTraces.Add((policy, tPath));
         }
@@ -111,26 +154,30 @@ public static class PrototypeProjectScaffolder
             if (!sceneRes.Ok) return WorkspaceResult<PrototypeImportReport>.Fail(sceneRes.Code, sceneRes.Message, sceneRes.FieldPath);
             IngestedSceneOutput sceneOut = sceneRes.Data!;
 
-            // Copy validated rules and golden traces verbatim (preserving SHA-256 provenance).
+            // Copy validated rules, optional Behavior IR, and golden traces with canonical LF endings for cross-OS determinism.
             string dstSched = Path.Combine(stagingDir, "gameplay", "schedules", "baseline.schedule.json");
             string dstProt = Path.Combine(stagingDir, "gameplay", "protection", "baseline.protection.json");
-            Directory.CreateDirectory(Path.GetDirectoryName(dstSched)!);
-            Directory.CreateDirectory(Path.GetDirectoryName(dstProt)!);
-            File.Copy(schedPath, dstSched, overwrite: true);
-            File.Copy(protPath, dstProt, overwrite: true);
+            PrototypeSceneIngestor.WriteUtf8Lf(dstSched, File.ReadAllText(schedPath, Encoding.UTF8));
+            PrototypeSceneIngestor.WriteUtf8Lf(dstProt, File.ReadAllText(protPath, Encoding.UTF8));
+
+            if (behaviorIrPath is not null)
+            {
+                string dstIr = Path.Combine(stagingDir, "gameplay", "behavior", "behavior_ir.json");
+                PrototypeSceneIngestor.WriteUtf8Lf(dstIr, File.ReadAllText(behaviorIrPath, Encoding.UTF8));
+            }
 
             string dstGoldenDir = Path.Combine(stagingDir, "gameplay", "parity", "golden_traces");
             Directory.CreateDirectory(dstGoldenDir);
             foreach (var (policy, srcTrace) in goldenTraces)
-                File.Copy(srcTrace, Path.Combine(dstGoldenDir, $"{policy}.trace.json"), overwrite: true);
+                PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dstGoldenDir, $"{policy}.trace.json"), File.ReadAllText(srcTrace, Encoding.UTF8));
 
-            // Emit entity_map.json and atlantis.scene_components/1 sidecar.
+            // Emit entity_map.json and atlantis.scene_components/1 sidecar (including Atlantis.Engine.TriggerBox for Path B).
             EmitEntityMap(stagingDir, m);
-            EmitSceneComponents(stagingDir, m, protection);
+            EmitSceneComponents(stagingDir, m, protection, behaviorIr);
 
-            // Emit atlantis.project.json and buildable zero-Authoring C# GameLogic scaffold.
+            // Emit atlantis.project.json and buildable zero-Authoring C# GameLogic project.
             string projPath = EmitProjectJson(stagingDir, m, sceneOut.EntrySceneRelativePath);
-            EmitGameLogicScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath);
+            EmitGameLogicScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null);
 
             string projSha = PrototypeContractCodec.Sha256File(projPath);
 
@@ -152,8 +199,10 @@ public static class PrototypeProjectScaffolder
                 sceneOut.UsedNativeGltfImporter,
                 projSha,
                 sceneOut.SceneSha256,
-                schedule.Sha256Hex,
-                protection.Sha256Hex));
+                schedLfSha,
+                protLfSha,
+                behaviorIr is null ? null : Sha256FileUtf8Lf(behaviorIrPath!),
+                behaviorIr?.TriggerZones.Count ?? 0));
         }
         finally
         {
@@ -162,48 +211,96 @@ public static class PrototypeProjectScaffolder
         }
     }
 
+    private static string Sha256FileUtf8Lf(string path) =>
+        PrototypeContractCodec.Sha256Hex(Encoding.UTF8.GetBytes(File.ReadAllText(path, Encoding.UTF8).Replace("\r\n", "\n")));
+
+    private static IEnumerable<string> EnumerateBehaviorEntityGuids(BehaviorIrDocument ir)
+    {
+        foreach (BehaviorEmitterRule e in ir.Emitters) yield return e.EntityGuid;
+        foreach (BehaviorActionRule a in ir.Actions) yield return a.EntityGuid;
+        foreach (BehaviorTriggerZone tz in ir.TriggerZones) yield return tz.EntityGuid;
+        foreach (BehaviorObservedEntity o in ir.ObservedEntities) yield return o.EntityGuid;
+    }
+
     private static void EmitEntityMap(string stagingDir, PrototypeManifest m)
     {
-        var doc = new
-        {
-            schema = "atlantis.prototype_entity_map/1",
-            prototypeName = m.Name,
-            sceneGuid = m.Scene.EntrySceneGuid,
-            simulationEntry = m.SimulationEntry,
-            bindings = m.EntityBindings.OrderBy(static b => b.NodeName, StringComparer.Ordinal).ToArray(),
-        };
+        object doc = m.BehaviorIrPath is null
+            ? new
+            {
+                schema = "atlantis.prototype_entity_map/1",
+                prototypeName = m.Name,
+                sceneGuid = m.Scene.EntrySceneGuid,
+                simulationEntry = m.SimulationEntry,
+                bindings = m.EntityBindings.OrderBy(static b => b.NodeName, StringComparer.Ordinal).ToArray(),
+            }
+            : new
+            {
+                schema = "atlantis.prototype_entity_map/1",
+                prototypeName = m.Name,
+                sceneGuid = m.Scene.EntrySceneGuid,
+                simulationEntry = m.SimulationEntry,
+                behaviorIr = "gameplay/behavior/behavior_ir.json",
+                bindings = m.EntityBindings.OrderBy(static b => b.NodeName, StringComparer.Ordinal).ToArray(),
+            };
         PrototypeSceneIngestor.WriteUtf8Lf(
             Path.Combine(stagingDir, "gameplay", "parity", "entity_map.json"),
             JsonSerializer.Serialize(doc, IndentedJson) + "\n");
     }
 
-    private static void EmitSceneComponents(string stagingDir, PrototypeManifest m, RuleProtectionDocument prot)
+    private static void EmitSceneComponents(string stagingDir, PrototypeManifest m, RuleProtectionDocument prot, BehaviorIrDocument? behaviorIr)
     {
-        var entities = new List<object>();
+        // Group components by canonical entityGuid so TriggerBox entries merge cleanly with anchor/node configs (PascalCase field names preserved).
+        var byEntity = new SortedDictionary<string, List<object>>(StringComparer.Ordinal);
+        List<object> Bucket(string guid)
+        {
+            if (!byEntity.TryGetValue(guid, out List<object>? list))
+            {
+                list = new List<object>();
+                byEntity[guid] = list;
+            }
+            return list;
+        }
+
         int pIdx = 0;
         foreach (RuleProtectedEntity pe in prot.ProtectedEntities.OrderBy(static x => x.EntityGuid, StringComparer.Ordinal))
         {
-            entities.Add(new
+            Bucket(pe.EntityGuid).Add(new
             {
-                entity = pe.EntityGuid,
-                components = new[]
-                {
-                    new { type = $"{m.Name}.GameLogic.ProtectedAnchorConfig", fields = new { SlotIndex = pIdx++ } },
-                },
+                type = $"{m.Name}.GameLogic.ProtectedAnchorConfig",
+                fields = new Dictionary<string, object>(StringComparer.Ordinal) { ["SlotIndex"] = pIdx++ },
             });
         }
         int wIdx = 0;
         foreach (RuleWritableEntity we in prot.WritableEntities.OrderBy(static x => x.EntityGuid, StringComparer.Ordinal))
         {
-            entities.Add(new
+            Bucket(we.EntityGuid).Add(new
             {
-                entity = we.EntityGuid,
-                components = new[]
-                {
-                    new { type = $"{m.Name}.GameLogic.WritableNodeConfig", fields = new { SlotIndex = wIdx++ } },
-                },
+                type = $"{m.Name}.GameLogic.WritableNodeConfig",
+                fields = new Dictionary<string, object>(StringComparer.Ordinal) { ["SlotIndex"] = wIdx++ },
             });
         }
+        if (behaviorIr is not null)
+        {
+            foreach (BehaviorTriggerZone tz in behaviorIr.TriggerZones.OrderBy(static x => x.EntityGuid, StringComparer.Ordinal))
+            {
+                Bucket(tz.EntityGuid).Add(new
+                {
+                    type = "Atlantis.Engine.TriggerBox",
+                    fields = new Dictionary<string, object>(StringComparer.Ordinal)
+                    {
+                        ["Enabled"] = 1,
+                        ["InheritRotation"] = 0,
+                        ["InheritScale"] = 0,
+                        ["LayerMask"] = tz.LayerMask,
+                        ["LocalCenter"] = tz.LocalCenter,
+                        ["LocalHalfExtents"] = tz.LocalHalfExtents,
+                        ["TagId"] = tz.TagId,
+                    },
+                });
+            }
+        }
+
+        var entities = byEntity.Select(static kv => new { entity = kv.Key, components = kv.Value.ToArray() }).ToArray();
         var doc = new { schema = "atlantis.scene_components/1", scene = m.Scene.EntrySceneGuid, entities };
         PrototypeSceneIngestor.WriteUtf8Lf(
             Path.Combine(stagingDir, "gameplay", "scenes", $"{m.Scene.EntrySceneGuid}.components.json"),
@@ -234,7 +331,7 @@ public static class PrototypeProjectScaffolder
         return path;
     }
 
-    private static void EmitGameLogicScaffold(string stagingDir, PrototypeManifest m, string entrySceneRel)
+    private static void EmitGameLogicScaffold(string stagingDir, PrototypeManifest m, string entrySceneRel, bool useBehaviorIr)
     {
         string dir = Path.Combine(stagingDir, "src", "GameLogic");
         Directory.CreateDirectory(dir);
@@ -266,7 +363,97 @@ public static class PrototypeProjectScaffolder
         // Unique <Name>.GameLogic.csproj filename avoids $(MSBuildProjectName) obj/bin collisions under parallel AtlantisCSharpBuildRoot builds.
         PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}.GameLogic.csproj"), csproj + "\n");
 
-        string simCs = $$"""
+        string simCs = useBehaviorIr ? BuildBehaviorIrSimulationCs(m, entrySceneRel) : BuildPathASimulationScaffoldCs(m, entrySceneRel);
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Simulation.cs"), simCs + "\n");
+
+        string modCs = $$"""
+using Atlantis.Engine;
+
+namespace {{m.Name}}.GameLogic;
+
+[AtlantisComponent]
+public partial struct ProtectedAnchorConfig
+{
+    public int SlotIndex;
+}
+
+[AtlantisComponent]
+public partial struct WritableNodeConfig
+{
+    public int SlotIndex;
+}
+
+// Native Atlantis IGameModule for '{{m.Name}}' (zero *.Authoring or Atlantis.PrototypeBridge dependencies).
+public sealed class {{m.Name}}Module : IGameModule
+{
+    private ulong _tick;
+
+    public void OnStart(IGameContext ctx)
+    {
+        _tick = 0;
+    }
+
+    public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+    {
+        _tick++;
+    }
+
+    public void OnUpdate(IGameContext context, float deltaTime)
+    {
+    }
+
+    public void OnShutdown(IGameContext context)
+    {
+    }
+}
+""";
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Module.cs"), modCs + "\n");
+    }
+
+    private static string BuildBehaviorIrSimulationCs(PrototypeManifest m, string entrySceneRel) => $$"""
+using System.Collections.Generic;
+using System.IO;
+using Atlantis.Rules.Core;
+
+namespace {{m.Name}}.GameLogic;
+
+// Zero-translation simulation generated from '{{m.Name}}' declarative Behavior IR (Spec 0368 / ADR 0400).
+public static class {{m.Name}}Simulation
+{
+    public const string PrototypeName = "{{m.Name}}";
+    public const int TickRateHz = {{m.TickRateHz}};
+    public const ulong TotalTicks = {{m.TotalTicks}}UL;
+    public const ulong DefaultSeed = BehaviorIrEngine.DefaultSeed;
+    public const string EntrySceneRelativePath = "{{entrySceneRel}}";
+    public const string BehaviorIrRelativePath = "gameplay/behavior/behavior_ir.json";
+
+    public static BehaviorIrRunSummary RunPolicyAndWriteTrace(
+        string projectDir,
+        string policy,
+        string traceOutPath,
+        ulong seed = DefaultSeed) =>
+        BehaviorIrEngine.RunPolicyAndWriteTrace(
+            projectDir, PrototypeName, EntrySceneRelativePath, BehaviorIrRelativePath, policy, traceOutPath, seed);
+
+    public static IReadOnlyList<BehaviorIrRunSummary> RunAllPoliciesAndWriteTraces(
+        string projectDir,
+        string outDir,
+        ulong seed = DefaultSeed) =>
+        BehaviorIrEngine.RunAllPoliciesAndWriteTraces(
+            projectDir, PrototypeName, EntrySceneRelativePath, BehaviorIrRelativePath, outDir, seed);
+
+    public static BehaviorIrEngine CreateEngine(string projectDir, string policy)
+    {
+        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json"));
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        Dictionary<string, double[]> worldPos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(
+            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        return new BehaviorIrEngine(ir, sched, worldPos, policy);
+    }
+}
+""";
+
+    private static string BuildPathASimulationScaffoldCs(PrototypeManifest m, string entrySceneRel) => $$"""
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -318,49 +505,4 @@ public static class {{m.Name}}Simulation
     private static string Sha256Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 }
 """;
-        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Simulation.cs"), simCs + "\n");
-
-        string modCs = $$"""
-using Atlantis.Engine;
-
-namespace {{m.Name}}.GameLogic;
-
-[AtlantisComponent]
-public partial struct ProtectedAnchorConfig
-{
-    public int SlotIndex;
-}
-
-[AtlantisComponent]
-public partial struct WritableNodeConfig
-{
-    public int SlotIndex;
-}
-
-// Native Atlantis IGameModule scaffold for '{{m.Name}}' (zero *.Authoring or Atlantis.PrototypeBridge dependencies).
-public sealed class {{m.Name}}Module : IGameModule
-{
-    private ulong _tick;
-
-    public void OnStart(IGameContext ctx)
-    {
-        _tick = 0;
-    }
-
-    public void OnFixedTick(IGameContext context, float fixedDeltaTime)
-    {
-        _tick++;
-    }
-
-    public void OnUpdate(IGameContext context, float deltaTime)
-    {
-    }
-
-    public void OnShutdown(IGameContext context)
-    {
-    }
-}
-""";
-        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Module.cs"), modCs + "\n");
-    }
 }

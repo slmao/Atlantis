@@ -1,0 +1,31 @@
+{
+  "schema": "atlantis.threejs_prototype/1",
+  "name": "PulseCorridor",
+  "tickRateHz": 60,
+  "totalTicks": 1800,
+  "scene": {
+    "gltfPath": "assets/pulse_corridor.gltf",
+    "entrySceneGuid": "36800000-0000-4000-8000-000000000001",
+    "activeCameraNode": "main_camera"
+  },
+  "entityBindings": [
+    { "nodeName": "sun_light", "entityGuid": "36800000-0000-4000-8000-000000000101", "role": "light" },
+    { "nodeName": "main_camera", "entityGuid": "36800000-0000-4000-8000-000000000102", "role": "camera" },
+    { "nodeName": "corridor_nexus_anchor", "entityGuid": "36800000-0000-4000-8000-000000000105", "role": "marker" },
+    { "nodeName": "corridor_core", "entityGuid": "36800000-0000-4000-8000-000000000201", "role": "protected" },
+    { "nodeName": "sentry_left", "entityGuid": "36800000-0000-4000-8000-000000000202", "role": "protected" },
+    { "nodeName": "sentry_right", "entityGuid": "36800000-0000-4000-8000-000000000203", "role": "protected" },
+    { "nodeName": "overdrive_node_left", "entityGuid": "36800000-0000-4000-8000-000000000301", "role": "writable" },
+    { "nodeName": "overdrive_node_right", "entityGuid": "36800000-0000-4000-8000-000000000302", "role": "writable" },
+    { "nodeName": "corridor_spawn_gate", "entityGuid": "36800000-0000-4000-8000-000000000401", "role": "marker" },
+    { "nodeName": "corridor_breach_zone", "entityGuid": "36800000-0000-4000-8000-000000000402", "role": "marker" }
+  ],
+  "rules": {
+    "schedulePath": "gameplay/schedules/baseline.schedule.json",
+    "protectionPath": "gameplay/protection/baseline.protection.json"
+  },
+  "policies": ["NoOp", "PulseLeft", "PulseRight", "SweepAlt"],
+  "goldenTraceDir": "golden_traces",
+  "simulationEntry": null,
+  "behaviorIr": "gameplay/behavior/behavior_ir.json"
+}

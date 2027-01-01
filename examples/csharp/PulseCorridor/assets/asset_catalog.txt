@@ -1,0 +1,14 @@
+atlantis_asset_catalog_source_version: 1
+entry_count: 12
+asset: guid=3647c436-5195-8753-a373-aaf0944961de type=material root=assets path=materials/pulsecorridor_mat0.material.txt
+asset: guid=3647c436-5295-8753-a373-aaf094496319 type=material root=assets path=materials/pulsecorridor_mat1.material.txt
+asset: guid=3647c436-4f95-8753-a373-aaf094495f68 type=material root=assets path=materials/pulsecorridor_mat2.material.txt
+asset: guid=3647c436-5095-8753-a373-aaf0944960a3 type=material root=assets path=materials/pulsecorridor_mat3.material.txt
+asset: guid=3647c436-5595-8753-a373-aaf0944966ca type=material root=assets path=materials/pulsecorridor_mat4.material.txt
+asset: guid=2ad00d52-a19b-8d85-af2a-be53aea649f5 type=mesh root=assets path=meshes/pulsecorridor_m0_p0.mesh.txt
+asset: guid=2ad01245-289b-8d85-af2a-be53b0c34472 type=mesh root=assets path=meshes/pulsecorridor_m1_p0.mesh.txt
+asset: guid=2ad0040b-d39b-8d85-af2a-be53aace277b type=mesh root=assets path=meshes/pulsecorridor_m2_p0.mesh.txt
+asset: guid=2ad008af-7a9b-8d85-af2a-be53acba8778 type=mesh root=assets path=meshes/pulsecorridor_m3_p0.mesh.txt
+asset: guid=2acffb14-259b-8d85-af2a-be53a726ee41 type=mesh root=assets path=meshes/pulsecorridor_m4_p0.mesh.txt
+asset: guid=36800000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/pulsecorridor_level.scene.txt
+asset: guid=472671b4-d590-8129-9f1c-d77d1ec732ee type=texture root=assets path=textures/white_1x1.png

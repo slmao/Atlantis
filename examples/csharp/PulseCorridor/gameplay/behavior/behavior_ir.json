@@ -1,0 +1,90 @@
+{
+  "schema": "atlantis.behavior_ir/1",
+  "version": 1,
+  "tickRateHz": 60,
+  "totalTicks": 1800,
+  "checkpointIntervalTicks": 300,
+  "variables": {
+    "spawned": { "initial": 0, "min": 0 },
+    "cleared": { "initial": 0, "min": 0 },
+    "breached": { "initial": 0, "min": 0 },
+    "score": { "initial": 0, "min": 0 },
+    "integrity": { "initial": 100, "min": 0, "max": 100 },
+    "pulsesFired": { "initial": 0, "min": 0 }
+  },
+  "actorSpawn": {
+    "spawnX": 11.0,
+    "spawnY": 0.65,
+    "laneZ": [-3.2, 0.0, 3.2],
+    "goalX": -5.0,
+    "actorHpField": "maxHp",
+    "actorRewardField": "reward",
+    "onSpawnIncrementVar": "spawned",
+    "onClearIncrementVar": "cleared",
+    "onClearAddRewardVar": "score",
+    "onBreachIncrementVar": "breached",
+    "onBreachDecrementVar": "integrity",
+    "onBreachPenalty": 12
+  },
+  "emitters": [
+    {
+      "entityGuid": "36800000-0000-4000-8000-000000000202",
+      "intervalTicks": 30,
+      "damage": 11,
+      "preferredLanes": [0, 1],
+      "maxRange": 12.0
+    },
+    {
+      "entityGuid": "36800000-0000-4000-8000-000000000203",
+      "intervalTicks": 30,
+      "damage": 11,
+      "preferredLanes": [1, 2],
+      "maxRange": 12.0
+    }
+  ],
+  "actions": [
+    {
+      "id": "pulse_left",
+      "entityGuid": "36800000-0000-4000-8000-000000000301",
+      "radius": 5.8,
+      "damage": 30,
+      "cooldownTicks": 80,
+      "initialDelayTicks": 45,
+      "keyHint": "1",
+      "incrementVar": "pulsesFired"
+    },
+    {
+      "id": "pulse_right",
+      "entityGuid": "36800000-0000-4000-8000-000000000302",
+      "radius": 5.8,
+      "damage": 30,
+      "cooldownTicks": 80,
+      "initialDelayTicks": 45,
+      "keyHint": "2",
+      "incrementVar": "pulsesFired"
+    }
+  ],
+  "policies": {
+    "NoOp": { "mode": "none" },
+    "PulseLeft": { "mode": "repeat", "action": "pulse_left" },
+    "PulseRight": { "mode": "repeat", "action": "pulse_right" },
+    "SweepAlt": { "mode": "alternate", "actions": ["pulse_left", "pulse_right"] }
+  },
+  "triggerZones": [
+    {
+      "entityGuid": "36800000-0000-4000-8000-000000000402",
+      "localCenter": [0.0, 0.75, 0.0],
+      "localHalfExtents": [0.8, 1.5, 5.2],
+      "layerMask": 2,
+      "tagId": 1
+    }
+  ],
+  "observedEntities": [
+    { "entityGuid": "36800000-0000-4000-8000-000000000201", "activeIfVarPositive": "integrity" },
+    { "entityGuid": "36800000-0000-4000-8000-000000000202" },
+    { "entityGuid": "36800000-0000-4000-8000-000000000203" },
+    { "entityGuid": "36800000-0000-4000-8000-000000000301" },
+    { "entityGuid": "36800000-0000-4000-8000-000000000302" },
+    { "entityGuid": "36800000-0000-4000-8000-000000000402" }
+  ]
+}

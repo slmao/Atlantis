@@ -9,14 +9,19 @@ using System.Text;
 using System.Text.Json;
 using Atlantis.Experiment.Authoring;
 using Atlantis.PrototypeBridge;
+using Atlantis.Rules.Core;
 using Atlantis.WebExport.Authoring;
 using BeaconRelay.GameLogic;
+using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free, Node-free verification suite PB-01..PB-07 for Spec 0367 / ADR 0399 (Path A).
+// Deterministic GPU-free, Node-free verification suite PB-01..PB-13 for Spec 0367 (Path A) + Spec 0368 (Path B).
 public static class Program
 {
+    private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
+    private const string PulseLeftNodeGuid = "36800000-0000-4000-8000-000000000301";
+    private const string PulseBreachZoneGuid = "36800000-0000-4000-8000-000000000402";
     private static int _passed;
 
     public static int Main(string[] args)
@@ -25,6 +30,8 @@ public static class Program
         string repoRoot = Path.GetFullPath(opts.GetValueOrDefault("--repo-root") ?? FindRepoRoot());
         string protoDir = Path.GetFullPath(opts.GetValueOrDefault("--prototype-dir") ?? Path.Combine(repoRoot, "examples", "threejs_prototypes", "BeaconRelay"));
         string nativeDir = Path.GetFullPath(opts.GetValueOrDefault("--native-dir") ?? Path.Combine(repoRoot, "examples", "csharp", "BeaconRelay"));
+        string pulseProtoDir = Path.GetFullPath(opts.GetValueOrDefault("--pulse-prototype-dir") ?? Path.Combine(repoRoot, "examples", "threejs_prototypes", "PulseCorridor"));
+        string pulseNativeDir = Path.GetFullPath(opts.GetValueOrDefault("--pulse-native-dir") ?? Path.Combine(repoRoot, "examples", "csharp", "PulseCorridor"));
         string cliDll = Path.GetFullPath(opts.GetValueOrDefault("--cli-dll") ?? Path.Combine(repoRoot, "src", "csharp", "Atlantis.Experiment.Cli", "bin", "Release", "net10.0", "Atlantis.Experiment.Cli.dll"));
 
         string tmpRoot = Path.Combine(Path.GetTempPath(), "atlantis_pb_tests_" + Guid.NewGuid().ToString("N")[..10]);
@@ -32,15 +39,25 @@ public static class Program
         var sw = Stopwatch.StartNew();
         try
         {
+            // Path A BeaconRelaySimulation hashes raw bytes; normalize CRLF->LF in temp copy when Git core.autocrlf=true on Windows.
+            string beaconNativeLf = EnsureLfRulesCopyIfNeeded(nativeDir, Path.Combine(tmpRoot, "beacon_lf"));
+
             TestPb01StrictCodecsAndGuards(protoDir);
             TestPb02DeterministicScaffoldingAndEulerParity(protoDir, tmpRoot);
-            TestPb03BeaconRelayFourPolicyParity(protoDir, nativeDir, tmpRoot);
-            TestPb04ParityFaultInjectionAndFirstDivergence(protoDir, nativeDir, tmpRoot);
+            TestPb03BeaconRelayFourPolicyParity(protoDir, beaconNativeLf, tmpRoot);
+            TestPb04ParityFaultInjectionAndFirstDivergence(protoDir, beaconNativeLf, tmpRoot);
             TestPb05ExperimentWorkspacePlaytestAndWebExport(nativeDir, tmpRoot);
             TestPb06AssemblyQuarantineAndForbiddenBinaries();
-            TestPb07CliRoundTripAndExitCodes(protoDir, nativeDir, cliDll, tmpRoot);
+            TestPb07CliRoundTripAndExitCodes(protoDir, beaconNativeLf, cliDll, tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-07) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            TestPb08StrictBehaviorIrCodecAndBindingGuards(pulseProtoDir, tmpRoot);
+            TestPb09PulseCorridorZeroEditImportAndTriggerBox(pulseProtoDir, pulseNativeDir, tmpRoot);
+            TestPb10PulseCorridorZeroEditFourPolicyParity(pulseProtoDir, pulseNativeDir, cliDll, tmpRoot);
+            TestPb11PathABackwardCompatibility(protoDir);
+            TestPb12PulseCorridorSceneEditSensitivityAndP0P2Loop(pulseNativeDir, tmpRoot);
+            TestPb13PulseCorridorQuarantineAndSpeed(pulseNativeDir);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-13) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -287,6 +304,215 @@ public static class Program
         Check(rcUse == 2, $"PB-07 CLI missing --golden-dir/--prototype expected rc=2, got rc={rcUse}");
 
         Pass("PB-07 CLI import-prototype and verify-parity exit codes (0/1/2) verified");
+    }
+
+    private static void TestPb08StrictBehaviorIrCodecAndBindingGuards(string pulseProtoDir, string tmpRoot)
+    {
+        string irRaw = File.ReadAllText(Path.Combine(pulseProtoDir, "gameplay", "behavior", "behavior_ir.json"), Encoding.UTF8);
+        BehaviorIrDocument valid = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(irRaw));
+        Check(valid.Version == 1 && valid.Policies.Count == 4 && valid.TriggerZones.Count == 1, "PB-08 valid PulseCorridor behavior_ir parses");
+
+        ExpectBirError(irRaw.Replace("\"version\": 1,", "\"version\": 1, \"extraKey\": 42,"), "[BIR_UNKNOWN]", "PB-08 unknown field");
+        ExpectBirError(irRaw.Replace("\"version\": 1,", "\"version\": 1, \"version\": 1,"), "[BIR_DUP]", "PB-08 duplicate key");
+        ExpectBirError(irRaw + " {}", "[BIR_TRAILING]", "PB-08 trailing token");
+        ExpectBirError(irRaw.Replace("\"radius\": 5.8,", "\"radius\": -1.0,"), "[BIR_RANGE]", "PB-08 negative radius");
+        ExpectBirError(irRaw.Replace("\"initial\": 100, \"min\": 0, \"max\": 100", "\"initial\": 150, \"min\": 0, \"max\": 100"), "[BIR_RANGE]", "PB-08 initial outside clamp");
+        ExpectBirError(irRaw.Replace("\"onSpawnIncrementVar\": \"spawned\"", "\"onSpawnIncrementVar\": \"missing_var\""), "[BIR_REF]", "PB-08 undefined variable ref");
+        ExpectBirError(irRaw.Replace("\"action\": \"pulse_left\"", "\"action\": \"missing_action\""), "[BIR_REF]", "PB-08 undefined action ref");
+        ExpectBirError(irRaw.Replace(PulseCoreGuid, "not-a-valid-guid"), "[BIR_GUID]", "PB-08 invalid GUID");
+
+        // Non-string non-null behaviorIr in prototype manifest still fails closed with PB_UNSUPPORTED_BEHAVIOR_IR.
+        string manRaw = File.ReadAllText(Path.Combine(pulseProtoDir, "prototype.manifest.json"), Encoding.UTF8);
+        string objIr = manRaw.Replace("\"gameplay/behavior/behavior_ir.json\"", "{ \"inline\": true }");
+        var objRes = PrototypeContractCodec.ParseManifest(Encoding.UTF8.GetBytes(objIr));
+        Check(!objRes.Ok && objRes.Code == "PB_UNSUPPORTED_BEHAVIOR_IR", $"PB-08 object behaviorIr expected PB_UNSUPPORTED_BEHAVIOR_IR, got {objRes.Code}");
+
+        // Unbound entityGuid referenced by Behavior IR fails closed with PB_UNBOUND_BEHAVIOR_ENTITY.
+        string badProto = Path.Combine(tmpRoot, "pb08_unbound_ir");
+        CopyDir(pulseProtoDir, badProto);
+        string badIrPath = Path.Combine(badProto, "gameplay", "behavior", "behavior_ir.json");
+        File.WriteAllText(badIrPath, irRaw.Replace(PulseBreachZoneGuid, "36800000-0000-4000-8000-000000009999"), Encoding.UTF8);
+        var unbRes = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(badProto, Path.Combine(tmpRoot, "pb08_unbound_out")));
+        Check(!unbRes.Ok && unbRes.Code == "PB_UNBOUND_BEHAVIOR_ENTITY", $"PB-08 unbound IR entity expected PB_UNBOUND_BEHAVIOR_ENTITY, got {unbRes.Code}");
+
+        Pass("PB-08 strict BehaviorIrCodec rejected unknown/dup/trailing/range/ref/guid defects, object behaviorIr & unbound entityGuid");
+    }
+
+    private static void TestPb09PulseCorridorZeroEditImportAndTriggerBox(string pulseProtoDir, string pulseNativeDir, string tmpRoot)
+    {
+        string outA = Path.Combine(tmpRoot, "pb09_a");
+        string outB = Path.Combine(tmpRoot, "pb09_b");
+
+        var rA = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(pulseProtoDir, outA));
+        Check(rA.Ok && rA.Data is not null && rA.Data.TriggerZoneCount == 1 && !string.IsNullOrEmpty(rA.Data.BehaviorIrSha256),
+            $"PB-09 first PulseCorridor import failed: {rA.Code} {rA.Message}");
+        var rB = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(pulseProtoDir, outB));
+        Check(rB.Ok && rB.Data is not null, $"PB-09 second PulseCorridor import failed: {rB.Code} {rB.Message}");
+
+        string[] filesA = Directory.GetFiles(outA, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(outA, f)).OrderBy(static x => x, StringComparer.Ordinal).ToArray();
+        string[] filesB = Directory.GetFiles(outB, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(outB, f)).OrderBy(static x => x, StringComparer.Ordinal).ToArray();
+        Check(filesA.SequenceEqual(filesB), "PB-09 repeated PulseCorridor imports emitted identical file lists");
+        foreach (string rel in filesA)
+            Check(File.ReadAllBytes(Path.Combine(outA, rel)).SequenceEqual(File.ReadAllBytes(Path.Combine(outB, rel))), $"PB-09 byte mismatch in '{rel}'");
+
+        // Verify copied behavior_ir.json, Atlantis.Engine.TriggerBox sidecar, and zero-Authoring GameLogic.csproj.
+        Check(File.Exists(Path.Combine(outA, "gameplay", "behavior", "behavior_ir.json")), "PB-09 copied gameplay/behavior/behavior_ir.json");
+        string compsJson = File.ReadAllText(Path.Combine(outA, "gameplay", "scenes", "36800000-0000-4000-8000-000000000001.components.json"), Encoding.UTF8);
+        Check(compsJson.Contains("\"type\": \"Atlantis.Engine.TriggerBox\"", StringComparison.Ordinal)
+              && compsJson.Contains(PulseBreachZoneGuid, StringComparison.Ordinal)
+              && compsJson.Contains("\"LocalHalfExtents\"", StringComparison.Ordinal)
+              && compsJson.Contains("\"LayerMask\": 2", StringComparison.Ordinal),
+            "PB-09 emitted Atlantis.Engine.TriggerBox with PascalCase fields");
+
+        string csproj = File.ReadAllText(Path.Combine(outA, "src", "GameLogic", "PulseCorridor.GameLogic.csproj"), Encoding.UTF8);
+        Check(!csproj.Contains("Authoring", StringComparison.OrdinalIgnoreCase) && !csproj.Contains("PrototypeBridge", StringComparison.OrdinalIgnoreCase),
+            "PB-09 PulseCorridor.GameLogic.csproj has zero Authoring/PrototypeBridge references");
+
+        // Prove examples/csharp/PulseCorridor C# sources are genuinely zero-edit copies of import-prototype output.
+        foreach (string csRel in new[] { Path.Combine("src", "GameLogic", "PulseCorridorSimulation.cs"), Path.Combine("src", "GameLogic", "PulseCorridorModule.cs") })
+        {
+            string fresh = File.ReadAllText(Path.Combine(outA, csRel), Encoding.UTF8).Replace("\r\n", "\n");
+            string repo = File.ReadAllText(Path.Combine(pulseNativeDir, csRel), Encoding.UTF8).Replace("\r\n", "\n");
+            Check(string.Equals(fresh, repo, StringComparison.Ordinal), $"PB-09 repo '{csRel}' must be zero-edit identical to import-prototype output");
+        }
+
+        Pass($"PB-09 PulseCorridor byte-identical import ({filesA.Length} files), TriggerBox emission & zero-edit C# match verified");
+    }
+
+    private static void TestPb10PulseCorridorZeroEditFourPolicyParity(string pulseProtoDir, string pulseNativeDir, string cliDll, string tmpRoot)
+    {
+        string candDir = Path.Combine(tmpRoot, "pb10_cand_traces");
+        IReadOnlyList<BehaviorIrRunSummary> runs = PulseCorridorSimulation.RunAllPoliciesAndWriteTraces(pulseNativeDir, candDir);
+        Check(runs.Count == 4, $"PB-10 expected 4 policies, got {runs.Count}");
+        Check(runs.Select(static r => r.FinalDigest).Distinct(StringComparer.Ordinal).Count() == 4,
+            "PB-10 all 4 policies must produce distinct final digests");
+
+        var res = ParityGateVerifier.VerifyAgainstPrototype(pulseProtoDir, candDir);
+        Check(res.Ok && res.Data is not null && res.Data.Verdict == "PASS" && res.Data.DivergentTicks == 0 && res.Data.PassedPolicyCount == 4,
+            $"PB-10 PulseCorridor 4-policy parity failed: {res.Code} {res.Message}");
+
+        var (rc, stdout) = RunDotnet(cliDll, "verify-parity", "--prototype", pulseProtoDir, "--candidate-dir", candDir, "--json");
+        Check(rc == 0 && stdout.Contains("\"verdict\":\"PASS\"", StringComparison.Ordinal),
+            $"PB-10 CLI verify-parity failed (rc={rc}): {stdout}");
+
+        Pass("PB-10 zero-edit PulseCorridorSimulation passed 4/4 policy 0-tick verify-parity against Three.js BehaviorIrRuntime");
+    }
+
+    private static void TestPb11PathABackwardCompatibility(string beaconProtoDir)
+    {
+        var man = PrototypeContractCodec.LoadManifest(Path.Combine(beaconProtoDir, "prototype.manifest.json"));
+        Check(man.Ok && man.Data is not null && man.Data.BehaviorIrPath is null && !string.IsNullOrEmpty(man.Data.SimulationEntry),
+            $"PB-11 BeaconRelay Path A manifest must keep behaviorIr=null & simulationEntry set ({man.Code})");
+        Pass("PB-11 Path A backward compatibility confirmed (BeaconRelay manifest & PB-01..PB-07 unchanged)");
+    }
+
+    private static void TestPb12PulseCorridorSceneEditSensitivityAndP0P2Loop(string pulseNativeDir, string tmpRoot)
+    {
+        string wsDir = Path.Combine(tmpRoot, "pb12_ws");
+        var init = ExperimentWorkspace.Init(pulseNativeDir, wsDir);
+        Check(init.Ok && init.Data!.Active.ActiveVersion == 1, $"PB-12 ExperimentWorkspace.Init failed: {init.Code} {init.Message}");
+
+        var ws = new ExperimentWorkspace(wsDir);
+        var diag = ws.DiagnoseWorkspace();
+        Check(diag.Ok && diag.Data!.ScheduleAnalysis.PulseCount == 2 && diag.Data.ScheduleAnalysis.PeakConcurrentActive == 4,
+            $"PB-12 DiagnoseWorkspace failed: {diag.Code} {diag.Message}");
+
+        // Locked corridor_core refused with EX_LOCKED_ENTITY.
+        var badProp = ws.ProposeScenePatch(new ScenePatchRequest(
+            1, new[] { new SceneEntityEdit(PulseCoreGuid, new[] { -4.0f, 1.5f, 0f }) }));
+        Check(!badProp.Ok && badProp.Code == "EX_LOCKED_ENTITY", $"PB-12 locked corridor_core expected EX_LOCKED_ENTITY, got {badProp.Code}");
+
+        // Move writable overdrive_node_left far off-lane so PulseLeft hits fewer actors -> digest & score must shift deterministically.
+        BehaviorIrRunSummary baseline = PulseCorridorSimulation.RunPolicyAndWriteTrace(
+            pulseNativeDir, "PulseLeft", Path.Combine(tmpRoot, "pb12_base_left.trace.json"));
+
+        var okProp = ws.ProposeScenePatch(new ScenePatchRequest(
+            1, new[] { new SceneEntityEdit(PulseLeftNodeGuid, new[] { 2.0f, 0.8f, -10.5f }) }));
+        Check(okProp.Ok && okProp.Data is not null, $"PB-12 writable overdrive_node_left propose failed: {okProp.Code} {okProp.Message}");
+
+        var pt = ws.EvaluatePlaytest(okProp.Data!.CandidateId);
+        Check(pt.Ok && pt.Data!.Verdict == "PASS", $"PB-12 Playtest failed: {pt.Code} {pt.Message}");
+
+        string webOut = Path.Combine(tmpRoot, "pb12_web");
+        var web = WebExporter.ExportFromWorkspace(ws, new WebExportOptions(webOut, CandidateId: okProp.Data.CandidateId, CompareBaseVersion: 1));
+        Check(web.Ok && File.Exists(Path.Combine(webOut, "scene.gltf")) && File.Exists(Path.Combine(webOut, "diff_overlay.json")),
+            $"PB-12 WebExporter failed: {web.Code} {web.Message}");
+        Check(File.ReadAllText(Path.Combine(webOut, "scene.gltf"), Encoding.UTF8).Contains("KHR_materials_emissive_strength", StringComparison.Ordinal),
+            "PB-12 WebExporter preserved HDR KHR_materials_emissive_strength");
+
+        var editRes = ws.ApplyHumanEdit(
+            1,
+            "pb12-move-left-node",
+            new ScenePatchRequest(1, new[] { new SceneEntityEdit(PulseLeftNodeGuid, new[] { 2.0f, 0.8f, -10.5f }) }),
+            null);
+        Check(editRes.Ok && editRes.Data!.ActiveVersion == 2, $"PB-12 ApplyHumanEdit failed: {editRes.Code} {editRes.Message}");
+
+        string v2SnapshotDir = Path.Combine(wsDir, "versions", "v0002");
+        BehaviorIrRunSummary moved = PulseCorridorSimulation.RunPolicyAndWriteTrace(
+            v2SnapshotDir, "PulseLeft", Path.Combine(tmpRoot, "pb12_moved_left.trace.json"));
+        Check(!string.Equals(baseline.FinalDigest, moved.FinalDigest, StringComparison.Ordinal)
+              && moved.FinalVariables["score"] < baseline.FinalVariables["score"],
+            $"PB-12 moving overdrive_node_left must change PulseLeft digest & reduce score (base={baseline.FinalVariables["score"]}, moved={moved.FinalVariables["score"]})");
+
+        Pass($"PB-12 PulseCorridor live scene-edit sensitivity (score {baseline.FinalVariables["score"]}->{moved.FinalVariables["score"]}) & P0-P2 loop verified");
+    }
+
+    private static void TestPb13PulseCorridorQuarantineAndSpeed(string pulseNativeDir)
+    {
+        AssemblyName[] refs = typeof(PulseCorridorSimulation).Assembly.GetReferencedAssemblies();
+        Check(refs.Any(static r => r.Name == "Atlantis.Rules.Core") && refs.Any(static r => r.Name == "Atlantis.Engine"),
+            "PB-13 PulseCorridor.GameLogic references Atlantis.Rules.Core and Atlantis.Engine");
+        Check(!refs.Any(static r => r.Name is not null && (r.Name.Contains("Authoring", StringComparison.OrdinalIgnoreCase) || r.Name.Contains("PrototypeBridge", StringComparison.OrdinalIgnoreCase))),
+            "PB-13 PulseCorridor.GameLogic has zero *.Authoring or Atlantis.PrototypeBridge references");
+
+        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(pulseNativeDir, "gameplay", "schedules", "baseline.schedule.json"));
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(pulseNativeDir, "gameplay", "behavior", "behavior_ir.json"));
+        Dictionary<string, double[]> pos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(
+            Path.Combine(pulseNativeDir, PulseCorridorSimulation.EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+
+        // Warmup once, then measure 4 x 1800 ticks strictly under 200 ms.
+        StepFull(ir, sched, pos, "NoOp");
+        var sw = Stopwatch.StartNew();
+        foreach (string p in new[] { "NoOp", "PulseLeft", "PulseRight", "SweepAlt" })
+            StepFull(ir, sched, pos, p);
+        sw.Stop();
+        Check(sw.ElapsedMilliseconds < 200, $"PB-13 4x1800 ticks exceeded 200 ms budget: {sw.ElapsedMilliseconds} ms");
+
+        Pass($"PB-13 PulseCorridor.GameLogic assembly quarantine & 4x1800-tick speed ({sw.ElapsedMilliseconds} ms < 200 ms) verified");
+    }
+
+    private static void StepFull(BehaviorIrDocument ir, RuleScheduleDocument sched, Dictionary<string, double[]> pos, string policy)
+    {
+        var eng = new BehaviorIrEngine(ir, sched, pos, policy);
+        for (ulong t = 1UL; t <= ir.TotalTicks; ++t) eng.StepTick();
+    }
+
+    private static void ExpectBirError(string json, string expectedTag, string label)
+    {
+        try
+        {
+            BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(json));
+        }
+        catch (InvalidDataException ex) when (ex.Message.Contains(expectedTag, StringComparison.Ordinal))
+        {
+            return;
+        }
+        throw new InvalidOperationException($"{label} expected InvalidDataException containing '{expectedTag}'.");
+    }
+
+    private static string EnsureLfRulesCopyIfNeeded(string nativeDir, string lfDir)
+    {
+        string sched = Path.Combine(nativeDir, "gameplay", "schedules", "baseline.schedule.json");
+        string prot = Path.Combine(nativeDir, "gameplay", "protection", "baseline.protection.json");
+        bool hasCrlf = File.ReadAllText(sched, Encoding.UTF8).Contains('\r') || File.ReadAllText(prot, Encoding.UTF8).Contains('\r');
+        if (!hasCrlf) return nativeDir;
+        CopyDir(nativeDir, lfDir);
+        foreach (string rel in new[] { Path.Combine("gameplay", "schedules", "baseline.schedule.json"), Path.Combine("gameplay", "protection", "baseline.protection.json") })
+        {
+            string p = Path.Combine(lfDir, rel);
+            File.WriteAllText(p, File.ReadAllText(p, Encoding.UTF8).Replace("\r\n", "\n"), new UTF8Encoding(false));
+        }
+        return lfDir;
     }
 
     private static (int ExitCode, string Stdout) RunDotnet(string dll, params string[] args)
