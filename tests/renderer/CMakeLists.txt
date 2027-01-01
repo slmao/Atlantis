@@ -66,3 +66,28 @@ target_link_libraries(atlantis_cornell_gi_reference
     atlantis_cornell_gi_oracle
     atlantis_compiler_warnings
 )
+
+# Spec 0369 / ADR 0401: test-only GI Algorithm Reference core I/O & metrology library.
+add_library(atlantis_gi_reference_core STATIC
+  diffuse_gi_oracle/gi_reference_io.cpp
+)
+target_include_directories(atlantis_gi_reference_core PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/diffuse_gi_oracle
+)
+target_link_libraries(atlantis_gi_reference_core
+  PUBLIC
+    atlantis_cornell_gi_oracle
+  PRIVATE
+    atlantis_compiler_warnings
+)
+
+add_executable(atlantis_gi_reference_tests
+  diffuse_gi_oracle/gi_reference_tests.cpp
+)
+target_link_libraries(atlantis_gi_reference_tests
+  PRIVATE
+    atlantis_gi_reference_core
+    Catch2::Catch2WithMain
+    atlantis_compiler_warnings
+)
+catch_discover_tests(atlantis_gi_reference_tests DISCOVERY_MODE PRE_TEST)
