@@ -55,6 +55,19 @@ class Fnv1a64 {
 [[nodiscard]] std::string computeCornellGeometryDigest(const atlantis::diffuse_gi_oracle::CornellScene& scene,
                                                        double partitionThickness);
 
+struct CaptureDirectionalLightMeta {
+  std::array<double, 3> direction{};
+  std::array<double, 3> color{};
+  double intensity = 0.0;
+};
+
+struct CapturePointLightMeta {
+  std::array<double, 3> position{};
+  double range = 0.0;
+  std::array<double, 3> color{};
+  double intensity = 0.0;
+};
+
 struct CaptureAreaLightMeta {
   std::array<double, 3> center{};
   std::array<double, 3> u{};
@@ -88,6 +101,8 @@ struct CaptureInputIdentity {
   double lightScale = 1.0;
   double partitionThickness = 0.0;
   std::vector<CaptureAreaLightMeta> areaLights;
+  std::vector<CaptureDirectionalLightMeta> directionalLights;
+  std::vector<CapturePointLightMeta> pointLights;
 };
 
 [[nodiscard]] std::string computeInputId(const CaptureInputIdentity& id);
@@ -133,6 +148,7 @@ struct CaptureGenerationMeta {
   std::uint32_t surfelOverflow = 0;
   bool fallbackOrDowngrade = false;
   std::string lightSequence = "static";
+  std::string lightShadowPairing = "exact_triangle_shadows";
   std::optional<float> constantFieldOverride;
   std::string primarySemantic = std::string(kSemanticDiffuseIndirect);
 };

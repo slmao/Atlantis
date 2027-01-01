@@ -19,9 +19,13 @@ enum class CaptureVariant : std::uint8_t {
 };
 
 struct CaptureRunOptions {
-  std::string scene = "cornell";   // "cornell" or "cornell_partition"
-  std::string caseName;            // defaults to scene name when empty
-  std::string camera = "front";    // "front" or "offscreen_red"
+  std::string scene = "cornell";   // "cornell", "cornell_partition", or "mesh_room"
+  bool sceneExplicit = false;
+  std::string sceneGuid;           // Mutually exclusive with --scene
+  std::filesystem::path catalogPath;
+  std::string caseName;            // Defaults to scene name or scene-guid when empty
+  std::string camera = "front";    // "front"/"offscreen_red" for built-in; "active" for catalog
+  bool cameraExplicit = false;
   std::string variant = "S-ADAPT"; // W-DDA, W-ROMA, S-ROMA, S-ADAPT, S-DDA
   int width = 80;
   int height = 60;
@@ -58,6 +62,7 @@ struct CaptureRunSummary {
 [[nodiscard]] bool parseCaptureFrameList(std::string_view spec, int maxFrames, std::vector<int>& outFrames,
                                          std::string& outError);
 
+[[nodiscard]] bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary, std::string& outError);
 [[nodiscard]] bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
                                         std::string& outError);
 

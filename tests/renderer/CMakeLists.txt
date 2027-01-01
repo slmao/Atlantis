@@ -67,9 +67,11 @@ target_link_libraries(atlantis_cornell_gi_reference
     atlantis_compiler_warnings
 )
 
-# Spec 0369 / ADR 0401: test-only GI Algorithm Reference core I/O & metrology library.
+# Spec 0369 / ADR 0401 + Spec 0370: test-only GI Algorithm Reference core I/O & CPU BVH library.
 add_library(atlantis_gi_reference_core STATIC
   diffuse_gi_oracle/gi_reference_io.cpp
+  diffuse_gi_oracle/triangle_bvh.cpp
+  diffuse_gi_oracle/triangle_reference.cpp
 )
 target_include_directories(atlantis_gi_reference_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/diffuse_gi_oracle

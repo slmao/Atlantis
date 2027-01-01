@@ -10,27 +10,29 @@ namespace {
 void printUsage() {
   std::cout
       << "Usage: atlantis_gi_capture [options]\n"
-      << "  --scene <cornell|cornell_partition>          Scene preset (default: cornell)\n"
-      << "  --case <name>                                Output case directory override (default: scene)\n"
-      << "  --camera <front|offscreen_red>               Camera preset (default: front)\n"
+      << "  --scene <cornell|cornell_partition|mesh_room> Built-in scene preset (default: cornell)\n"
+      << "  --scene-guid <GUID>                           Cooked catalog scene GUID (mutually exclusive with --scene)\n"
+      << "  --catalog <path>                              Cooked asset catalog path (default: build catalog)\n"
+      << "  --case <name>                                 Output case directory override (default: scene or guid)\n"
+      << "  --camera <front|offscreen_red|active>         Camera preset ('active' for catalog scenes)\n"
       << "  --variant <W-DDA|W-ROMA|S-ROMA|S-ADAPT|S-DDA> GI ablation variant (default: S-ADAPT)\n"
-      << "  --width <W>                                  Image width > 0 (default: 80)\n"
-      << "  --height <H>                                 Image height > 0 (default: 60)\n"
-      << "  --frames <N>                                 Total frames > 0 (default: 32)\n"
-      << "  --capture-frames <csv/ranges>                1-indexed frames to export (e.g. 1,4,8,16,25-32)\n"
-      << "  --light-scale <F>                            Area light scale >= 0 (default: 1.0)\n"
-      << "  --partition-thickness <M>                    Partition thickness in meters\n"
-      << "  --diagnostics                                Replay final captured frame for ws/ww/surfel_gi\n"
-      << "  --alignment                                  Also run independent unlit surface-ID alignment pass\n"
-      << "  --alignment-only                             Run only the independent surface-ID alignment pass\n"
-      << "  --sequence <static|light-step>               Lighting sequence (default: static)\n"
-      << "  --constant-field <L0>                        Constant-radiance control override (e.g. 1.75)\n"
-      << "  --validation / --no-validation               Enable/disable Vulkan Validation Layers in Release\n"
-      << "  --shader-manifest <path>                     Override shader_manifest.json path\n"
-      << "  --compute-fixture-dir <path>                 Override hdr_linear_readback.comp.spv directory\n"
-      << "  --git-sha <SHA>                              Optional git revision tag for manifest\n"
-      << "  --out <dir>                                  Required output root directory\n"
-      << "  --help                                       Show this help\n";
+      << "  --width <W>                                   Image width > 0 (default: 80)\n"
+      << "  --height <H>                                  Image height > 0 (default: 60)\n"
+      << "  --frames <N>                                  Total frames > 0 (default: 32)\n"
+      << "  --capture-frames <csv/ranges>                 1-indexed frames to export (e.g. 1,4,8,16,25-32)\n"
+      << "  --light-scale <F>                             Light scale >= 0 (default: 1.0)\n"
+      << "  --partition-thickness <M>                     Partition thickness in meters\n"
+      << "  --diagnostics                                 Replay final captured frame for ws/ww/surfel_gi\n"
+      << "  --alignment                                   Also run independent unlit surface-ID alignment pass\n"
+      << "  --alignment-only                              Run only the independent surface-ID alignment pass\n"
+      << "  --sequence <static|light-step>                Lighting sequence (default: static)\n"
+      << "  --constant-field <L0>                         Constant-radiance control override (e.g. 1.75)\n"
+      << "  --validation / --no-validation                Enable/disable Vulkan Validation Layers in Release\n"
+      << "  --shader-manifest <path>                      Override shader_manifest.json path\n"
+      << "  --compute-fixture-dir <path>                  Override hdr_linear_readback.comp.spv directory\n"
+      << "  --git-sha <SHA>                               Optional git revision tag for manifest\n"
+      << "  --out <dir>                                   Required output root directory\n"
+      << "  --help                                        Show this help\n";
 }
 
 bool parseInt(const char* text, int& out) {
@@ -77,6 +79,9 @@ bool envTruthy(const char* name) {
 
 int main(int argc, char** argv) {
   atlantis::gi_reference::CaptureRunOptions opts{};
+#ifdef ATLANTIS_ASSET_CATALOG_PATH
+  opts.catalogPath = ATLANTIS_ASSET_CATALOG_PATH;
+#endif
 #ifdef ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH
   opts.shaderManifestPath = ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH;
 #endif
@@ -107,12 +112,20 @@ int main(int argc, char** argv) {
     if (arg == "--scene") {
       if (!requireValue(val)) return 2;
       opts.scene = val;
+      opts.sceneExplicit = true;
+    } else if (arg == "--scene-guid") {
+      if (!requireValue(val)) return 2;
+      opts.sceneGuid = val;
+    } else if (arg == "--catalog") {
+      if (!requireValue(val)) return 2;
+      opts.catalogPath = val;
     } else if (arg == "--case") {
       if (!requireValue(val)) return 2;
       opts.caseName = val;
     } else if (arg == "--camera") {
       if (!requireValue(val)) return 2;
       opts.camera = val;
+      opts.cameraExplicit = true;
     } else if (arg == "--variant") {
       if (!requireValue(val)) return 2;
       opts.variant = val;
@@ -190,7 +203,7 @@ int main(int argc, char** argv) {
   }
 
   atlantis::gi_reference::CaptureRunSummary summary{};
-  if (!atlantis::gi_reference::runCornellGpuCapture(opts, summary, err)) {
+  if (!atlantis::gi_reference::runGpuCapture(opts, summary, err)) {
     std::cerr << "atlantis_gi_capture error: " << err << "\n";
     return 1;
   }
