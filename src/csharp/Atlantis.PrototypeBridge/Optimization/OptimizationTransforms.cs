@@ -75,6 +75,8 @@ internal static class OptimizationTransforms
             {
                 string raw = File.ReadAllText(mat.FullPath, Encoding.UTF8);
                 string updated = raw;
+                foreach (var gr in texRemap.OrderBy(static x => x.Key, StringComparer.Ordinal))
+                    updated = updated.Replace(gr.Key, gr.Value, StringComparison.OrdinalIgnoreCase);
                 foreach (var pr in pathRemap.OrderByDescending(static x => x.Key.Length))
                     updated = updated.Replace(pr.Key, pr.Value, StringComparison.OrdinalIgnoreCase);
                 if (!string.Equals(updated, raw, StringComparison.Ordinal))

@@ -20,7 +20,7 @@ using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free, Node-free verification suite PB-01..PB-52 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378.
+// Deterministic GPU-free, Node-free verification suite PB-01..PB-56 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380.
 public static class Program
 {
     private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
@@ -108,7 +108,12 @@ public static class Program
             TestPb51FaultInjectedRejectionAndSelectRollbackToN0(harborProtoDir, harborNativeDir, tmpRoot);
             TestPb52CliOptimizeCommandsAndExitCodes(harborProtoDir, harborNativeDir, cliDll, tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-52) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            TestPb53FrozenP3ConfigContract(repoRoot);
+            TestPb54N1PackageClosureQuarantineAndRuntimeData(harborNativeDir, tmpRoot);
+            TestPb55HarborRushN0N1StrictEquivalenceAndHoldout(harborProtoDir, harborNativeDir, tmpRoot);
+            TestPb56ClosedLoopMultiFaultRejectionAndRollback(harborProtoDir, harborNativeDir, tmpRoot);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-56) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -1905,15 +1910,18 @@ public static class Program
         catLines[1] = $"entry_count: {catLines.Count - 2}";
         PrototypeSceneIngestor.WriteUtf8Lf(catPath, string.Join("\n", catLines) + "\n");
 
-        // Reference dup_tex_b from mat0 so dup_tex_b deduplicates into dup_tex_a while orphan_unused is pruned.
+        // Reference dup_tex_b by GUID from mat0 so dup_tex_b deduplicates into dup_tex_a while white_1x1.png stays reachable for mat1..mat9.
         string mat0Path = Path.Combine(n0Dir, "assets", "materials", "harborrush_mat0.material.txt");
-        PrototypeSceneIngestor.WriteUtf8Lf(mat0Path, File.ReadAllText(mat0Path, Encoding.UTF8).Replace("textures/white_1x1.png", "textures/dup_tex_b.png"));
+        PrototypeSceneIngestor.WriteUtf8Lf(mat0Path, File.ReadAllText(mat0Path, Encoding.UTF8).Replace("48b0af36-36c7-879e-85f3-c3e1df9b855d", "37800010-0000-4000-8000-000000000002"));
 
         var app = OptimizationPipeline.Apply(n0Dir, n1Dir, new OptimizationOptions(EnabledPasses: new[] { "O3", "O5" }));
         Check(app.Ok, $"PB-48 O3 apply failed: {app.Code} {app.Message}");
         double byteRedPct = (double)(app.Data!.BeforeBytes - app.Data.AfterBytes) / app.Data.BeforeBytes * 100.0;
         Check(byteRedPct >= 25.0, $"PB-48 expected >=25% asset byte reduction, got {byteRedPct:F1}% ({app.Data.BeforeBytes}->{app.Data.AfterBytes})");
         Check(File.Exists(Path.Combine(n1Dir, "assets", "ui", "hud_icon.png")), "PB-48 protected UI texture must not be pruned");
+        Check(File.Exists(Path.Combine(n1Dir, "assets", "textures", "white_1x1.png")), "PB-48 GUID-referenced white_1x1.png must remain reachable");
+        Check(File.ReadAllText(Path.Combine(n1Dir, "assets", "materials", "harborrush_mat0.material.txt"), Encoding.UTF8).Contains("37800010-0000-4000-8000-000000000001", StringComparison.Ordinal),
+            "PB-48 mat0 texture GUID rewritten to canonical dup_tex_a");
         Check(!File.Exists(Path.Combine(n1Dir, "assets", "meshes", "orphan_unused.mesh.txt")), "PB-48 orphan mesh pruned");
         var ver = OptimizationPipeline.Verify(n0Dir, n1Dir);
         Check(ver.Ok && ver.Data!.AssetClosurePassed, $"PB-48 O3 verify failed: {ver.Code} {ver.Message}");
@@ -2047,6 +2055,155 @@ public static class Program
         Check(rDomainFail.ExitCode == 1, $"PB-52 in-place apply expected exit 1, got {rDomainFail.ExitCode}");
 
         Pass("PB-52 CLI optimize-{analyze,plan,apply,verify,select,bench-o1} & exit codes (0/1/2) verified");
+    }
+
+    // PB-53 (Spec 0380 R1): Frozen benchmarks/prototype_bridge/p3_config.json schema, budgets, thresholds & 5 verdict states.
+    private static void TestPb53FrozenP3ConfigContract(string repoRoot)
+    {
+        string cfgPath = Path.Combine(repoRoot, "benchmarks", "prototype_bridge", "p3_config.json");
+        Check(File.Exists(cfgPath), $"PB-53 missing frozen config '{cfgPath}'");
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(cfgPath, Encoding.UTF8));
+        JsonElement r = doc.RootElement;
+        Check(r.GetProperty("schema").GetString() == "atlantis.prototype_p3_config/1", "PB-53 schema");
+        Check(r.GetProperty("frozen").GetBoolean(), "PB-53 config must be marked frozen");
+        Check(r.GetProperty("captureTicks").GetArrayLength() >= 12, "PB-53 requires >= 12 captureTicks");
+
+        JsonElement w1 = r.GetProperty("devices").GetProperty("W1");
+        JsonElement a1 = r.GetProperty("devices").GetProperty("A1");
+        Check(w1.GetProperty("targetFps").GetInt32() == 120 && w1.GetProperty("frameP99BudgetMs").GetDouble() <= 12.5, "PB-53 W1 120 FPS budget");
+        Check(a1.GetProperty("targetFps").GetInt32() == 60 && a1.GetProperty("frameP99BudgetMs").GetDouble() <= 25.0, "PB-53 A1 60 FPS budget");
+
+        JsonElement vis = r.GetProperty("visualGate");
+        Check(vis.GetProperty("n0VsN1MinSsim").GetDouble() >= 0.99
+              && vis.GetProperty("n0VsN1MaxChannelMae255").GetDouble() <= 2.0
+              && !vis.GetProperty("autoAcceptGoldenUpdates").GetBoolean(),
+            "PB-53 visual gate thresholds & no auto-golden accept");
+
+        JsonElement pair = r.GetProperty("pairedBenchmark");
+        Check(pair.GetProperty("groups").GetInt32() == 5
+              && pair.GetProperty("minConsistentGroups").GetInt32() >= 4
+              && pair.GetProperty("autoOptMinImprovementPct").GetDouble() >= 15.0
+              && pair.GetProperty("migrationMinImprovementPct").GetDouble() >= 20.0,
+            "PB-53 paired benchmark gates");
+
+        JsonElement ls = r.GetProperty("launchAndSoak");
+        Check(ls.GetProperty("minColdLaunchRuns").GetInt32() >= 5
+              && ls.GetProperty("defaultSoakMinutes").GetInt32() == 30
+              && ls.GetProperty("maxSoakP95DriftPct").GetDouble() <= 10.0
+              && ls.GetProperty("maxSoakRssDriftPct").GetDouble() <= 5.0,
+            "PB-53 launch/soak limits");
+
+        string[] states = r.GetProperty("verdictStates").EnumerateArray().Select(static e => e.GetString() ?? "").ToArray();
+        foreach (string req in new[] { "PASS", "FAIL", "BLOCKED", "INCOMPARABLE", "INCONCLUSIVE" })
+            Check(states.Contains(req, StringComparer.Ordinal), $"PB-53 missing verdict state '{req}'");
+
+        string[] rej = r.GetProperty("closedLoop").GetProperty("requiredRejections").EnumerateArray().Select(static e => e.GetString() ?? "").ToArray();
+        Check(rej.Contains("semantic_divergence") && rej.Contains("visual_degradation") && rej.Contains("performance_regression"),
+            "PB-53 closed-loop required rejection categories");
+
+        Pass("PB-53 frozen benchmarks/prototype_bridge/p3_config.json budgets, visual/paired/soak thresholds & verdict states verified");
+    }
+
+    // PB-54 (Spec 0380 R1): N1 staged project preserves runtimeData closure, registers optimization_state & stays quarantined from forbidden entries.
+    private static void TestPb54N1PackageClosureQuarantineAndRuntimeData(string harborNative, string tmpRoot)
+    {
+        string n1Dir = Path.Combine(tmpRoot, "pb54_harbor_n1");
+        var app = OptimizationPipeline.Apply(harborNative, n1Dir);
+        Check(app.Ok, $"PB-54 Apply failed: {app.Code} {app.Message}");
+
+        using JsonDocument proj = JsonDocument.Parse(File.ReadAllText(Path.Combine(n1Dir, "atlantis.project.json"), Encoding.UTF8));
+        string[] runtimeData = proj.RootElement.GetProperty("runtimeData").EnumerateArray().Select(static e => e.GetString() ?? "").ToArray();
+        Check(runtimeData.Contains("gameplay/optimization/optimization_state.json", StringComparer.Ordinal),
+            "PB-54 N1 runtimeData registers gameplay/optimization/optimization_state.json");
+        foreach (string rel in runtimeData)
+            Check(File.Exists(Path.Combine(n1Dir, rel.Replace('/', Path.DirectorySeparatorChar))), $"PB-54 missing runtimeData file '{rel}'");
+
+        string[] forbiddenRuntimeData = { "Atlantis.PrototypeBridge", "Atlantis.Experiment.Authoring", "Atlantis.WebExport.Authoring", "Atlantis.Mcp", "node_modules", "prototype.manifest.json", "golden_traces" };
+        foreach (string rel in runtimeData)
+        {
+            foreach (string fb in forbiddenRuntimeData)
+                Check(!rel.Contains(fb, StringComparison.OrdinalIgnoreCase), $"PB-54 forbidden entry '{fb}' in N1 runtimeData '{rel}'");
+        }
+        string[] forbiddenSourceTree = { "Atlantis.PrototypeBridge", "Atlantis.Experiment.Authoring", "Atlantis.WebExport.Authoring", "Atlantis.Mcp", "node_modules", "prototype.manifest.json" };
+        foreach (string file in Directory.GetFiles(n1Dir, "*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(n1Dir, file).Replace('\\', '/');
+            foreach (string fb in forbiddenSourceTree)
+                Check(!rel.Contains(fb, StringComparison.OrdinalIgnoreCase), $"PB-54 forbidden entry '{fb}' leaked into N1 at '{rel}'");
+        }
+        string launcherCsproj = File.ReadAllText(Path.Combine(n1Dir, "src", "Launcher", "HarborRush.Launcher.csproj"), Encoding.UTF8);
+        Check(launcherCsproj.Contains("gameplay/optimization/optimization_state.json", StringComparison.Ordinal),
+            "PB-54 N1 Launcher.csproj stages gameplay/optimization/optimization_state.json for Windows publish");
+        foreach (string fb in forbiddenRuntimeData)
+            Check(!launcherCsproj.Contains(fb, StringComparison.OrdinalIgnoreCase), $"PB-54 Launcher.csproj references forbidden entry '{fb}'");
+
+        Pass($"PB-54 N1 runtimeData closure ({runtimeData.Length} files) & forbidden-entry quarantine verified");
+    }
+
+    // PB-55 (Spec 0380 R3/R4): HarborRush N0 vs N1 zero-divergence equivalence across HR-Play (4 policies), HR-1K & holdout (BarrageSouth) + 0 B steady alloc.
+    private static void TestPb55HarborRushN0N1StrictEquivalenceAndHoldout(string harborProto, string harborNative, string tmpRoot)
+    {
+        string n1Dir = Path.Combine(tmpRoot, "pb55_harbor_n1");
+        Check(OptimizationPipeline.Apply(harborNative, n1Dir).Ok, "PB-55 Apply N1");
+        var ver = OptimizationPipeline.Verify(harborNative, n1Dir, harborProto);
+        Check(ver.Ok && ver.Data!.Verdict == "PASS" && ver.Data.DivergentTicks == 0 && ver.Data.VerifiedPolicies == 4 && ver.Data.O1SteadyStateAllocBytes == 0,
+            $"PB-55 HR-Play strict parity/alloc failed: {ver.Code} {ver.Message} alloc={ver.Data?.O1SteadyStateAllocBytes}");
+
+        // Verify HR-1K & holdout BarrageSouth bit-identical N0 vs N1 across all 1800 ticks.
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(n1Dir, "gameplay", "behavior", "behavior_ir.json"));
+        var (pos, mats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(Path.Combine(n1Dir, "assets", "scenes", "harborrush_level.scene.txt"));
+        foreach (var (schedRel, policy) in new[] { ("gameplay/schedules/hr_1k.schedule.json", "SweepAlt"), ("gameplay/schedules/baseline.schedule.json", "BarrageSouth") })
+        {
+            RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(n1Dir, schedRel.Replace('/', Path.DirectorySeparatorChar)));
+            var e0 = new BehaviorIrEngine(ir, sched, pos, policy, false, mats, useOptimizedKernel: false, recordTickDigests: true);
+            var e1 = new BehaviorIrEngine(ir, sched, pos, policy, false, mats, useOptimizedKernel: true, recordTickDigests: true);
+            for (ulong t = 1UL; t <= ir.TotalTicks; ++t)
+            {
+                e0.StepTick();
+                e1.StepTick();
+                Check(e0.LastTickDigest == e1.LastTickDigest, $"PB-55 N0/N1 tick {t} diverged on {schedRel}/{policy}");
+            }
+            Check(e0.RollingDigest == e1.RollingDigest, $"PB-55 N0/N1 rollingDigest diverged on {schedRel}/{policy}");
+        }
+
+        Pass("PB-55 HarborRush N0 vs N1 strict 0-divergence (HR-Play 4 policies, HR-1K & BarrageSouth holdout) & 0 B alloc verified");
+    }
+
+    // PB-56 (Spec 0380 R3/R4): Closed-loop multi-fault rejection (semantic, protection, closure) recovers unmodified N0 and promotes valid N1 + holdout.
+    private static void TestPb56ClosedLoopMultiFaultRejectionAndRollback(string harborProto, string harborNative, string tmpRoot)
+    {
+        string n0Dir = Path.Combine(tmpRoot, "pb56_n0");
+        string n1Dir = Path.Combine(tmpRoot, "pb56_n1");
+        CopyDir(harborNative, n0Dir);
+        string n0BeforeSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(n0Dir, "assets", "scenes", "harborrush_level.scene.txt"));
+        Check(OptimizationPipeline.Apply(n0Dir, n1Dir).Ok, "PB-56 stage N1");
+
+        // Construct 3 distinct fault candidates (semantic drift, protected entity shift, broken asset closure).
+        string f1 = Path.Combine(tmpRoot, "pb56_fault_sem");
+        CopyDir(n1Dir, f1);
+        string irp = Path.Combine(f1, "gameplay", "behavior", "behavior_ir.json");
+        PrototypeSceneIngestor.WriteUtf8Lf(irp, File.ReadAllText(irp, Encoding.UTF8).Replace("\"damage\": 34", "\"damage\": 88"));
+
+        string f2 = Path.Combine(tmpRoot, "pb56_fault_prot");
+        CopyDir(n1Dir, f2);
+        string scp = Path.Combine(f2, "assets", "scenes", "harborrush_level.scene.txt");
+        PrototypeSceneIngestor.WriteUtf8Lf(scp, File.ReadAllText(scp, Encoding.UTF8).Replace("position=-1.0 1.79999995 0.0", "position=4.5 1.79999995 0.0"));
+
+        string f3 = Path.Combine(tmpRoot, "pb56_fault_closure");
+        CopyDir(n1Dir, f3);
+        File.Delete(Path.Combine(f3, "assets", "materials", "harborrush_mat1.material.txt"));
+
+        // Bad-only batch retains N0 cleanly without mutating N0.
+        var onlyBad = OptimizationPipeline.Select(n0Dir, new[] { f1, f2, f3 }, harborProto, maxCandidates: 6);
+        Check(onlyBad.Ok && onlyBad.Data!.RetainedBaselineN0 && onlyBad.Data.RejectedCount == 3, "PB-56 all-fault batch retains N0");
+        Check(PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(n0Dir, "assets", "scenes", "harborrush_level.scene.txt")) == n0BeforeSha, "PB-56 N0 remains byte-identical after rejections");
+
+        // Mixed batch rejects all 3 faults and promotes valid N1.
+        var mixed = OptimizationPipeline.Select(n0Dir, new[] { f1, f2, f3, n1Dir }, harborProto, maxCandidates: 6);
+        Check(mixed.Ok && !mixed.Data!.RetainedBaselineN0 && mixed.Data.RejectedCount == 3 && mixed.Data.SelectedCandidateDir == Path.GetFullPath(n1Dir),
+            "PB-56 mixed batch rejects 3 faults & selects valid N1");
+
+        Pass("PB-56 closed-loop 3-fault rejection, untouched N0 recovery & valid N1 selection verified");
     }
 
     private static string BuildSyntheticV2IrJson(bool withRng = true)

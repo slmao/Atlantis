@@ -1,0 +1,120 @@
+{
+  "schema": "atlantis.prototype_p3_config/1",
+  "configVersion": 1,
+  "spec": "0380",
+  "adr": "0409",
+  "frozen": true,
+  "workloads": {
+    "hr_play": {
+      "schedule": "gameplay/schedules/baseline.schedule.json",
+      "policy": "SweepAlt",
+      "totalTicks": 1800
+    },
+    "hr_1k": {
+      "schedule": "gameplay/schedules/hr_1k.schedule.json",
+      "policy": "SweepAlt",
+      "totalTicks": 1800,
+      "highLoadTickWindow": [301, 900],
+      "requiredConcurrentUnits": 1000
+    },
+    "holdout": {
+      "schedule": "gameplay/schedules/baseline.schedule.json",
+      "policy": "BarrageSouth",
+      "totalTicks": 1800
+    }
+  },
+  "captureTicks": [1, 60, 180, 301, 450, 600, 750, 900, 1080, 1320, 1560, 1800],
+  "devices": {
+    "W1": {
+      "name": "Windows x64 Discrete GPU Reference",
+      "platform": "windows",
+      "renderPath": "forward",
+      "targetFps": 120,
+      "resolutions": ["1920x1080", "1280x720"],
+      "defaultResolution": "1280x720",
+      "frameP95BudgetMs": 8.3333333333,
+      "frameP99BudgetMs": 12.5,
+      "frameIntervalOver1p5xMaxRatio": 0.01,
+      "maxRepeatableHitchMs": 100.0,
+      "primaryBottleneckMetric": "gameplayStepP50Ms"
+    },
+    "A1": {
+      "name": "Android ARM64 Mid-Range Reference",
+      "platform": "android",
+      "renderPath": "forward",
+      "targetFps": 60,
+      "resolutions": ["1280x720"],
+      "defaultResolution": "1280x720",
+      "frameP95BudgetMs": 16.6666666667,
+      "frameP99BudgetMs": 25.0,
+      "frameIntervalOver1p5xMaxRatio": 0.01,
+      "maxRepeatableHitchMs": 100.0,
+      "primaryBottleneckMetric": "gameplayStepP50Ms"
+    }
+  },
+  "visualGate": {
+    "n0VsN1MinSsim": 0.99,
+    "n0VsN1MaxChannelMae": 0.00784313725490196,
+    "n0VsN1MaxChannelMae255": 2.0,
+    "minCaptureTicks": 12,
+    "ssimWindowSize": 8,
+    "diffAmplifyGain": 8,
+    "tVsN1MaxAnchorProjectionErrorPx": 2.0,
+    "autoAcceptGoldenUpdates": false
+  },
+  "pairedBenchmark": {
+    "groups": 5,
+    "minConsistentGroups": 4,
+    "warmupRunsPerGroup": 1,
+    "measuredRunsPerGroup": 3,
+    "autoOptMinImprovementPct": 15.0,
+    "migrationMinImprovementPct": 20.0,
+    "maxRegressionPct": 5.0,
+    "interleaveOrders": [
+      ["N0", "N1"],
+      ["N1", "N0"],
+      ["N0", "N1"],
+      ["N1", "N0"],
+      ["N0", "N1"]
+    ],
+    "interleaveOrdersWithT": [
+      ["T", "N0", "N1"],
+      ["N0", "N1", "T"],
+      ["N1", "T", "N0"],
+      ["T", "N1", "N0"],
+      ["N1", "N0", "T"]
+    ]
+  },
+  "launchAndSoak": {
+    "minColdLaunchRuns": 5,
+    "minWarmLaunchRuns": 5,
+    "maxLaunchRegressionPct": 5.0,
+    "defaultSoakMinutes": 30,
+    "soakWindowMinutes": 5,
+    "maxSoakP95DriftPct": 10.0,
+    "maxSoakRssDriftPct": 5.0,
+    "maxPackageSizeRegressionPct": 5.0,
+    "maxPeakRssRegressionPct": 5.0
+  },
+  "closedLoop": {
+    "maxExplorationCandidates": 6,
+    "requiredRejections": [
+      "semantic_divergence",
+      "visual_degradation",
+      "performance_regression"
+    ],
+    "minRetainedCandidates": 1,
+    "requireHoldoutPass": true,
+    "requireBaselineRecovery": true
+  },
+  "verdictStates": ["PASS", "FAIL", "BLOCKED", "INCOMPARABLE", "INCONCLUSIVE"],
+  "forbiddenPackageEntries": [
+    "Atlantis.PrototypeBridge.dll",
+    "Atlantis.Experiment.Authoring.dll",
+    "Atlantis.WebExport.Authoring.dll",
+    "Atlantis.Mcp.dll",
+    "node_modules",
+    "prototype.manifest.json",
+    "golden_traces"
+  ]
+}
