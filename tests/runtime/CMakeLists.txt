@@ -361,4 +361,36 @@ endif()
 # Spec 0205 / Spec 0327 / ADR 0246 / ADR 0361: pure-C11 conformance and live Vulkan tests for atlantis_runtime_capi.
 if(ATLANTIS_HOST_DESKTOP)
   add_subdirectory(capi)
+
+  # Spec 0369 / ADR 0401: GI Algorithm Reference Wave 21A CPU reference & headless GPU capture CLIs.
+  add_executable(atlantis_gi_reference
+    gi_reference/reference_scene.cpp
+    gi_reference/reference_main.cpp
+  )
+  target_link_libraries(atlantis_gi_reference
+    PRIVATE
+      atlantis_gi_reference_core
+      atlantis_compiler_warnings
+  )
+
+  add_executable(atlantis_gi_capture
+    gi_reference/capture_scene.cpp
+    gi_reference/capture_main.cpp
+  )
+  target_include_directories(atlantis_gi_capture PRIVATE ${CMAKE_SOURCE_DIR}/src/runtime/src)
+  target_link_libraries(atlantis_gi_capture
+    PRIVATE
+      atlantis_gi_reference_core
+      Atlantis::RuntimeHost
+      Atlantis::Renderer
+      Atlantis::RenderGraph
+      Atlantis::VulkanBackend
+      Atlantis::ShaderSystem
+      atlantis_compiler_warnings
+  )
+  target_compile_definitions(atlantis_gi_capture PRIVATE
+    ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}"
+    ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/compute_fixture"
+  )
+  add_dependencies(atlantis_gi_capture atlantis_runtime_shaders hdr_linear_readback_shaders)
 endif()
