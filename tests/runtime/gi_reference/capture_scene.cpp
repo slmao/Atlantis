@@ -18,6 +18,7 @@
 #include <atlantis/rhi/sampled_texture.h>
 #include <atlantis/rhi/sampler.h>
 #include <atlantis/rhi/types.h>
+#include <atlantis/runtime/scene_extraction.h>
 #include <atlantis/shader_system/shader_manifest.h>
 #include <atlantis/vulkan_backend/vulkan_backend.h>
 
@@ -33,8 +34,10 @@
 #include <span>
 #include <vector>
 
-#include "cornell_scene.h"
+#include "catalog_scene.h"
 #include "diffuse_gi_voxelizer.h"
+#include "triangle_bvh.h"
+#include "triangle_reference.h"
 
 namespace atlantis::gi_reference {
 
@@ -43,25 +46,23 @@ namespace {
 using namespace atlantis::rhi;
 using namespace atlantis::renderer;
 using namespace atlantis::render_graph;
-using namespace atlantis::diffuse_gi_oracle;
-using atlantis::runtime::PickMeshGeometry;
+using atlantis::runtime::CameraMatrices;
+using atlantis::runtime::CameraWorldPositionData;
+using atlantis::runtime::ClusterLightData;
+using atlantis::runtime::FogData;
+using atlantis::runtime::FrameLightingData;
+using atlantis::runtime::allLightsClusterLightData;
+using atlantis::runtime::computeShadowLightSpaceMatrices;
 using atlantis::runtime::detail::VoxelMeshInstance;
 using atlantis::runtime::detail::voxelizeStaticScene;
 using atlantis::shader_system::loadShaderManifest;
 using atlantis::shader_system::ShaderManifest;
 
-constexpr std::size_t kCameraUniformBytes = 14816;
 constexpr std::uint32_t kAreaLightFlagAffectDirect = 2U;
 constexpr std::uint32_t kAreaLightFlagAffectGi = 4U;
+constexpr std::uint32_t kAreaLightFlagTwoSided = 1U;
 
-struct MeshVertex60 {
-  float pos[3];
-  float color[3];
-  float uv[2];
-  float normal[3];
-  float tangent[4];
-};
-static_assert(sizeof(MeshVertex60) == atlantis::asset_system::kMeshArtifactVertexStrideBytes);
+static_assert(sizeof(ReferenceVertex60) == atlantis::asset_system::kMeshArtifactVertexStrideBytes);
 
 bool readSpirvFile(const std::filesystem::path& path, std::vector<std::uint32_t>& outWords, std::string& outError) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -85,7 +86,7 @@ bool readSpirvFile(const std::filesystem::path& path, std::vector<std::uint32_t>
 
 VertexInputLayout pbrLayout60() {
   using namespace atlantis::asset_system;
-  return {sizeof(MeshVertex60),
+  return {sizeof(ReferenceVertex60),
           {{0, kMeshArtifactPositionOffsetBytes, VertexAttributeFormat::Float3},
            {1, kMeshArtifactUv0OffsetBytes, VertexAttributeFormat::Float2},
            {2, kMeshArtifactNormalOffsetBytes, VertexAttributeFormat::Float3}}};
@@ -109,13 +110,13 @@ bool buildShaderSet(const ShaderManifest& manifest, RenderPipelineShaderSet& out
     dst.layout = layout;
     return readSpirvFile(*vp, dst.vertexSpirv, outError) && readSpirvFile(*fp, dst.fragmentSpirv, outError);
   };
-  const VertexInputLayout posOnly{sizeof(MeshVertex60), {{0, 0, VertexAttributeFormat::Float3}}};
+  const VertexInputLayout posOnly{sizeof(ReferenceVertex60), {{0, 0, VertexAttributeFormat::Float3}}};
   const VertexInputLayout fsLayout{sizeof(float) * 2, {{0, 0, VertexAttributeFormat::Float2}}};
   if (!loadPair("pbr_direct_lit", pbrLayout60(), s.pbrDirectLit)) return false;
   if (!loadPair("shadow_cast", posOnly, s.shadowCast)) return false;
   if (!loadPair("output_transform_unorm", fsLayout, s.outputTransformUnorm)) return false;
   if (!loadPair("output_transform_srgb", fsLayout, s.outputTransformSrgb)) return false;
-  s.cameraUniformBufferBytes = kCameraUniformBytes;
+  s.cameraUniformBufferBytes = atlantis::runtime::kCameraUniformBufferSizeBytes;
   outSet = std::move(s);
   return true;
 }
@@ -154,29 +155,41 @@ bool uploadSolid2d(Device& device, std::array<std::uint8_t, 4> px, std::unique_p
   return true;
 }
 
-std::array<float, 16> cameraWorldFromView(const std::array<float, 16>& view, Vec3 eye) noexcept {
-  return {view[0], view[4], view[8],  0.0f, view[1], view[5], view[9],  0.0f,
-          view[2], view[6], view[10], 0.0f, float(eye.x), float(eye.y), float(eye.z), 1.0f};
-}
-
-void writeCameraNoLights(Buffer& cameraBuf, Buffer& shadowLightBuf, const CornellCamera& cam, double aspect) noexcept {
+void writeCameraUniform(Buffer& cameraBuf, Buffer* shadowLightBuf, const TriangleCamera& cam,
+                        const FrameLightingData& lighting, float shadowDepthOffset, float shadowWidth) noexcept {
   std::memset(cameraBuf.mappedData(), 0, cameraBuf.sizeBytes());
   auto* dst = static_cast<std::uint8_t*>(cameraBuf.mappedData());
-  const auto view = cam.viewMatrix();
-  const auto proj = cam.projectionMatrix(aspect);
-  const std::array<float, 3> eye{float(cam.eye.x), float(cam.eye.y), float(cam.eye.z)};
-  std::memcpy(dst + 0, view.data(), 64);
-  std::memcpy(dst + 64, proj.data(), 64);
-  std::memcpy(dst + 2224, eye.data(), 12);
-  // Zero directional/point lights; area light enters exclusively through diffuseGiAreaLights.
+  const CameraMatrices camMats{cam.viewMatrix, cam.projectionMatrix};
+  std::memcpy(dst + 0, &camMats, sizeof(camMats));
+  std::memcpy(dst + atlantis::runtime::kCameraUniformLightingOffsetBytes, &lighting, sizeof(lighting));
+
+  const CameraWorldPositionData eyePos{static_cast<float>(cam.eye.x), static_cast<float>(cam.eye.y),
+                                       static_cast<float>(cam.eye.z), 0.0f};
+  std::memcpy(dst + atlantis::runtime::kCameraUniformWorldPositionOffsetBytes, &eyePos, sizeof(eyePos));
+
   const std::array<float, 16> id{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-  std::memcpy(dst + 2384, id.data(), 64);
-  std::memcpy(dst + 2448, id.data(), 64);
-  if (shadowLightBuf.mappedData() != nullptr && shadowLightBuf.sizeBytes() >= 128) {
-    auto* sDst = static_cast<std::uint8_t*>(shadowLightBuf.mappedData());
-    std::memcpy(sDst + 0, id.data(), 64);
-    std::memcpy(sDst + 64, id.data(), 64);
+  std::array<float, 16> lightView = id;
+  std::array<float, 16> lightProj = id;
+  if (lighting.directionalLightCount > 0U) {
+    const auto& d = lighting.directionalLights[0].direction;
+    const CameraMatrices ls =
+        computeShadowLightSpaceMatrices(atlantis::runtime::Vec3{d[0], d[1], d[2]}, shadowDepthOffset, shadowWidth);
+    lightView = ls.view;
+    lightProj = ls.projection;
   }
+  std::memcpy(dst + atlantis::runtime::kCameraUniformLightSpaceOffsetBytes, lightView.data(), 64);
+  std::memcpy(dst + atlantis::runtime::kCameraUniformLightSpaceOffsetBytes + 64, lightProj.data(), 64);
+  if (shadowLightBuf != nullptr && shadowLightBuf->mappedData() != nullptr && shadowLightBuf->sizeBytes() >= 128) {
+    auto* sDst = static_cast<std::uint8_t*>(shadowLightBuf->mappedData());
+    std::memcpy(sDst + 0, lightView.data(), 64);
+    std::memcpy(sDst + 64, lightProj.data(), 64);
+  }
+
+  const FogData fog{};
+  std::memcpy(dst + atlantis::runtime::kCameraUniformFogOffsetBytes, &fog, sizeof(fog));
+
+  const ClusterLightData clusters = allLightsClusterLightData(lighting, camMats);
+  std::memcpy(dst + atlantis::runtime::kCameraUniformClusterOffsetBytes, &clusters, sizeof(clusters));
 }
 
 bool readbackLinearHdr(Device& device, ComputePipeline& readbackPipe, HdrColorTarget& hdr, Sampler& sampler,
@@ -262,105 +275,30 @@ bool readbackSurfelMetaHeader(Device& device, Buffer& metaBuf, std::array<std::u
   return true;
 }
 
-WorldProbeGridConfig makeCornellSurfaceCacheConfig() noexcept {
-  WorldProbeGridConfig cfg{};
-  cfg.gridDims = {11U, 11U, 11U};
-  cfg.spacing = 0.5f;
-  cfg.gridOrigin = {-2.5f, -2.5f, -2.5f};
-  cfg.volumeCenter = {0.0f, 0.0f, 0.0f};
-  cfg.volumeHalfExtent = 3.0f;
-  cfg.volumeHalfExtents = {3.0f, 3.0f, 3.0f};
-  cfg.romaResolution = 96U;
-  cfg.maxSurfaceRects = 0U;
-  cfg.surfaceAtlasRes = 0U;
-  cfg.surfaceCount = 0U;
-  cfg.useSurfaceCache = true;
-  cfg.maxSurfaceRecords = 65536U;
-  cfg.dMax = 1.0f;
-  cfg.normalBias = 0.12f;
-  cfg.viewBias = 0.06f;
-  return cfg;
-}
+std::vector<AreaLightGpu> convertAreaLightsGpu(std::span<const TriangleAreaLight> areaLights) {
+  std::vector<AreaLightGpu> out;
+  out.reserve(std::min<std::size_t>(areaLights.size(), 6U));
+  for (std::size_t i = 0; i < areaLights.size() && i < 6U; ++i) {
+    const auto& src = areaLights[i];
+    if (src.radiance.x <= 0.0 && src.radiance.y <= 0.0 && src.radiance.z <= 0.0) continue;
+    Vec3d uAxis = src.u;
+    Vec3d vAxis = src.v;
+    if (uAxis.cross(vAxis).dot(src.normal) < 0.0) vAxis = vAxis * -1.0;
 
-AreaLightGpu makeCornellAreaLightGpu(const CornellScene& scene, double lightScale) noexcept {
-  AreaLightGpu l{};
-  l.centerAndHalfW = {static_cast<float>(scene.light.center.x), static_cast<float>(scene.light.center.y),
-                      static_cast<float>(scene.light.center.z), static_cast<float>(scene.light.halfU)};
-  // cross(+X, +Z) = -Y matches CornellAreaLight::normal = (0, -1, 0).
-  l.rightAndHalfH = {static_cast<float>(scene.light.u.x), static_cast<float>(scene.light.u.y),
-                     static_cast<float>(scene.light.u.z), static_cast<float>(scene.light.halfV)};
-  l.upAndRange = {static_cast<float>(scene.light.v.x), static_cast<float>(scene.light.v.y),
-                  static_cast<float>(scene.light.v.z), 1024.0f};
-  const std::uint32_t flags = kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi;
-  l.colorAndFlags = {static_cast<float>(scene.light.radiance.x * lightScale),
-                     static_cast<float>(scene.light.radiance.y * lightScale),
-                     static_cast<float>(scene.light.radiance.z * lightScale), std::bit_cast<float>(flags)};
-  return l;
-}
-
-struct BuiltCornellFace {
-  int surfaceId = -1;
-  std::array<float, 3> albedo{};
-  PickMeshGeometry pickGeom;
-  std::unique_ptr<Mesh> gpuMesh;
-};
-
-// Triangulates every CornellRect once with verified CCW front winding matching rect.normal.
-bool buildCornellFaces(Device& gpu, const CornellScene& scene, std::vector<BuiltCornellFace>& outFaces,
-                       std::string& outError) {
-  outFaces.clear();
-  outFaces.reserve(scene.rects.size());
-  const auto layout = pbrLayout60();
-  for (const auto& r : scene.rects) {
-    Vec3 c0 = r.center - r.u * r.halfU - r.v * r.halfV;
-    Vec3 c1 = r.center + r.u * r.halfU - r.v * r.halfV;
-    Vec3 c2 = r.center + r.u * r.halfU + r.v * r.halfV;
-    Vec3 c3 = r.center - r.u * r.halfU + r.v * r.halfV;
-    if ((c1 - c0).cross(c2 - c0).dot(r.normal) < 0.0) {
-      std::swap(c1, c3);
-    }
-
-    const std::array<Vec3, 4> pts{c0, c1, c2, c3};
-    const std::array<std::array<float, 2>, 4> uvs{{{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}};
-    const Vec3 tanDir = (c1 - c0).normalized();
-
-    BuiltCornellFace face{};
-    face.surfaceId = r.surfaceId;
-    face.albedo = {static_cast<float>(r.albedo.x), static_cast<float>(r.albedo.y), static_cast<float>(r.albedo.z)};
-    face.pickGeom.positions.reserve(4);
-    face.pickGeom.indices = {0U, 1U, 2U, 0U, 2U, 3U};
-    face.pickGeom.localMin = {1e30f, 1e30f, 1e30f};
-    face.pickGeom.localMax = {-1e30f, -1e30f, -1e30f};
-
-    std::array<MeshVertex60, 4> verts{};
-    for (std::size_t i = 0; i < 4; ++i) {
-      const float x = static_cast<float>(pts[i].x);
-      const float y = static_cast<float>(pts[i].y);
-      const float z = static_cast<float>(pts[i].z);
-      face.pickGeom.positions.push_back({x, y, z});
-      face.pickGeom.localMin = {std::min(face.pickGeom.localMin[0], x), std::min(face.pickGeom.localMin[1], y),
-                                std::min(face.pickGeom.localMin[2], z)};
-      face.pickGeom.localMax = {std::max(face.pickGeom.localMax[0], x), std::max(face.pickGeom.localMax[1], y),
-                                std::max(face.pickGeom.localMax[2], z)};
-      verts[i] = MeshVertex60{
-          .pos = {x, y, z},
-          .color = {1.0f, 1.0f, 1.0f},
-          .uv = {uvs[i][0], uvs[i][1]},
-          .normal = {static_cast<float>(r.normal.x), static_cast<float>(r.normal.y), static_cast<float>(r.normal.z)},
-          .tangent = {static_cast<float>(tanDir.x), static_cast<float>(tanDir.y), static_cast<float>(tanDir.z), 1.0f},
-      };
-    }
-
-    const std::array<std::uint16_t, 6> idx16{0, 1, 2, 0, 2, 3};
-    auto meshRes = createMesh(gpu, layout, verts.data(), sizeof(verts), idx16.data(), 6U);
-    if (meshRes.isErr()) {
-      outError = "Failed to create Cornell GPU mesh for surface " + std::to_string(r.surfaceId);
-      return false;
-    }
-    face.gpuMesh = std::make_unique<Mesh>(std::move(meshRes.value()));
-    outFaces.push_back(std::move(face));
+    AreaLightGpu l{};
+    l.centerAndHalfW = {static_cast<float>(src.center.x), static_cast<float>(src.center.y),
+                        static_cast<float>(src.center.z), static_cast<float>(src.halfU)};
+    l.rightAndHalfH = {static_cast<float>(uAxis.x), static_cast<float>(uAxis.y), static_cast<float>(uAxis.z),
+                       static_cast<float>(src.halfV)};
+    l.upAndRange = {static_cast<float>(vAxis.x), static_cast<float>(vAxis.y), static_cast<float>(vAxis.z),
+                    static_cast<float>(src.range)};
+    std::uint32_t flags = kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi;
+    if (src.twoSided) flags |= kAreaLightFlagTwoSided;
+    l.colorAndFlags = {static_cast<float>(src.radiance.x), static_cast<float>(src.radiance.y),
+                       static_cast<float>(src.radiance.z), std::bit_cast<float>(flags)};
+    out.push_back(l);
   }
-  return true;
+  return out;
 }
 
 std::string formatFrameDirName(int frame) {
@@ -391,24 +329,6 @@ double meanLuminanceRgb(const std::vector<float>& rgb) noexcept {
     sum += 0.2126 * rgb[i * 3U + 0U] + 0.7152 * rgb[i * 3U + 1U] + 0.0722 * rgb[i * 3U + 2U];
   }
   return sum / static_cast<double>(n);
-}
-
-std::vector<std::int32_t> renderAnalyticSurfaceIds(const CornellScene& scene, const CornellCamera& cam, int width,
-                                                   int height) {
-  const std::size_t total = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-  std::vector<std::int32_t> ids(total, -1);
-  const double aspect = static_cast<double>(width) / static_cast<double>(height);
-  for (int py = 0; py < height; ++py) {
-    for (int px = 0; px < width; ++px) {
-      const Vec3 dir = cam.generateRay((px + 0.5) / width, (py + 0.5) / height, aspect);
-      const RayHit hit = scene.intersect(cam.eye, dir);
-      if (hit.hit()) {
-        ids[static_cast<std::size_t>(py) * static_cast<std::size_t>(width) + static_cast<std::size_t>(px)] =
-            hit.surfaceId;
-      }
-    }
-  }
-  return ids;
 }
 
 }  // namespace
@@ -500,13 +420,9 @@ bool parseCaptureFrameList(std::string_view spec, int maxFrames, std::vector<int
   return !outFrames.empty();
 }
 
-bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary, std::string& outError) {
-  if (opts.scene != "cornell" && opts.scene != "cornell_partition") {
-    outError = "Unsupported Wave 21A scene '" + opts.scene + "'";
-    return false;
-  }
-  if (opts.camera != "front" && opts.camera != "offscreen_red") {
-    outError = "Unsupported camera '" + opts.camera + "'";
+bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary, std::string& outError) {
+  if (opts.sceneExplicit && !opts.sceneGuid.empty()) {
+    outError = "--scene and --scene-guid are mutually exclusive";
     return false;
   }
   if (opts.sequence != "static" && opts.sequence != "light-step") {
@@ -543,11 +459,23 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
   std::sort(captureFrames.begin(), captureFrames.end());
   captureFrames.erase(std::unique(captureFrames.begin(), captureFrames.end()), captureFrames.end());
 
-  double partThick = opts.partitionThickness;
-  if (partThick < 0.0) partThick = (opts.scene == "cornell_partition") ? (6.0 / 96.0) : 0.0;
-  if (!std::isfinite(partThick) || partThick < 0.0 || (opts.scene == "cornell_partition" && partThick <= 0.0)) {
-    outError = "Invalid partition-thickness";
-    return false;
+  std::string resolvedCamera = opts.camera;
+  if (!opts.cameraExplicit && !opts.sceneGuid.empty()) {
+    resolvedCamera = "active";
+  }
+
+  // Load and validate the shared ReferenceScene on CPU BEFORE creating any Vulkan Device.
+  LoadedReferenceScene loaded{};
+  if (!opts.sceneGuid.empty()) {
+    if (!loadCatalogReferenceScene(opts.catalogPath, opts.sceneGuid, opts.caseName, resolvedCamera, opts.width,
+                                   opts.height, opts.lightScale, loaded, outError)) {
+      return false;
+    }
+  } else {
+    if (!loadBuiltInReferenceScene(opts.scene, opts.caseName, resolvedCamera, opts.width, opts.height, opts.lightScale,
+                                   opts.partitionThickness, opts.catalogPath, loaded, outError)) {
+      return false;
+    }
   }
 
   const auto manifestRes = loadShaderManifest(opts.shaderManifestPath);
@@ -564,7 +492,7 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
   }
 
   auto devRes = atlantis::vulkan_backend::createDevice({
-      .applicationName = "Atlantis GI Reference Capture (Wave 21A)",
+      .applicationName = "Atlantis GI Reference Capture (Wave 21B)",
       .enableValidationLayers = opts.enableValidation,
       .enablePresentation = false,
   });
@@ -612,7 +540,8 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
     return false;
   }
 
-  auto makeMat = [&](std::array<float, 3> albedo, SampledTexture* emissiveTex, std::unique_ptr<Material>& outMat) {
+  auto makeMat = [&](std::array<float, 3> albedo, float metallic, SampledTexture* emissiveTex,
+                     std::unique_ptr<Material>& outMat) {
     auto p = gpu.createPipeline({
         .vertexShader = {shaders.pbrDirectLit.vertexSpirv.data(), shaders.pbrDirectLit.vertexSpirv.size()},
         .fragmentShader = {shaders.pbrDirectLit.fragmentSpirv.data(), shaders.pbrDirectLit.fragmentSpirv.size()},
@@ -628,7 +557,7 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
     }
     outMat = std::make_unique<Material>(std::move(p.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
                                         matSampler.value().get(),
-                                        std::array<float, 4>{albedo[0], albedo[1], albedo[2], 1.0f}, 0.0f, 1.0f,
+                                        std::array<float, 4>{albedo[0], albedo[1], albedo[2], 1.0f}, metallic, 1.0f,
                                         MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f,
                                         std::array<float, 3>{0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f,
                                         std::array<float, 3>{0.0f, 0.0f, 0.0f}, MaterialAlphaMode::Opaque, 0.0f,
@@ -636,78 +565,112 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
     return true;
   };
 
-  const CornellScene scene = makeCanonicalCornellScene(partThick);
-  const CornellCamera& cam = (opts.camera == "front") ? scene.camFront : scene.camOffscreenRed;
-  const std::string caseName = opts.caseName.empty() ? opts.scene : opts.caseName;
-  const CaptureInputIdentity inputMeta =
-      makeCornellInputIdentity(scene, caseName, opts.camera, cam, opts.width, opts.height, opts.lightScale, partThick);
-  const std::string inputId = computeInputId(inputMeta);
-  const RegionIds regionIds = extractCornellRegionIds(scene);
+  // Upload flat-normal world-space surfaces identically to CPU BVH triangles.
+  const auto layout = pbrLayout60();
+  std::vector<std::unique_ptr<Mesh>> gpuMeshes;
+  std::vector<std::unique_ptr<Material>> surfaceMaterials;
+  gpuMeshes.reserve(loaded.surfaces.size());
+  surfaceMaterials.reserve(loaded.surfaces.size());
 
-  std::vector<BuiltCornellFace> faces;
-  if (!buildCornellFaces(gpu, scene, faces, outError)) return false;
-
-  std::vector<std::unique_ptr<Material>> faceMaterials(faces.size());
   std::unique_ptr<Material> alignMat;
-  if (!makeMat({0.0f, 0.0f, 0.0f}, whiteTex.get(), alignMat)) return false;
+  if (!makeMat({0.0f, 0.0f, 0.0f}, 0.0f, whiteTex.get(), alignMat)) return false;
 
   const std::array<float, 16> kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   std::vector<DrawItem> drawItems;
   std::vector<DrawItem> alignDrawItems;
   std::vector<VoxelMeshInstance> voxelInstances;
-  drawItems.reserve(faces.size());
-  alignDrawItems.reserve(faces.size());
-  voxelInstances.reserve(faces.size());
+  drawItems.reserve(loaded.surfaces.size());
+  alignDrawItems.reserve(loaded.surfaces.size());
+  voxelInstances.reserve(loaded.surfaces.size());
 
-  for (std::size_t i = 0; i < faces.size(); ++i) {
-    if (!makeMat(faces[i].albedo, blackTex.get(), faceMaterials[i])) return false;
+  for (const auto& surf : loaded.surfaces) {
+    if (surf.vertices.empty() || surf.indices.empty()) continue;
+    const std::size_t vBytes = surf.vertices.size() * sizeof(ReferenceVertex60);
+    std::unique_ptr<Mesh> meshPtr;
+    if (surf.vertices.size() <= 65535U) {
+      std::vector<std::uint16_t> idx16(surf.indices.size());
+      for (std::size_t k = 0; k < surf.indices.size(); ++k) {
+        idx16[k] = static_cast<std::uint16_t>(surf.indices[k]);
+      }
+      auto mRes = createMesh(gpu, layout, surf.vertices.data(), vBytes, idx16.data(),
+                             static_cast<std::uint32_t>(idx16.size()));
+      if (mRes.isErr()) {
+        outError = "Failed to create 16-bit GPU mesh for surface " + std::to_string(surf.surfaceId);
+        return false;
+      }
+      meshPtr = std::make_unique<Mesh>(std::move(mRes.value()));
+    } else {
+      auto mRes = createMesh(gpu, layout, surf.vertices.data(), vBytes, surf.indices.data(),
+                             static_cast<std::uint32_t>(surf.indices.size()));
+      if (mRes.isErr()) {
+        outError = "Failed to create 32-bit GPU mesh for surface " + std::to_string(surf.surfaceId);
+        return false;
+      }
+      meshPtr = std::make_unique<Mesh>(std::move(mRes.value()));
+    }
+
+    // Spec 0370 R2: representative_lambert_v1 uses white texture + linearAlbedo (with 1-metal) + metallic=0
+    // for valid receivers, and pureMetal -> baseColor=0, metallic=1, pureMetal=true in voxelizer.
+    const std::array<float, 3> gpuAlbedo = surf.pureMetal ? std::array<float, 3>{0.0f, 0.0f, 0.0f} : surf.albedo;
+    const float gpuMetallic = surf.pureMetal ? 1.0f : 0.0f;
+    std::unique_ptr<Material> matPtr;
+    if (!makeMat(gpuAlbedo, gpuMetallic, blackTex.get(), matPtr)) return false;
+
     drawItems.push_back(DrawItem{
-        .mesh = faces[i].gpuMesh.get(),
-        .material = faceMaterials[i].get(),
+        .mesh = meshPtr.get(),
+        .material = matPtr.get(),
         .objectToWorld = kIdentity,
     });
     alignDrawItems.push_back(DrawItem{
-        .mesh = faces[i].gpuMesh.get(),
+        .mesh = meshPtr.get(),
         .material = alignMat.get(),
         .objectToWorld = kIdentity,
-        .emissiveOverride = {static_cast<float>(faces[i].surfaceId + 1), 0.0f, 0.0f},
+        .emissiveOverride = {static_cast<float>(surf.surfaceId + 1), 0.0f, 0.0f},
         .hasEmissiveOverride = true,
     });
     voxelInstances.push_back(VoxelMeshInstance{
-        .geometry = &faces[i].pickGeom,
+        .geometry = &surf.pickGeom,
         .worldMatrix = kIdentity,
-        .linearAlbedo = faces[i].albedo,
+        .linearAlbedo = surf.albedo,
         .linearEmissive = {0.0f, 0.0f, 0.0f},
-        .worldMin = faces[i].pickGeom.localMin,
-        .worldMax = faces[i].pickGeom.localMax,
+        .worldMin = surf.pickGeom.localMin,
+        .worldMax = surf.pickGeom.localMax,
         .hasWorldBounds = true,
-        .pureMetal = false,
+        .pureMetal = surf.pureMetal,
         .blendTransparent = false,
-        .doubleSided = false,
+        .doubleSided = surf.doubleSided,
         .isPureGiCard = false,
     });
+    gpuMeshes.push_back(std::move(meshPtr));
+    surfaceMaterials.push_back(std::move(matPtr));
   }
 
   const Extent2D ext{static_cast<unsigned int>(opts.width), static_cast<unsigned int>(opts.height)};
-  const double aspect = static_cast<double>(opts.width) / static_cast<double>(opts.height);
-  const auto viewM = cam.viewMatrix();
-  const auto projM = cam.projectionMatrix(aspect);
-  const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, cam.eye),
-                                 {static_cast<float>(cam.eye.x), static_cast<float>(cam.eye.y),
-                                  static_cast<float>(cam.eye.z)}};
+  const ViewCameraState camState{
+      loaded.camera.viewMatrix,
+      loaded.camera.projectionMatrix,
+      loaded.cameraWorldMatrix,
+      {static_cast<float>(loaded.camera.eye.x), static_cast<float>(loaded.camera.eye.y),
+       static_cast<float>(loaded.camera.eye.z)},
+  };
 
-  auto camBuf = gpu.createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  auto camBuf = gpu.createBuffer(
+      {.purpose = BufferPurpose::Uniform, .sizeBytes = atlantis::runtime::kCameraUniformBufferSizeBytes});
+  auto alignCamBuf = gpu.createBuffer(
+      {.purpose = BufferPurpose::Uniform, .sizeBytes = atlantis::runtime::kCameraUniformBufferSizeBytes});
   auto offscreen = gpu.createOffscreenTarget({.extent = ext, .format = Format::Rgba8Unorm});
-  if (camBuf.isErr() || offscreen.isErr()) {
+  if (camBuf.isErr() || alignCamBuf.isErr() || offscreen.isErr()) {
     outError = "Failed to allocate camera uniform or offscreen render target";
     return false;
   }
-  writeCameraNoLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), cam, aspect);
+
+  const FrameLightingData zeroLighting{};
+  writeCameraUniform(*alignCamBuf.value(), nullptr, loaded.camera, zeroLighting, 0.0f, 16.0f);
 
   CaptureRunSummary summary{};
-  summary.inputId = inputId;
+  summary.inputId = loaded.inputId;
 
-  // Independent unlit surface-ID alignment pass (decoupled from GI history).
+  // Independent unlit surface-ID alignment pass (zero direct lights, decoupled from GI history).
   if (opts.alignment || opts.alignmentOnly) {
     SceneRenderView alignView;
     pipeline.ensureLiveAttachments(alignView, ext, false, RenderPath::Deferred, true);
@@ -739,7 +702,7 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
     }
     static_cast<void>(pipeline.recordLiveView(alignView, prep, *cmd.value(), *target.value(),
                                               LiveViewRecordBindings{
-                                                  .cameraUniformBuffer = *camBuf.value(),
+                                                  .cameraUniformBuffer = *alignCamBuf.value(),
                                                   .outputTransformPipeline = *outPipePtr,
                                                   .drawItems = alignDrawItems,
                                                   .shadowCasterDrawItems = alignDrawItems,
@@ -765,10 +728,12 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
       }
       gpuIds[i] = (r >= 0.5f) ? (static_cast<std::int32_t>(std::lround(r)) - 1) : -1;
     }
-    const auto refIds = renderAnalyticSurfaceIds(scene, cam, opts.width, opts.height);
+
+    TriangleBvh alignBvh;
+    if (!alignBvh.build(loaded.triScene.triangles, outError)) return false;
+    const auto refIds = renderTriangleSurfaceIds(alignBvh, loaded.camera, opts.width, opts.height);
     const AlignmentDiffReport diff = computeAlignmentDiff(refIds, gpuIds, opts.width, opts.height);
 
-    // 0 = match, 1 = boundary mismatch, 2 = interior mismatch.
     std::vector<std::uint8_t> diffImg(hdrRgba.size(), 0U);
     for (int y = 0; y < opts.height; ++y) {
       for (int x = 0; x < opts.width; ++x) {
@@ -794,16 +759,17 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
       }
     }
 
-    const std::filesystem::path alignDir = opts.outRoot / caseName / opts.camera / "alignment";
+    const std::filesystem::path alignDir = opts.outRoot / loaded.caseName / loaded.cameraName / "alignment";
     CaptureManifest aMan{};
-    aMan.input = inputMeta;
-    aMan.inputId = inputId;
+    aMan.input = loaded.inputIdentity;
+    aMan.inputId = loaded.inputId;
     aMan.generation.kind = "alignment";
     aMan.generation.gitSha = opts.gitSha;
     aMan.generation.buildConfig = detectBuildConfig();
     aMan.generation.platform = detectPlatform();
     aMan.generation.compiler = detectCompiler();
     aMan.generation.backend = "vulkan_deferred_unlit_id";
+    aMan.generation.lightShadowPairing = "none";
     aMan.generation.primarySemantic = std::string(kSemanticSurfaceId);
     aMan.alignment = diff;
 
@@ -812,7 +778,7 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
     aMan.files.push_back(fe);
     if (!writeUint8Array(alignDir / "id_diff.u8.bin", diffImg, fe, "alignment_id_diff", outError)) return false;
     aMan.files.push_back(fe);
-    if (!writeManifestAtomic(alignDir, aMan, outError, regionIds)) return false;
+    if (!writeManifestAtomic(alignDir, aMan, outError, loaded.triScene.regionIds)) return false;
 
     summary.alignmentReport = diff;
     summary.lastOutputDir = alignDir;
@@ -824,10 +790,10 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
   }
 
   // Real CPU SAT voxelization via production voxelizeStaticScene() (allowDowngrade = false).
-  const WorldProbeGridConfig gridCfg = makeCornellSurfaceCacheConfig();
   constexpr std::uint64_t kSceneGen = 1U;
   const SceneSurfaceCacheUpload surfaceUpload =
-      voxelizeStaticScene(voxelInstances, gridCfg, kSceneGen, /*allowDowngrade=*/false, /*uploadRevision=*/1U);
+      voxelizeStaticScene(voxelInstances, loaded.nearGridConfig, kSceneGen, /*allowDowngrade=*/false,
+                          /*uploadRevision=*/1U);
   if (!surfaceUpload.refusal.empty() || surfaceUpload.surfaceStatic.empty() || surfaceUpload.bomWords.empty() ||
       surfaceUpload.config.romaResolution != 96U) {
     outError = "voxelizeStaticScene failed or downgraded: refusal='" + std::string(surfaceUpload.refusal) +
@@ -845,7 +811,7 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
   const bool cosineSupp = (variant == CaptureVariant::SAdapt);
   const float constOverride = opts.constantFieldOverride.value_or(-1.0f);
 
-  const AreaLightGpu fullAreaLight = makeCornellAreaLightGpu(scene, opts.lightScale);
+  const std::vector<AreaLightGpu> fullAreaLights = convertAreaLightsGpu(loaded.triScene.areaLights);
 
   struct ReplayStats {
     std::uint32_t activeSurfels = 0;
@@ -862,17 +828,19 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
     pipeline.ensureLiveAttachments(view, ext, false, RenderPath::Deferred, true);
     bool materialsAdded = true;
     for (int f = 1; f <= stopFrame; ++f) {
-      std::array<AreaLightGpu, 1> lightArr{fullAreaLight};
-      std::span<const AreaLightGpu> activeLights{};
+      bool lightsOn = (opts.lightScale > 0.0);
       DiffuseGiLightingChange lightChange = DiffuseGiLightingChange::None;
       if (opts.sequence == "light-step") {
-        if (f >= 17 && opts.lightScale > 0.0) {
-          activeLights = lightArr;
-          if (f == 17) lightChange = DiffuseGiLightingChange::Step;
-        }
-      } else if (opts.lightScale > 0.0) {
-        activeLights = lightArr;
+        lightsOn = (f >= 17 && opts.lightScale > 0.0);
+        if (f == 17 && lightsOn) lightChange = DiffuseGiLightingChange::Step;
       }
+
+      const FrameLightingData& activeLighting = lightsOn ? loaded.frameLighting : zeroLighting;
+      writeCameraUniform(*camBuf.value(), &pipeline.shadowLightSpaceBuffer(), loaded.camera, activeLighting,
+                         loaded.directionalShadowDepthOffset, loaded.directionalShadowWidth);
+      const std::span<const AreaLightGpu> activeAreaLights =
+          lightsOn ? std::span<const AreaLightGpu>(fullAreaLights) : std::span<const AreaLightGpu>{};
+      const bool hasDir = (activeLighting.directionalLightCount > 0U);
 
       ViewEffectsSettings fx{};
       fx.diffuseGiMode = giMode;
@@ -887,14 +855,14 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
                                                      .camera = camState,
                                                      .effects = fx,
                                                      .hasEnvironment = false,
-                                                     .hasDirectionalLight = false,
+                                                     .hasDirectionalLight = hasDir,
                                                      .drawItems = drawItems,
                                                      .materialsAddedThisFrame = materialsAdded,
                                                      .sceneGeneration = kSceneGen,
                                                      .cameraIdentity = 1U,
                                                      .diffuseGiSurfaceCache = &surfaceUpload,
                                                      .diffuseGiLightingChange = lightChange,
-                                                     .diffuseGiAreaLights = activeLights,
+                                                     .diffuseGiAreaLights = activeAreaLights,
                                                  });
       materialsAdded = false;
       if (!prep.deferredActive || !prep.deferredHasProbeWorldGi) {
@@ -922,7 +890,8 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
       const float worldBlend = (constOverride >= 0.0f) ? 0.0f : (pw.dynamicLightingActive ? 0.55f : 0.75f);
       pw.writeParams(pw.makeSceneParams(false, worldBlend, constOverride));
       if (pw.surfelEnabled) {
-        pw.writeSurfelParams(pw.makeSurfelParams(viewM, projM, camState.worldPosition, kSceneGen, constOverride, 1.0f,
+        pw.writeSurfelParams(pw.makeSurfelParams(loaded.camera.viewMatrix, loaded.camera.projectionMatrix,
+                                                 camState.worldPosition, kSceneGen, constOverride, 1.0f,
                                                  prep.deferredHasMotionVectors));
       }
       prep.probeWorldDebugMode = (f == stopFrame) ? finalReadMode : WorldProbeDebugMode::GiOnly;
@@ -997,7 +966,6 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
   summary.activeSurfels = stats.activeSurfels;
   summary.surfelOverflow = stats.surfelOverflow;
 
-  // Same-logical-frame diagnostic replays on the last captured frame (fresh view, zero history leakage).
   const int diagFrame = captureFrames.back();
   std::vector<float> diagWw;
   std::vector<float> diagWs;
@@ -1036,10 +1004,10 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
     stripAlphaToRgb(rgba, giRgb);
 
     const std::filesystem::path fDir =
-        opts.outRoot / caseName / opts.camera / "gpu" / variantStr / formatFrameDirName(frameNum);
+        opts.outRoot / loaded.caseName / loaded.cameraName / "gpu" / variantStr / formatFrameDirName(frameNum);
     CaptureManifest man{};
-    man.input = inputMeta;
-    man.inputId = inputId;
+    man.input = loaded.inputIdentity;
+    man.inputId = loaded.inputId;
     man.generation.kind = "gpu";
     man.generation.gitSha = opts.gitSha;
     man.generation.buildConfig = detectBuildConfig();
@@ -1066,6 +1034,7 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
     man.generation.surfelOverflow = stats.surfelOverflow;
     man.generation.fallbackOrDowngrade = false;
     man.generation.lightSequence = opts.sequence;
+    man.generation.lightShadowPairing = loaded.gpuLightShadowPairing;
     man.generation.constantFieldOverride = opts.constantFieldOverride;
     man.generation.primarySemantic = std::string(kSemanticDiffuseIndirect);
 
@@ -1086,13 +1055,17 @@ bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outS
       }
     }
 
-    if (!writeManifestAtomic(fDir, man, outError, regionIds)) return false;
+    if (!writeManifestAtomic(fDir, man, outError, loaded.triScene.regionIds)) return false;
     summary.lastOutputDir = fDir;
     summary.lastMeanLuminance = meanLuminanceRgb(giRgb);
   }
 
   outSummary = std::move(summary);
   return true;
+}
+
+bool runCornellGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary, std::string& outError) {
+  return runGpuCapture(opts, outSummary, outError);
 }
 
 }  // namespace atlantis::gi_reference

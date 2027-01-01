@@ -208,6 +208,22 @@ std::string computeInputId(const CaptureInputIdentity& id) {
     h.updateDouble(l.range);
     h.updateUint32(l.twoSided ? 1U : 0U);
   }
+  // Only append directional/point lights when present so Wave 21A Cornell input_id remains byte-identical.
+  if (!id.directionalLights.empty() || !id.pointLights.empty()) {
+    h.updateUint32(static_cast<std::uint32_t>(id.directionalLights.size()));
+    for (const auto& dl : id.directionalLights) {
+      for (double x : dl.direction) h.updateDouble(x);
+      for (double x : dl.color) h.updateDouble(x);
+      h.updateDouble(dl.intensity);
+    }
+    h.updateUint32(static_cast<std::uint32_t>(id.pointLights.size()));
+    for (const auto& pl : id.pointLights) {
+      for (double x : pl.position) h.updateDouble(x);
+      h.updateDouble(pl.range);
+      for (double x : pl.color) h.updateDouble(x);
+      h.updateDouble(pl.intensity);
+    }
+  }
   return h.finishHex();
 }
 
@@ -429,8 +445,10 @@ std::string formatManifestJson(const CaptureManifest& m, const std::optional<Reg
   o << "    \"light_scale\": " << fmtDouble(m.input.lightScale) << ",\n";
   o << "    \"partition_thickness\": " << fmtDouble(m.input.partitionThickness) << ",\n";
   o << "    \"lights\": [\n";
-  for (std::size_t i = 0; i < m.input.areaLights.size(); ++i) {
-    const auto& l = m.input.areaLights[i];
+  bool wroteAnyLight = false;
+  for (const auto& l : m.input.areaLights) {
+    if (wroteAnyLight) o << ",\n";
+    wroteAnyLight = true;
     o << "      {\"type\": \"rect_area\", \"center\": ";
     writeDoubleArr(l.center);
     o << ", \"u\": ";
@@ -443,8 +461,26 @@ std::string formatManifestJson(const CaptureManifest& m, const std::optional<Reg
     o << ", \"radiance\": ";
     writeDoubleArr(l.radiance);
     o << ", \"range\": " << fmtDouble(l.range) << ", \"two_sided\": " << (l.twoSided ? "true" : "false") << "}";
-    o << (i + 1 < m.input.areaLights.size() ? ",\n" : "\n");
   }
+  for (const auto& dl : m.input.directionalLights) {
+    if (wroteAnyLight) o << ",\n";
+    wroteAnyLight = true;
+    o << "      {\"type\": \"directional\", \"direction\": ";
+    writeDoubleArr(dl.direction);
+    o << ", \"color\": ";
+    writeDoubleArr(dl.color);
+    o << ", \"intensity\": " << fmtDouble(dl.intensity) << "}";
+  }
+  for (const auto& pl : m.input.pointLights) {
+    if (wroteAnyLight) o << ",\n";
+    wroteAnyLight = true;
+    o << "      {\"type\": \"point\", \"position\": ";
+    writeDoubleArr(pl.position);
+    o << ", \"range\": " << fmtDouble(pl.range) << ", \"color\": ";
+    writeDoubleArr(pl.color);
+    o << ", \"intensity\": " << fmtDouble(pl.intensity) << "}";
+  }
+  if (wroteAnyLight) o << "\n";
   o << "    ]";
   if (regions.has_value()) {
     o << ",\n    \"region_ids\": {"
@@ -488,6 +524,7 @@ std::string formatManifestJson(const CaptureManifest& m, const std::optional<Reg
   o << "    \"surfel_overflow\": " << g.surfelOverflow << ",\n";
   o << "    \"fallback_or_downgrade\": " << (g.fallbackOrDowngrade ? "true" : "false") << ",\n";
   o << "    \"light_sequence\": \"" << jsonEscape(g.lightSequence) << "\",\n";
+  o << "    \"light_shadow_pairing\": \"" << jsonEscape(g.lightShadowPairing) << "\",\n";
   if (g.constantFieldOverride.has_value()) {
     o << "    \"constant_field_override\": " << fmtFloat(*g.constantFieldOverride) << ",\n";
   } else {

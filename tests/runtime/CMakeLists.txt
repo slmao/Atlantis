@@ -362,18 +362,39 @@ endif()
 if(ATLANTIS_HOST_DESKTOP)
   add_subdirectory(capi)
 
-  # Spec 0369 / ADR 0401: GI Algorithm Reference Wave 21A CPU reference & headless GPU capture CLIs.
+  # Spec 0369 & Spec 0370 / ADR 0401: GI Algorithm Reference CPU reference, scene tests, & headless GPU capture CLIs.
   add_executable(atlantis_gi_reference
+    gi_reference/catalog_scene.cpp
     gi_reference/reference_scene.cpp
     gi_reference/reference_main.cpp
   )
+  target_include_directories(atlantis_gi_reference PRIVATE ${CMAKE_SOURCE_DIR}/src/runtime/src)
   target_link_libraries(atlantis_gi_reference
     PRIVATE
       atlantis_gi_reference_core
+      Atlantis::RuntimeHost
       atlantis_compiler_warnings
   )
+  add_dependencies(atlantis_gi_reference atlantis_asset_catalog)
+
+  add_executable(atlantis_gi_reference_scene_tests
+    gi_reference/catalog_scene.cpp
+    gi_reference/reference_scene.cpp
+    gi_reference/reference_scene_tests.cpp
+  )
+  target_include_directories(atlantis_gi_reference_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/runtime/src)
+  target_link_libraries(atlantis_gi_reference_scene_tests
+    PRIVATE
+      atlantis_gi_reference_core
+      Atlantis::RuntimeHost
+      Catch2::Catch2WithMain
+      atlantis_compiler_warnings
+  )
+  add_dependencies(atlantis_gi_reference_scene_tests atlantis_asset_catalog)
+  catch_discover_tests(atlantis_gi_reference_scene_tests DISCOVERY_MODE PRE_TEST)
 
   add_executable(atlantis_gi_capture
+    gi_reference/catalog_scene.cpp
     gi_reference/capture_scene.cpp
     gi_reference/capture_main.cpp
   )
@@ -392,5 +413,5 @@ if(ATLANTIS_HOST_DESKTOP)
     ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}"
     ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/compute_fixture"
   )
-  add_dependencies(atlantis_gi_capture atlantis_runtime_shaders hdr_linear_readback_shaders)
+  add_dependencies(atlantis_gi_capture atlantis_runtime_shaders hdr_linear_readback_shaders atlantis_asset_catalog)
 endif()
