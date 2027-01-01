@@ -127,7 +127,9 @@ public sealed class HarborRushModule : IGameModule
 
         string root = ResolveProjectRoot(_configuredProjectRoot);
         _resolvedProjectRoot = root;
-        _engine = HarborRushSimulation.CreateEngine(root, _policy, _interactiveMode, _scheduleOverridePath);
+        // Skip per-tick SHA-256 digesting when no trace output is requested (Timing mode, ADR 0408 D2).
+        bool recordDigests = !string.IsNullOrWhiteSpace(_traceOutPath);
+        _engine = HarborRushSimulation.CreateEngine(root, _policy, _interactiveMode, _scheduleOverridePath, recordDigests);
         if (!string.IsNullOrWhiteSpace(_inputStreamPath))
             _engine.SetInputStream(BehaviorIrEngine.LoadInputStream(_inputStreamPath!));
 
@@ -198,7 +200,7 @@ public sealed class HarborRushModule : IGameModule
         long allocDelta = _workloadReportPath is not null ? Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - allocBefore) : 0L;
 
         ulong t = _engine.Tick;
-        if (t % _engine.Document.CheckpointIntervalTicks == 0UL || t == _engine.Document.TotalTicks)
+        if (!string.IsNullOrWhiteSpace(_traceOutPath) && (t % _engine.Document.CheckpointIntervalTicks == 0UL || t == _engine.Document.TotalTicks))
             _checkpoints.Add(_engine.CaptureCheckpoint());
 
         if (context is not null)

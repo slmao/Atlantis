@@ -1647,7 +1647,16 @@ public static class Program
         Check(engA.RollingDigest == engB.RollingDigest && engA.TickDigests.SequenceEqual(engB.TickDigests),
             "PB-43 post-Reset 1800-tick run matches fresh engine bit-for-bit");
 
-        Pass("PB-43 HarborRush Pause/Reset determinism & v2 InputActions contract verified");
+        // Timing mode (no traceOutPath) skips per-tick SHA-256 digesting while preserving exact gameplay state (ADR 0408 D2).
+        var timingMod = new HarborRushModule(harborNative, "SweepAlt");
+        timingMod.OnStart(null!);
+        Check(timingMod.Engine is not null && !timingMod.Engine.RecordsTickDigests, "PB-43 Timing mode disables per-tick digests");
+        for (ulong t = 1UL; t <= timingMod.Engine!.Document.TotalTicks; ++t) timingMod.OnFixedTick(null!, 1f / 60f);
+        Check(timingMod.Variables!["score"] == engA.Variables["score"] && timingMod.Variables["cleared"] == engA.Variables["cleared"],
+            "PB-43 Timing mode gameplay variables match traced run identically");
+        timingMod.OnShutdown(null!);
+
+        Pass("PB-43 HarborRush Pause/Reset determinism, Timing-mode zero-digest & v2 InputActions contract verified");
     }
 
     // PB-44 (Spec 0376 R4): Two-iteration zero-edit authoring drill (Iter 1 hierarchy transform + Iter 2 skill/wave edit).
