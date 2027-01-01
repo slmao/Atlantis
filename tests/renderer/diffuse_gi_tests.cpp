@@ -935,6 +935,64 @@ TEST_CASE("Spec 0362 (Wave 17B) B-01..B-06: Surfel concentration, instability, r
   CHECK_FALSE(jumpPhase3.rearm);
 }
 
+namespace {
+
+// Mirrors surfel_light / screen_probe_update Stage 3 reduction: 16 equal-weight cosine rays, each radiance L_i (x pi = E).
+struct MaxStepsRay {
+  float nearRad;  // Radiance resolved inside the 64-step bound (0 when the ray exhausts steps in empty space).
+  float farRad;   // Radiance found beyond the bound by ROMA-2Z continuation (0 for open sky / black).
+  bool exhausted;
+};
+
+float cosineIrradianceOldBackfill(const std::array<MaxStepsRay, 16>& rays, float romaIrr) noexcept {
+  constexpr float kPi = 3.14159265358979f;
+  float sum = 0.0f;
+  for (const auto& r : rays) sum += r.exhausted ? romaIrr / kPi : r.nearRad;
+  return kPi * sum / 16.0f;
+}
+
+float cosineIrradianceDirectional(const std::array<MaxStepsRay, 16>& rays) noexcept {
+  constexpr float kPi = 3.14159265358979f;
+  float sum = 0.0f;
+  for (const auto& r : rays) sum += r.exhausted ? r.farRad : r.nearRad;
+  return kPi * sum / 16.0f;
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0377: directional ROMA-2Z kTraceMaxSteps continuation removes isotropic backfill double-counting",
+          "[renderer][diffuse_gi][surfel]") {
+  constexpr float kPi = 3.14159265358979f;
+  // pbr_material_demo-like open black sky: 7 of 16 rays hit a lit neighbour, 9 exhaust 64 Manhattan steps into empty space.
+  std::array<MaxStepsRay, 16> openSky{};
+  for (std::size_t i = 0; i < 16U; ++i) {
+    openSky[i] = i < 7U ? MaxStepsRay{1.0f, 0.0f, false} : MaxStepsRay{0.0f, 0.0f, true};
+  }
+  const float trueE = cosineIrradianceDirectional(openSky);
+  CHECK(trueE == Catch::Approx(kPi * 7.0f / 16.0f).margin(1e-6f));
+  // ROMA estimate of the same hemisphere equals trueE; old backfill re-adds it for every exhausted ray (+(1-p) bias).
+  const float oldE = cosineIrradianceOldBackfill(openSky, trueE);
+  CHECK(oldE == Catch::Approx(trueE * (1.0f + 9.0f / 16.0f)).margin(1e-5f));
+  CHECK(oldE > 1.5f * trueE);
+
+  // Dark near field, bright distant wall: directional continuation recovers the far energy the old backfill averaged away.
+  std::array<MaxStepsRay, 16> darkNearBrightFar{};
+  for (std::size_t i = 0; i < 16U; ++i) {
+    darkNearBrightFar[i] = i < 8U ? MaxStepsRay{0.0f, 0.0f, false} : MaxStepsRay{0.0f, 2.0f, true};
+  }
+  CHECK(cosineIrradianceDirectional(darkNearBrightFar) == Catch::Approx(kPi).margin(1e-5f));
+
+  // Indoor: every exhausted ray resolves to a far wall (never sky), so no exhausted ray contributes zero energy.
+  std::array<MaxStepsRay, 16> indoor{};
+  for (auto& r : indoor) r = MaxStepsRay{0.0f, 0.5f, true};
+  CHECK(cosineIrradianceDirectional(indoor) == Catch::Approx(kPi * 0.5f).margin(1e-5f));
+
+  // No exhausted rays: both estimators agree (old backfill never touched fully resolved hemispheres).
+  std::array<MaxStepsRay, 16> resolved{};
+  for (auto& r : resolved) r = MaxStepsRay{0.25f, 0.0f, false};
+  CHECK(cosineIrradianceDirectional(resolved) == Catch::Approx(cosineIrradianceOldBackfill(resolved, 5.0f)).margin(1e-6f));
+}
+
 TEST_CASE("Spec 0363 (Wave 18): Pure GI card NEE ray-budget schedule and lighting snapshot digest",
           "[renderer][diffuse_gi][surfel]") {
   // Verify workgroup-parallel NEE ray schedule caps BOM-DDA traces per thread <= 4 across all 1..16 Pure GI Cards.

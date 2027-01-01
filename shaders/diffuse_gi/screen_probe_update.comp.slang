@@ -40,6 +40,7 @@ groupshared uint gAnchorValidAndOffset;
 groupshared float4 gRayRadAndWeight[16];
 groupshared float gRayTotalWeight[16];
 #if WORLD_PROBE_SURFACE_CACHE
+groupshared float3 gAxisW[16];  // ROMA axis directions for kTraceMaxSteps directional continuation
 groupshared float4 gSupplementRomaIrrAndFlag;  // rgb = ROMA currIrr, w = 1 if run 16-ray cosine BOM-DDA
 groupshared uint gPrevStickyMeta;              // bits[0..2] = prevCooldown, bit 8 = highVar
 #endif
@@ -252,6 +253,9 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     float3 rad = float3(0.0);
     float weight = 0.0;
     float totalW = 0.0;
+#if WORLD_PROBE_SURFACE_CACHE
+    gAxisW[tid] = axes[tid].wAndDw.xyz;
+#endif
 
     if (activeRay) {
         RomaAxisGpu axis = axes[tid];
@@ -455,9 +459,35 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                                               wp.romaInfo.x, wp.romaInfo.y, rayOrigin, dir, 64u);
         float3 sRad = float3(0.0);
         float sW = 0.0;
+        // Spec 0377 / ADR 0407: past the 64-step bound, continue along the best-aligned ROMA axis (no isotropic backfill).
+        bool romaCont = false;
+        RomaAxisGpu contAxis = axes[0];
+        int contSign = 1;
+        RomaTraceHit contHit = hit;
+        if (hit.status == kTraceMaxSteps) {
+            uint bestAxis = 0u;
+            float bestDot = -1.0;
+            [unroll]
+            for (uint a = 0u; a < 16u; ++a) {
+                float d = dot(dir, gAxisW[a]);
+                if (abs(d) > bestDot) {
+                    bestDot = abs(d);
+                    bestAxis = a;
+                    contSign = (d >= 0.0) ? 1 : -1;
+                }
+            }
+            contAxis = axes[bestAxis];
+            contHit = traceRomaAxis(romaWords, contAxis, bestAxis, wp.romaInfo.x, wp.romaInfo.y,
+                                    rayOrigin + dir * (hit.tWorld + 1e-4), contSign);
+            romaCont = (contHit.status == kTraceHit);
+            hit.status = romaCont ? kTraceHit : kTraceEscape;
+        }
         if (hit.status == kTraceHit) {
-            float4 s = lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
-                                               hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, dir);
+            float4 s = romaCont
+                ? evaluateSurfaceCacheHit(wp, contAxis, contHit, contSign, dir, bomWords, columnOffsets,
+                                          surfaceStatic, surfaceLitRadiance)
+                : lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                          hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, dir);
             sRad = s.rgb;
             sW = saturate(s.a);
         } else if (hit.status == kTraceEscape) {
@@ -467,10 +497,6 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                        ? evaluateNearToFarContinuationFast(prevWorldSlots, worldParamsBuf[1], wp.gridDimsAndTotal.w,
                                                            rayOrigin, dir, wp.volumeCenterAndHalf.xyz, halfExtents, skyRad)
                        : skyRad;
-            sW = 1.0;
-        } else if (hit.status == kTraceMaxSteps) {
-            // Energy-conserving ROMA far-field continuation: no sky leak indoors, no energy drop outdoors.
-            sRad = gSupplementRomaIrrAndFlag.rgb / kRomaPi;
             sW = 1.0;
         }
         gRayRadAndWeight[tid] = float4(sRad, sW);

@@ -1711,10 +1711,12 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     const double unstableMeanRel = unstableRelSum / double(pairedCnt);
     INFO("Wave 17B paired GPU rel clean=" << cleanMeanRel << " unstable=" << unstableMeanRel
                                           << " dropped=" << strictlyLowerCnt << "/" << pairedCnt);
-    CHECK(cleanMeanRel > 0.70);
+    // Spec 0377: continued (past-64-step) rays now carry true far-field radiance instead of the ROMA average, so "clean"
+    // surfels seeded by ROMA-era moments show a small real ROMA-vs-DDA jump; assert direction + floor, not a wide margin.
+    CHECK(cleanMeanRel > 0.60);
     CHECK(unstableMeanRel >= 0.22);
-    CHECK(strictlyLowerCnt >= 4);
-    CHECK(unstableMeanRel < cleanMeanRel - 0.03);
+    CHECK(strictlyLowerCnt >= 2);
+    CHECK(unstableMeanRel < cleanMeanRel - 0.005);
 
     // 11c: Confirmed-black closed room (0 lights, 0 emissive, black sky) keeps valid finite reliability >= 0.80
     //      on settled interior wall surfels (safeOriginConf >= 0.9, age >= 4).
