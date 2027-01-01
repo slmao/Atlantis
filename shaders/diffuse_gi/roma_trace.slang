@@ -127,6 +127,7 @@ RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, 
         if (tCurr > tExit) return res;
     }
     res.status = kTraceMaxSteps;
+    res.tWorld = max(0.0, tCurr);  // Entry of the first unchecked voxel: origin for directional far-field continuation.
     return res;
 }
 

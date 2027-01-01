@@ -20,6 +20,7 @@
 groupshared uint gSurfelId;
 groupshared SurfelGpu gSurfel;
 groupshared float4 gRayRadAndWeight[16];
+groupshared float3 gAxisW[16];             // ROMA axis directions for kTraceMaxSteps directional continuation
 groupshared float gRayTotalWeight[16];
 groupshared float4 gRayBentAndVis[16];     // xyz = dir * w * vis, w = w * vis (Spec 0342 / ADR 0376 D1)
 groupshared float4 gRomaIrrAndSuppFlag;    // rgb = ROMA currIrr, w = 1 if run world-seeded cosine BOM-DDA
@@ -274,6 +275,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     }
 
     gRayRadAndWeight[tid] = float4(rad, weight);
+    gAxisW[tid] = axis.wAndDw.xyz;
     gRayTotalWeight[tid] = totalW;
     gRayBentAndVis[tid] = (ndw > 0.0) ? float4(dir * (ndw * localVis), ndw * localVis) : float4(0.0);
     GroupMemoryBarrierWithGroupSync();
@@ -401,15 +403,42 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float sW = 0.0;
         float obsW = 0.0;
         float cVis = 1.0;
+        // Spec 0377 / ADR 0407: past the 64-step bound, continue along the best-aligned ROMA axis (no isotropic backfill).
+        bool romaCont = false;
+        bool pastBound = (hit.status == kTraceMaxSteps);  // Continued rays add energy/AO only, never independent support (Spec 0362 R1).
+        RomaAxisGpu contAxis = axes[0];
+        int contSign = 1;
+        RomaTraceHit contHit = hit;
+        if (hit.status == kTraceMaxSteps) {
+            uint bestAxis = 0u;
+            float bestDot = -1.0;
+            [unroll]
+            for (uint a = 0u; a < 16u; ++a) {
+                float d = dot(cDir, gAxisW[a]);
+                if (abs(d) > bestDot) {
+                    bestDot = abs(d);
+                    bestAxis = a;
+                    contSign = (d >= 0.0) ? 1 : -1;
+                }
+            }
+            contAxis = axes[bestAxis];
+            contHit = traceRomaAxis(romaWords, contAxis, bestAxis, wp.romaInfo.x, wp.romaInfo.y,
+                                    rayOrigin + cDir * (hit.tWorld + 1e-4), contSign);
+            romaCont = (contHit.status == kTraceHit);
+            hit.status = romaCont ? kTraceHit : kTraceEscape;
+        }
         if (hit.status == kTraceHit) {
-            float4 s = lookupSurfaceCacheVoxelEx(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
-                                                 hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, cDir,
-                                                 stripCardEmissive);
+            float4 s = romaCont
+                ? evaluateSurfaceCacheHitEx(wp, contAxis, contHit, contSign, cDir, bomWords, columnOffsets,
+                                            surfaceStatic, surfaceLitRadiance, stripCardEmissive)
+                : lookupSurfaceCacheVoxelEx(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                            hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, cDir,
+                                            stripCardEmissive);
             if (all(isfinite(s.rgb)) && isfinite(s.a) && s.a > 1e-6) {
                 sRad = max(s.rgb, float3(0.0));
                 sW = saturate(s.a);
-                obsW = sW;
-                cVis = smoothstep(0.08 * contactR, contactR, hit.tWorld);
+                obsW = pastBound ? 0.0 : sW;
+                cVis = romaCont ? 1.0 : smoothstep(0.08 * contactR, contactR, hit.tWorld);
             }
         } else if (hit.status == kTraceEscape) {
             float3 skyRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(cDir, 0.0).rgb, float3(0.0))
@@ -421,18 +450,12 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             if (all(isfinite(escRad))) {
                 sRad = max(escRad, float3(0.0));
                 sW = 1.0;
-                obsW = 1.0;
+                obsW = pastBound ? 0.0 : 1.0;
             }
-        } else if (hit.status == kTraceMaxSteps) {
-            // Retain ROMA energy backfill for partial-unknown mixes without counting as independent radiance support;
-            // 64 empty voxel steps (> 3x contactR) still prove local contact openness for Bent Normal / AO.
-            sRad = gRomaIrrAndSuppFlag.rgb / kRomaPi;
-            sW = 1.0;
-            obsW = 0.0;
         }
         gRayRadAndWeight[tid] = float4(sRad, sW);
         gRayTotalWeight[tid] = obsW;
-        float aoW = (hit.status == kTraceMaxSteps) ? 1.0 : obsW;
+        float aoW = pastBound ? 1.0 : obsW;  // 64 empty voxel steps prove contactR openness even if the far lookup is unresolved.
         gRayBentAndVis[tid] = (aoW > 1e-6) ? float4(cDir * (cVis * aoW), cVis * aoW) : float4(0.0);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -510,7 +533,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     float rW = gRayRadAndWeight[r].w;
                     float rLum = max(dot(rRad, float3(0.2126, 0.7152, 0.0722)), 0.0);
                     ddaRawLumSum += rLum * rW;
-                    if (gRayTotalWeight[r] > 1e-6 && ddaKnee < 1e20) {
+                    if (rW > 1e-6 && ddaKnee < 1e20) {
                         if (rLum > ddaKnee) {
                             float excess = rLum - ddaKnee;
                             float compLum = ddaKnee + excess / (1.0 + excess / max(ddaKnee, 1e-3));
@@ -530,16 +553,14 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         hasValidCandidate = true;
                         currIrr = ddaIrr;
                         ddaSupport = saturate(ddaIndepW * (1.0 / 16.0));
-                        // Keep energy estimator coverage (including valid ROMA backfill) distinct from independent DDA support
-                        // so MaxSteps-heavy areas never punch relGate holes while still down-weighting in spatial filter.
+                        // Energy coverage (ddaSumW) vs independent support (ddaIndepW); both count ROMA-continued rays.
                         coverage = saturate(ddaSumW * (1.0 / 16.0));
                         commitIndepFrac = saturate(ddaIndepW / ddaSumW);
                         ddaDom = computeSurfelDominance(ddaSumC, ddaSumC2, ddaMaxC);
                         float neeLum = dot(neeIrr, float3(0.2126, 0.7152, 0.0722));
                         ddaRawIrrLum = (kRomaPi * ddaRawLumSum / ddaSumW) + neeLum;
 
-                        // Normalize Bent/AO over all geometrically resolved contact rays (ddaSumW includes 64-step empty
-                        // MaxSteps rays which are proven unoccluded within contactR <= 1.5 m; all-MaxSteps falls back to ROMA).
+                        // Normalize Bent/AO over all resolved rays (64-step empty segments prove contactR <= 1.5 m openness).
                         float ddaAo = saturate(ddaVisSum / ddaSumW);
                         float ddaBentLen2 = dot(ddaBentSum, ddaBentSum);
                         float3 ddaBentN = (ddaBentLen2 > 1e-8) ? (ddaBentSum * rsqrt(ddaBentLen2)) : anchorN;
