@@ -113,7 +113,7 @@ TEST_CASE("Spec 0381 R4: mesh_room 80x60 exact diagonal-seam pixels do not drop 
     return 0.2126 * bufs.giRgb[i] + 0.7152 * bufs.giRgb[i + 1U] + 0.0722 * bufs.giRgb[i + 2U];
   };
   REQUIRE(scene.triScene.regionIds.has_value());
-  for (const auto [sx, sy] : std::array<std::pair<int, int>, 3>{{{64, 54}, {66, 56}, {69, 59}}}) {
+  for (const auto& [sx, sy] : std::array<std::pair<int, int>, 3>{{{64, 54}, {66, 56}, {69, 59}}}) {
     const std::size_t sIdx = static_cast<std::size_t>(sy) * 80U + static_cast<std::size_t>(sx);
     const std::size_t nIdx = static_cast<std::size_t>(sy) * 80U + static_cast<std::size_t>(sx + 1);
     REQUIRE(bufs.surfaceIds[sIdx] == scene.triScene.regionIds->redWallId);
