@@ -1,0 +1,44 @@
+{
+  "schema": "atlantis.rules.protection/1",
+  "policyVersion": 1,
+  "sceneGuid": "36700000-0000-4000-8000-000000000001",
+  "protectedEntities": [
+    {
+      "entityGuid": "36700000-0000-4000-8000-000000000201",
+      "label": "beacon_core",
+      "locks": ["transform", "components", "delete", "ancestors"],
+      "expectedWorldPosition": [-4.0, 1.4, 0.0]
+    },
+    {
+      "entityGuid": "36700000-0000-4000-8000-000000000202",
+      "label": "shield_tower_north",
+      "locks": ["transform", "components", "delete", "ancestors"],
+      "expectedWorldPosition": [-4.0, 0.9, -4.5]
+    },
+    {
+      "entityGuid": "36700000-0000-4000-8000-000000000203",
+      "label": "shield_tower_south",
+      "locks": ["transform", "components", "delete", "ancestors"],
+      "expectedWorldPosition": [-4.0, 0.9, 4.5]
+    }
+  ],
+  "writableEntities": [
+    {
+      "entityGuid": "36700000-0000-4000-8000-000000000301",
+      "label": "booster_pylon_north",
+      "allowedFields": ["position", "rotation", "scale"]
+    },
+    {
+      "entityGuid": "36700000-0000-4000-8000-000000000302",
+      "label": "booster_pylon_south",
+      "allowedFields": ["position", "rotation", "scale"]
+    }
+  ],
+  "protectedGroupIds": ["phase_1"],
+  "editableScheduleWindow": {
+    "groupId": "phase_2",
+    "startTick": 600,
+    "endTick": 1500,
+    "allowedItemFields": ["atTick", "subGroupId"]
+  }
+}

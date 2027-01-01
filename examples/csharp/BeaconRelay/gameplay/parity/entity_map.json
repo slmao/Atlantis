@@ -1,0 +1,53 @@
+{
+  "schema": "atlantis.prototype_entity_map/1",
+  "prototypeName": "BeaconRelay",
+  "sceneGuid": "36700000-0000-4000-8000-000000000001",
+  "simulationEntry": "src/sim/simulation.ts",
+  "bindings": [
+    {
+      "nodeName": "beacon_core",
+      "entityGuid": "36700000-0000-4000-8000-000000000201",
+      "role": "protected"
+    },
+    {
+      "nodeName": "booster_pylon_north",
+      "entityGuid": "36700000-0000-4000-8000-000000000301",
+      "role": "writable"
+    },
+    {
+      "nodeName": "booster_pylon_south",
+      "entityGuid": "36700000-0000-4000-8000-000000000302",
+      "role": "writable"
+    },
+    {
+      "nodeName": "main_camera",
+      "entityGuid": "36700000-0000-4000-8000-000000000102",
+      "role": "camera"
+    },
+    {
+      "nodeName": "relay_hub_anchor",
+      "entityGuid": "36700000-0000-4000-8000-000000000105",
+      "role": "marker"
+    },
+    {
+      "nodeName": "shield_tower_north",
+      "entityGuid": "36700000-0000-4000-8000-000000000202",
+      "role": "protected"
+    },
+    {
+      "nodeName": "shield_tower_south",
+      "entityGuid": "36700000-0000-4000-8000-000000000203",
+      "role": "protected"
+    },
+    {
+      "nodeName": "signal_spawn_gate",
+      "entityGuid": "36700000-0000-4000-8000-000000000401",
+      "role": "marker"
+    },
+    {
+      "nodeName": "sun_light",
+      "entityGuid": "36700000-0000-4000-8000-000000000101",
+      "role": "light"
+    }
+  ]
+}

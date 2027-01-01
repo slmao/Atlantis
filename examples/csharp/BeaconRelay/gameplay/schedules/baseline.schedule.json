@@ -1,0 +1,20 @@
+{
+  "schema": "atlantis.rules.schedule/1",
+  "handlerRegistryVersion": 1,
+  "tickRateHz": 60,
+  "scheduleEndTick": 1620,
+  "tailObservationTicks": 180,
+  "maxItemsPerTick": 4,
+  "items": [
+    { "itemId": "p1_d01", "phaseId": "phase_1", "subGroupId": "p1_intro", "atTick": 120, "kind": "scout", "lane": 0, "maxHp": 40, "reward": 10, "maxDwellTicks": 180 },
+    { "itemId": "p1_d02", "phaseId": "phase_1", "subGroupId": "p1_intro", "atTick": 420, "kind": "scout", "lane": 3, "maxHp": 40, "reward": 10, "maxDwellTicks": 180 },
+    { "itemId": "p2_d01", "phaseId": "phase_2", "subGroupId": "p2_pulse_1", "atTick": 660, "kind": "raider", "lane": 0, "maxHp": 55, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_d02", "phaseId": "phase_2", "subGroupId": "p2_pulse_1", "atTick": 660, "kind": "raider", "lane": 1, "maxHp": 55, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_d03", "phaseId": "phase_2", "subGroupId": "p2_pulse_1", "atTick": 660, "kind": "raider", "lane": 2, "maxHp": 55, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_d04", "phaseId": "phase_2", "subGroupId": "p2_pulse_1", "atTick": 660, "kind": "raider", "lane": 3, "maxHp": 55, "reward": 15, "maxDwellTicks": 180 },
+    { "itemId": "p2_d05", "phaseId": "phase_2", "subGroupId": "p2_pulse_2", "atTick": 1140, "kind": "raider", "lane": 0, "maxHp": 55, "reward": 20, "maxDwellTicks": 180 },
+    { "itemId": "p2_d06", "phaseId": "phase_2", "subGroupId": "p2_pulse_2", "atTick": 1140, "kind": "raider", "lane": 1, "maxHp": 55, "reward": 20, "maxDwellTicks": 180 },
+    { "itemId": "p2_d07", "phaseId": "phase_2", "subGroupId": "p2_pulse_2", "atTick": 1140, "kind": "raider", "lane": 2, "maxHp": 55, "reward": 20, "maxDwellTicks": 180 },
+    { "itemId": "p2_d08", "phaseId": "phase_2", "subGroupId": "p2_pulse_2", "atTick": 1140, "kind": "raider", "lane": 3, "maxHp": 55, "reward": 20, "maxDwellTicks": 180 }
+  ]
+}

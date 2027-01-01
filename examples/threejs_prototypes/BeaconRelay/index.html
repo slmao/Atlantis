@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>BeaconRelay — Three.js Prototype</title>
+  <style>
+    body { margin: 0; background: #0d1320; color: #e2e8f0; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud { position: fixed; top: 12px; left: 12px; background: rgba(13,19,32,0.82); padding: 10px 14px; border-radius: 8px; font-size: 13px; }
+    button { margin-right: 6px; padding: 4px 10px; border-radius: 4px; border: 1px solid #38bdf8; background: #0f172a; color: #e0f2fe; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div><strong>BeaconRelay (Three.js Prototype)</strong> — <span id="stats">loading...</span></div>
+    <div style="margin-top:6px;">
+      <button id="btn-north">Pulse North Pylon [1]</button>
+      <button id="btn-south">Pulse South Pylon [2]</button>
+    </div>
+  </div>
+  <script type="module" src="./src/browser/main.ts"></script>
+</body>
+</html>

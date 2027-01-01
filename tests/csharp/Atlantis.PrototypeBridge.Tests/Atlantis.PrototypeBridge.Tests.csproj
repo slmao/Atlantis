@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Atlantis.PrototypeBridge.Tests</RootNamespace>
+    <AssemblyName>Atlantis.PrototypeBridge.Tests</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../src/csharp/Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Rules.Core/Atlantis.Rules.Core.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Experiment.Authoring/Atlantis.Experiment.Authoring.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.WebExport.Authoring/Atlantis.WebExport.Authoring.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.PrototypeBridge/Atlantis.PrototypeBridge.csproj" />
+    <ProjectReference Include="../../../examples/csharp/BeaconRelay/src/GameLogic/GameLogic.csproj" />
+  </ItemGroup>
+
+</Project>

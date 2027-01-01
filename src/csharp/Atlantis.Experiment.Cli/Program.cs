@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Experiment.Authoring;
+using Atlantis.PrototypeBridge;
 using Atlantis.WebExport.Authoring;
 
 namespace Atlantis.Experiment.Cli;
@@ -26,7 +27,7 @@ public static class Program
         for (int i = 1; i < args.Length; ++i)
         {
             string a = args[i];
-            if (a is "--json" or "--skip-replay" or "--as-human")
+            if (a is "--json" or "--skip-replay" or "--as-human" or "--overwrite")
             {
                 flags.Add(a);
             }
@@ -62,6 +63,8 @@ public static class Program
                 "diagnose" => RunDiagnose(opts, asJson),
                 "playtest" => RunPlaytest(opts, asJson),
                 "auto-repair" => RunAutoRepair(opts, asJson),
+                "import-prototype" => RunImportPrototype(opts, flags, asJson),
+                "verify-parity" => RunVerifyParity(opts, asJson),
                 _ => UsageError($"Unknown command '{cmd}'."),
             };
         }
@@ -180,6 +183,35 @@ public static class Program
         return Emit(Open(opts).ProposeAutoRepairCandidate(Req(opts, "--candidate"), specRes.Data), asJson);
     }
 
+    private static int RunImportPrototype(Dictionary<string, string> opts, HashSet<string> flags, bool asJson)
+    {
+        opts.TryGetValue("--gltf-importer", out string? gltfImporter);
+        var importOpts = new PrototypeImportOptions(
+            Req(opts, "--prototype"),
+            Req(opts, "--out"),
+            gltfImporter,
+            flags.Contains("--overwrite"));
+        return Emit(PrototypeProjectScaffolder.ImportPrototype(importOpts), asJson);
+    }
+
+    private static int RunVerifyParity(Dictionary<string, string> opts, bool asJson)
+    {
+        double epsilon = ParityGateVerifier.DefaultEpsilon;
+        if (opts.TryGetValue("--epsilon", out string? epsText) && !string.IsNullOrWhiteSpace(epsText))
+        {
+            if (!double.TryParse(epsText, NumberStyles.Float, CultureInfo.InvariantCulture, out epsilon))
+                throw new UsageException($"Option '--epsilon' must be a number, got '{epsText}'.");
+        }
+        string candDir = Req(opts, "--candidate-dir");
+        bool hasGolden = opts.TryGetValue("--golden-dir", out string? goldenDir) && !string.IsNullOrWhiteSpace(goldenDir);
+        bool hasProto = opts.TryGetValue("--prototype", out string? protoDir) && !string.IsNullOrWhiteSpace(protoDir);
+        if (hasGolden == hasProto)
+            throw new UsageException("Specify exactly one of '--golden-dir <dir>' or '--prototype <dir>'.");
+        return hasGolden
+            ? Emit(ParityGateVerifier.VerifyDirectories(goldenDir!, candDir, epsilon), asJson)
+            : Emit(ParityGateVerifier.VerifyAgainstPrototype(protoDir!, candDir, epsilon), asJson);
+    }
+
     private static WorkspaceResult<PlaytestSpec?> LoadOptionalPlaytestSpec(Dictionary<string, string> opts)
     {
         if (opts.TryGetValue("--spec-json", out string? inline))
@@ -266,7 +298,7 @@ public static class Program
     private static void PrintUsage()
     {
         Console.WriteLine("usage: Atlantis.Experiment.Cli <command> [options] [--json]");
-        Console.WriteLine("commands: init | status | describe | diagnose | playtest | auto-repair | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent");
+        Console.WriteLine("commands: init | status | describe | diagnose | playtest | auto-repair | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent | import-prototype | verify-parity");
     }
 
     private sealed class UsageException(string message) : Exception(message);

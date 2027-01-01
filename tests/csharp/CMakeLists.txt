@@ -489,4 +489,25 @@ if(ATLANTIS_CSHARP_ENABLED)
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}"
             --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
   set_tests_properties("csharp: playtest-triage" PROPERTIES LABELS csharp TIMEOUT 180)
+
+  # Spec 0367 / ADR 0399 (Path A): GPU-free, Node-free Three.js prototype bridge & multi-policy parity gate suite (PB-01..PB-07).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_prototype_bridge_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.PrototypeBridge.Tests/Atlantis.PrototypeBridge.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.PrototypeBridge.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.PrototypeBridge"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.WebExport.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Experiment.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Rules.Core"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay/src/GameLogic"
+    DEPENDS atlantis_csharp_prototype_bridge atlantis_csharp_experiment_cli atlantis_csharp_engine)
+
+  add_test(NAME "csharp: prototype-bridge"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_prototype_bridge_tests_DLL}"
+            --repo-root "${CMAKE_SOURCE_DIR}"
+            --prototype-dir "${CMAKE_SOURCE_DIR}/examples/threejs_prototypes/BeaconRelay"
+            --native-dir "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay"
+            --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}")
+  set_tests_properties("csharp: prototype-bridge" PROPERTIES LABELS csharp TIMEOUT 180)
 endif()

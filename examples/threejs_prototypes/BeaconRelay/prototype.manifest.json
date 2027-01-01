@@ -1,0 +1,30 @@
+{
+  "schema": "atlantis.threejs_prototype/1",
+  "name": "BeaconRelay",
+  "tickRateHz": 60,
+  "totalTicks": 1800,
+  "scene": {
+    "gltfPath": "assets/beacon_relay.gltf",
+    "entrySceneGuid": "36700000-0000-4000-8000-000000000001",
+    "activeCameraNode": "main_camera"
+  },
+  "entityBindings": [
+    { "nodeName": "sun_light", "entityGuid": "36700000-0000-4000-8000-000000000101", "role": "light" },
+    { "nodeName": "main_camera", "entityGuid": "36700000-0000-4000-8000-000000000102", "role": "camera" },
+    { "nodeName": "relay_hub_anchor", "entityGuid": "36700000-0000-4000-8000-000000000105", "role": "marker" },
+    { "nodeName": "beacon_core", "entityGuid": "36700000-0000-4000-8000-000000000201", "role": "protected" },
+    { "nodeName": "shield_tower_north", "entityGuid": "36700000-0000-4000-8000-000000000202", "role": "protected" },
+    { "nodeName": "shield_tower_south", "entityGuid": "36700000-0000-4000-8000-000000000203", "role": "protected" },
+    { "nodeName": "booster_pylon_north", "entityGuid": "36700000-0000-4000-8000-000000000301", "role": "writable" },
+    { "nodeName": "booster_pylon_south", "entityGuid": "36700000-0000-4000-8000-000000000302", "role": "writable" },
+    { "nodeName": "signal_spawn_gate", "entityGuid": "36700000-0000-4000-8000-000000000401", "role": "marker" }
+  ],
+  "rules": {
+    "schedulePath": "gameplay/schedules/baseline.schedule.json",
+    "protectionPath": "gameplay/protection/baseline.protection.json"
+  },
+  "policies": ["NoOp", "BoostNorth", "BoostSouth", "AlternatingPulse"],
+  "goldenTraceDir": "golden_traces",
+  "simulationEntry": "src/sim/simulation.ts",
+  "behaviorIr": null
+}

@@ -1,0 +1,12 @@
+atlantis_asset_catalog_source_version: 1
+entry_count: 10
+asset: guid=2d296f35-838a-8eb2-b65a-7ca279add76e type=material root=assets path=materials/beaconrelay_mat0.material.txt
+asset: guid=2d296f35-848a-8eb2-b65a-7ca279add8a9 type=material root=assets path=materials/beaconrelay_mat1.material.txt
+asset: guid=2d296f35-818a-8eb2-b65a-7ca279add4f8 type=material root=assets path=materials/beaconrelay_mat2.material.txt
+asset: guid=2d296f35-828a-8eb2-b65a-7ca279add633 type=material root=assets path=materials/beaconrelay_mat3.material.txt
+asset: guid=fd8d6537-fe79-872a-ab35-e9977b2bc445 type=mesh root=assets path=meshes/beaconrelay_m0_p0.mesh.txt
+asset: guid=fd8d698c-8579-872a-ab35-e9977ce73b02 type=mesh root=assets path=meshes/beaconrelay_m1_p0.mesh.txt
+asset: guid=fd8d5bf1-3079-872a-ab35-e9977753a1cb type=mesh root=assets path=meshes/beaconrelay_m2_p0.mesh.txt
+asset: guid=fd8d6094-5779-872a-ab35-e997793f6448 type=mesh root=assets path=meshes/beaconrelay_m3_p0.mesh.txt
+asset: guid=36700000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/beaconrelay_level.scene.txt
+asset: guid=91c0713e-8e8e-8b63-a724-d9da08d2319e type=texture root=assets path=textures/white_1x1.png
