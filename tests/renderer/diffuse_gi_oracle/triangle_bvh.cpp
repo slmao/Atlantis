@@ -11,7 +11,8 @@ namespace {
 
 constexpr double kZeroAreaCrossSqEps = 1e-24;
 constexpr double kSingularDetEps = 1e-12;
-constexpr double kTieDistanceRelEps = 1e-12;
+constexpr double kSlabRelEps = 1e-12;
+constexpr double kSlabAbsEps = 1e-15;
 
 bool isFiniteVec3(Vec3d v) noexcept {
   return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -37,7 +38,7 @@ WatertightRay makeWatertightRay(Vec3d origin, Vec3d dir) noexcept {
   const double ay = std::abs(dir.y);
   const double az = std::abs(dir.z);
   const double maxA = std::max({ax, ay, az});
-  if (maxA <= 0.0) return r;
+  if (!(maxA > std::numeric_limits<double>::min() * 1e6)) return r;
 
   r.origin = origin;
   r.dir = dir;
@@ -52,6 +53,7 @@ WatertightRay makeWatertightRay(Vec3d origin, Vec3d dir) noexcept {
   r.sz = 1.0 / dir.at(r.kz);
   r.sx = dir.at(r.kx) * r.sz;
   r.sy = dir.at(r.ky) * r.sz;
+  if (!std::isfinite(r.sz) || !std::isfinite(r.sx) || !std::isfinite(r.sy)) return r;
   r.valid = true;
   return r;
 }
@@ -96,7 +98,7 @@ bool intersectTriangleWatertight(const WatertightRay& ray, const TrianglePrimiti
   return true;
 }
 
-// Strict FP64 slab test handling zero direction components and boundary grazing cleanly.
+// Conservative FP64 slab test: outward endpoint margins guarantee BVH never drops valid brute-force hits.
 bool intersectAabb(const Aabb3d& box, Vec3d origin, Vec3d dir, double tMin, double tMax, double& outTNear) noexcept {
   double nearT = tMin;
   double farT = tMax;
@@ -106,28 +108,31 @@ bool intersectAabb(const Aabb3d& box, Vec3d origin, Vec3d dir, double tMin, doub
     const double b0 = box.bmin.at(axis);
     const double b1 = box.bmax.at(axis);
     if (d == 0.0) {
-      if (o < b0 || o > b1) return false;
+      const double pad = kSlabRelEps * std::max({1.0, std::abs(b0), std::abs(b1)}) + kSlabAbsEps;
+      if (o < b0 - pad || o > b1 + pad) return false;
       continue;
     }
     const double invD = 1.0 / d;
+    if (!std::isfinite(invD)) return true;  // Fall back to exact primitive test on extreme subnormal components.
     double t0 = (b0 - o) * invD;
     double t1 = (b1 - o) * invD;
     if (t0 > t1) std::swap(t0, t1);
+    t0 -= kSlabRelEps * std::abs(t0) + kSlabAbsEps;
+    t1 += kSlabRelEps * std::abs(t1) + kSlabAbsEps;
     nearT = std::max(nearT, t0);
     farT = std::min(farT, t1);
-    // Conservative ULP margin guarantees traversal never drops grazing shared-edge hits.
-    if (nearT > farT * (1.0 + 1e-12) + 1e-15) return false;
+    if (nearT > farT) return false;
   }
-  if (farT <= tMin || nearT >= tMax) return false;
+  if (farT < tMin || nearT > tMax) return false;
   outTNear = nearT;
   return true;
 }
 
+// Strict total order on (t, primitiveId) so BVH and brute-force results are permutation- and traversal-invariant.
 bool isBetterHit(double t, std::uint32_t primId, const TriangleHit& best) noexcept {
   if (!best.hit()) return true;
-  const double tol = kTieDistanceRelEps * std::max(1.0, std::abs(best.t));
-  if (t < best.t - tol) return true;
-  if (std::abs(t - best.t) <= tol && primId < best.primitiveId) return true;
+  if (t < best.t) return true;
+  if (t == best.t && primId < best.primitiveId) return true;
   return false;
 }
 
@@ -232,6 +237,10 @@ bool appendTransformedTriangles(const std::array<float, 16>& worldMatrix,
     };
   };
 
+  std::vector<TrianglePrimitive> staged;
+  staged.reserve(indices.size() / 3U);
+  std::size_t localSkipped = 0U;
+
   for (std::size_t i = 0; i < indices.size(); i += 3U) {
     const std::uint32_t i0 = indices[i + 0U];
     const std::uint32_t i1 = indices[i + 1U];
@@ -252,7 +261,7 @@ bool appendTransformedTriangles(const std::array<float, 16>& worldMatrix,
     const Vec3d crossN = (v1 - v0).cross(v2 - v0);
     const double lenSq = crossN.lengthSq();
     if (!std::isfinite(lenSq) || lenSq <= kZeroAreaCrossSqEps) {
-      ++outSkippedZeroArea;
+      ++localSkipped;
       continue;
     }
     const Vec3d geomN = crossN * (1.0 / std::sqrt(lenSq));
@@ -262,20 +271,23 @@ bool appendTransformedTriangles(const std::array<float, 16>& worldMatrix,
     tri.p1 = v1;
     tri.p2 = v2;
     tri.geomNormal = geomN;
-    tri.primitiveId = static_cast<std::uint32_t>(outTriangles.size());
+    tri.primitiveId = static_cast<std::uint32_t>(outTriangles.size() + staged.size());
     tri.instanceId = instanceId;
     tri.surfaceId = surfaceId;
     tri.materialIndex = materialIndex;
     tri.sourceIndexOffset = static_cast<std::uint32_t>(i);
     tri.doubleSided = doubleSided;
-    outTriangles.push_back(tri);
+    staged.push_back(tri);
   }
+  outTriangles.insert(outTriangles.end(), staged.begin(), staged.end());
+  outSkippedZeroArea += localSkipped;
   return true;
 }
 
 Vec3d offsetRayOrigin(Vec3d point, Vec3d geomNormal, double sideSign) noexcept {
-  const double scale = std::max({1.0, std::abs(point.x), std::abs(point.y), std::abs(point.z)});
-  return point + geomNormal * (sideSign * 1e-5 * scale);
+  const double maxCoord = std::max({1.0, std::abs(point.x), std::abs(point.y), std::abs(point.z)});
+  const double eps = 1e-6 + 64.0 * std::numeric_limits<double>::epsilon() * maxCoord;
+  return point + geomNormal * (sideSign * eps);
 }
 
 bool TriangleBvh::build(std::span<const TrianglePrimitive> inputTriangles, std::string& outError) {
@@ -391,10 +403,10 @@ TriangleHit TriangleBvh::closestHit(Vec3d origin, Vec3d dir, double tMin, double
         double t = 0.0;
         double u = 0.0;
         double v = 0.0;
-        // Include tiny tie band around best.t so lower primitiveId wins deterministically on ties.
+        // Permit exact t == best.t so lower primitiveId wins deterministically without widening tMax.
         const double queryMax =
-            best.hit() ? (best.t + kTieDistanceRelEps * std::max(1.0, std::abs(best.t))) : bestTMax;
-        if (intersectTriangleWatertight(ray, tri, tMin, std::min(tMax, queryMax), t, u, v)) {
+            best.hit() ? std::min(tMax, std::nextafter(best.t, std::numeric_limits<double>::infinity())) : bestTMax;
+        if (intersectTriangleWatertight(ray, tri, tMin, queryMax, t, u, v)) {
           if (isBetterHit(t, tri.primitiveId, best)) {
             best = makeHit(tri, dir, t, u, v);
             bestTMax = best.t;
@@ -404,8 +416,7 @@ TriangleHit TriangleBvh::closestHit(Vec3d origin, Vec3d dir, double tMin, double
       continue;
     }
 
-    const double boxQueryMax =
-        best.hit() ? std::min(tMax, best.t + kTieDistanceRelEps * std::max(1.0, std::abs(best.t))) : bestTMax;
+    const double boxQueryMax = best.hit() ? std::min(tMax, best.t) : bestTMax;
     double nearL = 0.0;
     double nearR = 0.0;
     const bool hitL = intersectAabb(nodes_[node.left].bounds, origin, dir, tMin, boxQueryMax, nearL);

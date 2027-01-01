@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spec 0371 / ADR 0401: Batch orchestrator for GI Algorithm Reference smoke and full profiles."""
+"""Spec 0371/0374 / ADR 0401/0404: Batch orchestrator for GI Algorithm Reference smoke and full profiles."""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +21,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from compare import (  # noqa: E402
+    FULL_CAPTURE_FRAMES,
+    RUN_MANIFEST_SCHEMA,
     SEMANTIC_DIFFUSE,
     compute_alignment,
     compute_dual_seed_uncertainty,
@@ -35,6 +37,20 @@ from report import generate_report  # noqa: E402
 PBR_MATERIAL_DEMO_GUID = "780ac134-4b99-423c-a89c-3b4f19b73b85"
 SEED_A = 20261220
 SEED_B = 249083
+MAX_LOG_CHARS = 65536
+
+VALID_CASE_TOKENS = {
+    "cornell",
+    "cornell/front",
+    "cornell/offscreen_red",
+    "cornell_partition",
+    "cornell_partition/front",
+    "mesh_room",
+    "mesh_room/front",
+    "pbr_material_demo",
+    "pbr_material_demo/active",
+    "controls",
+}
 
 
 def detect_git_sha() -> str:
@@ -60,6 +76,12 @@ def resolve_binary(build_dir: pathlib.Path, config: str, name: str) -> pathlib.P
     return None
 
 
+def _clip_stream(text: str) -> str:
+    if len(text) <= MAX_LOG_CHARS:
+        return text
+    return text[: MAX_LOG_CHARS // 2] + "\n... [truncated] ...\n" + text[-(MAX_LOG_CHARS // 2) :]
+
+
 def run_cmd(argv: list[str], records: list[dict[str, Any]], label: str) -> tuple[int, str, str]:
     t0 = time.monotonic()
     try:
@@ -78,8 +100,8 @@ def run_cmd(argv: list[str], records: list[dict[str, Any]], label: str) -> tuple
             "argv": argv,
             "returncode": rc,
             "elapsed_s": round(elapsed, 4),
-            "stdout_tail": out_s.splitlines()[-5:] if out_s else [],
-            "stderr_tail": err_s.splitlines()[-8:] if err_s else [],
+            "stdout": _clip_stream(out_s) if out_s else "",
+            "stderr": _clip_stream(err_s) if err_s else "",
         }
     )
     return rc, out_s, err_s
@@ -96,7 +118,8 @@ def run_dual_seed_adaptive_ref(
     threads: int,
     git_sha: str,
     records: list[dict[str, Any]],
-    failures: list[str],
+    data_failures: list[str],
+    invariant_failures: list[str],
 ) -> bool:
     spp = start_spp
     while True:
@@ -113,7 +136,7 @@ def run_dual_seed_adaptive_ref(
             ]
             rc, _, err = run_cmd(argv, records, f"ref:{case_name}/{camera_name}:spp{spp}:s{seed}")
             if rc != 0:
-                failures.append(f"ref {case_name}/{camera_name} seed={seed} spp={spp} failed (rc={rc}): {err.strip()}")
+                data_failures.append(f"ref {case_name}/{camera_name} seed={seed} spp={spp} failed (rc={rc}): {err.strip()}")
                 ok_both = False
         if not ok_both:
             return False
@@ -123,18 +146,21 @@ def run_dual_seed_adaptive_ref(
         ma, ea = load_manifest(dir_a)
         mb, eb = load_manifest(dir_b)
         if ea or eb:
-            failures.extend(ea + eb)
+            data_failures.extend(ea + eb)
             return False
         ga, e1 = read_checked_array(dir_a, ma, "gi.f32.bin", "f32", 3, SEMANTIC_DIFFUSE)
         gb, e2 = read_checked_array(dir_b, mb, "gi.f32.bin", "f32", 3, SEMANTIC_DIFFUSE)
         sid, e3 = read_checked_array(dir_a, ma, "surface_id.i32.bin", "i32", 1, "surface_id")
         msk, e4 = read_checked_array(dir_a, ma, "mask.u8.bin", "u8", 1, "pixel_mask")
         if e1 or e2 or e3 or e4:
-            failures.extend(e1 + e2 + e3 + e4)
+            data_failures.extend(e1 + e2 + e3 + e4)
             return False
         assert isinstance(ga, array.array) and isinstance(gb, array.array) and isinstance(sid, array.array) and isinstance(msk, bytes)
         _, unc = compute_dual_seed_uncertainty(ga, gb, msk, sid, ma.get("input", {}).get("region_ids", {}))
-        if unc["status"] in ("converged", "black_reference") or spp >= max_spp:
+        if unc["status"] == "black_reference":
+            invariant_failures.append(f"ref {case_name}/{camera_name} produced all-black reference on lit scene (spp={spp})")
+            return False
+        if unc["status"] == "converged" or spp >= max_spp:
             return True
         spp = min(spp * 2, max_spp)
 
@@ -142,7 +168,7 @@ def run_dual_seed_adaptive_ref(
 def run_bvh_smoke_crosscheck(
     ref_bin: pathlib.Path, out_root: pathlib.Path, threads: int, git_sha: str, records: list[dict[str, Any]]
 ) -> tuple[bool, dict[str, Any]]:
-    """Pure-CPU analytic vs triangle-BVH smoke cross-check (stored under _bvh_crosscheck)."""
+    """Pure-CPU analytic vs triangle-BVH smoke cross-check (full M + interior, 40x30 @ 128 spp, P1-3)."""
     tmp = out_root / "_bvh_crosscheck"
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -190,7 +216,9 @@ def run_bvh_smoke_crosscheck(
         return False, {"error": "; ".join(e1 + e2 + e3 + e4 + e5 + e6)}
 
     align = compute_alignment(sid_a, sid_b, 40, 30)
-    # Exclude 1-px surface_id boundary creases (exact 45-deg room-corner rays) for interior cross-check.
+    reg_ids = ma.get("input", {}).get("region_ids", {})
+    full_metrics, _, _ = compute_metrics(ga, gb, msk_a, sid_a, 40, 30, reg_ids, None, None)
+
     interior_mask = bytearray(40 * 30)
     for y in range(30):
         for x in range(40):
@@ -204,12 +232,31 @@ def run_bvh_smoke_crosscheck(
             )
             if not is_bound:
                 interior_mask[i] = msk_a[i]
-    metrics, _, _ = compute_metrics(ga, gb, bytes(interior_mask), sid_a, 40, 30, ma.get("input", {}).get("region_ids", {}), None, None)
-    nrmse = metrics["rgb_nrmse"]
-    bias = metrics["luminance_bias"]
+    int_metrics, _, _ = compute_metrics(ga, gb, bytes(interior_mask), sid_a, 40, 30, reg_ids, None, None)
+
+    full_nrmse = full_metrics["rgb_nrmse"]
+    full_bias = full_metrics["luminance_bias"]
+    int_nrmse = int_metrics["rgb_nrmse"]
+    int_bias = int_metrics["luminance_bias"]
     id_rate = align["interior_match_rate"]
-    ok = (id_rate >= 0.999 and nrmse is not None and nrmse <= 0.02 and bias is not None and abs(bias) <= 0.01)
-    return ok, {"interior_id_match": id_rate, "interior_rgb_nrmse": nrmse, "luminance_bias": bias, "passed": ok}
+    full_id_match = (align["total_pixels"] - align["full_mismatch_count"]) / max(align["total_pixels"], 1)
+    ok = (
+        id_rate >= 0.999
+        and align["full_mismatch_count"] <= max(4, int(0.005 * align["total_pixels"]))
+        and full_nrmse is not None
+        and full_nrmse <= 0.02
+        and full_bias is not None
+        and abs(full_bias) <= 0.01
+    )
+    return ok, {
+        "full_id_match": full_id_match,
+        "interior_id_match": id_rate,
+        "full_rgb_nrmse": full_nrmse,
+        "full_luminance_bias": full_bias,
+        "interior_rgb_nrmse": int_nrmse,
+        "interior_luminance_bias": int_bias,
+        "passed": ok,
+    }
 
 
 def run_corrupt_capture_self_check(out_root: pathlib.Path) -> tuple[bool, str]:
@@ -231,7 +278,7 @@ def run_corrupt_capture_self_check(out_root: pathlib.Path) -> tuple[bool, str]:
     raw[0] ^= 0xFF
     target.write_bytes(bytes(raw))
 
-    _, rc = evaluate_root(tmp, tmp / "_report", profile="smoke", quiet=True)
+    _, rc = evaluate_root(tmp, tmp / "_report", profile="partial", quiet=True)
     shutil.rmtree(tmp, ignore_errors=True)
     if rc != 2:
         return False, f"Corrupt-capture negative check returned rc={rc}, expected 2"
@@ -239,7 +286,7 @@ def run_corrupt_capture_self_check(out_root: pathlib.Path) -> tuple[bool, str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Orchestrate GI Algorithm Reference smoke or full runs (Spec 0371)")
+    parser = argparse.ArgumentParser(description="Orchestrate GI Algorithm Reference smoke or full runs (Spec 0371/0374)")
     parser.add_argument("--build-dir", required=True, help="CMake build directory containing atlantis_gi_reference/capture")
     parser.add_argument("--config", default="", help="Multi-config subdirectory (e.g. Release, Debug; '' on single-config Linux)")
     parser.add_argument("--profile", choices=["smoke", "full"], default="smoke", help="Execution profile")
@@ -250,26 +297,56 @@ def main() -> int:
     parser.add_argument("--cases", default=None, help="Optional comma-separated case filter (forces profile=partial)")
     parser.add_argument("--baseline", default=None, help="Optional approved summary.json baseline path")
     parser.add_argument("--require-baseline", action="store_true", help="Exit 3 if baseline missing or incompatible")
-    parser.add_argument("--out", required=True, help="Output root directory")
+    parser.add_argument("--out", required=True, help="Empty or new output root directory")
     args = parser.parse_args()
 
     out_root = pathlib.Path(args.out).resolve()
+    if out_root.exists():
+        if not out_root.is_dir():
+            print(f"run.py error: --out is not a directory: {out_root}", file=sys.stderr)
+            return 2
+        if any(out_root.iterdir()):
+            print(f"run.py error: --out directory must be empty to prevent stale-artifact contamination: {out_root}", file=sys.stderr)
+            return 2
+
+    if args.width <= 0 or args.height <= 0 or args.width * args.height > 67_108_864:
+        print(f"run.py error: invalid dimensions {args.width}x{args.height}", file=sys.stderr)
+        return 2
+    if args.max_spp <= 0 or args.threads < 0:
+        print("run.py error: --max-spp must be > 0 and --threads >= 0", file=sys.stderr)
+        return 2
+
+    case_filter: set[str] | None = None
+    if args.cases is not None:
+        if args.profile == "smoke":
+            print("run.py error: --cases is only supported with --profile full", file=sys.stderr)
+            return 2
+        tokens = [c.strip() for c in args.cases.split(",") if c.strip()]
+        if not tokens:
+            print("run.py error: --cases list is empty", file=sys.stderr)
+            return 2
+        unknown = sorted(set(tokens) - VALID_CASE_TOKENS)
+        if unknown:
+            print(f"run.py error: unknown --cases token(s): {unknown}. Valid: {sorted(VALID_CASE_TOKENS)}", file=sys.stderr)
+            return 2
+        case_filter = set(tokens)
+
     out_root.mkdir(parents=True, exist_ok=True)
     build_dir = pathlib.Path(args.build_dir).resolve()
     git_sha = detect_git_sha()
     run_id = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    effective_profile = "partial" if args.cases else args.profile
-    case_filter = {c.strip() for c in args.cases.split(",") if c.strip()} if args.cases else None
+    effective_profile = "partial" if case_filter is not None else args.profile
 
     records: list[dict[str, Any]] = []
-    external_failures: list[str] = []
+    data_failures: list[str] = []
+    invariant_failures: list[str] = []
     extra_checks: dict[str, Any] = {}
 
     ref_bin = resolve_binary(build_dir, args.config, "atlantis_gi_reference")
     cap_bin = resolve_binary(build_dir, args.config, "atlantis_gi_capture")
     if ref_bin is None or cap_bin is None:
         msg = f"Missing GI reference binaries under {build_dir} (config='{args.config}'): ref={ref_bin}, cap={cap_bin}"
-        external_failures.append(msg)
+        data_failures.append(msg)
         print(f"run.py error: {msg}", file=sys.stderr)
         repro = {
             "run_id": run_id,
@@ -278,22 +355,53 @@ def main() -> int:
             "build_dir": str(build_dir),
             "config": args.config,
             "commands": records,
-            "errors": external_failures,
+            "errors": data_failures,
         }
         (out_root / "repro.json").write_text(json.dumps(repro, indent=2) + "\n", encoding="utf-8")
-        evaluate_root(out_root, out_root, profile=effective_profile, run_id=run_id, revision=git_sha, external_failures=external_failures)
+        evaluate_root(out_root, out_root, profile=effective_profile, run_id=run_id, revision=git_sha, external_failures=data_failures)
         return 2
 
     def run_capture(label: str, cap_args: list[str]) -> bool:
         argv = [str(cap_bin), *cap_args, "--git-sha", git_sha, "--out", str(out_root)]
         rc, _, err = run_cmd(argv, records, label)
-        if rc != 0:
-            external_failures.append(f"{label} failed (rc={rc}): {err.strip()}")
-            return False
-        return True
+        if rc == 0:
+            return True
+        msg = f"{label} failed (rc={rc}): {err.strip()}"
+        if rc == 1:
+            invariant_failures.append(msg)
+        else:
+            data_failures.append(msg)
+        return False
+
+    run_manifest: dict[str, Any] = {
+        "schema": RUN_MANIFEST_SCHEMA,
+        "run_id": run_id,
+        "revision": git_sha,
+        "profile": effective_profile,
+        "requested_profile": args.profile,
+        "cases": [],
+        "controls": [],
+        "t90": [],
+    }
 
     if args.profile == "smoke":
-        # 1. Cornell front 80x60: 32 spp analytic ref + alignment + W-ROMA & S-ADAPT (8 frames, diagnostics).
+        run_manifest["cases"].append(
+            {
+                "case": "cornell",
+                "camera": "front",
+                "seeds": 1,
+                "alignment": True,
+                "variants": {
+                    "W-ROMA": {"frames": [8], "diagnostics": True},
+                    "S-ADAPT": {"frames": [8], "diagnostics": True},
+                },
+            }
+        )
+        run_manifest["controls"].append(
+            {"kind": "zero_light", "case": "cornell_black_smoke", "camera": "front", "variant": "W-ROMA"}
+        )
+        (out_root / "run_manifest.json").write_text(json.dumps(run_manifest, indent=2) + "\n", encoding="utf-8")
+
         rc, _, err = run_cmd(
             [
                 str(ref_bin), "--scene", "cornell", "--camera", "front", "--backend", "analytic",
@@ -303,7 +411,7 @@ def main() -> int:
             records, "smoke:ref:cornell/front",
         )
         if rc != 0:
-            external_failures.append(f"smoke ref cornell/front failed (rc={rc}): {err.strip()}")
+            data_failures.append(f"smoke ref cornell/front failed (rc={rc}): {err.strip()}")
         run_capture("smoke:align:cornell/front", ["--scene", "cornell", "--camera", "front", "--width", str(args.width), "--height", str(args.height), "--alignment-only"])
         for v in ("W-ROMA", "S-ADAPT"):
             run_capture(
@@ -311,13 +419,11 @@ def main() -> int:
                 ["--scene", "cornell", "--camera", "front", "--variant", v, "--width", str(args.width), "--height", str(args.height), "--frames", "8", "--capture-frames", "8", "--diagnostics"],
             )
 
-        # 2. Pure-CPU BVH cross-check sample (40x30).
         bvh_ok, bvh_info = run_bvh_smoke_crosscheck(ref_bin, out_root, args.threads, git_sha, records)
         extra_checks["bvh_smoke_crosscheck"] = bvh_info
         if not bvh_ok:
-            external_failures.append(f"BVH smoke cross-check failed: {bvh_info}")
+            invariant_failures.append(f"BVH smoke cross-check failed: {bvh_info}")
 
-        # 3. Zero-light black control (40x30).
         rc_z, _, err_z = run_cmd(
             [
                 str(ref_bin), "--scene", "cornell", "--case", "cornell_black_smoke", "--camera", "front",
@@ -327,21 +433,19 @@ def main() -> int:
             records, "smoke:ref:cornell_black_smoke",
         )
         if rc_z != 0:
-            external_failures.append(f"smoke black ref failed (rc={rc_z}): {err_z.strip()}")
+            data_failures.append(f"smoke black ref failed (rc={rc_z}): {err_z.strip()}")
         run_capture(
             "smoke:gpu:cornell_black_smoke",
             ["--scene", "cornell", "--case", "cornell_black_smoke", "--camera", "front", "--variant", "W-ROMA",
              "--width", "40", "--height", "30", "--frames", "4", "--capture-frames", "4", "--light-scale", "0"],
         )
 
-        # 4. Corrupt-capture negative self-check.
         corr_ok, corr_msg = run_corrupt_capture_self_check(out_root)
         extra_checks["corrupt_capture_check"] = {"passed": corr_ok, "detail": corr_msg}
         if not corr_ok:
-            external_failures.append(corr_msg)
+            invariant_failures.append(corr_msg)
 
     else:
-        # FULL profile: 5 scenes + controls + T90 step response.
         planned = [
             ("cornell", "front", ["--scene", "cornell", "--camera", "front", "--backend", "analytic", "--width", str(args.width), "--height", str(args.height)],
              ["--scene", "cornell", "--camera", "front"], ["W-DDA", "W-ROMA", "S-ROMA", "S-ADAPT"], 1024),
@@ -355,12 +459,47 @@ def main() -> int:
              ["--scene-guid", PBR_MATERIAL_DEMO_GUID, "--case", "pbr_material_demo", "--camera", "active"], ["W-ROMA", "S-ADAPT"], 2048),
         ]
 
-        for case_name, cam_name, ref_args, cap_base, variants, start_spp in planned:
-            if case_filter is not None and case_name not in case_filter and f"{case_name}/{cam_name}" not in case_filter:
-                continue
+        selected_cases: list[tuple[str, str, list[str], list[str], list[str], int]] = []
+        for entry in planned:
+            case_name, cam_name = entry[0], entry[1]
+            if case_filter is None or case_name in case_filter or f"{case_name}/{cam_name}" in case_filter:
+                selected_cases.append(entry)
+
+        want_controls = case_filter is None or "controls" in case_filter
+        # If --cases controls was requested without cornell/front, auto-add paired 1x anchor (W-ROMA & S-ADAPT) (P1-6, P1-7).
+        has_cornell_front = any(c[0] == "cornell" and c[1] == "front" for c in selected_cases)
+        if want_controls and not has_cornell_front:
+            selected_cases.insert(
+                0,
+                ("cornell", "front", ["--scene", "cornell", "--camera", "front", "--backend", "analytic", "--width", str(args.width), "--height", str(args.height)],
+                 ["--scene", "cornell", "--camera", "front"], ["W-ROMA", "S-ADAPT"], 1024),
+            )
+
+        for case_name, cam_name, _, _, variants, _ in selected_cases:
+            run_manifest["cases"].append(
+                {
+                    "case": case_name,
+                    "camera": cam_name,
+                    "seeds": 2,
+                    "alignment": True,
+                    "variants": {v: {"frames": FULL_CAPTURE_FRAMES, "diagnostics": True} for v in variants},
+                }
+            )
+        if want_controls:
+            run_manifest["controls"].extend(
+                [
+                    {"kind": "zero_light", "case": "cornell_light0", "camera": "front", "variant": "W-ROMA"},
+                    {"kind": "light_scale_2x", "case": "cornell_light2", "camera": "front", "variant": "W-ROMA"},
+                    {"kind": "constant_field", "case": "cornell_const_field", "camera": "front", "variant": "W-ROMA"},
+                ]
+            )
+            run_manifest["t90"].append({"case": "cornell_light_step", "camera": "front", "variant": "S-ADAPT"})
+        (out_root / "run_manifest.json").write_text(json.dumps(run_manifest, indent=2) + "\n", encoding="utf-8")
+
+        for case_name, cam_name, ref_args, cap_base, variants, start_spp in selected_cases:
             run_dual_seed_adaptive_ref(
                 ref_bin, ref_args, out_root, case_name, cam_name,
-                min(start_spp, args.max_spp), args.max_spp, args.threads, git_sha, records, external_failures,
+                min(start_spp, args.max_spp), args.max_spp, args.threads, git_sha, records, data_failures, invariant_failures,
             )
             run_capture(
                 f"full:align:{case_name}/{cam_name}",
@@ -375,8 +514,7 @@ def main() -> int:
                     ],
                 )
 
-        if case_filter is None or "controls" in case_filter:
-            # Zero-light control (0x)
+        if want_controls:
             rc, _, err = run_cmd(
                 [str(ref_bin), "--scene", "cornell", "--case", "cornell_light0", "--camera", "front", "--backend", "analytic",
                  "--width", str(args.width), "--height", str(args.height), "--spp", "16", "--seed", str(SEED_A),
@@ -384,11 +522,11 @@ def main() -> int:
                 records, "full:ctrl:light0:ref",
             )
             if rc != 0:
-                external_failures.append(f"cornell_light0 ref failed: {err.strip()}")
+                data_failures.append(f"cornell_light0 ref failed (rc={rc}): {err.strip()}")
             run_capture("full:ctrl:light0:gpu", ["--scene", "cornell", "--case", "cornell_light0", "--camera", "front", "--variant", "W-ROMA",
                                                   "--width", str(args.width), "--height", str(args.height), "--frames", "8", "--capture-frames", "8", "--light-scale", "0"])
 
-            # 2x light-scale control
+            # 2x light-scale control matched to cornell/front W-ROMA f0032 (P1-6).
             rc, _, err = run_cmd(
                 [str(ref_bin), "--scene", "cornell", "--case", "cornell_light2", "--camera", "front", "--backend", "analytic",
                  "--width", str(args.width), "--height", str(args.height), "--spp", "512", "--seed", str(SEED_A),
@@ -396,11 +534,10 @@ def main() -> int:
                 records, "full:ctrl:light2:ref",
             )
             if rc != 0:
-                external_failures.append(f"cornell_light2 ref failed: {err.strip()}")
+                data_failures.append(f"cornell_light2 ref failed (rc={rc}): {err.strip()}")
             run_capture("full:ctrl:light2:gpu", ["--scene", "cornell", "--case", "cornell_light2", "--camera", "front", "--variant", "W-ROMA",
-                                                  "--width", str(args.width), "--height", str(args.height), "--frames", "8", "--capture-frames", "8", "--light-scale", "2"])
+                                                  "--width", str(args.width), "--height", str(args.height), "--frames", "32", "--capture-frames", "32", "--light-scale", "2"])
 
-            # Constant-field control (L0 = 1.75)
             rc, _, err = run_cmd(
                 [str(ref_bin), "--scene", "cornell", "--case", "cornell_const_field", "--camera", "front", "--backend", "analytic",
                  "--width", str(args.width), "--height", str(args.height), "--spp", "16", "--seed", str(SEED_A),
@@ -408,11 +545,10 @@ def main() -> int:
                 records, "full:ctrl:const_field:ref",
             )
             if rc != 0:
-                external_failures.append(f"cornell_const_field ref failed: {err.strip()}")
+                data_failures.append(f"cornell_const_field ref failed (rc={rc}): {err.strip()}")
             run_capture("full:ctrl:const_field:gpu", ["--scene", "cornell", "--case", "cornell_const_field", "--camera", "front", "--variant", "W-ROMA",
                                                        "--width", str(args.width), "--height", str(args.height), "--frames", "8", "--capture-frames", "8", "--constant-field", "1.75"])
 
-            # Standalone T90 light-step experiment (16 dark warmup frames + 32 lit frames)
             rc, _, err = run_cmd(
                 [str(ref_bin), "--scene", "cornell", "--case", "cornell_light_step", "--camera", "front", "--backend", "analytic",
                  "--width", str(args.width), "--height", str(args.height), "--spp", "64", "--seed", str(SEED_A),
@@ -420,7 +556,7 @@ def main() -> int:
                 records, "full:ctrl:t90:ref",
             )
             if rc != 0:
-                external_failures.append(f"cornell_light_step ref failed: {err.strip()}")
+                data_failures.append(f"cornell_light_step ref failed (rc={rc}): {err.strip()}")
             run_capture(
                 "full:ctrl:t90:gpu",
                 ["--scene", "cornell", "--case", "cornell_light_step", "--camera", "front", "--variant", "S-ADAPT",
@@ -448,9 +584,11 @@ def main() -> int:
         profile=effective_profile,
         run_id=run_id,
         revision=git_sha,
+        repro_path=repro_path,
         baseline_path=pathlib.Path(args.baseline) if args.baseline else None,
         require_baseline=args.require_baseline,
-        external_failures=external_failures,
+        external_failures=data_failures,
+        external_invariant_failures=invariant_failures,
     )
     generate_report(out_root / "summary.json", out_root, repro_path=repro_path)
     print(f"GI reference run complete: profile={effective_profile} exit={rc} report={out_root / 'index.html'}")

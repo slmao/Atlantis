@@ -11,6 +11,7 @@
 #include <atlantis/world/scene_instantiation.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -668,6 +669,16 @@ bool loadCatalogReferenceScene(const std::filesystem::path& catalogPath, std::st
       const Vec3d uAxis = Vec3d{m[0], m[1], m[2]}.normalized();
       const Vec3d vAxis = Vec3d{m[4], m[5], m[6]}.normalized();
       const Vec3d nAxis = Vec3d{-m[8], -m[9], -m[10]}.normalized();
+      const Vec3d rad{static_cast<double>(l.light.color.x) * l.light.intensity,
+                      static_cast<double>(l.light.color.y) * l.light.intensity,
+                      static_cast<double>(l.light.color.z) * l.light.intensity};
+      // Filter zero-energy area lights before enforcing the shared GPU/CPU kMaxAreaLights (16) ceiling (P0-1).
+      if (rad.x <= 0.0 && rad.y <= 0.0 && rad.z <= 0.0) continue;
+      if (loaded.triScene.areaLights.size() >= atlantis::renderer::kMaxAreaLights) {
+        outError = "unsupported: scene '" + std::string(sceneGuidStr) + "' has > " +
+                   std::to_string(atlantis::renderer::kMaxAreaLights) + " active area lights";
+        return false;
+      }
       loaded.triScene.areaLights.push_back(TriangleAreaLight{
           .center = {m[12], m[13], m[14]},
           .u = uAxis,
@@ -675,9 +686,7 @@ bool loadCatalogReferenceScene(const std::filesystem::path& catalogPath, std::st
           .normal = nAxis,
           .halfU = 0.5 * static_cast<double>(l.light.areaWidth),
           .halfV = 0.5 * static_cast<double>(l.light.areaHeight),
-          .radiance = {static_cast<double>(l.light.color.x) * l.light.intensity,
-                       static_cast<double>(l.light.color.y) * l.light.intensity,
-                       static_cast<double>(l.light.color.z) * l.light.intensity},
+          .radiance = rad,
           .range = l.light.range > 0.0f ? static_cast<double>(l.light.range) : 1024.0,
           .twoSided = l.light.areaTwoSided,
           .emitterSurfaceId = -1,
@@ -888,6 +897,39 @@ bool loadCatalogReferenceScene(const std::filesystem::path& catalogPath, std::st
   loaded.triangleCount = loaded.triScene.triangles.size();
   loaded.skippedZeroAreaTriangles = loaded.triScene.skippedZeroAreaTriangles;
   outScene = std::move(loaded);
+  return true;
+}
+
+bool convertAreaLightsGpu(std::span<const TriangleAreaLight> areaLights,
+                          std::vector<atlantis::renderer::AreaLightGpu>& outLights, std::string& outError) {
+  outLights.clear();
+  outLights.reserve(std::min<std::size_t>(areaLights.size(), atlantis::renderer::kMaxAreaLights));
+  for (const auto& src : areaLights) {
+    if (src.radiance.x <= 0.0 && src.radiance.y <= 0.0 && src.radiance.z <= 0.0) continue;
+    if (outLights.size() >= atlantis::renderer::kMaxAreaLights) {
+      outError = "Active area light count exceeds GPU kMaxAreaLights (" +
+                 std::to_string(atlantis::renderer::kMaxAreaLights) + ")";
+      outLights.clear();
+      return false;
+    }
+    Vec3d uAxis = src.u;
+    Vec3d vAxis = src.v;
+    if (uAxis.cross(vAxis).dot(src.normal) < 0.0) vAxis = vAxis * -1.0;
+
+    atlantis::renderer::AreaLightGpu l{};
+    l.centerAndHalfW = {static_cast<float>(src.center.x), static_cast<float>(src.center.y),
+                        static_cast<float>(src.center.z), static_cast<float>(src.halfU)};
+    l.rightAndHalfH = {static_cast<float>(uAxis.x), static_cast<float>(uAxis.y), static_cast<float>(uAxis.z),
+                       static_cast<float>(src.halfV)};
+    l.upAndRange = {static_cast<float>(vAxis.x), static_cast<float>(vAxis.y), static_cast<float>(vAxis.z),
+                    static_cast<float>(src.range)};
+    std::uint32_t flags =
+        atlantis::renderer::kAreaLightFlagAffectDirect | atlantis::renderer::kAreaLightFlagAffectGi;
+    if (src.twoSided) flags |= atlantis::renderer::kAreaLightFlagTwoSided;
+    l.colorAndFlags = {static_cast<float>(src.radiance.x), static_cast<float>(src.radiance.y),
+                       static_cast<float>(src.radiance.z), std::bit_cast<float>(flags)};
+    outLights.push_back(l);
+  }
   return true;
 }
 

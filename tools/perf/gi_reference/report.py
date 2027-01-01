@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spec 0371 / ADR 0401: Pure-stdlib PNG & offline HTML report generator decoupled from compare.py metrics."""
+"""Spec 0371/0374 / ADR 0401: Pure-stdlib PNG & offline HTML report generator decoupled from compare.py metrics."""
 from __future__ import annotations
 
 import argparse
@@ -8,6 +8,7 @@ import html
 import json
 import math
 import pathlib
+import shutil
 import struct
 import sys
 import zlib
@@ -43,7 +44,7 @@ def write_png_rgb(path: pathlib.Path, width: int, height: int, rgb: bytes) -> No
     raw = bytearray()
     stride = width * 3
     for y in range(height):
-        raw.append(0)  # Filter type 0 (None)
+        raw.append(0)
         raw.extend(rgb[y * stride : (y + 1) * stride])
 
     def chunk(tag: bytes, payload: bytes) -> bytes:
@@ -186,6 +187,100 @@ def encode_contact_overlay(
     return bytes(out)
 
 
+def _render_frame_maps(
+    summary_dir: pathlib.Path,
+    out_dir: pathlib.Path,
+    gpu_rel: str,
+    case_name: str,
+    camera_name: str,
+    variant: str,
+    frame_num: int,
+    ref_rgb: list[float],
+    ref_mask: bytes,
+    w: int,
+    h: int,
+    shared_w: float,
+    exposure: float,
+    ref_png_rel: str,
+    contact_png_rel: str,
+    ref_sat: float,
+) -> dict[str, Any]:
+    gdir = (summary_dir / gpu_rel).resolve()
+    gm, gerrs = load_manifest(gdir)
+    if gerrs:
+        return {}
+    gpu_gi, e_gi = read_checked_array(gdir, gm, "gi.f32.bin", "f32", 3, SEMANTIC_DIFFUSE)
+    if e_gi or not isinstance(gpu_gi, array.array):
+        return {}
+
+    tag = sanitize_tag(f"{case_name}_{camera_name}_{variant}_f{frame_num}")
+    gpu_png = f"assets/gpu_{tag}.png"
+    g_bytes, g_sat = encode_linear_preview(gpu_gi, ref_mask, w, h, shared_w, exposure)
+    write_png_rgb(out_dir / gpu_png, w, h, g_bytes)
+
+    abs_vals: list[float | None] = [None] * (w * h)
+    signed_vals: list[float | None] = [None] * (w * h)
+    rel_vals: list[float | None] = [None] * (w * h)
+    dark_vals: list[float | None] = [None] * (w * h)
+    for i in range(w * h):
+        if not is_primary_mask(ref_mask[i]):
+            continue
+        rr, rg, rb = ref_rgb[3 * i], ref_rgb[3 * i + 1], ref_rgb[3 * i + 2]
+        gr, gg, gb = float(gpu_gi[3 * i]), float(gpu_gi[3 * i + 1]), float(gpu_gi[3 * i + 2])
+        yr = lum(rr, rg, rb)
+        yg = lum(gr, gg, gb)
+        abs_vals[i] = (abs(gr - rr) + abs(gg - rg) + abs(gb - rb)) / (3.0 * shared_w)
+        signed_vals[i] = (yg - yr) / shared_w
+        rel_vals[i] = abs(yg - yr) / max(yr, 0.01 * shared_w)
+        if yr <= 0.05 * shared_w:
+            dark_vals[i] = max(yg - yr, 0.0) / shared_w
+
+    abs_png = f"assets/abs_{tag}.png"
+    abs_b, abs_sat = encode_scalar_map(abs_vals, w, h, 0.5, diverging=False)
+    write_png_rgb(out_dir / abs_png, w, h, abs_b)
+
+    sig_png = f"assets/signed_{tag}.png"
+    sig_b, sig_sat = encode_scalar_map(signed_vals, w, h, 0.5, diverging=True)
+    write_png_rgb(out_dir / sig_png, w, h, sig_b)
+
+    rel_png = f"assets/rel_{tag}.png"
+    rel_b, rel_sat = encode_scalar_map(rel_vals, w, h, 1.0, diverging=False)
+    write_png_rgb(out_dir / rel_png, w, h, rel_b)
+
+    dark_png = f"assets/dark_{tag}.png"
+    dark_b, dark_sat = encode_scalar_map(dark_vals, w, h, 0.25, diverging=False)
+    write_png_rgb(out_dir / dark_png, w, h, dark_b)
+
+    maps: dict[str, Any] = {
+        "ref": {"src": ref_png_rel, "label": "CPU Reference (shared W)", "range": f"0 .. {shared_w / max(exposure, 1e-6):.5f} lin", "sat": ref_sat},
+        "gpu": {"src": gpu_png, "label": f"GPU {variant} f{frame_num} (shared W)", "range": f"0 .. {shared_w / max(exposure, 1e-6):.5f} lin", "sat": g_sat},
+        "signed": {"src": sig_png, "label": "Signed Luminance (Y_G - Y_R)/W (Blue=dark, Red=bright)", "range": "-0.50W .. +0.50W", "sat": sig_sat},
+        "abs": {"src": abs_png, "label": "Absolute RGB MAE / W", "range": "0 .. 0.50W", "sat": abs_sat},
+        "rel": {"src": rel_png, "label": "Stabilized Relative |Y_G - Y_R| / max(Y_R, 0.01W)", "range": "0 .. 100%", "sat": rel_sat},
+        "dark": {"src": dark_png, "label": "Dark-Region Excess max(Y_G - Y_R, 0)/W on Y_R <= 0.05W", "range": "0 .. 0.25W", "sat": dark_sat},
+        "contact": {"src": contact_png_rel, "label": "Contact Band C (cyan, 2 px radius across surface_id)", "range": "binary overlay", "sat": 0.0},
+    }
+
+    fnames = {f.get("name") for f in gm.get("files", []) if isinstance(f, dict)}
+    if "ws.f32.bin" in fnames:
+        ws_a, e_ws = read_checked_array(gdir, gm, "ws.f32.bin", "f32", 1, "surfel_weight")
+        if not e_ws and isinstance(ws_a, array.array):
+            ws_vals = [float(ws_a[i]) if is_primary_mask(ref_mask[i]) else None for i in range(w * h)]
+            ws_png = f"assets/ws_{tag}.png"
+            ws_b, ws_sat = encode_scalar_map(ws_vals, w, h, 1.0, diverging=False)
+            write_png_rgb(out_dir / ws_png, w, h, ws_b)
+            maps["ws"] = {"src": ws_png, "label": "Surfel Weight (ws)", "range": "0.0 .. 1.0", "sat": ws_sat}
+    if "ww.f32.bin" in fnames:
+        ww_a, e_ww = read_checked_array(gdir, gm, "ww.f32.bin", "f32", 1, "world_probe_weight")
+        if not e_ww and isinstance(ww_a, array.array):
+            ww_vals = [float(ww_a[i]) if is_primary_mask(ref_mask[i]) else None for i in range(w * h)]
+            ww_png = f"assets/ww_{tag}.png"
+            ww_b, ww_sat = encode_scalar_map(ww_vals, w, h, 1.0, diverging=False)
+            write_png_rgb(out_dir / ww_png, w, h, ww_b)
+            maps["ww"] = {"src": ww_png, "label": "World Probe Weight (ww)", "range": "0.0 .. 1.0", "sat": ww_sat}
+    return maps
+
+
 def generate_report(
     summary_path: pathlib.Path,
     out_dir: pathlib.Path,
@@ -196,6 +291,9 @@ def generate_report(
     summary_dir = summary_path.resolve().parent
     out_dir.mkdir(parents=True, exist_ok=True)
     assets_dir = out_dir / "assets"
+    # Clear stale PNG assets before regenerating so missing/corrupt captures never retain old images (P2-4).
+    if assets_dir.exists():
+        shutil.rmtree(assets_dir)
     assets_dir.mkdir(parents=True, exist_ok=True)
 
     repro_data: dict[str, Any] | None = None
@@ -230,87 +328,36 @@ def generate_report(
                 write_png_rgb(out_dir / contact_png_rel, w, h, encode_contact_overlay(ref_rgb, ref_mask, contact, w, h, shared_w, exposure))
                 ref_cache[cam_key] = (ref_rgb, ref_sid, ref_mask, w, h, ref_png_rel, contact_png_rel, ref_sat)
 
-        gpu_rel = arts.get("gpu_dir")
-        maps: dict[str, Any] = {}
-        if cam_key in ref_cache and gpu_rel:
-            ref_rgb, ref_sid, ref_mask, w, h, ref_png_rel, contact_png_rel, ref_sat = ref_cache[cam_key]
-            gdir = (summary_dir / gpu_rel).resolve()
-            gm, gerrs = load_manifest(gdir)
-            if not gerrs:
-                gpu_gi, e_gi = read_checked_array(gdir, gm, "gi.f32.bin", "f32", 3, SEMANTIC_DIFFUSE)
-                if not e_gi and isinstance(gpu_gi, array.array):
-                    tag = sanitize_tag(f"{case_name}_{camera_name}_{variant}_f{row.get('frame', 0)}")
-                    gpu_png = f"assets/gpu_{tag}.png"
-                    g_bytes, g_sat = encode_linear_preview(gpu_gi, ref_mask, w, h, shared_w, exposure)
-                    write_png_rgb(out_dir / gpu_png, w, h, g_bytes)
+        frame_maps: dict[str, dict[str, Any]] = {}
+        final_frame = int(row.get("frame", 0) or 0)
+        if cam_key in ref_cache:
+            ref_rgb, _, ref_mask, w, h, ref_png_rel, contact_png_rel, ref_sat = ref_cache[cam_key]
+            gpu_frame_dirs = arts.get("gpu_frame_dirs")
+            if isinstance(gpu_frame_dirs, dict) and gpu_frame_dirs:
+                for f_str, rel_dir in sorted(gpu_frame_dirs.items(), key=lambda kv: int(kv[0])):
+                    f_i = int(f_str)
+                    m_out = _render_frame_maps(
+                        summary_dir, out_dir, rel_dir, case_name, camera_name, variant, f_i,
+                        ref_rgb, ref_mask, w, h, shared_w, exposure, ref_png_rel, contact_png_rel, ref_sat,
+                    )
+                    if m_out:
+                        frame_maps[str(f_i)] = m_out
+            elif arts.get("gpu_dir"):
+                m_out = _render_frame_maps(
+                    summary_dir, out_dir, arts["gpu_dir"], case_name, camera_name, variant, final_frame,
+                    ref_rgb, ref_mask, w, h, shared_w, exposure, ref_png_rel, contact_png_rel, ref_sat,
+                )
+                if m_out:
+                    frame_maps[str(final_frame)] = m_out
 
-                    abs_vals: list[float | None] = [None] * (w * h)
-                    signed_vals: list[float | None] = [None] * (w * h)
-                    rel_vals: list[float | None] = [None] * (w * h)
-                    dark_vals: list[float | None] = [None] * (w * h)
-                    for i in range(w * h):
-                        if not is_primary_mask(ref_mask[i]):
-                            continue
-                        rr, rg, rb = ref_rgb[3 * i], ref_rgb[3 * i + 1], ref_rgb[3 * i + 2]
-                        gr, gg, gb = float(gpu_gi[3 * i]), float(gpu_gi[3 * i + 1]), float(gpu_gi[3 * i + 2])
-                        yr = lum(rr, rg, rb)
-                        yg = lum(gr, gg, gb)
-                        abs_vals[i] = (abs(gr - rr) + abs(gg - rg) + abs(gb - rb)) / (3.0 * shared_w)
-                        signed_vals[i] = (yg - yr) / shared_w
-                        rel_vals[i] = abs(yg - yr) / max(yr, 0.01 * shared_w)
-                        if yr <= 0.05 * shared_w:
-                            dark_vals[i] = max(yg - yr, 0.0) / shared_w
-
-                    abs_png = f"assets/abs_{tag}.png"
-                    abs_b, abs_sat = encode_scalar_map(abs_vals, w, h, 0.5, diverging=False)
-                    write_png_rgb(out_dir / abs_png, w, h, abs_b)
-
-                    sig_png = f"assets/signed_{tag}.png"
-                    sig_b, sig_sat = encode_scalar_map(signed_vals, w, h, 0.5, diverging=True)
-                    write_png_rgb(out_dir / sig_png, w, h, sig_b)
-
-                    rel_png = f"assets/rel_{tag}.png"
-                    rel_b, rel_sat = encode_scalar_map(rel_vals, w, h, 1.0, diverging=False)
-                    write_png_rgb(out_dir / rel_png, w, h, rel_b)
-
-                    dark_png = f"assets/dark_{tag}.png"
-                    dark_b, dark_sat = encode_scalar_map(dark_vals, w, h, 0.25, diverging=False)
-                    write_png_rgb(out_dir / dark_png, w, h, dark_b)
-
-                    maps = {
-                        "ref": {"src": ref_png_rel, "label": "CPU Reference (shared W)", "range": f"0 .. {shared_w / max(exposure, 1e-6):.5f} lin", "sat": ref_sat},
-                        "gpu": {"src": gpu_png, "label": f"GPU {variant} (shared W)", "range": f"0 .. {shared_w / max(exposure, 1e-6):.5f} lin", "sat": g_sat},
-                        "signed": {"src": sig_png, "label": "Signed Luminance (Y_G - Y_R)/W (Blue=dark, Red=bright)", "range": "-0.50W .. +0.50W", "sat": sig_sat},
-                        "abs": {"src": abs_png, "label": "Absolute RGB MAE / W", "range": "0 .. 0.50W", "sat": abs_sat},
-                        "rel": {"src": rel_png, "label": "Stabilized Relative |Y_G - Y_R| / max(Y_R, 0.01W)", "range": "0 .. 100%", "sat": rel_sat},
-                        "dark": {"src": dark_png, "label": "Dark-Region Excess max(Y_G - Y_R, 0)/W on Y_R <= 0.05W", "range": "0 .. 0.25W", "sat": dark_sat},
-                        "contact": {"src": contact_png_rel, "label": "Contact Band C (cyan, 2 px radius across surface_id)", "range": "binary overlay", "sat": 0.0},
-                    }
-
-                    fnames = {f.get("name") for f in gm.get("files", [])}
-                    if "ws.f32.bin" in fnames:
-                        ws_a, e_ws = read_checked_array(gdir, gm, "ws.f32.bin", "f32", 1, "surfel_weight")
-                        if not e_ws and isinstance(ws_a, array.array):
-                            ws_vals = [float(ws_a[i]) if is_primary_mask(ref_mask[i]) else None for i in range(w * h)]
-                            ws_png = f"assets/ws_{tag}.png"
-                            ws_b, ws_sat = encode_scalar_map(ws_vals, w, h, 1.0, diverging=False)
-                            write_png_rgb(out_dir / ws_png, w, h, ws_b)
-                            maps["ws"] = {"src": ws_png, "label": "Surfel Weight (ws)", "range": "0.0 .. 1.0", "sat": ws_sat}
-                    if "ww.f32.bin" in fnames:
-                        ww_a, e_ww = read_checked_array(gdir, gm, "ww.f32.bin", "f32", 1, "world_probe_weight")
-                        if not e_ww and isinstance(ww_a, array.array):
-                            ww_vals = [float(ww_a[i]) if is_primary_mask(ref_mask[i]) else None for i in range(w * h)]
-                            ww_png = f"assets/ww_{tag}.png"
-                            ww_b, ww_sat = encode_scalar_map(ww_vals, w, h, 1.0, diverging=False)
-                            write_png_rgb(out_dir / ww_png, w, h, ww_b)
-                            maps["ww"] = {"src": ww_png, "label": "World Probe Weight (ww)", "range": "0.0 .. 1.0", "sat": ww_sat}
-
+        default_maps = frame_maps.get(str(final_frame), next(iter(frame_maps.values()), {}))
         visual_rows.append(
             {
                 "case": case_name,
                 "camera": camera_name,
                 "variant": variant,
-                "frame": row.get("frame"),
+                "frame": final_frame,
+                "frames": sorted([int(k) for k in frame_maps.keys()]),
                 "resolution": row.get("resolution"),
                 "white_point_W": shared_w,
                 "metrics": row.get("metrics"),
@@ -318,7 +365,8 @@ def generate_report(
                 "uncertainty": row.get("uncertainty"),
                 "delta_from_prev": row.get("delta_from_prev"),
                 "status": row.get("status"),
-                "maps": maps,
+                "maps": default_maps,
+                "frame_maps": frame_maps,
             }
         )
 
@@ -393,6 +441,7 @@ def generate_report(
   <div class="controls">
     <label>Case / Camera: <select id="sel-case"></select></label>
     <label>Variant: <select id="sel-variant"></select></label>
+    <label>Frame: <select id="sel-frame"></select></label>
     <label>Split: <input id="rng-split" type="range" min="0" max="100" value="50"></label>
     <label>Display Exposure (preview only):
       <select id="sel-exp">
@@ -492,15 +541,28 @@ def generate_report(
   }}
   tbl.innerHTML = th + "</tbody>";
 
-  // Inspector controls
   const selCase = document.getElementById("sel-case");
   const selVar = document.getElementById("sel-variant");
+  const selFrame = document.getElementById("sel-frame");
   const rngSplit = document.getElementById("rng-split");
   const selExp = document.getElementById("sel-exp");
   const caseKeys = [...new Set(rows.map(r => r.case + "/" + r.camera))];
   for (const k of caseKeys) {{
     const opt = document.createElement("option");
     opt.value = k; opt.textContent = k; selCase.appendChild(opt);
+  }}
+  function populateFrames() {{
+    const ck = selCase.value;
+    const vr = selVar.value;
+    const row = rows.find(x => (x.case + "/" + x.camera) === ck && x.variant === vr);
+    selFrame.innerHTML = "";
+    const frames = (row && row.frames && row.frames.length) ? row.frames : (row ? [row.frame] : []);
+    for (const f of frames) {{
+      const opt = document.createElement("option");
+      opt.value = String(f); opt.textContent = "f" + String(f); selFrame.appendChild(opt);
+    }}
+    if (row && frames.length) selFrame.value = String(frames[frames.length - 1]);
+    renderInspector();
   }}
   function populateVariants() {{
     const ck = selCase.value;
@@ -509,7 +571,7 @@ def generate_report(
       const opt = document.createElement("option");
       opt.value = r.variant; opt.textContent = `${{r.variant}} (f${{r.frame}})`; selVar.appendChild(opt);
     }}
-    renderInspector();
+    populateFrames();
   }}
   function updateSplit() {{
     const p = rngSplit.value;
@@ -519,22 +581,29 @@ def generate_report(
   function renderInspector() {{
     const ck = selCase.value;
     const vr = selVar.value;
+    const fr = selFrame.value;
     const row = rows.find(x => (x.case + "/" + x.camera) === ck && x.variant === vr);
     const diag = document.getElementById("diag-cards");
-    diag.innerHTML = "";
-    if (!row || !row.maps || !row.maps.ref) return;
-    const exp = parseFloat(selExp.value || "1");
-    const filt = exp === 1 ? "none" : `brightness(${{exp}})`;
     const rImg = document.getElementById("img-split-ref");
     const gImg = document.getElementById("img-split-gpu");
-    rImg.src = row.maps.ref.src; rImg.style.filter = filt;
-    gImg.src = row.maps.gpu.src; gImg.style.filter = filt;
+    diag.innerHTML = "";
+    const maps = row && ((row.frame_maps && row.frame_maps[fr]) || row.maps);
+    if (!row || !maps || !maps.ref) {{
+      rImg.removeAttribute("src");
+      gImg.removeAttribute("src");
+      document.getElementById("split-caption").textContent = "No rendered visual assets available for this selection.";
+      return;
+    }}
+    const exp = parseFloat(selExp.value || "1");
+    const filt = exp === 1 ? "none" : `brightness(${{exp}})`;
+    rImg.src = maps.ref.src; rImg.style.filter = filt;
+    gImg.src = maps.gpu.src; gImg.style.filter = filt;
     document.getElementById("split-caption").textContent =
-      `Shared W=${{row.white_point_W.toFixed(5)}} | Ref sat=${{fmtPct(row.maps.ref.sat)}} | GPU sat=${{fmtPct(row.maps.gpu.sat)}}`;
+      `Frame f${{fr}} | Shared W=${{row.white_point_W.toFixed(5)}} | Ref sat=${{fmtPct(maps.ref.sat)}} | GPU sat=${{fmtPct(maps.gpu.sat)}}`;
 
     const order = ["signed", "abs", "rel", "dark", "contact", "ws", "ww"];
     for (const key of order) {{
-      const info = row.maps[key];
+      const info = maps[key];
       if (!info) continue;
       const legCls = key === "signed" ? "legend-bar leg-div" : (key === "contact" ? "" : "legend-bar leg-heat");
       const legHtml = legCls ? `<div class="${{legCls}}"></div>` : "";
@@ -545,13 +614,13 @@ def generate_report(
     }}
   }}
   selCase.addEventListener("change", populateVariants);
-  selVar.addEventListener("change", renderInspector);
+  selVar.addEventListener("change", populateFrames);
+  selFrame.addEventListener("change", renderInspector);
   rngSplit.addEventListener("input", updateSplit);
   selExp.addEventListener("change", renderInspector);
   if (caseKeys.length) populateVariants();
   updateSplit();
 
-  // Inline SVG temporal & T90 plots
   function makeSvgLine(title, pts, xKey, yKey, refLines) {{
     if (!pts || !pts.length) return "";
     const W = 420, H = 190, pad = 34;
@@ -597,7 +666,6 @@ def generate_report(
   }}
   document.getElementById("temporal-content").innerHTML = svgHtml || '<div class="note">No multi-frame temporal series present in this profile.</div>';
 
-  // Controls & Failures
   let ctrlHtml = "";
   if ((s.controls || []).length) {{
     ctrlHtml += "<ul>" + s.controls.map(c => `<li><code>${{c.kind}}</code> (${{c.case}} / ${{c.variant}}): <code>${{c.status}}</code></li>`).join("") + "</ul>";

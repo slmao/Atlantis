@@ -78,6 +78,11 @@ inline constexpr const char* kPbrMaterialDemoSceneGuid = "780ac134-4b99-423c-a89
                                              double partitionThickness, const std::filesystem::path& catalogPath,
                                              LoadedReferenceScene& outScene, std::string& outError);
 
+// Filters active area lights (radiance > 0) and packs up to kMaxAreaLights (16); returns false on overflow (P0-1).
+[[nodiscard]] bool convertAreaLightsGpu(std::span<const TriangleAreaLight> areaLights,
+                                        std::vector<atlantis::renderer::AreaLightGpu>& outLights,
+                                        std::string& outError);
+
 // Loads a cooked catalog scene by GUID purely on CPU (zero Vulkan Device init), enforcing representative_lambert_v1.
 [[nodiscard]] bool loadCatalogReferenceScene(const std::filesystem::path& catalogPath, std::string_view sceneGuidStr,
                                              std::string_view caseNameOverride, std::string_view cameraName, int width,

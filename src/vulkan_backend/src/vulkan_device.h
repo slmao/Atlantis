@@ -172,6 +172,10 @@ class VulkanDevice final : public atlantis::rhi::Device {
   [[nodiscard]] bool hasTextureCompressionBc() const noexcept { return textureCompressionBcEnabled_; }
   [[nodiscard]] bool hasTextureCompressionAstcLdr() const noexcept { return textureCompressionAstcLdrEnabled_; }
 
+  // Spec 0374 / ADR 0404: read-only physical device & driver provenance.
+  void setDeviceInfo(atlantis::rhi::DeviceInfo info) { deviceInfo_ = std::move(info); }
+  [[nodiscard]] atlantis::rhi::DeviceInfo deviceInfo() const override { return deviceInfo_; }
+
   // Spec 0256 / ADR 0294: single-queue compute pipeline, capability query, and target-free submit.
   void setComputeCapabilities(atlantis::rhi::ComputeCapabilities caps) noexcept { computeCapabilities_ = caps; }
   [[nodiscard]] atlantis::rhi::ComputeCapabilities computeCapabilities() const noexcept override {
@@ -321,6 +325,7 @@ class VulkanDevice final : public atlantis::rhi::Device {
   // outside vulkan_pipeline.*/vulkan_device.*.
   std::array<DescriptorPoolEntry, kMaxDescriptorPoolCount> descriptorPools_{};
   std::size_t descriptorPoolCount_ = 0;
+  atlantis::rhi::DeviceInfo deviceInfo_{};
   atlantis::rhi::ComputeCapabilities computeCapabilities_{};
   bool presentationEnabled_ = true;
   bool textureCompressionBcEnabled_ = false;

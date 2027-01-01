@@ -42,7 +42,7 @@ Vec3d evaluateAreaLightGrid4(const TriangleBvh& bvh, const TriangleAreaLight& l,
       const double su = ((sx + 0.5) / kGrid * 2.0 - 1.0) * l.halfU;
       const double sv = ((sy + 0.5) / kGrid * 2.0 - 1.0) * l.halfV;
       const Vec3d lp = l.center + l.u * su + l.v * sv;
-      const Vec3d toLight = lp - origin;
+      const Vec3d toLight = lp - p;
       const double distSq = toLight.lengthSq();
       if (distSq <= 1e-10) continue;
       const double dist = std::sqrt(distSq);
@@ -51,8 +51,13 @@ Vec3d evaluateAreaLightGrid4(const TriangleBvh& bvh, const TriangleAreaLight& l,
       const double rawCosEmit = l.normal.dot(wi * -1.0);
       const double cosEmit = l.twoSided ? std::abs(rawCosEmit) : rawCosEmit;
       if (cosRecv <= 0.0 || cosEmit <= 0.0) continue;
-      const double tMax = dist - std::max(1e-4, 1e-4 * dist);
-      if (tMax > 0.0 && bvh.occluded(origin, wi, 0.0, tMax)) continue;
+      const Vec3d shadowVec = lp - origin;
+      const double shadowDist = shadowVec.length();
+      if (shadowDist > 1e-9) {
+        const Vec3d shadowDir = shadowVec * (1.0 / shadowDist);
+        const double tMax = shadowDist * (1.0 - 1e-7) - 1e-9;
+        if (tMax > 0.0 && bvh.occluded(origin, shadowDir, 0.0, tMax)) continue;
+      }
       const double form = (cosRecv * cosEmit / distSq) * dArea * wRange;
       irr = irr + l.radiance * form;
     }
@@ -70,7 +75,7 @@ Vec3d evaluateAreaLightMcSample(const TriangleBvh& bvh, const TriangleAreaLight&
   const double su = (2.0 * u01 - 1.0) * l.halfU;
   const double sv = (2.0 * v01 - 1.0) * l.halfV;
   const Vec3d lp = l.center + l.u * su + l.v * sv;
-  const Vec3d toLight = lp - origin;
+  const Vec3d toLight = lp - p;
   const double distSq = toLight.lengthSq();
   if (distSq <= 1e-10) return {};
   const double dist = std::sqrt(distSq);
@@ -79,8 +84,13 @@ Vec3d evaluateAreaLightMcSample(const TriangleBvh& bvh, const TriangleAreaLight&
   const double rawCosEmit = l.normal.dot(wi * -1.0);
   const double cosEmit = l.twoSided ? std::abs(rawCosEmit) : rawCosEmit;
   if (cosRecv <= 0.0 || cosEmit <= 0.0) return {};
-  const double tMax = dist - std::max(1e-4, 1e-4 * dist);
-  if (tMax > 0.0 && bvh.occluded(origin, wi, 0.0, tMax)) return {};
+  const Vec3d shadowVec = lp - origin;
+  const double shadowDist = shadowVec.length();
+  if (shadowDist > 1e-9) {
+    const Vec3d shadowDir = shadowVec * (1.0 / shadowDist);
+    const double tMax = shadowDist * (1.0 - 1e-7) - 1e-9;
+    if (tMax > 0.0 && bvh.occluded(origin, shadowDir, 0.0, tMax)) return {};
+  }
   // pA = 1 / area => irradiance sample = Le * cosRecv * cosEmit * wRange * area / distSq.
   return l.radiance * ((cosRecv * cosEmit * wRange * area) / distSq);
 }
@@ -102,7 +112,7 @@ Vec3d evaluateNonAreaDirectIrradiance(const TriangleBvh& bvh, const TriangleScen
 
   for (const auto& pl : scene.pointLights) {
     if (pl.intensity <= 0.0 || pl.range <= 1e-6) continue;
-    const Vec3d toLight = pl.position - origin;
+    const Vec3d toLight = pl.position - p;
     const double dist = toLight.length();
     if (dist <= 1e-6 || dist >= pl.range) continue;
     const Vec3d wi = toLight * (1.0 / dist);
@@ -111,8 +121,13 @@ Vec3d evaluateNonAreaDirectIrradiance(const TriangleBvh& bvh, const TriangleScen
     // Match light_surfaces.comp.slang linear point-light attenuation max(1 - d / range, 0).
     const double atten = std::clamp(1.0 - dist / pl.range, 0.0, 1.0);
     if (atten <= 0.0) continue;
-    const double tMax = dist - std::max(1e-4, 1e-4 * dist);
-    if (tMax > 0.0 && bvh.occluded(origin, wi, 0.0, tMax)) continue;
+    const Vec3d shadowVec = pl.position - origin;
+    const double shadowDist = shadowVec.length();
+    if (shadowDist > 1e-9) {
+      const Vec3d shadowDir = shadowVec * (1.0 / shadowDist);
+      const double tMax = shadowDist * (1.0 - 1e-7) - 1e-9;
+      if (tMax > 0.0 && bvh.occluded(origin, shadowDir, 0.0, tMax)) continue;
+    }
     irr = irr + pl.color * (pl.intensity * atten * cosRecv);
   }
   return irr;
@@ -301,6 +316,7 @@ bool renderTriangleSingleBounceReference(const TriangleBvh& bvh, const TriangleS
   const int tilesY = (height + kTile - 1) / kTile;
   const int totalTiles = tilesX * tilesY;
 
+  std::vector<std::uint8_t> pureMetalFlags(pixelCount, 0U);
   auto renderTile = [&](int tileIdx) {
     const int ty = tileIdx / tilesX;
     const int tx = tileIdx % tilesX;
@@ -348,6 +364,7 @@ bool renderTriangleSingleBounceReference(const TriangleBvh& bvh, const TriangleS
 
         if (mat.pureMetal || (!primary.frontFace && !primary.doubleSided)) {
           out.mask[idx] = kMaskSolidHit;  // Occluder only, excluded from diffuse primary mask M.
+          if (mat.pureMetal) pureMetalFlags[idx] = 1U;
           continue;
         }
 
@@ -382,7 +399,10 @@ bool renderTriangleSingleBounceReference(const TriangleBvh& bvh, const TriangleS
             areaV = rand01();
           }
 
-          const TriangleHit bounce = bvh.closestHit(bounceOrigin, wi, 0.0, std::numeric_limits<double>::infinity());
+          // Match analytic CornellScene::intersect secondary tMin = 1e-6 to avoid corner-crease mismatch (P1-3).
+          constexpr double kSecondaryRayTMin = 1e-6;
+          const TriangleHit bounce =
+              bvh.closestHit(bounceOrigin, wi, kSecondaryRayTMin, std::numeric_limits<double>::infinity());
           if (!bounce.hit()) continue;
           // Single-sided back-face hit blocks without emitting; double-sided flips normal toward ray.
           if (!bounce.frontFace && !bounce.doubleSided) continue;
@@ -449,7 +469,7 @@ bool renderTriangleSingleBounceReference(const TriangleBvh& bvh, const TriangleS
     if (isPrimaryScoredMask(out.mask[i])) {
       ++out.primaryMaskPixels;
       sumY += luminanceRgb(out.giRgb[i * 3U + 0U], out.giRgb[i * 3U + 1U], out.giRgb[i * 3U + 2U]);
-    } else if ((out.mask[i] & kMaskSolidHit) != 0U && (out.mask[i] & kMaskEmitter) == 0U) {
+    } else if (pureMetalFlags[i] != 0U) {
       ++out.pureMetalPixels;
     }
   }

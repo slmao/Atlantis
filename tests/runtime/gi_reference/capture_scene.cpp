@@ -275,32 +275,6 @@ bool readbackSurfelMetaHeader(Device& device, Buffer& metaBuf, std::array<std::u
   return true;
 }
 
-std::vector<AreaLightGpu> convertAreaLightsGpu(std::span<const TriangleAreaLight> areaLights) {
-  std::vector<AreaLightGpu> out;
-  out.reserve(std::min<std::size_t>(areaLights.size(), 6U));
-  for (std::size_t i = 0; i < areaLights.size() && i < 6U; ++i) {
-    const auto& src = areaLights[i];
-    if (src.radiance.x <= 0.0 && src.radiance.y <= 0.0 && src.radiance.z <= 0.0) continue;
-    Vec3d uAxis = src.u;
-    Vec3d vAxis = src.v;
-    if (uAxis.cross(vAxis).dot(src.normal) < 0.0) vAxis = vAxis * -1.0;
-
-    AreaLightGpu l{};
-    l.centerAndHalfW = {static_cast<float>(src.center.x), static_cast<float>(src.center.y),
-                        static_cast<float>(src.center.z), static_cast<float>(src.halfU)};
-    l.rightAndHalfH = {static_cast<float>(uAxis.x), static_cast<float>(uAxis.y), static_cast<float>(uAxis.z),
-                       static_cast<float>(src.halfV)};
-    l.upAndRange = {static_cast<float>(vAxis.x), static_cast<float>(vAxis.y), static_cast<float>(vAxis.z),
-                    static_cast<float>(src.range)};
-    std::uint32_t flags = kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi;
-    if (src.twoSided) flags |= kAreaLightFlagTwoSided;
-    l.colorAndFlags = {static_cast<float>(src.radiance.x), static_cast<float>(src.radiance.y),
-                       static_cast<float>(src.radiance.z), std::bit_cast<float>(flags)};
-    out.push_back(l);
-  }
-  return out;
-}
-
 std::string formatFrameDirName(int frame) {
   char buf[16];
   std::snprintf(buf, sizeof(buf), "f%04d", frame);
@@ -421,6 +395,36 @@ bool parseCaptureFrameList(std::string_view spec, int maxFrames, std::vector<int
 }
 
 bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary, std::string& outError) {
+  std::string resolvedCamera = opts.camera;
+  if (!opts.cameraExplicit && !opts.sceneGuid.empty()) {
+    resolvedCamera = "active";
+  }
+  const std::string resolvedCase =
+      !opts.caseName.empty() ? opts.caseName : (!opts.sceneGuid.empty() ? opts.sceneGuid : opts.scene);
+
+  CaptureVariant parsedVariant{};
+  const bool hasValidVariant = parseCaptureVariant(opts.variant, parsedVariant);
+  // Invalidate any stale manifests at planned leaf targets immediately so early failures never leave prior data valid.
+  if (!opts.outRoot.empty() && !resolvedCase.empty() && !resolvedCamera.empty()) {
+    if (opts.alignment || opts.alignmentOnly) {
+      invalidateManifestIfExists(opts.outRoot / resolvedCase / resolvedCamera / "alignment");
+    }
+    if (!opts.alignmentOnly && hasValidVariant) {
+      const std::string vStr(captureVariantName(parsedVariant));
+      if (opts.captureFrames.empty() && opts.frames > 0) {
+        invalidateManifestIfExists(opts.outRoot / resolvedCase / resolvedCamera / "gpu" / vStr /
+                                   formatFrameDirName(opts.frames));
+      } else {
+        for (int f : opts.captureFrames) {
+          if (f > 0) {
+            invalidateManifestIfExists(opts.outRoot / resolvedCase / resolvedCamera / "gpu" / vStr /
+                                       formatFrameDirName(f));
+          }
+        }
+      }
+    }
+  }
+
   if (opts.sceneExplicit && !opts.sceneGuid.empty()) {
     outError = "--scene and --scene-guid are mutually exclusive";
     return false;
@@ -429,12 +433,18 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     outError = "Unsupported --sequence '" + opts.sequence + "' (expected 'static' or 'light-step')";
     return false;
   }
-  if (opts.width <= 0 || opts.height <= 0 || opts.frames <= 0) {
-    outError = "width, height, and frames must all be positive";
+  if (opts.width <= 0 || opts.height <= 0 || opts.frames <= 0 ||
+      static_cast<std::uint64_t>(opts.width) * static_cast<std::uint64_t>(opts.height) > 67'108'864ULL) {
+    outError = "width, height, and frames must be positive and width*height <= 64M pixels";
     return false;
   }
   if (!std::isfinite(opts.lightScale) || opts.lightScale < 0.0) {
     outError = "light-scale must be finite and >= 0";
+    return false;
+  }
+  if (opts.constantFieldOverride.has_value() &&
+      (!std::isfinite(*opts.constantFieldOverride) || *opts.constantFieldOverride < 0.0f)) {
+    outError = "constant-field override must be finite and >= 0";
     return false;
   }
   if (opts.outRoot.empty()) {
@@ -442,8 +452,8 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     return false;
   }
 
-  CaptureVariant variant{};
-  if (!opts.alignmentOnly && !parseCaptureVariant(opts.variant, variant)) {
+  CaptureVariant variant = parsedVariant;
+  if (!opts.alignmentOnly && !hasValidVariant) {
     outError = "Unsupported --variant '" + opts.variant + "'";
     return false;
   }
@@ -459,11 +469,6 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
   std::sort(captureFrames.begin(), captureFrames.end());
   captureFrames.erase(std::unique(captureFrames.begin(), captureFrames.end()), captureFrames.end());
 
-  std::string resolvedCamera = opts.camera;
-  if (!opts.cameraExplicit && !opts.sceneGuid.empty()) {
-    resolvedCamera = "active";
-  }
-
   // Load and validate the shared ReferenceScene on CPU BEFORE creating any Vulkan Device.
   LoadedReferenceScene loaded{};
   if (!opts.sceneGuid.empty()) {
@@ -475,6 +480,22 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     if (!loadBuiltInReferenceScene(opts.scene, opts.caseName, resolvedCamera, opts.width, opts.height, opts.lightScale,
                                    opts.partitionThickness, opts.catalogPath, loaded, outError)) {
       return false;
+    }
+  }
+
+  // Validate area-light GPU capacity up front before allocating Vulkan resources (P0-1).
+  std::vector<AreaLightGpu> fullAreaLights;
+  if (!convertAreaLightsGpu(loaded.triScene.areaLights, fullAreaLights, outError)) {
+    return false;
+  }
+  // Guard RGBA16F exact integer encoding limit (0..2048) for unlit alignment surface_id pass (P2-3).
+  if (opts.alignment || opts.alignmentOnly) {
+    for (const auto& surf : loaded.surfaces) {
+      if (surf.surfaceId < 0 || surf.surfaceId + 1 > 2048) {
+        outError = "Surface ID " + std::to_string(surf.surfaceId) +
+                   " exceeds RGBA16F exact integer encoding ceiling (surface_id + 1 <= 2048)";
+        return false;
+      }
     }
   }
 
@@ -501,6 +522,11 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     return false;
   }
   Device& gpu = *devRes.value();
+  const DeviceInfo devInfo = gpu.deviceInfo();
+  if (devInfo.gpuName.empty() || devInfo.driverInfo.empty()) {
+    outError = "Vulkan device returned empty DeviceInfo provenance (gpuName/driverInfo required by ADR 0404)";
+    return false;
+  }
 
   auto pipeRes = SceneRenderPipeline::create(gpu, shaders, false);
   if (pipeRes.isErr()) {
@@ -760,6 +786,10 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     }
 
     const std::filesystem::path alignDir = opts.outRoot / loaded.caseName / loaded.cameraName / "alignment";
+    StagedBundleDir stagedAlign;
+    if (!stagedAlign.begin(alignDir, outError)) return false;
+    const std::filesystem::path& alignWriteDir = stagedAlign.stagingPath();
+
     CaptureManifest aMan{};
     aMan.input = loaded.inputIdentity;
     aMan.inputId = loaded.inputId;
@@ -769,16 +799,19 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     aMan.generation.platform = detectPlatform();
     aMan.generation.compiler = detectCompiler();
     aMan.generation.backend = "vulkan_deferred_unlit_id";
+    aMan.generation.gpuName = devInfo.gpuName;
+    aMan.generation.driverInfo = devInfo.driverInfo;
     aMan.generation.lightShadowPairing = "none";
     aMan.generation.primarySemantic = std::string(kSemanticSurfaceId);
     aMan.alignment = diff;
 
     CaptureFileEntry fe{};
-    if (!writeInt32Array(alignDir / "surface_id.i32.bin", gpuIds, fe, kSemanticSurfaceId, outError)) return false;
+    if (!writeInt32Array(alignWriteDir / "surface_id.i32.bin", gpuIds, fe, kSemanticSurfaceId, outError)) return false;
     aMan.files.push_back(fe);
-    if (!writeUint8Array(alignDir / "id_diff.u8.bin", diffImg, fe, "alignment_id_diff", outError)) return false;
+    if (!writeUint8Array(alignWriteDir / "id_diff.u8.bin", diffImg, fe, "alignment_id_diff", outError)) return false;
     aMan.files.push_back(fe);
-    if (!writeManifestAtomic(alignDir, aMan, outError, loaded.triScene.regionIds)) return false;
+    if (!writeManifestAtomic(alignWriteDir, aMan, outError, loaded.triScene.regionIds)) return false;
+    if (!stagedAlign.commit(outError)) return false;
 
     summary.alignmentReport = diff;
     summary.lastOutputDir = alignDir;
@@ -811,7 +844,12 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
   const bool cosineSupp = (variant == CaptureVariant::SAdapt);
   const float constOverride = opts.constantFieldOverride.value_or(-1.0f);
 
-  const std::vector<AreaLightGpu> fullAreaLights = convertAreaLightsGpu(loaded.triScene.areaLights);
+  struct CapturedFrame {
+    int frame = 0;
+    std::vector<std::array<float, 4>> rgba;
+    std::uint32_t activeSurfels = 0;
+    std::uint32_t surfelOverflow = 0;
+  };
 
   struct ReplayStats {
     std::uint32_t activeSurfels = 0;
@@ -822,8 +860,7 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
   };
 
   auto runFreshSequence = [&](int stopFrame, const std::set<int>& readFrames, WorldProbeDebugMode finalReadMode,
-                              std::vector<std::pair<int, std::vector<std::array<float, 4>>>>& captured,
-                              ReplayStats& stats) -> bool {
+                              std::vector<CapturedFrame>& captured, ReplayStats& stats) -> bool {
     SceneRenderView view;
     pipeline.ensureLiveAttachments(view, ext, false, RenderPath::Deferred, true);
     bool materialsAdded = true;
@@ -924,29 +961,41 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
       }
       pipeline.commitLiveView(view, prep, true);
 
-      if (readFrames.count(f) > 0U) {
+      const bool needReadFrame = (readFrames.count(f) > 0U);
+      const bool needFinalStats = (f == stopFrame);
+      std::uint32_t frameActiveSurfels = 0U;
+      std::uint32_t frameSurfelOverflow = 0U;
+      if ((needReadFrame || needFinalStats) && pw.surfelEnabled && pw.surfelMetaBuffer) {
+        std::array<std::uint32_t, 16> meta{};
+        if (!readbackSurfelMetaHeader(gpu, *pw.surfelMetaBuffer, meta, outError)) {
+          view.retire();
+          return false;
+        }
+        frameActiveSurfels = meta[5];
+        frameSurfelOverflow = meta[12];
+      }
+
+      if (needReadFrame) {
         std::vector<std::array<float, 4>> hdrRgba;
         if (!readbackLinearHdr(gpu, *rbPipe.value(), *view.hdrColorTarget, *view.deferredLive.sampler, ext, hdrRgba,
                                outError)) {
           view.retire();
           return false;
         }
-        captured.emplace_back(f, std::move(hdrRgba));
+        captured.push_back(CapturedFrame{
+            .frame = f,
+            .rgba = std::move(hdrRgba),
+            .activeSurfels = frameActiveSurfels,
+            .surfelOverflow = frameSurfelOverflow,
+        });
       }
 
-      if (f == stopFrame) {
+      if (needFinalStats) {
         stats.probeDims = pw.config.gridDims;
         stats.probeSpacing = pw.config.spacing;
         stats.surfelCapacity = pw.surfelEnabled ? pw.surfelMaxCount : 0U;
-        if (pw.surfelEnabled && pw.surfelMetaBuffer) {
-          std::array<std::uint32_t, 16> meta{};
-          if (!readbackSurfelMetaHeader(gpu, *pw.surfelMetaBuffer, meta, outError)) {
-            view.retire();
-            return false;
-          }
-          stats.activeSurfels = meta[5];
-          stats.surfelOverflow = meta[12];
-        }
+        stats.activeSurfels = frameActiveSurfels;
+        stats.surfelOverflow = frameSurfelOverflow;
       }
     }
     view.retire();
@@ -954,7 +1003,7 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
   };
 
   const std::set<int> primaryFrames(captureFrames.begin(), captureFrames.end());
-  std::vector<std::pair<int, std::vector<std::array<float, 4>>>> primaryCaps;
+  std::vector<CapturedFrame> primaryCaps;
   ReplayStats stats{};
   if (!runFreshSequence(opts.frames, primaryFrames, WorldProbeDebugMode::GiOnly, primaryCaps, stats)) return false;
 
@@ -971,21 +1020,21 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
   std::vector<float> diagWs;
   std::vector<float> diagSurfelGi;
   if (opts.diagnostics) {
-    std::vector<std::pair<int, std::vector<std::array<float, 4>>>> tmp;
+    std::vector<CapturedFrame> tmp;
     ReplayStats dummyStats{};
     const std::set<int> onlyDiag{diagFrame};
 
     if (!runFreshSequence(diagFrame, onlyDiag, WorldProbeDebugMode::WorldWeight, tmp, dummyStats)) return false;
-    extractRedChannel(tmp.back().second, diagWw);
+    extractRedChannel(tmp.back().rgba, diagWw);
     tmp.clear();
 
     if (!runFreshSequence(diagFrame, onlyDiag, WorldProbeDebugMode::ScreenWeight, tmp, dummyStats)) return false;
-    extractRedChannel(tmp.back().second, diagWs);
+    extractRedChannel(tmp.back().rgba, diagWs);
     tmp.clear();
 
     if (isSurfel) {
       if (!runFreshSequence(diagFrame, onlyDiag, WorldProbeDebugMode::ScreenOnlyGi, tmp, dummyStats)) return false;
-      stripAlphaToRgb(tmp.back().second, diagSurfelGi);
+      stripAlphaToRgb(tmp.back().rgba, diagSurfelGi);
       tmp.clear();
     }
 
@@ -998,13 +1047,51 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     }
   }
 
+  // Compute CPU primary valid-diffuse mask M so CLI mean_Y reports valid_M luminance rather than background-diluted mean.
+  std::vector<std::uint8_t> validPrimaryMask(
+      static_cast<std::size_t>(opts.width) * static_cast<std::size_t>(opts.height), 0U);
+  {
+    TriangleBvh maskBvh;
+    if (maskBvh.build(loaded.triScene.triangles, outError)) {
+      const double aspect = static_cast<double>(opts.width) / static_cast<double>(opts.height);
+      for (int py = 0; py < opts.height; ++py) {
+        for (int px = 0; px < opts.width; ++px) {
+          const Vec3d dir = loaded.camera.generateRay((px + 0.5) / opts.width, (py + 0.5) / opts.height, aspect);
+          const double cosFwd = dir.dot(loaded.camera.forward);
+          if (cosFwd <= 1e-8) continue;
+          const TriangleHit hit =
+              maskBvh.closestHit(loaded.camera.eye, dir, loaded.camera.nearZ / cosFwd, loaded.camera.farZ / cosFwd);
+          if (!hit.hit() || hit.materialIndex >= loaded.triScene.materials.size()) continue;
+          const Vec3d pos = loaded.camera.eye + dir * hit.t;
+          bool isEmit = false;
+          for (const auto& al : loaded.triScene.areaLights) {
+            if (al.containsEmitterPoint(hit.surfaceId, pos)) {
+              isEmit = true;
+              break;
+            }
+          }
+          if (isEmit) continue;
+          const auto& mat = loaded.triScene.materials[hit.materialIndex];
+          if (mat.pureMetal || (!hit.frontFace && !hit.doubleSided)) continue;
+          validPrimaryMask[static_cast<std::size_t>(py) * static_cast<std::size_t>(opts.width) +
+                           static_cast<std::size_t>(px)] = 1U;
+        }
+      }
+    }
+  }
+
   const std::string variantStr(captureVariantName(variant));
-  for (const auto& [frameNum, rgba] : primaryCaps) {
+  for (const auto& cap : primaryCaps) {
+    const int frameNum = cap.frame;
     std::vector<float> giRgb;
-    stripAlphaToRgb(rgba, giRgb);
+    stripAlphaToRgb(cap.rgba, giRgb);
 
     const std::filesystem::path fDir =
         opts.outRoot / loaded.caseName / loaded.cameraName / "gpu" / variantStr / formatFrameDirName(frameNum);
+    StagedBundleDir stagedFrame;
+    if (!stagedFrame.begin(fDir, outError)) return false;
+    const std::filesystem::path& writeDir = stagedFrame.stagingPath();
+
     CaptureManifest man{};
     man.input = loaded.inputIdentity;
     man.inputId = loaded.inputId;
@@ -1014,7 +1101,8 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     man.generation.platform = detectPlatform();
     man.generation.compiler = detectCompiler();
     man.generation.backend = "vulkan_deferred_probe_gi";
-    man.generation.gpuName = "vulkan_device";
+    man.generation.gpuName = devInfo.gpuName;
+    man.generation.driverInfo = devInfo.driverInfo;
     man.generation.variant = variantStr;
     man.generation.frame = frameNum;
     man.generation.totalFrames = opts.frames;
@@ -1030,8 +1118,8 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     man.generation.screenProbeEnabled = false;
     man.generation.surfelCosineSupplement = cosineSupp;
     man.generation.surfelCapacity = stats.surfelCapacity;
-    man.generation.activeSurfels = stats.activeSurfels;
-    man.generation.surfelOverflow = stats.surfelOverflow;
+    man.generation.activeSurfels = cap.activeSurfels;
+    man.generation.surfelOverflow = cap.surfelOverflow;
     man.generation.fallbackOrDowngrade = false;
     man.generation.lightSequence = opts.sequence;
     man.generation.lightShadowPairing = loaded.gpuLightShadowPairing;
@@ -1039,25 +1127,34 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     man.generation.primarySemantic = std::string(kSemanticDiffuseIndirect);
 
     CaptureFileEntry fe{};
-    if (!writeFloat32Array(fDir / "gi.f32.bin", giRgb, fe, kSemanticDiffuseIndirect, 3, outError)) return false;
+    if (!writeFloat32Array(writeDir / "gi.f32.bin", giRgb, fe, kSemanticDiffuseIndirect, 3, outError)) return false;
     man.files.push_back(fe);
 
     if (opts.diagnostics && frameNum == diagFrame) {
-      if (!writeFloat32Array(fDir / "ww.f32.bin", diagWw, fe, kSemanticWorldWeight, 1, outError)) return false;
+      man.generation.diagnosticsReplay = "independent_replay";
+      if (!writeFloat32Array(writeDir / "ww.f32.bin", diagWw, fe, kSemanticWorldWeight, 1, outError)) return false;
       man.files.push_back(fe);
-      if (!writeFloat32Array(fDir / "ws.f32.bin", diagWs, fe, kSemanticSurfelWeight, 1, outError)) return false;
+      if (!writeFloat32Array(writeDir / "ws.f32.bin", diagWs, fe, kSemanticSurfelWeight, 1, outError)) return false;
       man.files.push_back(fe);
       if (isSurfel) {
-        if (!writeFloat32Array(fDir / "surfel_gi.f32.bin", diagSurfelGi, fe, kSemanticSurfelWeighted, 3, outError)) {
+        if (!writeFloat32Array(writeDir / "surfel_gi.f32.bin", diagSurfelGi, fe, kSemanticSurfelWeighted, 3, outError)) {
           return false;
         }
         man.files.push_back(fe);
       }
     }
 
-    if (!writeManifestAtomic(fDir, man, outError, loaded.triScene.regionIds)) return false;
+    if (!writeManifestAtomic(writeDir, man, outError, loaded.triScene.regionIds)) return false;
+    if (!stagedFrame.commit(outError)) return false;
     summary.lastOutputDir = fDir;
-    summary.lastMeanLuminance = meanLuminanceRgb(giRgb);
+    double sumY = 0.0;
+    std::size_t validN = 0U;
+    for (std::size_t i = 0; i < validPrimaryMask.size(); ++i) {
+      if (validPrimaryMask[i] == 0U) continue;
+      ++validN;
+      sumY += 0.2126 * giRgb[i * 3U + 0U] + 0.7152 * giRgb[i * 3U + 1U] + 0.0722 * giRgb[i * 3U + 2U];
+    }
+    summary.lastMeanLuminance = (validN > 0U) ? (sumY / static_cast<double>(validN)) : meanLuminanceRgb(giRgb);
   }
 
   outSummary = std::move(summary);

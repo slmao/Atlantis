@@ -1,7 +1,10 @@
 #include "gi_reference_io.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -47,8 +50,12 @@ std::string jsonEscape(std::string_view s) {
   return out;
 }
 
-std::string fmtFloat(double v) {
-  if (v == 0.0) v = 0.0;  // normalize -0.0
+// Lossless shortest IEEE-754 decimal round-trip so compare.py can recompute input_id bit-for-bit (ADR 0404 D2).
+std::string fmtFloat(float v) {
+  if (v == 0.0f) v = 0.0f;  // normalize -0.0
+  char buf[32];
+  const auto res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::general);
+  if (res.ec == std::errc{}) return std::string(buf, res.ptr);
   std::ostringstream oss;
   oss.imbue(std::locale::classic());
   oss << std::setprecision(9) << v;
@@ -56,10 +63,13 @@ std::string fmtFloat(double v) {
 }
 
 std::string fmtDouble(double v) {
-  if (v == 0.0) v = 0.0;
+  if (v == 0.0) v = 0.0;  // normalize -0.0
+  char buf[48];
+  const auto res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::general);
+  if (res.ec == std::errc{}) return std::string(buf, res.ptr);
   std::ostringstream oss;
   oss.imbue(std::locale::classic());
-  oss << std::setprecision(15) << v;
+  oss << std::setprecision(17) << v;
   return oss.str();
 }
 
@@ -500,6 +510,12 @@ std::string formatManifestJson(const CaptureManifest& m, const std::optional<Reg
   o << "    \"platform\": \"" << jsonEscape(g.platform) << "\",\n";
   o << "    \"compiler\": \"" << jsonEscape(g.compiler) << "\",\n";
   o << "    \"backend\": \"" << jsonEscape(g.backend) << "\",\n";
+  if (!g.directMode.empty()) {
+    o << "    \"direct_mode\": \"" << jsonEscape(g.directMode) << "\",\n";
+  }
+  if (!g.diagnosticsReplay.empty()) {
+    o << "    \"diagnostics_replay\": \"" << jsonEscape(g.diagnosticsReplay) << "\",\n";
+  }
   o << "    \"seed\": " << g.seed << ",\n";
   o << "    \"spp\": " << g.spp << ",\n";
   o << "    \"gpu_name\": \"" << jsonEscape(g.gpuName) << "\",\n";
@@ -590,6 +606,86 @@ bool writeManifestAtomic(const std::filesystem::path& dir, const CaptureManifest
       return false;
     }
   }
+  return true;
+}
+
+void invalidateManifestIfExists(const std::filesystem::path& targetDir) noexcept {
+  if (targetDir.empty()) return;
+  std::error_code ec;
+  std::filesystem::remove(targetDir / "manifest.json", ec);
+}
+
+StagedBundleDir::~StagedBundleDir() {
+  if (!active_ || committed_) return;
+  std::error_code ec;
+  if (!stagingDir_.empty()) std::filesystem::remove_all(stagingDir_, ec);
+  if (!targetDir_.empty()) std::filesystem::remove(targetDir_ / "manifest.json", ec);
+}
+
+bool StagedBundleDir::begin(const std::filesystem::path& targetDir, std::string& outError) {
+  static std::atomic<std::uint64_t> counter{0};
+  const std::filesystem::path parent = targetDir.has_parent_path() ? targetDir.parent_path() : std::filesystem::path(".");
+  std::error_code ec;
+  std::filesystem::create_directories(parent, ec);
+  if (ec) {
+    outError = "Failed to create parent directory " + parent.string() + ": " + ec.message();
+    return false;
+  }
+  // Invalidate any stale manifest at target immediately so aborted reruns never leave prior data reusable.
+  std::filesystem::remove(targetDir / "manifest.json", ec);
+  ec.clear();
+
+  const std::uint64_t tick = static_cast<std::uint64_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count());
+  const std::uint64_t seq = counter.fetch_add(1U, std::memory_order_relaxed);
+  const std::string leaf = targetDir.filename().empty() ? "bundle" : targetDir.filename().string();
+  stagingDir_ = parent / (".tmp_" + leaf + "_" + std::to_string(tick) + "_" + std::to_string(seq));
+  targetDir_ = targetDir;
+  std::filesystem::create_directories(stagingDir_, ec);
+  if (ec) {
+    outError = "Failed to create staging directory " + stagingDir_.string() + ": " + ec.message();
+    stagingDir_.clear();
+    return false;
+  }
+  active_ = true;
+  committed_ = false;
+  return true;
+}
+
+bool StagedBundleDir::commit(std::string& outError) {
+  if (!active_ || committed_) {
+    outError = "StagedBundleDir::commit called in invalid state";
+    return false;
+  }
+  std::error_code ec;
+  std::filesystem::path backupDir;
+  const bool existed = std::filesystem::exists(targetDir_, ec);
+  ec.clear();
+  if (existed) {
+    backupDir = stagingDir_;
+    backupDir += ".old";
+    std::filesystem::rename(targetDir_, backupDir, ec);
+    if (ec) {
+      std::error_code rmEc;
+      std::filesystem::remove_all(targetDir_, rmEc);
+      backupDir.clear();
+      ec.clear();
+    }
+  }
+  std::filesystem::rename(stagingDir_, targetDir_, ec);
+  if (ec) {
+    if (!backupDir.empty()) {
+      std::error_code rmEc;
+      std::filesystem::remove_all(backupDir, rmEc);
+    }
+    outError = "Failed to publish staged bundle to " + targetDir_.string() + ": " + ec.message();
+    return false;
+  }
+  if (!backupDir.empty()) {
+    std::error_code rmEc;
+    std::filesystem::remove_all(backupDir, rmEc);
+  }
+  committed_ = true;
   return true;
 }
 

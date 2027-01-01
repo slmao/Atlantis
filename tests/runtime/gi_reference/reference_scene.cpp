@@ -113,7 +113,7 @@ bool runAnalyticCornellImpl(const ReferenceRunOptions& opts, ReferenceRunSummary
       std::mt19937 rng(opts.seed ^ static_cast<std::uint32_t>(idx * 2654435761U + 17U));
       auto rand01 = [&]() { return (static_cast<double>(rng()) + 0.5) / 4294967296.0; };
 
-      const Vec3 bounceOrigin = pos + n * 1e-4;
+      const Vec3 bounceOrigin = offsetRayOrigin(pos, n, 1.0);
       Vec3 accumRadiance{};
       for (int s = 0; s < opts.spp; ++s) {
         const double r1 = rand01();
@@ -156,6 +156,10 @@ bool runAnalyticCornellImpl(const ReferenceRunOptions& opts, ReferenceRunSummary
   }
 
   const std::filesystem::path outDir = opts.outRoot / caseName / opts.camera / "ref" / std::to_string(opts.seed);
+  StagedBundleDir staged;
+  if (!staged.begin(outDir, outError)) return false;
+  const std::filesystem::path& writeDir = staged.stagingPath();
+
   CaptureManifest manifest{};
   manifest.input = inputIdMeta;
   manifest.inputId = inputId;
@@ -165,26 +169,28 @@ bool runAnalyticCornellImpl(const ReferenceRunOptions& opts, ReferenceRunSummary
   manifest.generation.platform = detectPlatform();
   manifest.generation.compiler = detectCompiler();
   manifest.generation.backend = "analytic";
+  manifest.generation.directMode = "analytic";
   manifest.generation.seed = opts.seed;
   manifest.generation.spp = opts.spp;
   manifest.generation.lightShadowPairing = "exact_analytic_shadows";
   manifest.generation.primarySemantic = std::string(kSemanticDiffuseIndirect);
 
   CaptureFileEntry fEntry{};
-  if (!writeFloat32Array(outDir / "gi.f32.bin", giRgb, fEntry, kSemanticDiffuseIndirect, 3, outError)) return false;
+  if (!writeFloat32Array(writeDir / "gi.f32.bin", giRgb, fEntry, kSemanticDiffuseIndirect, 3, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeFloat32Array(outDir / "direct.f32.bin", directRgb, fEntry, kSemanticDirect, 3, outError)) return false;
+  if (!writeFloat32Array(writeDir / "direct.f32.bin", directRgb, fEntry, kSemanticDirect, 3, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeFloat32Array(outDir / "depth.f32.bin", depthM, fEntry, kSemanticDepth, 1, outError)) return false;
+  if (!writeFloat32Array(writeDir / "depth.f32.bin", depthM, fEntry, kSemanticDepth, 1, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeFloat32Array(outDir / "normal.f32.bin", normalRgb, fEntry, kSemanticNormal, 3, outError)) return false;
+  if (!writeFloat32Array(writeDir / "normal.f32.bin", normalRgb, fEntry, kSemanticNormal, 3, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeInt32Array(outDir / "surface_id.i32.bin", surfaceIds, fEntry, kSemanticSurfaceId, outError)) return false;
+  if (!writeInt32Array(writeDir / "surface_id.i32.bin", surfaceIds, fEntry, kSemanticSurfaceId, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeUint8Array(outDir / "mask.u8.bin", mask, fEntry, kSemanticMask, outError)) return false;
+  if (!writeUint8Array(writeDir / "mask.u8.bin", mask, fEntry, kSemanticMask, outError)) return false;
   manifest.files.push_back(fEntry);
 
-  if (!writeManifestAtomic(outDir, manifest, outError, extractCornellRegionIds(scene))) return false;
+  if (!writeManifestAtomic(writeDir, manifest, outError, extractCornellRegionIds(scene))) return false;
+  if (!staged.commit(outError)) return false;
 
   ReferenceRunSummary summary{};
   summary.outputDir = outDir;
@@ -240,6 +246,10 @@ bool runBvhReferenceImpl(const ReferenceRunOptions& opts, const std::string& res
 
   const std::filesystem::path outDir =
       opts.outRoot / loaded.caseName / loaded.cameraName / "ref" / std::to_string(opts.seed);
+  StagedBundleDir staged;
+  if (!staged.begin(outDir, outError)) return false;
+  const std::filesystem::path& writeDir = staged.stagingPath();
+
   CaptureManifest manifest{};
   manifest.input = loaded.inputIdentity;
   manifest.inputId = loaded.inputId;
@@ -249,26 +259,30 @@ bool runBvhReferenceImpl(const ReferenceRunOptions& opts, const std::string& res
   manifest.generation.platform = detectPlatform();
   manifest.generation.compiler = detectCompiler();
   manifest.generation.backend = "bvh";
+  manifest.generation.directMode = opts.directMode;
   manifest.generation.seed = opts.seed;
   manifest.generation.spp = opts.spp;
   manifest.generation.lightShadowPairing = "exact_triangle_shadows";
   manifest.generation.primarySemantic = std::string(kSemanticDiffuseIndirect);
 
   CaptureFileEntry fEntry{};
-  if (!writeFloat32Array(outDir / "gi.f32.bin", bufs.giRgb, fEntry, kSemanticDiffuseIndirect, 3, outError)) return false;
+  if (!writeFloat32Array(writeDir / "gi.f32.bin", bufs.giRgb, fEntry, kSemanticDiffuseIndirect, 3, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeFloat32Array(outDir / "direct.f32.bin", bufs.directRgb, fEntry, kSemanticDirect, 3, outError)) return false;
+  if (!writeFloat32Array(writeDir / "direct.f32.bin", bufs.directRgb, fEntry, kSemanticDirect, 3, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeFloat32Array(outDir / "depth.f32.bin", bufs.depthM, fEntry, kSemanticDepth, 1, outError)) return false;
+  if (!writeFloat32Array(writeDir / "depth.f32.bin", bufs.depthM, fEntry, kSemanticDepth, 1, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeFloat32Array(outDir / "normal.f32.bin", bufs.normalRgb, fEntry, kSemanticNormal, 3, outError)) return false;
+  if (!writeFloat32Array(writeDir / "normal.f32.bin", bufs.normalRgb, fEntry, kSemanticNormal, 3, outError)) return false;
   manifest.files.push_back(fEntry);
-  if (!writeInt32Array(outDir / "surface_id.i32.bin", bufs.surfaceIds, fEntry, kSemanticSurfaceId, outError)) return false;
+  if (!writeInt32Array(writeDir / "surface_id.i32.bin", bufs.surfaceIds, fEntry, kSemanticSurfaceId, outError)) {
+    return false;
+  }
   manifest.files.push_back(fEntry);
-  if (!writeUint8Array(outDir / "mask.u8.bin", bufs.mask, fEntry, kSemanticMask, outError)) return false;
+  if (!writeUint8Array(writeDir / "mask.u8.bin", bufs.mask, fEntry, kSemanticMask, outError)) return false;
   manifest.files.push_back(fEntry);
 
-  if (!writeManifestAtomic(outDir, manifest, outError, loaded.triScene.regionIds)) return false;
+  if (!writeManifestAtomic(writeDir, manifest, outError, loaded.triScene.regionIds)) return false;
+  if (!staged.commit(outError)) return false;
 
   ReferenceRunSummary summary{};
   summary.outputDir = outDir;
@@ -293,12 +307,24 @@ bool runBvhReferenceImpl(const ReferenceRunOptions& opts, const std::string& res
 }  // namespace
 
 bool runGiReference(const ReferenceRunOptions& opts, ReferenceRunSummary& outSummary, std::string& outError) {
+  std::string resolvedCamera = opts.camera;
+  if (!opts.cameraExplicit && !opts.sceneGuid.empty()) {
+    resolvedCamera = "active";
+  }
+  const std::string resolvedCase =
+      !opts.caseName.empty() ? opts.caseName : (!opts.sceneGuid.empty() ? opts.sceneGuid : opts.scene);
+  // Invalidate any stale target manifest up front so early validation/load failures never leave prior data valid.
+  if (!opts.outRoot.empty() && !resolvedCase.empty() && !resolvedCamera.empty()) {
+    invalidateManifestIfExists(opts.outRoot / resolvedCase / resolvedCamera / "ref" / std::to_string(opts.seed));
+  }
+
   if (opts.sceneExplicit && !opts.sceneGuid.empty()) {
     outError = "--scene and --scene-guid are mutually exclusive";
     return false;
   }
-  if (opts.width <= 0 || opts.height <= 0) {
-    outError = "Invalid image dimensions: width and height must be positive";
+  if (opts.width <= 0 || opts.height <= 0 ||
+      static_cast<std::uint64_t>(opts.width) * static_cast<std::uint64_t>(opts.height) > 67'108'864ULL) {
+    outError = "Invalid image dimensions: width and height must be positive and <= 64M pixels";
     return false;
   }
   if (opts.spp <= 0) {
@@ -317,10 +343,6 @@ bool runGiReference(const ReferenceRunOptions& opts, ReferenceRunSummary& outSum
   std::string resolvedBackend = opts.backend;
   if (!opts.backendExplicit && (!opts.sceneGuid.empty() || opts.scene == "mesh_room")) {
     resolvedBackend = "bvh";
-  }
-  std::string resolvedCamera = opts.camera;
-  if (!opts.cameraExplicit && !opts.sceneGuid.empty()) {
-    resolvedCamera = "active";
   }
 
   if (resolvedBackend == "analytic") {
