@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Spec 0371 / ADR 0401: Synthetic unit & negative-case tests (C-01 through C-05 and C-07)."""
+"""Spec 0371/0374 / ADR 0401/0404: Synthetic unit, negative-case & adversarial audit suite (C-01..C-07, D-04)."""
 from __future__ import annotations
 
 import array
 import json
-import math
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,7 @@ from compare import (  # noqa: E402
     compute_t90_metric,
     evaluate_root,
     fnv1a64_hex,
+    recompute_input_id,
 )
 from report import generate_report  # noqa: E402
 
@@ -52,7 +54,6 @@ def _write_array_file(
 
 
 def _make_manifest(
-    input_id: str,
     case: str,
     camera: str,
     w: int,
@@ -63,20 +64,27 @@ def _make_manifest(
     light_scale: float = 1.0,
     region_ids: dict[str, int] | None = None,
     gen_overrides: dict[str, Any] | None = None,
+    input_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     gen: dict[str, Any] = {
         "kind": kind,
         "git_sha": "testsha",
+        "build_config": "Release",
+        "platform": "windows",
+        "compiler": "msvc",
         "backend": "analytic" if kind == "ref" else "vulkan_deferred_probe_gi",
+        "direct_mode": "analytic" if kind == "ref" else "",
         "seed": 20261220 if kind == "ref" else 0,
         "spp": 1024 if kind == "ref" else 0,
-        "gpu_name": "synthetic_gpu",
+        "gpu_name": "synthetic_gpu" if kind != "ref" else "",
+        "driver_info": "1.0.0 (0x00400000)" if kind != "ref" else "",
         "variant": "W-ROMA" if kind == "gpu" else "",
         "frame": 32 if kind == "gpu" else 0,
         "total_frames": 32 if kind == "gpu" else 0,
         "diffuse_gi_mode": "ProbeWorld" if kind == "gpu" else "",
         "use_surface_cache": True if kind == "gpu" else False,
         "roma_resolution": 96 if kind == "gpu" else 0,
+        "probe_spacing": 0.5 if kind == "gpu" else 0.0,
         "staggered_stride": 1 if kind == "gpu" else 0,
         "multi_bounce_beta": 0.0,
         "trace_mode": 0,
@@ -91,23 +99,55 @@ def _make_manifest(
     }
     if gen_overrides:
         gen.update(gen_overrides)
-    return {
+    inp: dict[str, Any] = {
+        "case": case,
+        "camera": camera,
+        "width": w,
+        "height": h,
+        "view_matrix": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -5.0, 1.0],
+        "projection_matrix": [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0, 0.0, 0.0, -0.1, 0.0],
+        "near_z": 0.05,
+        "far_z": 30.0,
+        "units": "meters",
+        "pixel_center": "top_left_half_pixel",
+        "color_space": "linear_rgb",
+        "channel_layout": "rgb_interleaved_f32_le",
+        "material_policy": "canonical_lambert_v1",
+        "normal_policy": "analytic_plane_normal",
+        "integrator_model": "single_bounce_diffuse_black_sky_v1",
+        "direct_light_policy": "cornell_rect_area_v1",
+        "geometry_digest": "0123456789abcdef",
+        "light_scale": light_scale,
+        "partition_thickness": 0.0,
+        "lights": [
+            {
+                "type": "rect_area",
+                "center": [0.0, 2.75, 0.0],
+                "u": [1.0, 0.0, 0.0],
+                "v": [0.0, 0.0, 1.0],
+                "normal": [0.0, -1.0, 0.0],
+                "half_u": 0.65,
+                "half_v": 0.525,
+                "radiance": [17.0, 12.0, 4.0],
+                "range": 1024.0,
+                "two_sided": False,
+            }
+        ],
+        "region_ids": region_ids or {"red_wall": 1, "green_wall": 2, "floor": 3, "back_wall": 0},
+    }
+    if input_overrides:
+        inp.update(input_overrides)
+    man = {
         "schema": CAPTURE_SCHEMA,
-        "input_id": input_id,
-        "input": {
-            "case_name": case,
-            "camera_name": camera,
-            "width": w,
-            "height": h,
-            "light_scale": light_scale,
-            "integrator_model": "single_bounce_diffuse_black_sky_v1",
-            "material_policy": "canonical_lambert_v1",
-            "normal_policy": "analytic_plane_normal",
-            "region_ids": region_ids or {"red_wall": 1, "green_wall": 2, "floor": 3, "back_wall": 0},
-        },
+        "input_id": "",
+        "input": inp,
         "generation": gen,
         "files": files,
     }
+    iid, err = recompute_input_id(man)
+    assert err is None and iid is not None, err
+    man["input_id"] = iid
+    return man
 
 
 def _build_synthetic_bundle(
@@ -117,7 +157,6 @@ def _build_synthetic_bundle(
     camera: str = "front",
     w: int = 12,
     h: int = 10,
-    input_id: str = "0123456789abcdef",
     ref_fn: Any = None,
     gpu_fn: Any = None,
     variant: str = "W-ROMA",
@@ -129,11 +168,13 @@ def _build_synthetic_bundle(
     ws_fn: Any = None,
     ww_fn: Any = None,
     surfel_gi_fn: Any = None,
+    include_default_surfel_diag: bool = True,
     gen_overrides: dict[str, Any] | None = None,
     gi_semantic: str = SEMANTIC_DIFFUSE,
     primary_semantic: str = SEMANTIC_DIFFUSE,
     dual_seed: bool = True,
     light_scale: float = 1.0,
+    include_aux_normal: bool = False,
 ) -> pathlib.Path:
     n = w * h
     if ref_fn is None:
@@ -145,39 +186,52 @@ def _build_synthetic_bundle(
     if mask_fn is None:
         mask_fn = lambda x, y: MASK_SOLID_HIT | MASK_VALID_RECEIVER
 
-    ref_gi = array.array("f", [0.0] * (n * 3))
     sids = array.array("i", [0] * n)
     msk = bytearray(n)
     for y in range(h):
         for x in range(w):
             i = y * w + x
-            r, g, b = ref_fn(x, y)
-            ref_gi[3 * i], ref_gi[3 * i + 1], ref_gi[3 * i + 2] = r, g, b
             sids[i] = surface_fn(x, y)
             msk[i] = mask_fn(x, y)
 
     seeds = [20261220, 249083] if dual_seed else [20261220]
-    for seed in seeds:
+    for s_idx, seed in enumerate(seeds):
+        ref_gi = array.array("f", [0.0] * (n * 3))
+        for y in range(h):
+            for x in range(w):
+                i = y * w + x
+                r, g, b = ref_fn(x, y)
+                # Tiny deterministic +/-1e-7 seed jitter keeps A!=B digests distinct on lit scenes while (A+B)/2 == exact.
+                eps = (1e-7 if s_idx == 0 else -1e-7) if (dual_seed and light_scale > 0.0 and i == 0 and r > 0.0) else 0.0
+                ref_gi[3 * i], ref_gi[3 * i + 1], ref_gi[3 * i + 2] = r + eps, g, b
         rdir = root / case / camera / "ref" / str(seed)
         rfiles = [
             _write_array_file(rdir, "gi.f32.bin", _to_le_bytes(ref_gi), "f32", 3, SEMANTIC_DIFFUSE),
             _write_array_file(rdir, "surface_id.i32.bin", _to_le_bytes(sids), "i32", 1, "surface_id"),
             _write_array_file(rdir, "mask.u8.bin", bytes(msk), "u8", 1, "pixel_mask"),
         ]
-        rman = _make_manifest(
-            input_id, case, camera, w, h, "ref", rfiles,
-            light_scale=light_scale, gen_overrides={"seed": seed},
-        )
+        if include_aux_normal:
+            nrm = array.array("f", [0.0, 0.0, 1.0] * n)
+            rfiles.append(_write_array_file(rdir, "normal.f32.bin", _to_le_bytes(nrm), "f32", 3, "world_normal"))
+        rman = _make_manifest(case, camera, w, h, "ref", rfiles, light_scale=light_scale, gen_overrides={"seed": seed})
         (rdir / "manifest.json").write_text(json.dumps(rman), encoding="utf-8")
 
     if align_gpu_sid_fn is not None:
         adir = root / case / camera / "alignment"
         gsids = array.array("i", [align_gpu_sid_fn(x, y) for y in range(h) for x in range(w)])
         afiles = [_write_array_file(adir, "surface_id.i32.bin", _to_le_bytes(gsids), "i32", 1, "surface_id")]
-        aman = _make_manifest(input_id, case, camera, w, h, "alignment", afiles, light_scale=light_scale)
+        aman = _make_manifest(case, camera, w, h, "alignment", afiles, light_scale=light_scale)
         (adir / "manifest.json").write_text(json.dumps(aman), encoding="utf-8")
 
     f_list = frames or [32]
+    is_surfel = variant.startswith("S-")
+    is_step = bool(gen_overrides and gen_overrides.get("light_sequence") == "light-step")
+    eff_ws_fn = ws_fn if ws_fn is not None else ((lambda x, y: 0.75) if (is_surfel and include_default_surfel_diag and not is_step) else None)
+    eff_ww_fn = ww_fn if ww_fn is not None else ((lambda x, y: 0.25) if (is_surfel and include_default_surfel_diag and not is_step) else None)
+    eff_sg_fn = surfel_gi_fn if surfel_gi_fn is not None else (
+        (lambda x, y: tuple(c * 0.75 for c in gpu_fn(x, y))) if (is_surfel and include_default_surfel_diag and not is_step) else None
+    )
+
     for fnum in f_list:
         fdir = root / case / camera / "gpu" / variant / f"f{fnum:04d}"
         g_gi = array.array("f", [0.0] * (n * 3))
@@ -189,27 +243,28 @@ def _build_synthetic_bundle(
                 g_gi[3 * i], g_gi[3 * i + 1], g_gi[3 * i + 2] = r * scale, g * scale, b * scale
         gfiles = [_write_array_file(fdir, "gi.f32.bin", _to_le_bytes(g_gi), "f32", 3, gi_semantic)]
         if fnum == f_list[-1]:
-            if ws_fn is not None and ww_fn is not None:
-                ws_arr = array.array("f", [ws_fn(x, y) for y in range(h) for x in range(w)])
-                ww_arr = array.array("f", [ww_fn(x, y) for y in range(h) for x in range(w)])
+            if eff_ws_fn is not None:
+                ws_arr = array.array("f", [eff_ws_fn(x, y) for y in range(h) for x in range(w)])
                 gfiles.append(_write_array_file(fdir, "ws.f32.bin", _to_le_bytes(ws_arr), "f32", 1, "surfel_weight"))
+            if eff_ww_fn is not None:
+                ww_arr = array.array("f", [eff_ww_fn(x, y) for y in range(h) for x in range(w)])
                 gfiles.append(_write_array_file(fdir, "ww.f32.bin", _to_le_bytes(ww_arr), "f32", 1, "world_probe_weight"))
-            if surfel_gi_fn is not None:
+            if eff_sg_fn is not None:
                 sg = array.array("f", [0.0] * (n * 3))
                 for y in range(h):
                     for x in range(w):
                         i = y * w + x
-                        sr, sgb, sb = surfel_gi_fn(x, y)
+                        sr, sgb, sb = eff_sg_fn(x, y)
                         sg[3 * i], sg[3 * i + 1], sg[3 * i + 2] = sr, sgb, sb
                 gfiles.append(_write_array_file(fdir, "surfel_gi.f32.bin", _to_le_bytes(sg), "f32", 3, SEMANTIC_SURFEL_WEIGHTED))
 
-        g_ovr = {
+        g_ovr: dict[str, Any] = {
             "variant": variant,
             "frame": fnum,
             "total_frames": max(f_list),
             "primary_semantic": primary_semantic,
         }
-        if variant.startswith("S-"):
+        if is_surfel:
             g_ovr.update(
                 {
                     "diffuse_gi_mode": "ProbeSurfel",
@@ -223,12 +278,12 @@ def _build_synthetic_bundle(
             g_ovr["trace_mode"] = 1
         if gen_overrides:
             g_ovr.update(gen_overrides)
-        gman = _make_manifest(input_id, case, camera, w, h, "gpu", gfiles, light_scale=light_scale, gen_overrides=g_ovr)
+        gman = _make_manifest(case, camera, w, h, "gpu", gfiles, light_scale=light_scale, gen_overrides=g_ovr)
         (fdir / "manifest.json").write_text(json.dumps(gman), encoding="utf-8")
     return root
 
 
-class GiCompareWave21CTests(unittest.TestCase):
+class GiCompareWave21Tests(unittest.TestCase):
     def test_c01_exact_synthetic_metrics(self) -> None:
         """C-01: G=R -> 0, G=1.1R -> NRMSE=0.1 Bias=+0.1, G=0 -> NRMSE=1 Bias=-1 (tol 1e-6)."""
         with tempfile.TemporaryDirectory() as td:
@@ -236,7 +291,7 @@ class GiCompareWave21CTests(unittest.TestCase):
             for tag, scale, exp_nrmse, exp_bias, expect_rc in [
                 ("eq", 1.0, 0.0, 0.0, 0),
                 ("up10", 1.1, 0.1, 0.1, 0),
-                ("zero", 0.0, 1.0, -1.0, 1),  # G=0 triggers lit-black invariant (rc=1) while computing exact math
+                ("zero", 0.0, 1.0, -1.0, 1),
             ]:
                 run_root = base / tag
                 _build_synthetic_bundle(
@@ -254,7 +309,6 @@ class GiCompareWave21CTests(unittest.TestCase):
         """C-02: Dark-only excess, contact blur, single-frame jitter, and T90 3-consecutive / >32 / <0.01W."""
         with tempfile.TemporaryDirectory() as td:
             base = pathlib.Path(td)
-            # Dark-only excess: top-left 4x4 dark (0.005), rest bright (1.0). Add +0.1 ONLY to dark pixels.
             r_dark = base / "dark"
             _build_synthetic_bundle(
                 r_dark,
@@ -265,7 +319,6 @@ class GiCompareWave21CTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertAlmostEqual(s_dark["cases"][0]["metrics"]["dark_excess_mean"], 0.1, delta=1e-5)
 
-            # Contact-only perturbation: perturb pixels right along x=5..6 seam (surface_id 0 vs 1/3).
             r_con = base / "contact"
             _build_synthetic_bundle(
                 r_con,
@@ -277,7 +330,6 @@ class GiCompareWave21CTests(unittest.TestCase):
             m_con = s_con["cases"][0]["metrics"]
             self.assertGreater(m_con["contact_mae_over_W"], m_con["rgb_mae_over_W"])
 
-            # Single-frame spike in frames 25..32 increases static_jitter_over_W.
             r_jit = base / "jitter"
             _build_synthetic_bundle(
                 r_jit,
@@ -288,20 +340,20 @@ class GiCompareWave21CTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertGreater(s_jit["cases"][0]["temporal"]["static_jitter_over_W"], 0.1)
 
-            # T90: 3-consecutive rule (isolated hit at step 2 ignored; consecutive hit at steps 5,6,7 -> T90=5).
             series_hit = [(1, 0.2), (2, 0.95), (3, 0.6), (4, 0.7), (5, 0.92), (6, 0.96), (7, 1.00), (8, 1.00)]
             t_ok = compute_t90_metric(0.0, 1.0, series_hit, 1.0, 1.0)
             self.assertEqual(t_ok["t90_frames"], 5)
             self.assertEqual(t_ok["status"], "converged")
 
-            # T90 timeout (>32)
             series_slow = [(s, 0.5) for s in range(1, 33)]
             t_slow = compute_t90_metric(0.0, 1.0, series_slow, 1.0, 1.0)
             self.assertIsNone(t_slow["t90_frames"])
             self.assertEqual(t_slow["status"], "not_converged")
             self.assertEqual(t_slow["t90_display"], ">32")
 
-            # T90 amplitude < 0.01 W -> no_effective_response
+            t_inc = compute_t90_metric(0.0, 1.0, [(1, 0.5), (2, 0.5)], 1.0, 1.0)
+            self.assertEqual(t_inc["status"], "incomplete")
+
             t_flat = compute_t90_metric(0.0, 0.005, [(1, 0.005), (2, 0.005), (3, 0.005)], 1.0, 0.005)
             self.assertEqual(t_flat["status"], "no_effective_response")
 
@@ -310,7 +362,6 @@ class GiCompareWave21CTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             base = pathlib.Path(td)
 
-            # 1. Truncated binary -> exit 2
             r_trunc = base / "trunc"
             _build_synthetic_bundle(r_trunc)
             gbin = r_trunc / "synth/front/gpu/W-ROMA/f0032/gi.f32.bin"
@@ -318,13 +369,11 @@ class GiCompareWave21CTests(unittest.TestCase):
             _, rc = evaluate_root(r_trunc, r_trunc / "out", quiet=True)
             self.assertEqual(rc, 2)
 
-            # 2. NaN inside GPU HDR (even if manifest digest matches!) -> exit 2
             r_nan = base / "nan"
             _build_synthetic_bundle(r_nan, gpu_fn=lambda x, y: (float("nan"), 0.2, 0.2) if (x == 0 and y == 0) else (0.4, 0.3, 0.2))
             _, rc = evaluate_root(r_nan, r_nan / "out", quiet=True)
             self.assertEqual(rc, 2)
 
-            # 3. Y-flipped alignment IDs -> interior match < 99.5% -> exit 1
             r_flip = base / "yflip"
             _build_synthetic_bundle(
                 r_flip,
@@ -334,7 +383,6 @@ class GiCompareWave21CTests(unittest.TestCase):
             _, rc = evaluate_root(r_flip, r_flip / "out", quiet=True)
             self.assertEqual(rc, 1)
 
-            # 4. Mutated camera / input_id mismatch -> exit 2
             r_cam = base / "cam"
             _build_synthetic_bundle(r_cam)
             gm_path = r_cam / "synth/front/gpu/W-ROMA/f0032/manifest.json"
@@ -344,22 +392,17 @@ class GiCompareWave21CTests(unittest.TestCase):
             _, rc = evaluate_root(r_cam, r_cam / "out", quiet=True)
             self.assertEqual(rc, 2)
 
-            # 5. Missing GPU frame dir -> exit 2
             r_miss = base / "miss"
             _build_synthetic_bundle(r_miss)
-            for p in (r_miss / "synth/front/gpu/W-ROMA/f0032").iterdir():
-                p.unlink()
-            (r_miss / "synth/front/gpu/W-ROMA/f0032").rmdir()
+            shutil.rmtree(r_miss / "synth/front/gpu/W-ROMA/f0032")
             _, rc = evaluate_root(r_miss, r_miss / "out", quiet=True)
             self.assertEqual(rc, 2)
 
-            # 6. SurfelGiOnly semantic fed as primary GI -> exit 2
             r_sem = base / "sem"
             _build_synthetic_bundle(r_sem, variant="S-ADAPT", gi_semantic=SEMANTIC_SURFEL_WEIGHTED, primary_semantic=SEMANTIC_SURFEL_WEIGHTED)
             _, rc = evaluate_root(r_sem, r_sem / "out", quiet=True)
             self.assertEqual(rc, 2)
 
-            # 7. Double-weighted ws anomaly (surfel_gi = ws * gi instead of == gi when ww == 0) -> exit 1
             r_dw = base / "double_ws"
             _build_synthetic_bundle(
                 r_dw,
@@ -368,14 +411,14 @@ class GiCompareWave21CTests(unittest.TestCase):
                 gpu_fn=lambda x, y: (0.4, 0.4, 0.4),
                 ws_fn=lambda x, y: 0.5,
                 ww_fn=lambda x, y: 0.0,
-                surfel_gi_fn=lambda x, y: (0.2, 0.2, 0.2),  # 0.5 * gi => ratio 0.5 == ws => double-weighted!
+                surfel_gi_fn=lambda x, y: (0.2, 0.2, 0.2),
             )
             s_dw, rc = evaluate_root(r_dw, r_dw / "out", quiet=True)
             self.assertEqual(rc, 1)
             self.assertTrue(any("double-multiplied" in e for e in s_dw["failures"]["invariant_failures"]))
 
-    def test_c04_offline_recompute_and_report_independence(self) -> None:
-        """C-04: Offline recompute matches bit-for-bit; preview exposure changes never alter metrics; HTML offline."""
+    def test_c04_offline_recompute_report_independence_and_clean_assets(self) -> None:
+        """C-04 & P2-4: Offline recompute matches bit-for-bit, multi-frame HTML offline, stale PNGs cleared."""
         with tempfile.TemporaryDirectory() as td:
             base = pathlib.Path(td)
             run_root = base / "run"
@@ -394,25 +437,29 @@ class GiCompareWave21CTests(unittest.TestCase):
             self.assertEqual(s1["cases"][0]["metrics"], s2["cases"][0]["metrics"])
             self.assertEqual(s1["cases"][0]["temporal"], s2["cases"][0]["temporal"])
 
+            # Plant a stale PNG in rep1/assets to verify generate_report removes stale assets (P2-4).
+            stale = base / "rep1/assets/stale_leftover.png"
+            stale.parent.mkdir(parents=True, exist_ok=True)
+            stale.write_bytes(b"stale")
             idx1 = generate_report(base / "rep1/summary.json", base / "rep1", exposure=1.0)
             idx2 = generate_report(base / "rep2/summary.json", base / "rep2", exposure=3.0)
+            self.assertFalse(stale.exists())
             self.assertTrue(idx1.is_file() and idx2.is_file())
-            # Preview exposure must NOT alter summary.json metrics.
-            j1 = json.loads((base / "rep1/summary.json").read_text(encoding="utf-8"))
-            j2 = json.loads((base / "rep2/summary.json").read_text(encoding="utf-8"))
-            self.assertEqual(j1["cases"][0]["metrics"], j2["cases"][0]["metrics"])
-            # Offline HTML must contain zero external http/https links.
+            self.assertEqual(
+                json.loads((base / "rep1/summary.json").read_text(encoding="utf-8"))["cases"][0]["metrics"],
+                json.loads((base / "rep2/summary.json").read_text(encoding="utf-8"))["cases"][0]["metrics"],
+            )
             html_txt = idx1.read_text(encoding="utf-8")
             self.assertNotIn("http://", html_txt)
             self.assertNotIn("https://", html_txt)
-            # PNG signature verified.
+            self.assertIn("sel-frame", html_txt)
             pngs = list((base / "rep1/assets").glob("*.png"))
-            self.assertGreaterEqual(len(pngs), 7)
+            self.assertGreaterEqual(len(pngs), 15)
             for p in pngs:
                 self.assertTrue(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
 
-    def test_c05_baseline_thresholds_and_compat(self) -> None:
-        """C-05: At threshold -> exit 0, above threshold -> exit 1, incompatible -> exit 3, corrupt -> exit 2."""
+    def test_c05_baseline_strict_thresholds_and_compat(self) -> None:
+        """C-05, P0-4 & P2-1: Strict thresholds (no +1e-12 slack), missing/stale/corrupt/duplicate baselines."""
         with tempfile.TemporaryDirectory() as td:
             base = pathlib.Path(td)
             run_root = base / "run"
@@ -420,11 +467,11 @@ class GiCompareWave21CTests(unittest.TestCase):
             base_summary, rc = evaluate_root(run_root, base / "base_out", revision="base_sha", quiet=True)
             self.assertEqual(rc, 0)
             bpath = base / "approved_baseline.json"
+            cur_nrmse = base_summary["cases"][0]["metrics"]["rgb_nrmse"]
+            cur_bias = base_summary["cases"][0]["metrics"]["luminance_bias"]
 
-            # 1. Exact threshold (cur == b + max(0.01, 0.05*b) and |cur_bias| == |b| + 0.02) -> PASS (0)
+            # 1. Exactly at threshold (cur == b + 0.01) -> PASS (0)
             b_exact = json.loads(json.dumps(base_summary))
-            cur_nrmse = b_exact["cases"][0]["metrics"]["rgb_nrmse"]
-            cur_bias = b_exact["cases"][0]["metrics"]["luminance_bias"]
             b_exact["cases"][0]["metrics"]["rgb_nrmse"] = cur_nrmse - 0.01
             b_exact["cases"][0]["metrics"]["luminance_bias"] = cur_bias - 0.02
             bpath.write_text(json.dumps(b_exact), encoding="utf-8")
@@ -432,56 +479,251 @@ class GiCompareWave21CTests(unittest.TestCase):
             self.assertEqual(rc_eq, 0)
             self.assertEqual(s_eq["quality_status"], "pass")
 
-            # 2. Exceeds threshold (baseline NRMSE = cur - 0.02 -> limit < cur) -> FAIL (1)
-            b_over = json.loads(json.dumps(base_summary))
-            b_over["cases"][0]["metrics"]["rgb_nrmse"] = cur_nrmse - 0.02
-            bpath.write_text(json.dumps(b_over), encoding="utf-8")
-            s_ov, rc_ov = evaluate_root(run_root, base / "out_over", revision="new_sha", baseline_path=bpath, require_baseline=True, quiet=True)
-            self.assertEqual(rc_ov, 1)
-            self.assertEqual(s_ov["quality_status"], "fail")
+            # 2. Strictly above threshold by 1e-13 (P2-1: no +1e-12 slack) -> FAIL (1)
+            b_tiny = json.loads(json.dumps(base_summary))
+            b_tiny["cases"][0]["metrics"]["rgb_nrmse"] = cur_nrmse - 0.01 - 1e-13
+            bpath.write_text(json.dumps(b_tiny), encoding="utf-8")
+            s_t, rc_t = evaluate_root(run_root, base / "out_tiny", baseline_path=bpath, require_baseline=True, quiet=True)
+            self.assertEqual(rc_t, 1)
+            self.assertEqual(s_t["quality_status"], "fail")
 
-            # 3. Incompatible GPU hardware in baseline with --require-baseline -> exit 3
-            b_inc = json.loads(json.dumps(base_summary))
-            b_inc["cases"][0]["effective_config"]["gpu_name"] = "different_gpu_model"
-            bpath.write_text(json.dumps(b_inc), encoding="utf-8")
-            s_in, rc_in = evaluate_root(run_root, base / "out_inc", baseline_path=bpath, require_baseline=True, quiet=True)
-            self.assertEqual(rc_in, 3)
-            self.assertEqual(s_in["quality_status"], "baseline_missing_or_incompatible")
+            # 3. Missing metrics object -> exit 2 (P0-4)
+            b_nomet = json.loads(json.dumps(base_summary))
+            b_nomet["cases"][0].pop("metrics")
+            bpath.write_text(json.dumps(b_nomet), encoding="utf-8")
+            _, rc_nm = evaluate_root(run_root, base / "out_nm", baseline_path=bpath, require_baseline=True, quiet=True)
+            self.assertEqual(rc_nm, 2)
 
-            # 4. Corrupted baseline JSON -> exit 2
-            bpath.write_text("{not valid json", encoding="utf-8")
-            _, rc_bad = evaluate_root(run_root, base / "out_bad", baseline_path=bpath, require_baseline=True, quiet=True)
-            self.assertEqual(rc_bad, 2)
+            # 4. Missing single required metric inside metrics dict -> exit 3 incompatible (P0-4)
+            b_part = json.loads(json.dumps(base_summary))
+            b_part["cases"][0]["metrics"].pop("rgb_nrmse")
+            bpath.write_text(json.dumps(b_part), encoding="utf-8")
+            s_p, rc_p = evaluate_root(run_root, base / "out_p", baseline_path=bpath, require_baseline=True, quiet=True)
+            self.assertEqual(rc_p, 3)
+            self.assertEqual(s_p["quality_status"], "baseline_missing_or_incompatible")
+
+            # 5. Stale driver_info / probe_spacing / gpu_name -> exit 3 (P0-4)
+            for field, val in [("gpu_name", "other_gpu"), ("driver_info", "9.9.9"), ("probe_spacing", 300.0)]:
+                b_inc = json.loads(json.dumps(base_summary))
+                b_inc["cases"][0]["effective_config"][field] = val
+                bpath.write_text(json.dumps(b_inc), encoding="utf-8")
+                s_in, rc_in = evaluate_root(run_root, base / f"out_{field}", baseline_path=bpath, require_baseline=True, quiet=True)
+                self.assertEqual(rc_in, 3)
+                self.assertEqual(s_in["quality_status"], "baseline_missing_or_incompatible")
+
+            # 6. Malformed cases: [null] -> exit 2 without traceback (P0-4, P1-10)
+            b_null = json.loads(json.dumps(base_summary))
+            b_null["cases"] = [None]
+            bpath.write_text(json.dumps(b_null), encoding="utf-8")
+            _, rc_null = evaluate_root(run_root, base / "out_null", baseline_path=bpath, require_baseline=True, quiet=True)
+            self.assertEqual(rc_null, 2)
+
+            # 7. Duplicate JSON keys & duplicate baseline rows -> exit 2
+            bpath.write_text('{"schema": "atlantis.gi_compare/1", "schema": "atlantis.gi_compare/1", "cases": []}', encoding="utf-8")
+            _, rc_dup = evaluate_root(run_root, base / "out_dup", baseline_path=bpath, require_baseline=True, quiet=True)
+            self.assertEqual(rc_dup, 2)
 
     def test_c07_anti_false_pass_guards(self) -> None:
-        """C-07: Black GPU on lit scene, inactive surfel / zero ws, wrong DDA flag, and empty required ROI fail cleanly."""
+        """C-07: Black GPU on lit scene, inactive surfel, wrong DDA flag, empty ROI, placeholder GPU name."""
         with tempfile.TemporaryDirectory() as td:
             base = pathlib.Path(td)
 
-            # 1. Black GPU on lit scene -> exit 1
             r_blk = base / "black_gpu"
             _build_synthetic_bundle(r_blk, gpu_fn=lambda x, y: (0.0, 0.0, 0.0))
             _, rc = evaluate_root(r_blk, r_blk / "out", quiet=True)
             self.assertEqual(rc, 1)
 
-            # 2. Surfel variant with active_surfels = 0 -> exit 1
             r_nosurf = base / "nosurf"
             _build_synthetic_bundle(r_nosurf, variant="S-ADAPT", gen_overrides={"active_surfels": 0})
             _, rc = evaluate_root(r_nosurf, r_nosurf / "out", quiet=True)
             self.assertEqual(rc, 1)
 
-            # 3. W-DDA variant with wrong trace_mode=0 -> exit 1
             r_dda = base / "bad_dda"
             _build_synthetic_bundle(r_dda, variant="W-DDA", gen_overrides={"trace_mode": 0})
             _, rc = evaluate_root(r_dda, r_dda / "out", quiet=True)
             self.assertEqual(rc, 1)
 
-            # 4. Empty required ROI on cornell/front (all surface_id = 0 -> missing red_wall/floor & contact C=0) -> exit 1
             r_roi = base / "empty_roi"
             _build_synthetic_bundle(r_roi, case="cornell", camera="front", surface_fn=lambda x, y: 0)
             s_roi, rc = evaluate_root(r_roi, r_roi / "out", quiet=True)
             self.assertEqual(rc, 1)
             self.assertTrue(any("empty" in e.lower() for e in s_roi["failures"]["invariant_failures"]))
+
+            # Placeholder "vulkan_device" gpu_name rejected (P0-4).
+            r_ph = base / "placeholder_gpu"
+            _build_synthetic_bundle(r_ph, gen_overrides={"gpu_name": "vulkan_device"})
+            _, rc = evaluate_root(r_ph, r_ph / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+    def test_d04_wave21d_adversarial_audit_counterexamples(self) -> None:
+        """Spec 0374 D-04: Covers every counterexample from audit_compare.py and real_compare.py."""
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+
+            # 1. Partial subset evaluated as --profile full -> exit 2 (P0-2)
+            r_sub = base / "subset_full"
+            _build_synthetic_bundle(r_sub)
+            _, rc = evaluate_root(r_sub, r_sub / "out", profile="full", quiet=True)
+            self.assertEqual(rc, 2)
+
+            # 2. Copied seed (same_seed) -> exit 2 (P0-3)
+            r_ss = base / "same_seed"
+            _build_synthetic_bundle(r_ss)
+            shutil.rmtree(r_ss / "synth/front/ref/249083")
+            shutil.copytree(r_ss / "synth/front/ref/20261220", r_ss / "synth/front/ref/249083")
+            _, rc = evaluate_root(r_ss, r_ss / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            # 3. Mutated camera view_matrix while keeping old input_id -> exit 2 (P1-4)
+            r_vm = base / "view_tamper"
+            _build_synthetic_bundle(r_vm)
+            mp = r_vm / "synth/front/gpu/W-ROMA/f0032/manifest.json"
+            m = json.loads(mp.read_text(encoding="utf-8"))
+            m["input"]["view_matrix"][14] = 123.0
+            mp.write_text(json.dumps(m), encoding="utf-8")
+            _, rc = evaluate_root(r_vm, r_vm / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            # 4. Deleted auxiliary binary listed in manifest (normal.f32.bin) -> exit 2 (P1-4)
+            r_aux = base / "aux_missing"
+            _build_synthetic_bundle(r_aux, include_aux_normal=True)
+            (r_aux / "synth/front/ref/249083/normal.f32.bin").unlink()
+            _, rc = evaluate_root(r_aux, r_aux / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            # 5. Early frame fallback + missing f0029 in trailing window 25..32 -> exit 2 (P1-5, P1-7)
+            r_hist = base / "history"
+            _build_synthetic_bundle(r_hist, frames=list(range(25, 33)))
+            p25 = r_hist / "synth/front/gpu/W-ROMA/f0025/manifest.json"
+            m25 = json.loads(p25.read_text(encoding="utf-8"))
+            m25["generation"]["fallback_or_downgrade"] = True
+            p25.write_text(json.dumps(m25), encoding="utf-8")
+            shutil.rmtree(r_hist / "synth/front/gpu/W-ROMA/f0029")
+            s_h, rc = evaluate_root(r_hist, r_hist / "out", quiet=True)
+            self.assertEqual(rc, 2)
+            self.assertTrue(s_h["failures"]["invariant_failures"])
+
+            # 6. Orphan gpu/ dir without ref/ -> exit 2 (P0-2)
+            r_orp = base / "orphan"
+            _build_synthetic_bundle(r_orp)
+            shutil.copytree(r_orp / "synth/front/gpu", r_orp / "lost/front/gpu")
+            _, rc = evaluate_root(r_orp, r_orp / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            # 7. Unknown variant dir, wrong variant/kind/frame metadata, invalid None/bool types -> exit 2 (P1-5, P1-10, P2-8)
+            r_unk = base / "unknown_var"
+            _build_synthetic_bundle(r_unk)
+            (r_unk / "synth/front/gpu/W-ROMA").rename(r_unk / "synth/front/gpu/UNKNOWN")
+            _, rc = evaluate_root(r_unk, r_unk / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            r_badt = base / "bad_type"
+            _build_synthetic_bundle(r_badt, gen_overrides={"staggered_stride": None})
+            _, rc = evaluate_root(r_badt, r_badt / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            r_bool = base / "bool_as_int"
+            _build_synthetic_bundle(r_bool, gen_overrides={"staggered_stride": True})
+            _, rc = evaluate_root(r_bool, r_bool / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            r_sp = base / "screen_probe_on"
+            _build_synthetic_bundle(r_sp, gen_overrides={"screen_probe_enabled": True})
+            _, rc = evaluate_root(r_sp, r_sp / "out", quiet=True)
+            self.assertEqual(rc, 1)
+
+            # 8. Surfel missing ws/ww diagnostics -> exit 2 (P1-5)
+            r_nows = base / "no_ws"
+            _build_synthetic_bundle(r_nows, variant="S-ADAPT", include_default_surfel_diag=False)
+            _, rc = evaluate_root(r_nows, r_nows / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            # 9. Mixed ws=0.5, ww=0.5 double-weighted surfel_gi -> exit 1 (P1-5)
+            r_dwm = base / "double_weight_mixed"
+            _build_synthetic_bundle(
+                r_dwm,
+                variant="S-ADAPT",
+                ws_fn=lambda x, y: 0.5,
+                ww_fn=lambda x, y: 0.5,
+                surfel_gi_fn=lambda x, y: (0.1, 0.075, 0.05),
+            )
+            _, rc = evaluate_root(r_dwm, r_dwm / "out", quiet=True)
+            self.assertEqual(rc, 1)
+
+            # 10. Zero-light both bright + fallback -> exit 1 (P1-6)
+            r_zb = base / "zero_bright"
+            _build_synthetic_bundle(r_zb, light_scale=0.0, gen_overrides={"fallback_or_downgrade": True})
+            s_zb, rc = evaluate_root(r_zb, r_zb / "out", quiet=True)
+            self.assertEqual(rc, 1)
+            self.assertEqual(s_zb["controls"][0]["status"], "fail")
+
+            # 11. Unpaired 2x scaling -> exit 1 (P1-6)
+            r_u2 = base / "unpaired_2x"
+            _build_synthetic_bundle(r_u2, case="synth_light2", light_scale=2.0)
+            s_u2, rc = evaluate_root(r_u2, r_u2 / "out", quiet=True)
+            self.assertEqual(rc, 1)
+            self.assertEqual(s_u2["controls"][0]["status"], "fail")
+
+            # 12. Constant-field single-channel tint corruption (same luminance Y, wrong RGB) -> exit 1 (P1-6)
+            r_cf = base / "const_tint"
+            l0 = 1.0
+            exp = 0.73 * l0
+            # Make R high, B low while keeping Y == 0.73 exact!
+            _build_synthetic_bundle(
+                r_cf,
+                gpu_fn=lambda x, y: (exp + 0.10, exp - 0.029726, exp),
+                gen_overrides={"constant_field_override": l0},
+            )
+            s_cf, rc = evaluate_root(r_cf, r_cf / "out", quiet=True)
+            self.assertEqual(rc, 1)
+            self.assertEqual(s_cf["controls"][0]["status"], "fail")
+
+            # 13. offscreen_red missing red bleed -> exit 1 (P1-6)
+            r_or = base / "offscreen_no_red"
+            _build_synthetic_bundle(r_or, case="cornell", camera="offscreen_red", gpu_fn=lambda x, y: (0.1, 0.2, 0.2))
+            _, rc = evaluate_root(r_or, r_or / "out", quiet=True)
+            self.assertEqual(rc, 1)
+
+            # 14. T90 step_only_f16 (missing post-step frames & active_surfels=0) -> exit 2 (P1-7)
+            r_st = base / "step_only_f16"
+            _build_synthetic_bundle(
+                r_st,
+                case="synth_light_step",
+                variant="S-ADAPT",
+                frames=[16],
+                gen_overrides={"light_sequence": "light-step", "active_surfels": 0},
+            )
+            _, rc = evaluate_root(r_st, r_st / "out", quiet=True)
+            self.assertEqual(rc, 2)
+
+            # 15. Lit scene all-black CPU + all-black GPU -> exit 1 (P0-3)
+            r_bl = base / "black_lit_both"
+            _build_synthetic_bundle(r_bl, ref_fn=lambda x, y: (0.0, 0.0, 0.0), gpu_fn=lambda x, y: (0.0, 0.0, 0.0))
+            _, rc = evaluate_root(r_bl, r_bl / "out", quiet=True)
+            self.assertEqual(rc, 1)
+
+            # 16. run.py rejects --cases typo and non-empty --out with exit 2 (P0-2)
+            out_nonempty = base / "nonempty_out"
+            out_nonempty.mkdir()
+            (out_nonempty / "stale.txt").write_text("old", encoding="utf-8")
+            p_ne = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "run.py"), "--build-dir", str(base), "--profile", "full", "--out", str(out_nonempty)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(p_ne.returncode, 2)
+
+            p_typo = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "run.py"), "--build-dir", str(base), "--profile", "full", "--cases", "typo", "--out", str(base / "typo_out")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(p_typo.returncode, 2)
+
+            # 17. compare.py CLI accepts --repro and rejects missing --repro with exit 2 (P1-10)
+            p_rep = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "compare.py"), "--input", str(r_sub), "--out", str(base / "cli_out"), "--repro", str(base / "missing_repro.json")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(p_rep.returncode, 2)
 
 
 if __name__ == "__main__":

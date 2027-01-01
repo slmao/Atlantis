@@ -2381,7 +2381,6 @@ VulkanDevice::createSampler(const atlantis::rhi::SamplerCreateParams& params) {
                                                       params.mipFilter, params.minLod, params.maxLod));
 }
 
-#if defined(ATLANTIS_PROFILING)
 // A human-readable driver version. NVIDIA packs 10.8.8.6 bits; Intel on Windows
 // packs 18.14 bits; everything else uses the standard Vulkan packing. The raw value
 // is always appended, so two driver builds never compare equal by accident.
@@ -2398,7 +2397,6 @@ std::string driverVersionText(std::uint32_t vendorId, std::uint32_t version) {
   }
   return text;
 }
-#endif
 
 }  // namespace atlantis::vulkan_backend::detail
 
@@ -2691,14 +2689,22 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
     computeCaps.maxPushConstantsSize = lim.maxPushConstantsSize;
     static_cast<detail::VulkanDevice&>(*vulkanDevice).setComputeCapabilities(computeCaps);
 
+    atlantis::rhi::DeviceInfo devInfo{};
+    devInfo.gpuName = properties.deviceName;
+    devInfo.driverInfo = detail::driverVersionText(properties.vendorID, properties.driverVersion);
+    devInfo.apiVersion = std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." +
+                         std::to_string(VK_VERSION_MINOR(properties.apiVersion)) + "." +
+                         std::to_string(VK_VERSION_PATCH(properties.apiVersion));
+    devInfo.vendorId = properties.vendorID;
+    devInfo.deviceId = properties.deviceID;
+    static_cast<detail::VulkanDevice&>(*vulkanDevice).setDeviceInfo(devInfo);
+
 #if defined(ATLANTIS_PROFILING)
     auto timing = detail::GpuTimingPool::create(deviceGuard.get(), validBits, periodNs, pipelineStatisticsEnabled);
     atlantis::profile::DeviceInfo info = atlantis::profile::deviceInfo();
-    info.gpu = properties.deviceName;
-    info.driver = detail::driverVersionText(properties.vendorID, properties.driverVersion);
-    info.vulkanApi = std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." +
-                     std::to_string(VK_VERSION_MINOR(properties.apiVersion)) + "." +
-                     std::to_string(VK_VERSION_PATCH(properties.apiVersion));
+    info.gpu = devInfo.gpuName;
+    info.driver = devInfo.driverInfo;
+    info.vulkanApi = devInfo.apiVersion;
     info.timestampPeriodNs = periodNs;
     info.timestampsSupported = timing != nullptr;
     atlantis::profile::setDeviceInfo(info);

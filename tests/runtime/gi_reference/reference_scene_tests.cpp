@@ -215,5 +215,63 @@ TEST_CASE("Spec 0370 B-06: runGiReference is byte-identical across runs and leav
   CHECK(err.find("unsupported:") != std::string::npos);
   CHECK_FALSE(std::filesystem::exists(unsupOpts.outRoot));
 
+  // Spec 0374 P1-9: failed rerun into an existing valid output dir must invalidate the prior manifest.json.
+  const std::filesystem::path rerunRoot = tmpRoot / "rerun_existing";
+  opts.outRoot = rerunRoot;
+  opts.threads = 1;
+  REQUIRE(runGiReference(opts, s1, err));
+  REQUIRE(std::filesystem::exists(s1.outputDir / "manifest.json"));
+  const std::string validMan = readAll(s1.outputDir / "manifest.json");
+  CHECK(validMan.find("\"direct_mode\": \"area-mc\"") != std::string::npos);
+
+  ReferenceRunOptions failSameTarget = opts;
+  failSameTarget.spp = 0;  // invalid -> must fail and invalidate stale manifest.json
+  CHECK_FALSE(runGiReference(failSameTarget, s2, err));
+  CHECK_FALSE(std::filesystem::exists(s1.outputDir / "manifest.json"));
+
   std::filesystem::remove_all(tmpRoot, ec);
+}
+
+TEST_CASE("Spec 0374 D-01: GPU area-light packing supports 16 active lights after zero filtering and refuses 17",
+          "[gi_reference][catalog][unit]") {
+  auto makeArea = [](double x, double lumVal) {
+    return TriangleAreaLight{
+        .center = {x, 2.0, 0.0},
+        .u = {1.0, 0.0, 0.0},
+        .v = {0.0, 0.0, 1.0},
+        .normal = {0.0, -1.0, 0.0},
+        .halfU = 0.2,
+        .halfV = 0.2,
+        .radiance = {lumVal, lumVal, lumVal},
+        .range = 10.0,
+        .twoSided = false,
+        .emitterSurfaceId = -1,
+    };
+  };
+
+  // 2 zero-energy lights + 7 active lights -> all 7 active lights packed (previously truncated at 6 before filtering).
+  std::vector<TriangleAreaLight> lights7;
+  lights7.push_back(makeArea(-2.0, 0.0));
+  lights7.push_back(makeArea(-1.0, 0.0));
+  for (int i = 0; i < 7; ++i) lights7.push_back(makeArea(static_cast<double>(i), 5.0 + i));
+  std::vector<atlantis::renderer::AreaLightGpu> gpuOut;
+  std::string err;
+  REQUIRE(convertAreaLightsGpu(lights7, gpuOut, err));
+  REQUIRE(gpuOut.size() == 7U);
+  CHECK(gpuOut[6].centerAndHalfW[0] == Catch::Approx(6.0f));
+
+  // Exactly 16 active lights + 2 zero-energy lights -> succeeds with 16 packed.
+  std::vector<TriangleAreaLight> lights16;
+  lights16.push_back(makeArea(-5.0, 0.0));
+  for (int i = 0; i < 16; ++i) lights16.push_back(makeArea(static_cast<double>(i), 2.0));
+  lights16.push_back(makeArea(99.0, 0.0));
+  REQUIRE(convertAreaLightsGpu(lights16, gpuOut, err));
+  REQUIRE(gpuOut.size() == 16U);
+  CHECK(gpuOut[15].centerAndHalfW[0] == Catch::Approx(15.0f));
+
+  // 17 active lights -> fails loudly instead of silently truncating.
+  lights16.push_back(makeArea(16.0, 2.0));
+  CHECK_FALSE(convertAreaLightsGpu(lights16, gpuOut, err));
+  CHECK(gpuOut.empty());
+  CHECK(err.find("16") != std::string::npos);
 }

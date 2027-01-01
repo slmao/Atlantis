@@ -124,6 +124,8 @@ struct CaptureGenerationMeta {
   std::string platform = "unknown";
   std::string compiler = "unknown";
   std::string backend;
+  std::string directMode;
+  std::string diagnosticsReplay;
   std::uint32_t seed = 0;
   int spp = 0;
   std::string gpuName;
@@ -214,6 +216,29 @@ struct RegionIds {
 [[nodiscard]] bool writeManifestAtomic(const std::filesystem::path& dir, const CaptureManifest& manifest,
                                        std::string& outError,
                                        const std::optional<RegionIds>& regions = std::nullopt);
+
+// Removes any existing manifest.json in targetDir so an early failure cannot leave stale data valid.
+void invalidateManifestIfExists(const std::filesystem::path& targetDir) noexcept;
+
+// Atomic leaf-bundle staging helper (ADR 0404 D2 / P1-9): writes into a sibling staging dir and swaps
+// into targetDir only on commit(); aborts remove staging and invalidate any stale target manifest.json.
+class StagedBundleDir {
+ public:
+  StagedBundleDir() = default;
+  ~StagedBundleDir();
+  StagedBundleDir(const StagedBundleDir&) = delete;
+  StagedBundleDir& operator=(const StagedBundleDir&) = delete;
+
+  [[nodiscard]] bool begin(const std::filesystem::path& targetDir, std::string& outError);
+  [[nodiscard]] const std::filesystem::path& stagingPath() const noexcept { return stagingDir_; }
+  [[nodiscard]] bool commit(std::string& outError);
+
+ private:
+  std::filesystem::path targetDir_;
+  std::filesystem::path stagingDir_;
+  bool active_ = false;
+  bool committed_ = false;
+};
 
 // Build-environment provenance helpers (compile-time macros, zero runtime external dependencies).
 [[nodiscard]] std::string detectBuildConfig() noexcept;

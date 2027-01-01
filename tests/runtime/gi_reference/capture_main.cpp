@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -148,12 +149,14 @@ int main(int argc, char** argv) {
       if (!requireValue(val)) return 2;
       captureFramesSpec = val;
     } else if (arg == "--light-scale") {
-      if (!requireValue(val) || !parseDouble(val, opts.lightScale)) {
+      if (!requireValue(val) || !parseDouble(val, opts.lightScale) || !std::isfinite(opts.lightScale) ||
+          opts.lightScale < 0.0) {
         std::cerr << "Invalid --light-scale\n";
         return 2;
       }
     } else if (arg == "--partition-thickness") {
-      if (!requireValue(val) || !parseDouble(val, opts.partitionThickness)) {
+      if (!requireValue(val) || !parseDouble(val, opts.partitionThickness) || !std::isfinite(opts.partitionThickness) ||
+          opts.partitionThickness < 0.0) {
         std::cerr << "Invalid --partition-thickness\n";
         return 2;
       }
@@ -168,8 +171,8 @@ int main(int argc, char** argv) {
       opts.sequence = val;
     } else if (arg == "--constant-field") {
       double v = 0.0;
-      if (!requireValue(val) || !parseDouble(val, v)) {
-        std::cerr << "Invalid --constant-field\n";
+      if (!requireValue(val) || !parseDouble(val, v) || !std::isfinite(v) || v < 0.0) {
+        std::cerr << "Invalid --constant-field (must be finite and >= 0)\n";
         return 2;
       }
       opts.constantFieldOverride = static_cast<float>(v);

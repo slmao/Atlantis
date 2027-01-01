@@ -1,6 +1,23 @@
+#include <atlantis/rhi/device.h>
 #include <atlantis/rhi/types.h>
 
 namespace atlantis::rhi {
+
+DeviceInfo::DeviceInfo() = default;
+DeviceInfo::DeviceInfo(const DeviceInfo&) = default;
+DeviceInfo::DeviceInfo(DeviceInfo&&) noexcept = default;
+DeviceInfo& DeviceInfo::operator=(const DeviceInfo&) = default;
+DeviceInfo& DeviceInfo::operator=(DeviceInfo&&) noexcept = default;
+DeviceInfo::~DeviceInfo() = default;
+
+bool operator==(const DeviceInfo& lhs, const DeviceInfo& rhs) {
+  return lhs.gpuName == rhs.gpuName && lhs.driverInfo == rhs.driverInfo && lhs.apiVersion == rhs.apiVersion &&
+         lhs.vendorId == rhs.vendorId && lhs.deviceId == rhs.deviceId;
+}
+
+DeviceInfo Device::deviceInfo() const {
+  return {};
+}
 
 bool operator==(const Extent2D& lhs, const Extent2D& rhs) {
   return lhs.width == rhs.width && lhs.height == rhs.height;

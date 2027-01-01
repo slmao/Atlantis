@@ -124,6 +124,9 @@ class Device {
   virtual void setFrameGpuTimingEnabled(bool enabled) noexcept { static_cast<void>(enabled); }
   [[nodiscard]] virtual std::optional<double> lastCompletedGpuFrameMs() const noexcept { return std::nullopt; }
 
+  // Spec 0374 / ADR 0404: read-only physical device & driver provenance.
+  [[nodiscard]] virtual DeviceInfo deviceInfo() const;
+
   // Spec 0256 / ADR 0294: single-queue compute capabilities, pipeline factory, and target-free submit.
   [[nodiscard]] virtual ComputeCapabilities computeCapabilities() const noexcept { return {}; }
   [[nodiscard]] virtual atlantis::Result<std::unique_ptr<ComputePipeline>, ComputePipelineCreateError>

@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <vector>
 
@@ -331,10 +332,10 @@ TEST_CASE("Spec 0370 B-04: Point-light half-range attenuation, occlusion, black 
   REQUIRE(hit.hit());
   const Vec3d directOpen =
       evaluateTriangleDirectExitant(bvh, scene, hit, {0.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, TriangleDirectMode::AreaMc, 0.5, 0.5);
-  // Note: origin offsets by 1e-5 along +Y, so dist = 4 - 1e-5 -> atten = 0.5 + 1.25e-6; check <= 1e-5 / exact formula.
-  const double expected = 0.8 * (6.0 * (1.0 - (4.0 - 1e-5) / 8.0)) / kPi;
-  CHECK(std::abs(directOpen.x - expected) <= 1e-6);
-  CHECK(std::abs((directOpen.x * kPi / (0.8 * 6.0)) - 0.5) <= 2e-6);
+  // Spec 0374 P1-1: attenuation is evaluated at the exact un-offset shading point p (dist = 4.0 -> atten = 0.5).
+  const double expected = 0.8 * (6.0 * 0.5) / kPi;
+  CHECK(std::abs(directOpen.x - expected) <= 1e-12);
+  CHECK(std::abs((directOpen.x * kPi / (0.8 * 6.0)) - 0.5) <= 1e-12);
 
   // Add an occluder quad at y = 2.0 blocking the point light -> direct drops to exact zero.
   const std::array<std::array<float, 3>, 4> occPos{{{-1, 2, -1}, {-1, 2, 1}, {1, 2, 1}, {1, 2, -1}}};
@@ -387,4 +388,161 @@ TEST_CASE("Spec 0370 B-04: Point-light half-range attenuation, occlusion, black 
   REQUIRE(backPx > 50);
   REQUIRE(sumFull > 0.0);
   CHECK(std::abs((sumHalf / sumFull) - 0.5) <= 1e-4);
+}
+
+TEST_CASE("Spec 0374 D-03: BVH slab endpoints, total-order ties, near-light occluder, large coords & corner parity",
+          "[gi_reference][bvh][unit]") {
+  auto makeTriZ = [](double z, std::uint32_t id, double xShift = 0.0) {
+    return TrianglePrimitive{
+        .p0 = {-1.0 + xShift, -1.0, z},
+        .p1 = {1.0 + xShift, -1.0, z},
+        .p2 = {0.0 + xShift, 1.0, z},
+        .primitiveId = id,
+        .surfaceId = 0,
+    };
+  };
+  std::string err;
+
+  // 1. P1-2 slab endpoint rounding (ported from slab.cpp): zero BVH misses vs brute-force across 10,000 rays.
+  {
+    TriangleBvh acc;
+    std::mt19937 rnd(21U);
+    auto rand01 = [&]() { return (static_cast<double>(rnd()) + 0.5) / 4294967296.0; };
+    for (int i = 0; i < 10000; ++i) {
+      const double z = rand01() + 0.5;
+      const Vec3d d = Vec3d{rand01() * 0.1, rand01() * 0.1, 1.0}.normalized();
+      const TrianglePrimitive t = makeTriZ(z, 0U);
+      REQUIRE(acc.build({&t, 1U}, err));
+      const double tmax = z * (1.0 / d.z);
+      CHECK(acc.occluded({}, d, 0.0, tmax) == acc.occludedBruteForce({}, d, 0.0, tmax));
+    }
+  }
+
+  // 2. P1-1 near-light occluder (ported from geometry.cpp): z=0.99995 in front of light at z=1.0 MUST be occluded.
+  {
+    TriangleSceneData s;
+    s.materials.push_back(TriangleMaterial{.linearAlbedo = {1.0, 1.0, 1.0}});
+    s.pointLights.push_back(TrianglePointLight{.position = {0.0, 0.0, 1.0}, .range = 2.0, .color = {1.0, 1.0, 1.0}, .intensity = 1.0});
+    TriangleBvh acc;
+    const Vec3d n{0.0, 0.0, 1.0};
+    for (double z : {0.999, 0.99995}) {
+      const auto t = makeTriZ(z, 0U);
+      REQUIRE(acc.build({&t, 1U}, err));
+      const Vec3d ld = evaluateTriangleDirectExitant(acc, s, TriangleHit{.t = 1.0, .surfaceId = 1}, {}, n,
+                                                     TriangleDirectMode::AreaMc, 0.0, 0.0);
+      CHECK(ld.x == 0.0);
+    }
+    for (double z : {1.0, 1.00001}) {
+      const auto t = makeTriZ(z, 0U);
+      REQUIRE(acc.build({&t, 1U}, err));
+      const Vec3d ld = evaluateTriangleDirectExitant(acc, s, TriangleHit{.t = 1.0, .surfaceId = 1}, {}, n,
+                                                     TriangleDirectMode::AreaMc, 0.0, 0.0);
+      CHECK(ld.x > 0.1);
+    }
+  }
+
+  // 3. P1-2 strict total-order tie-break (ported from geometry.cpp): BVH matches brute-force for n=9..64.
+  {
+    TriangleBvh acc;
+    const Vec3d n{0.0, 0.0, 1.0};
+    for (int count : {9, 16, 24, 32, 48, 64}) {
+      std::vector<TrianglePrimitive> tris;
+      for (int i = 0; i < count; ++i) {
+        tris.push_back(makeTriZ(1.0 + static_cast<double>(2 - (i % 3)) * 8e-13, static_cast<std::uint32_t>(i)));
+      }
+      REQUIRE(acc.build(tris, err));
+      const TriangleHit hBvh = acc.closestHit({}, n, 0.0, 2.0);
+      const TriangleHit hBrute = acc.closestHitBruteForce({}, n, 0.0, 2.0);
+      REQUIRE(hBvh.hit());
+      REQUIRE(hBrute.hit());
+      CHECK(hBvh.primitiveId == hBrute.primitiveId);
+      CHECK(hBvh.t == hBrute.t);
+    }
+  }
+
+  // 4. P1-1 large world-coordinate translation (ported from geometry.cpp): x=100000 offset stays ~1e-6, wall blocked.
+  {
+    TriangleBvh acc;
+    const Vec3d n{0.0, 0.0, 1.0};
+    for (double x : {0.0, 100000.0}) {
+      const auto t = makeTriZ(0.5, 0U, x);
+      REQUIRE(acc.build({&t, 1U}, err));
+      const Vec3d o = offsetRayOrigin({x, 0.0, 0.0}, n, 1.0);
+      CHECK(o.z < 1e-4);
+      CHECK(acc.occluded(o, n, 0.0, 2.0));
+    }
+  }
+
+  // 5. P2-7 atomic appendTransformedTriangles: failure on second triangle must not partially append first triangle.
+  {
+    const std::array<float, 16> idMat{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const std::array<std::array<float, 3>, 4> pts{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    const std::array<std::uint32_t, 6> badIdx{0, 1, 2, 0, 1, 99};  // First tri valid, second out-of-range.
+    std::vector<TrianglePrimitive> tris;
+    std::size_t skipped = 0U;
+    CHECK_FALSE(appendTransformedTriangles(idMat, pts, badIdx, 0U, 0, 0U, false, tris, skipped, err));
+    CHECK(tris.empty());
+    CHECK(skipped == 0U);
+  }
+
+  // 6. P1-3 corner crease parity (ported from corner.cpp): 40x30 pixel (33,28) matches analytic Cornell with unified tMin.
+  {
+    const CornellScene c = makeCanonicalCornellScene();
+    const TriangleSceneData ts = triangulateCornellScene(c, 1.0);
+    TriangleBvh acc;
+    REQUIRE(acc.build(ts.triangles, err));
+    const auto tc = makeTriangleCameraFromCornell(c.camFront, 40, 30);
+    const auto analytic = renderCornellSingleBounceReference(c, c.camFront, 40, 30, 128, 20261220U, nullptr);
+    TriangleRenderBuffers bvhBuf;
+    REQUIRE(renderTriangleSingleBounceReference(acc, ts, tc, 40, 30, 128, 20261220U,
+                                                TriangleDirectMode::CornellGrid4, 2, bvhBuf, err));
+    double diffSq = 0.0;
+    double refSq = 0.0;
+    double matchedDiffSq = 0.0;
+    double matchedRefSq = 0.0;
+    for (std::size_t i = 0; i < bvhBuf.mask.size(); ++i) {
+      if (!isPrimaryScoredMask(bvhBuf.mask[i])) continue;
+      const double rr = analytic.giOnly[i].x, rg = analytic.giOnly[i].y, rb = analytic.giOnly[i].z;
+      const double br = bvhBuf.giRgb[3U * i], bg = bvhBuf.giRgb[3U * i + 1U], bb = bvhBuf.giRgb[3U * i + 2U];
+      const double d2 = (br - rr) * (br - rr) + (bg - rg) * (bg - rg) + (bb - rb) * (bb - rb);
+      const double r2 = rr * rr + rg * rg + rb * rb;
+      diffSq += d2;
+      refSq += r2;
+      if (analytic.surfaceId[i] == bvhBuf.surfaceIds[i]) {
+        matchedDiffSq += d2;
+        matchedRefSq += r2;
+      }
+    }
+    const double fullNrmse = std::sqrt(diffSq / std::max(refSq, 1e-18));
+    const double matchedNrmse = std::sqrt(matchedDiffSq / std::max(matchedRefSq, 1e-18));
+    CHECK(fullNrmse <= 0.02);
+    CHECK(matchedNrmse <= 0.001);
+    const std::size_t cornerIdx = 28U * 40U + 33U;
+    CHECK(std::abs(bvhBuf.giRgb[3U * cornerIdx] - analytic.giOnly[cornerIdx].x) <= 1e-4);
+  }
+
+  // 7. P1-9 StagedBundleDir abort removes staging dir and invalidates existing target manifest.json.
+  {
+    const auto tmpRoot = std::filesystem::temp_directory_path() / "atlantis_staged_bundle_abort_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpRoot, ec);
+    const auto leaf = tmpRoot / "leaf";
+    std::filesystem::create_directories(leaf, ec);
+    {
+      std::ofstream f(leaf / "manifest.json");
+      f << "{}";
+    }
+    REQUIRE(std::filesystem::exists(leaf / "manifest.json"));
+    {
+      StagedBundleDir staged;
+      REQUIRE(staged.begin(leaf, err));
+      CHECK_FALSE(std::filesystem::exists(leaf / "manifest.json"));
+      // Drop without commit() -> staging dir cleaned up.
+    }
+    CHECK_FALSE(std::filesystem::exists(leaf / "manifest.json"));
+    for (const auto& entry : std::filesystem::directory_iterator(tmpRoot)) {
+      CHECK(entry.path().filename().string().find(".tmp_") == std::string::npos);
+    }
+    std::filesystem::remove_all(tmpRoot, ec);
+  }
 }

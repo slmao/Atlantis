@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spec 0369/0371 / ADR 0401: Stdlib Python validator & linear HDR comparator (atlantis.gi_compare/1)."""
+"""Spec 0369/0371/0374 / ADR 0401/0404: Stdlib validator & linear HDR comparator (atlantis.gi_compare/1)."""
 from __future__ import annotations
 
 import argparse
@@ -9,14 +9,18 @@ import json
 import math
 import os
 import pathlib
+import struct
 import sys
 from typing import Any
 
 CAPTURE_SCHEMA = "atlantis.gi_capture/1"
 COMPARE_SCHEMA = "atlantis.gi_compare/1"
+RUN_MANIFEST_SCHEMA = "atlantis.gi_run_manifest/1"
 SEMANTIC_DIFFUSE = "diffuse_indirect_outgoing"
 SEMANTIC_SURFEL_WEIGHTED = "surfel_weighted_contribution"
 VARIANT_ORDER = ["W-DDA", "W-ROMA", "S-ROMA", "S-ADAPT", "S-DDA"]
+VALID_DIRECT_MODES = {"analytic", "cornell-grid4", "area-mc"}
+PLACEHOLDER_GPU_NAMES = {"", "vulkan_device", "unknown"}
 
 MASK_SOLID_HIT = 1 << 0
 MASK_EMITTER = 1 << 1
@@ -40,6 +44,103 @@ VARIANT_CONTRACTS: dict[str, dict[str, Any]] = {
     "S-DDA": {"diffuse_gi_mode": "ProbeSurfel", "trace_mode": 1, "surfel_enabled": True},
 }
 
+FULL_CAPTURE_FRAMES = [1, 4, 8, 16, 25, 26, 27, 28, 29, 30, 31, 32]
+TRAILING_FRAMES = [25, 26, 27, 28, 29, 30, 31, 32]
+T90_POST_STEP_FRAMES = list(range(17, 49))
+
+SMOKE_EXPECTED: dict[str, Any] = {
+    "cases": {
+        ("cornell", "front"): {
+            "seeds": 1,
+            "alignment": True,
+            "variants": {
+                "W-ROMA": {"frames": [8], "diagnostics": True},
+                "S-ADAPT": {"frames": [8], "diagnostics": True},
+            },
+        },
+    },
+    "controls": {
+        ("zero_light", "cornell_black_smoke", "front", "W-ROMA"),
+    },
+    "t90": set(),
+    "extra_checks": ["bvh_smoke_crosscheck", "corrupt_capture_check"],
+}
+
+FULL_EXPECTED: dict[str, Any] = {
+    "cases": {
+        ("cornell", "front"): {
+            "seeds": 2,
+            "alignment": True,
+            "variants": {v: {"frames": FULL_CAPTURE_FRAMES, "diagnostics": True} for v in ("W-DDA", "W-ROMA", "S-ROMA", "S-ADAPT")},
+        },
+        ("cornell", "offscreen_red"): {
+            "seeds": 2,
+            "alignment": True,
+            "variants": {v: {"frames": FULL_CAPTURE_FRAMES, "diagnostics": True} for v in ("W-DDA", "W-ROMA", "S-ROMA", "S-ADAPT")},
+        },
+        ("cornell_partition", "front"): {
+            "seeds": 2,
+            "alignment": True,
+            "variants": {v: {"frames": FULL_CAPTURE_FRAMES, "diagnostics": True} for v in ("W-DDA", "W-ROMA", "S-ROMA", "S-ADAPT")},
+        },
+        ("mesh_room", "front"): {
+            "seeds": 2,
+            "alignment": True,
+            "variants": {v: {"frames": FULL_CAPTURE_FRAMES, "diagnostics": True} for v in ("W-DDA", "W-ROMA", "S-ROMA", "S-ADAPT")},
+        },
+        ("pbr_material_demo", "active"): {
+            "seeds": 2,
+            "alignment": True,
+            "variants": {v: {"frames": FULL_CAPTURE_FRAMES, "diagnostics": True} for v in ("W-ROMA", "S-ADAPT")},
+        },
+    },
+    "controls": {
+        ("zero_light", "cornell_light0", "front", "W-ROMA"),
+        ("light_scale_2x", "cornell_light2", "front", "W-ROMA"),
+        ("constant_field", "cornell_const_field", "front", "W-ROMA"),
+    },
+    "t90": {
+        ("cornell_light_step", "front", "S-ADAPT"),
+    },
+    "extra_checks": [],
+}
+
+
+def is_strict_bool(v: Any) -> bool:
+    return type(v) is bool
+
+
+def is_strict_int(v: Any) -> bool:
+    return type(v) is int
+
+
+def is_strict_num(v: Any) -> bool:
+    return type(v) in (int, float) and math.isfinite(float(v))
+
+
+def is_nonempty_str(v: Any) -> bool:
+    return isinstance(v, str) and len(v.strip()) > 0
+
+
+def load_json_strict(path: pathlib.Path) -> tuple[Any | None, str | None]:
+    """Parses JSON rejecting duplicate object keys and NaN/Infinity tokens."""
+    def no_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError(f"Duplicate JSON key '{k}'")
+            out[k] = v
+        return out
+
+    def reject_const(tok: str) -> Any:
+        raise ValueError(f"Non-standard JSON constant '{tok}'")
+
+    try:
+        text = path.read_text(encoding="utf-8")
+        return json.loads(text, object_pairs_hook=no_dups, parse_constant=reject_const), None
+    except Exception as exc:
+        return None, f"Invalid JSON in {path}: {exc}"
+
 
 def fnv1a64_hex(data: bytes) -> str:
     h = 14695981039346656037
@@ -48,6 +149,188 @@ def fnv1a64_hex(data: bytes) -> str:
     for b in data:
         h = ((h ^ b) * prime) & mask64
     return f"{h:016x}"
+
+
+def recompute_input_id(manifest: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Recomputes canonical C++ FNV-1a 64 input_id bit-for-bit from manifest['input'] (ADR 0404 D2 / P1-4)."""
+    schema = manifest.get("schema")
+    inp = manifest.get("input")
+    if not isinstance(schema, str) or not isinstance(inp, dict):
+        return None, "Manifest missing schema or input object"
+
+    buf = bytearray()
+
+    def add_str(val: Any, label: str) -> str | None:
+        if not isinstance(val, str):
+            return f"input.{label} must be string"
+        raw = val.encode("utf-8")
+        buf.extend(struct.pack("<Q", len(raw)))
+        buf.extend(raw)
+        return None
+
+    def add_i32(val: Any, label: str) -> str | None:
+        if not is_strict_int(val) or val < -(1 << 31) or val >= (1 << 31):
+            return f"input.{label} must be int32"
+        buf.extend(struct.pack("<i", val))
+        return None
+
+    def add_u32(val: int) -> None:
+        buf.extend(struct.pack("<I", val))
+
+    def add_f32(val: Any, label: str) -> str | None:
+        if not is_strict_num(val):
+            return f"input.{label} must be finite float"
+        f = float(val)
+        if f == 0.0:
+            f = 0.0
+        buf.extend(struct.pack("<f", f))
+        return None
+
+    def add_f64(val: Any, label: str) -> str | None:
+        if not is_strict_num(val):
+            return f"input.{label} must be finite double"
+        d = float(val)
+        if d == 0.0:
+            d = 0.0
+        buf.extend(struct.pack("<d", d))
+        return None
+
+    def add_vec(val: Any, count: int, fmt: str, label: str) -> str | None:
+        if not isinstance(val, list) or len(val) != count:
+            return f"input.{label} must be list of {count} numbers"
+        fn = add_f32 if fmt == "f" else add_f64
+        for idx, item in enumerate(val):
+            err = fn(item, f"{label}[{idx}]")
+            if err:
+                return err
+        return None
+
+    for err in (
+        add_str(schema, "schema"),
+        add_str(inp.get("case"), "case"),
+        add_str(inp.get("camera"), "camera"),
+        add_i32(inp.get("width"), "width"),
+        add_i32(inp.get("height"), "height"),
+        add_vec(inp.get("view_matrix"), 16, "f", "view_matrix"),
+        add_vec(inp.get("projection_matrix"), 16, "f", "projection_matrix"),
+        add_f64(inp.get("near_z"), "near_z"),
+        add_f64(inp.get("far_z"), "far_z"),
+    ):
+        if err:
+            return None, err
+
+    for skey in (
+        "units",
+        "pixel_center",
+        "color_space",
+        "channel_layout",
+        "material_policy",
+        "normal_policy",
+        "integrator_model",
+        "direct_light_policy",
+        "geometry_digest",
+    ):
+        err = add_str(inp.get(skey), skey)
+        if err:
+            return None, err
+
+    for dkey in ("light_scale", "partition_thickness"):
+        err = add_f64(inp.get(dkey), dkey)
+        if err:
+            return None, err
+
+    lights = inp.get("lights")
+    if not isinstance(lights, list):
+        return None, "input.lights must be a list"
+
+    areas: list[dict[str, Any]] = []
+    dirs: list[dict[str, Any]] = []
+    points: list[dict[str, Any]] = []
+    for idx, l in enumerate(lights):
+        if not isinstance(l, dict):
+            return None, f"input.lights[{idx}] must be an object"
+        ltype = l.get("type")
+        if ltype == "rect_area":
+            areas.append(l)
+        elif ltype == "directional":
+            dirs.append(l)
+        elif ltype == "point":
+            points.append(l)
+        else:
+            return None, f"input.lights[{idx}] has unknown type '{ltype}'"
+
+    add_u32(len(areas))
+    for idx, l in enumerate(areas):
+        for vkey in ("center", "u", "v", "normal"):
+            err = add_vec(l.get(vkey), 3, "d", f"lights.rect_area[{idx}].{vkey}")
+            if err:
+                return None, err
+        for dkey in ("half_u", "half_v"):
+            err = add_f64(l.get(dkey), f"lights.rect_area[{idx}].{dkey}")
+            if err:
+                return None, err
+        err = add_vec(l.get("radiance"), 3, "d", f"lights.rect_area[{idx}].radiance")
+        if err:
+            return None, err
+        err = add_f64(l.get("range"), f"lights.rect_area[{idx}].range")
+        if err:
+            return None, err
+        ts = l.get("two_sided")
+        if not is_strict_bool(ts):
+            return None, f"lights.rect_area[{idx}].two_sided must be bool"
+        add_u32(1 if ts else 0)
+
+    if dirs or points:
+        add_u32(len(dirs))
+        for idx, dl in enumerate(dirs):
+            for vkey in ("direction", "color"):
+                err = add_vec(dl.get(vkey), 3, "d", f"lights.directional[{idx}].{vkey}")
+                if err:
+                    return None, err
+            err = add_f64(dl.get("intensity"), f"lights.directional[{idx}].intensity")
+            if err:
+                return None, err
+        add_u32(len(points))
+        for idx, pl in enumerate(points):
+            err = add_vec(pl.get("position"), 3, "d", f"lights.point[{idx}].position")
+            if err:
+                return None, err
+            err = add_f64(pl.get("range"), f"lights.point[{idx}].range")
+            if err:
+                return None, err
+            err = add_vec(pl.get("color"), 3, "d", f"lights.point[{idx}].color")
+            if err:
+                return None, err
+            err = add_f64(pl.get("intensity"), f"lights.point[{idx}].intensity")
+            if err:
+                return None, err
+
+    return fnv1a64_hex(bytes(buf)), None
+
+
+def canonical_input_comparable(inp: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in inp.items() if k != "region_ids"}
+
+
+def has_active_lights(inp: dict[str, Any]) -> bool:
+    lights = inp.get("lights")
+    if not isinstance(lights, list):
+        return False
+    for l in lights:
+        if not isinstance(l, dict):
+            continue
+        t = l.get("type")
+        if t == "rect_area":
+            rad = l.get("radiance")
+            if isinstance(rad, list) and len(rad) == 3 and any(is_strict_num(c) and float(c) > 0.0 for c in rad):
+                return True
+        elif t in ("directional", "point"):
+            inten = l.get("intensity")
+            col = l.get("color")
+            if is_strict_num(inten) and float(inten) > 0.0 and isinstance(col, list) and len(col) == 3:
+                if any(is_strict_num(c) and float(c) > 0.0 for c in col):
+                    return True
+    return False
 
 
 def lum(r: float, g: float, b: float) -> float:
@@ -74,17 +357,91 @@ def load_manifest(dir_path: pathlib.Path) -> tuple[dict[str, Any], list[str]]:
     mpath = dir_path / "manifest.json"
     if not mpath.is_file():
         return {}, [f"Missing manifest.json in {dir_path}"]
-    try:
-        m = json.loads(mpath.read_text(encoding="utf-8"))
-    except Exception as exc:
-        return {}, [f"Invalid JSON in {mpath}: {exc}"]
-    if not isinstance(m, dict):
-        return {}, [f"Manifest root is not an object in {mpath}"]
+    m, jerr = load_json_strict(mpath)
+    if jerr or not isinstance(m, dict):
+        return {}, [jerr or f"Manifest root is not an object in {mpath}"]
     if m.get("schema") != CAPTURE_SCHEMA:
         errors.append(f"Unsupported schema '{m.get('schema')}' in {mpath}")
-    if not m.get("input_id"):
-        errors.append(f"Missing input_id in {mpath}")
+    if not is_nonempty_str(m.get("input_id")):
+        errors.append(f"Missing or invalid input_id in {mpath}")
+    if not isinstance(m.get("input"), dict):
+        errors.append(f"Missing or invalid input object in {mpath}")
+    if not isinstance(m.get("generation"), dict):
+        errors.append(f"Missing or invalid generation object in {mpath}")
+    if not isinstance(m.get("files"), list) or not m["files"]:
+        errors.append(f"Missing or empty files ledger in {mpath}")
+    if not errors:
+        recomputed, rerr = recompute_input_id(m)
+        if rerr:
+            errors.append(f"{mpath}: invalid canonical input ({rerr})")
+        elif recomputed != m["input_id"]:
+            errors.append(f"{mpath}: input_id mismatch (stored={m['input_id']}, recomputed={recomputed})")
     return m, errors
+
+
+def verify_all_manifest_files(dir_path: pathlib.Path, manifest: dict[str, Any]) -> list[str]:
+    """Verifies existence, byte size, digest, completeness, and finiteness of EVERY file in manifest['files'] (P1-4)."""
+    errors: list[str] = []
+    inp = manifest.get("input", {})
+    w = inp.get("width")
+    h = inp.get("height")
+    if not is_strict_int(w) or not is_strict_int(h) or w <= 0 or h <= 0:
+        return [f"Invalid dimensions {w}x{h} in {dir_path}"]
+    files = manifest.get("files")
+    if not isinstance(files, list) or not files:
+        return [f"Missing files ledger in {dir_path}"]
+
+    seen: set[str] = set()
+    for idx, fe in enumerate(files):
+        if not isinstance(fe, dict):
+            errors.append(f"{dir_path}: manifest.files[{idx}] is not an object")
+            continue
+        name = fe.get("name")
+        dtype = fe.get("dtype")
+        channels = fe.get("channels")
+        fbytes = fe.get("bytes")
+        digest = fe.get("fnv1a64")
+        complete = fe.get("complete")
+        if not is_nonempty_str(name) or "/" in name or "\\" in name or ".." in name:
+            errors.append(f"{dir_path}: invalid file name '{name}' at files[{idx}]")
+            continue
+        if name in seen:
+            errors.append(f"{dir_path}: duplicate file entry '{name}' in manifest")
+            continue
+        seen.add(name)
+        if complete is not True:
+            errors.append(f"{dir_path}: file '{name}' marked incomplete")
+            continue
+        if dtype not in ("f32", "i32", "u8") or not is_strict_int(channels) or channels <= 0:
+            errors.append(f"{dir_path}: invalid dtype/channels for '{name}'")
+            continue
+        itemsize = {"f32": 4, "i32": 4, "u8": 1}[dtype]
+        expected_bytes = w * h * channels * itemsize
+        if not is_strict_int(fbytes) or fbytes != expected_bytes:
+            errors.append(f"{dir_path}: manifest bytes mismatch for '{name}': manifest={fbytes} expected={expected_bytes}")
+            continue
+        fpath = dir_path / name
+        if not fpath.is_file():
+            errors.append(f"{dir_path}: missing binary file '{name}' listed in manifest")
+            continue
+        raw = fpath.read_bytes()
+        if len(raw) != expected_bytes:
+            errors.append(f"{fpath}: byte size mismatch actual={len(raw)} expected={expected_bytes}")
+            continue
+        actual_hash = fnv1a64_hex(raw)
+        if digest != actual_hash:
+            errors.append(f"{fpath}: digest mismatch actual={actual_hash} manifest={digest}")
+            continue
+        if dtype == "f32":
+            arr = array.array("f")
+            arr.frombytes(raw)
+            if sys.byteorder != "little":
+                arr.byteswap()
+            for j, val in enumerate(arr):
+                if not math.isfinite(val):
+                    errors.append(f"{fpath}: non-finite float at index {j}")
+                    break
+    return errors
 
 
 def read_checked_array(
@@ -96,21 +453,23 @@ def read_checked_array(
     expected_semantic: str | None = None,
 ) -> tuple[array.array | bytes | None, list[str]]:
     errors: list[str] = []
-    w = int(manifest.get("input", {}).get("width", 0))
-    h = int(manifest.get("input", {}).get("height", 0))
-    if w <= 0 or h <= 0:
+    inp = manifest.get("input", {})
+    w = inp.get("width")
+    h = inp.get("height")
+    if not is_strict_int(w) or not is_strict_int(h) or w <= 0 or h <= 0:
         return None, [f"Invalid dimensions {w}x{h} in {dir_path}"]
 
     file_entry = None
     for f in manifest.get("files", []):
-        if f.get("name") == filename:
+        if isinstance(f, dict) and f.get("name") == filename:
             file_entry = f
             break
     if file_entry is None:
         return None, [f"File '{filename}' not listed in manifest {dir_path}"]
-    if not file_entry.get("complete", False):
+    if file_entry.get("complete") is not True:
         return None, [f"File '{filename}' marked incomplete in {dir_path}"]
-    if file_entry.get("dtype") != expected_dtype or int(file_entry.get("channels", -1)) != expected_channels:
+    ch = file_entry.get("channels")
+    if file_entry.get("dtype") != expected_dtype or not is_strict_int(ch) or ch != expected_channels:
         return None, [f"Dtype/channels mismatch for {filename} in {dir_path}"]
     if expected_semantic is not None and file_entry.get("semantic") != expected_semantic:
         return None, [
@@ -124,7 +483,8 @@ def read_checked_array(
     raw = fpath.read_bytes()
     itemsize = {"f32": 4, "i32": 4, "u8": 1}[expected_dtype]
     expected_bytes = w * h * expected_channels * itemsize
-    if len(raw) != expected_bytes or int(file_entry.get("bytes", -1)) != expected_bytes:
+    mb = file_entry.get("bytes")
+    if len(raw) != expected_bytes or not is_strict_int(mb) or mb != expected_bytes:
         return None, [f"Byte size mismatch for {fpath}: actual={len(raw)} expected={expected_bytes}"]
     actual_hash = fnv1a64_hex(raw)
     if file_entry.get("fnv1a64") != actual_hash:
@@ -261,7 +621,7 @@ def compute_dual_seed_uncertainty(
         sum_yb += yb
         sid = int(surface_ids[i])
         for rname, rid in region_ids.items():
-            if rid >= 0 and sid == rid:
+            if is_strict_int(rid) and rid >= 0 and sid == rid:
                 reg_sums[rname][0] += ya
                 reg_sums[rname][1] += yb
                 reg_sums[rname][2] += 1.0
@@ -282,7 +642,6 @@ def compute_dual_seed_uncertainty(
         mean_r = 0.5 * (sa + sb) / cnt
         abs_diff = abs(sa - sb) / cnt
         if w_pt > 0.0 and mean_r < 0.001 * w_pt:
-            # Dark region fallback: absolute luminance diff <= 0.1% of W.
             region_diffs[rname] = abs_diff / w_pt
             if abs_diff > 0.001 * w_pt:
                 region_failed.append(rname)
@@ -354,6 +713,7 @@ def compute_metrics(
     surfel_gi: array.array | None = None,
     expect_lit: bool = True,
     is_surfel_variant: bool = False,
+    world_gi_sibling: array.array | None = None,
 ) -> tuple[dict[str, Any], dict[str, int], list[str]]:
     invariants: list[str] = []
     n = w * h
@@ -365,8 +725,11 @@ def compute_metrics(
     diff_sq = 0.0
     sum_yr = 0.0
     sum_yg = 0.0
+    sum_gr = sum_gg = sum_gb = 0.0
     mae_sum = 0.0
     max_abs = 0.0
+    ref_max_abs = 0.0
+    gpu_max_abs = 0.0
     contact_mae_sum = 0.0
     contact_n = 0
     valid_n = 0
@@ -379,11 +742,16 @@ def compute_metrics(
         rr, rg, rb = float(ref_rgb[3 * i]), float(ref_rgb[3 * i + 1]), float(ref_rgb[3 * i + 2])
         gr, gg, gb = float(gpu_rgb[3 * i]), float(gpu_rgb[3 * i + 1]), float(gpu_rgb[3 * i + 2])
         min_gpu_channel = min(min_gpu_channel, gr, gg, gb)
+        ref_max_abs = max(ref_max_abs, abs(rr), abs(rg), abs(rb))
+        gpu_max_abs = max(gpu_max_abs, abs(gr), abs(gg), abs(gb))
         yr = lum(rr, rg, rb)
         yg = lum(gr, gg, gb)
         yr_list.append(yr)
         sum_yr += yr
         sum_yg += yg
+        sum_gr += gr
+        sum_gg += gg
+        sum_gb += gb
         dr, dg, db = gr - rr, gg - rg, gb - rb
         diff_sq += dr * dr + dg * dg + db * db
         ref_sq += rr * rr + rg * rg + rb * rb
@@ -401,6 +769,8 @@ def compute_metrics(
 
     ref_mean_y = (sum_yr / valid_n) if valid_n > 0 else 0.0
     gpu_mean_y = (sum_yg / valid_n) if valid_n > 0 else 0.0
+    if expect_lit and valid_n > 0 and ref_mean_y <= 1e-8:
+        invariants.append(f"Lit scene produced black CPU reference (ref_mean_Y={ref_mean_y:.6g})")
     if expect_lit and ref_mean_y > 1e-4 and gpu_mean_y <= 1e-6:
         invariants.append(f"Lit scene produced black GPU output (gpu_mean_Y={gpu_mean_y:.6g}, ref_mean_Y={ref_mean_y:.6g})")
 
@@ -429,7 +799,7 @@ def compute_metrics(
             local_errs.append(abs(yg - yr) / max(yr, 0.01 * white_point))
         sid = int(surface_ids[i])
         for rname, rid in region_ids.items():
-            if rid >= 0 and sid == rid:
+            if is_strict_int(rid) and rid >= 0 and sid == rid:
                 reg_gpu[rname][0] += gr
                 reg_gpu[rname][1] += gg
                 reg_gpu[rname][2] += gb
@@ -474,6 +844,11 @@ def compute_metrics(
         exceed_n = 0
         pure_surfel_ratios: list[float] = []
         pure_surfel_ws_vals: list[float] = []
+        mixed_share_ratios: list[float] = []
+        mixed_ws_vals: list[float] = []
+        sibling_resid_sum = 0.0
+        sibling_g_sum = 0.0
+        sibling_n = 0
 
         for i in range(n):
             if not primary[i]:
@@ -495,9 +870,25 @@ def compute_metrics(
                 if ys > yg:
                     exceed_sum += ys - yg
                 exceed_n += 1
-                if w_v <= 0.02 and 0.15 <= s_v <= 0.85 and yg > max(0.02 * white_point, 1e-4):
-                    pure_surfel_ratios.append(ys / yg)
-                    pure_surfel_ws_vals.append(s_v)
+                if world_gi_sibling is not None and yg > max(0.02 * white_point, 1e-4):
+                    yw = lum(
+                        float(world_gi_sibling[3 * i]),
+                        float(world_gi_sibling[3 * i + 1]),
+                        float(world_gi_sibling[3 * i + 2]),
+                    )
+                    sibling_resid_sum += abs((yg - ys) - w_v * yw)
+                    sibling_g_sum += yg
+                    sibling_n += 1
+                elif yg > max(0.02 * white_point, 1e-4):
+                    if w_v <= 0.02 and 0.15 <= s_v <= 0.85:
+                        pure_surfel_ratios.append(ys / yg)
+                        pure_surfel_ws_vals.append(s_v)
+                    elif 0.15 <= s_v <= 0.70 and w_v >= 0.15:
+                        # Single-variant mixed check: normal E_s == E_w gives (ys/yg)/(ws/(ws+ww)) == 1;
+                        # double-weighted ws gives ~ws (P1-5).
+                        share = s_v / max(s_v + w_v, 1e-6)
+                        mixed_share_ratios.append((ys / yg) / share)
+                        mixed_ws_vals.append(s_v)
 
         if bad_w > 0:
             invariants.append(f"Weight bounds violated on {bad_w} pixels (ws/ww outside [-0.002,1.002] or sum>1.002)")
@@ -508,12 +899,27 @@ def compute_metrics(
                 f"surfel_gi exceeds total gi on weighted pixels (mean excess={exceed_sum / exceed_n:.6g}); "
                 "possible double-weighted total GI"
             )
-        if len(pure_surfel_ratios) >= 16:
+        if sibling_n >= 16 and sibling_g_sum > 1e-6:
+            rel_resid = sibling_resid_sum / sibling_g_sum
+            if rel_resid > 0.12:
+                invariants.append(
+                    f"surfel_gi violates G = surfel_gi + ww*W_world energy identity (rel residual={rel_resid:.3f}); "
+                    "possible double-multiplied ws"
+                )
+        elif len(pure_surfel_ratios) >= 16:
             mean_ratio = sum(pure_surfel_ratios) / len(pure_surfel_ratios)
             mean_ws_ps = sum(pure_surfel_ws_vals) / len(pure_surfel_ws_vals)
             if abs(mean_ratio - 1.0) > 0.15 and abs(mean_ratio - mean_ws_ps) < 0.15:
                 invariants.append(
                     f"surfel_gi appears double-multiplied by ws (mean surfel_gi/gi={mean_ratio:.3f} vs mean ws={mean_ws_ps:.3f})"
+                )
+        elif len(mixed_share_ratios) >= 16:
+            mean_sr = sum(mixed_share_ratios) / len(mixed_share_ratios)
+            mean_ws_m = sum(mixed_ws_vals) / len(mixed_ws_vals)
+            if mean_sr < 0.65 and abs(mean_sr - mean_ws_m) < 0.10:
+                invariants.append(
+                    f"surfel_gi appears double-multiplied by ws on mixed pixels "
+                    f"(normalized share ratio={mean_sr:.3f} vs mean ws={mean_ws_m:.3f})"
                 )
 
         coverage = {
@@ -531,6 +937,9 @@ def compute_metrics(
         "white_point_fallback_max": white_fallback_max,
         "ref_mean_Y": ref_mean_y,
         "gpu_mean_Y": gpu_mean_y,
+        "gpu_mean_rgb": [sum_gr / valid_n, sum_gg / valid_n, sum_gb / valid_n] if valid_n > 0 else [0.0, 0.0, 0.0],
+        "ref_max_abs": ref_max_abs,
+        "gpu_max_abs": gpu_max_abs,
         "max_abs_err": max_abs,
         "rgb_nrmse": nrmse,
         "luminance_bias": bias,
@@ -551,30 +960,80 @@ def compute_metrics(
     return metrics, mask_counts, invariants
 
 
-def validate_variant_effective_config(variant: str, gen: dict[str, Any]) -> list[str]:
-    errs: list[str] = []
-    if gen.get("fallback_or_downgrade", False):
-        errs.append("GPU capture reported fallback_or_downgrade=true")
-    if not gen.get("use_surface_cache", False):
-        errs.append("use_surface_cache is false")
-    if int(gen.get("staggered_stride", 0)) != 1:
-        errs.append(f"staggered_stride={gen.get('staggered_stride')} != 1")
-    if abs(float(gen.get("multi_bounce_beta", 0.0))) > 1e-6:
-        errs.append(f"multi_bounce_beta={gen.get('multi_bounce_beta')} != 0")
+def validate_variant_effective_config(
+    variant: str,
+    gen: dict[str, Any],
+    *,
+    require_active_surfels: bool = True,
+) -> tuple[list[str], list[str]]:
+    """Returns (data_type_errors, invariant_failures) for strict GPU generation config validation (P1-5, P2-8)."""
+    data_errs: list[str] = []
+    inv_errs: list[str] = []
 
-    contract = VARIANT_CONTRACTS.get(variant)
-    if contract is None:
-        return errs
+    if variant not in VARIANT_CONTRACTS:
+        data_errs.append(f"Unknown GPU variant '{variant}'")
+        return data_errs, inv_errs
+
+    if not is_nonempty_str(gen.get("gpu_name")) or str(gen.get("gpu_name")).strip() in PLACEHOLDER_GPU_NAMES:
+        data_errs.append(f"Invalid or placeholder gpu_name='{gen.get('gpu_name')}' (ADR 0404 requires real DeviceInfo)")
+
+    fb = gen.get("fallback_or_downgrade")
+    if not is_strict_bool(fb):
+        data_errs.append(f"fallback_or_downgrade must be bool, got {fb!r}")
+    elif fb:
+        inv_errs.append("GPU capture reported fallback_or_downgrade=true")
+
+    usc = gen.get("use_surface_cache")
+    if not is_strict_bool(usc):
+        data_errs.append(f"use_surface_cache must be bool, got {usc!r}")
+    elif not usc:
+        inv_errs.append("use_surface_cache is false")
+
+    spe = gen.get("screen_probe_enabled")
+    if not is_strict_bool(spe):
+        data_errs.append(f"screen_probe_enabled must be bool, got {spe!r}")
+    elif spe:
+        inv_errs.append("screen_probe_enabled is true (must be false)")
+
+    roma = gen.get("roma_resolution")
+    if not is_strict_int(roma):
+        data_errs.append(f"roma_resolution must be int, got {roma!r}")
+    elif roma != 96:
+        inv_errs.append(f"roma_resolution={roma} != 96")
+
+    stride = gen.get("staggered_stride")
+    if not is_strict_int(stride):
+        data_errs.append(f"staggered_stride must be int, got {stride!r}")
+    elif stride != 1:
+        inv_errs.append(f"staggered_stride={stride} != 1")
+
+    beta = gen.get("multi_bounce_beta")
+    if not is_strict_num(beta):
+        data_errs.append(f"multi_bounce_beta must be finite number, got {beta!r}")
+    elif abs(float(beta)) > 1e-6:
+        inv_errs.append(f"multi_bounce_beta={beta} != 0")
+
+    contract = VARIANT_CONTRACTS[variant]
     for k, expected in contract.items():
         actual = gen.get(k)
-        if actual != expected:
-            errs.append(f"variant '{variant}' config mismatch: {k}={actual!r}, expected {expected!r}")
+        if type(actual) is not type(expected):
+            data_errs.append(f"variant '{variant}' config field '{k}' has invalid type {type(actual).__name__} ({actual!r})")
+        elif actual != expected:
+            inv_errs.append(f"variant '{variant}' config mismatch: {k}={actual!r}, expected {expected!r}")
+
     if contract.get("surfel_enabled"):
-        if int(gen.get("active_surfels", 0)) <= 0:
-            errs.append(f"Surfel variant '{variant}' has active_surfels={gen.get('active_surfels')} <= 0")
-        if int(gen.get("surfel_overflow", 0)) != 0:
-            errs.append(f"Surfel variant '{variant}' has surfel_overflow={gen.get('surfel_overflow')} != 0")
-    return errs
+        act = gen.get("active_surfels")
+        ovf = gen.get("surfel_overflow")
+        if not is_strict_int(act):
+            data_errs.append(f"active_surfels must be int, got {act!r}")
+        elif require_active_surfels and act <= 0:
+            inv_errs.append(f"Surfel variant '{variant}' has active_surfels={act} <= 0")
+        if not is_strict_int(ovf):
+            data_errs.append(f"surfel_overflow must be int, got {ovf!r}")
+        elif ovf != 0:
+            inv_errs.append(f"Surfel variant '{variant}' has surfel_overflow={ovf} != 0")
+
+    return data_errs, inv_errs
 
 
 def compute_temporal_stats(
@@ -582,9 +1041,9 @@ def compute_temporal_stats(
     ref_rgb: list[float] | array.array,
     mask_bytes: bytes,
     white_point: float,
-) -> dict[str, Any]:
-    """Computes per-frame mean Y plus static jitter & trailing-mean NRMSE/Bias over frames 25..32."""
-    n = len(mask_bytes)
+) -> tuple[dict[str, Any], list[str]]:
+    """Computes per-frame mean Y plus static jitter & trailing-mean NRMSE/Bias strictly over full frames 25..32 (P1-7)."""
+    data_errs: list[str] = []
     primary_idx = [i for i, b in enumerate(mask_bytes) if is_primary_mask(b)]
     series: list[dict[str, Any]] = []
     for fnum, arr in frame_arrays:
@@ -595,7 +1054,11 @@ def compute_temporal_stats(
         series.append({"frame": fnum, "mean_Y": mean_y})
 
     trailing = [(f, a) for (f, a) in frame_arrays if 25 <= f <= 32]
-    if len(trailing) < 2:
+    trailing_nums = [f for f, _ in trailing]
+    if trailing and trailing_nums != TRAILING_FRAMES:
+        missing = sorted(set(TRAILING_FRAMES) - set(trailing_nums))
+        if len(frame_arrays) > 1:
+            data_errs.append(f"Incomplete trailing temporal window 25..32 (present={trailing_nums}, missing={missing})")
         return {
             "frames_present": [f for f, _ in frame_arrays],
             "trailing_frame_count": len(trailing),
@@ -603,7 +1066,17 @@ def compute_temporal_stats(
             "last8_mean_nrmse": None,
             "last8_mean_bias": None,
             "frame_series": series,
-        }
+        }, data_errs
+
+    if trailing_nums != TRAILING_FRAMES:
+        return {
+            "frames_present": [f for f, _ in frame_arrays],
+            "trailing_frame_count": len(trailing),
+            "static_jitter_over_W": None,
+            "last8_mean_nrmse": None,
+            "last8_mean_bias": None,
+            "frame_series": series,
+        }, data_errs
 
     k = float(len(trailing))
     std_sum = 0.0
@@ -641,7 +1114,7 @@ def compute_temporal_stats(
         "last8_mean_nrmse": math.sqrt(diff_sq / ref_sq) if ref_sq > 0.0 else None,
         "last8_mean_bias": ((sum_yg - sum_yr) / sum_yr) if sum_yr > 0.0 else None,
         "frame_series": series,
-    }
+    }, data_errs
 
 
 def compute_t90_metric(
@@ -673,9 +1146,12 @@ def compute_t90_metric(
     elif t90_val is not None and t90_val <= 32:
         status = "converged"
         display = str(t90_val)
+    elif max_step < 32:
+        status = "incomplete"
+        display = f"incomplete (max_step={max_step})"
     else:
         status = "not_converged"
-        display = f">{max(32, max_step)}"
+        display = f">{max_step}"
     steady_bias = ((y1 - y_ref_roi) / y_ref_roi) if (y_ref_roi is not None and y_ref_roi > 1e-8) else None
     return {
         "Y0": y0,
@@ -692,7 +1168,8 @@ def compute_t90_metric(
 
 
 def baseline_match_key(row: dict[str, Any]) -> tuple[Any, ...]:
-    ec = row.get("effective_config", {})
+    ec = row.get("effective_config")
+    ec = ec if isinstance(ec, dict) else {}
     return (
         row.get("case"),
         row.get("camera"),
@@ -705,6 +1182,15 @@ def baseline_match_key(row: dict[str, Any]) -> tuple[Any, ...]:
         row.get("material_policy"),
         row.get("normal_policy"),
         ec.get("gpu_name"),
+        ec.get("driver_info"),
+        ec.get("build_config"),
+        ec.get("platform"),
+        ec.get("diffuse_gi_mode"),
+        ec.get("trace_mode"),
+        ec.get("surfel_enabled"),
+        ec.get("surfel_cosine_supplement"),
+        ec.get("roma_resolution"),
+        ec.get("probe_spacing"),
     )
 
 
@@ -714,7 +1200,7 @@ def compare_against_baseline(
     baseline_path: pathlib.Path,
     require_baseline: bool,
 ) -> tuple[str, list[str], list[str], list[str]]:
-    """Returns (quality_status, data_errors, regression_failures, baseline_compat_failures)."""
+    """Returns (quality_status, data_errors, regression_failures, baseline_compat_failures) (P0-4, P2-1)."""
     if not baseline_path.is_file():
         if require_baseline:
             return (
@@ -725,17 +1211,36 @@ def compare_against_baseline(
             )
         return "unbaselined", [], [], []
 
-    try:
-        bdoc = json.loads(baseline_path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        return "unbaselined", [f"Corrupted baseline JSON {baseline_path}: {exc}"], [], []
-    if not isinstance(bdoc, dict) or bdoc.get("schema") != COMPARE_SCHEMA or not isinstance(bdoc.get("cases"), list):
-        return "unbaselined", [f"Invalid baseline schema/structure in {baseline_path}"], [], []
+    bdoc, jerr = load_json_strict(baseline_path)
+    if jerr or not isinstance(bdoc, dict) or bdoc.get("schema") != COMPARE_SCHEMA or not isinstance(bdoc.get("cases"), list):
+        return "unbaselined", [jerr or f"Invalid baseline schema/structure in {baseline_path}"], [], []
+
+    b_t90_raw = bdoc.get("t90_experiments", [])
+    if not isinstance(b_t90_raw, list):
+        return "unbaselined", [f"Invalid baseline t90_experiments in {baseline_path}"], [], []
 
     b_rev = bdoc.get("revision", "unknown")
     b_map: dict[tuple[Any, ...], dict[str, Any]] = {}
-    for br in bdoc["cases"]:
-        b_map[baseline_match_key(br)] = br
+    for idx, br in enumerate(bdoc["cases"]):
+        if not isinstance(br, dict):
+            return "unbaselined", [f"Invalid baseline cases[{idx}]: expected object, got {type(br).__name__}"], [], []
+        if not isinstance(br.get("effective_config"), dict):
+            return "unbaselined", [f"Invalid baseline cases[{idx}]: missing effective_config object"], [], []
+        if not isinstance(br.get("metrics"), dict):
+            return "unbaselined", [f"Invalid baseline cases[{idx}]: missing metrics object"], [], []
+        key = baseline_match_key(br)
+        if key in b_map:
+            return "unbaselined", [f"Duplicate baseline row key at cases[{idx}]: {br.get('case')}/{br.get('camera')}/{br.get('variant')}"], [], []
+        b_map[key] = br
+
+    bt90_map: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for idx, bt in enumerate(b_t90_raw):
+        if not isinstance(bt, dict):
+            return "unbaselined", [f"Invalid baseline t90_experiments[{idx}]: expected object"], [], []
+        tk = (bt.get("case"), bt.get("camera"), bt.get("variant"))
+        if tk in bt90_map:
+            return "unbaselined", [f"Duplicate baseline T90 entry at t90_experiments[{idx}]"], [], []
+        bt90_map[tk] = bt
 
     reg_fails: list[str] = []
     compat_fails: list[str] = []
@@ -750,38 +1255,54 @@ def compare_against_baseline(
             continue
         matched_any = True
         cm = r["metrics"]
-        bm = br.get("metrics", {})
-        ct = r.get("temporal") or {}
-        bt = br.get("temporal") or {}
+        bm = br["metrics"]
+        ct = r.get("temporal") if isinstance(r.get("temporal"), dict) else {}
+        bt = br.get("temporal") if isinstance(br.get("temporal"), dict) else {}
         breaches: list[str] = []
+        missing_metrics: list[str] = []
 
-        def check_gt(label: str, cur: float | None, base: float | None, abs_floor: float, rel_frac: float) -> None:
-            if cur is None or base is None:
+        def check_gt(label: str, cur: Any, base: Any, abs_floor: float, rel_frac: float) -> None:
+            if cur is None:
                 return
-            limit = base + max(abs_floor, rel_frac * base)
-            if cur > limit + 1e-12:
-                breaches.append(f"{label} {cur:.6f} > limit {limit:.6f} (base={base:.6f})")
+            if not is_strict_num(base):
+                missing_metrics.append(label)
+                return
+            limit = float(base) + max(abs_floor, rel_frac * float(base))
+            if float(cur) > limit:
+                breaches.append(f"{label} {float(cur):.6f} > limit {limit:.6f} (base={float(base):.6f})")
 
         check_gt("rgb_nrmse", cm.get("rgb_nrmse"), bm.get("rgb_nrmse"), 0.01, 0.05)
         cb, bb = cm.get("luminance_bias"), bm.get("luminance_bias")
-        if cb is not None and bb is not None and abs(cb) > abs(bb) + 0.02 + 1e-12:
-            breaches.append(f"|luminance_bias| {abs(cb):.6f} > limit {abs(bb) + 0.02:.6f} (base={bb:.6f})")
+        if cb is not None:
+            if not is_strict_num(bb):
+                missing_metrics.append("luminance_bias")
+            elif abs(float(cb)) > abs(float(bb)) + 0.02:
+                breaches.append(f"|luminance_bias| {abs(float(cb)):.6f} > limit {abs(float(bb)) + 0.02:.6f} (base={float(bb):.6f})")
         check_gt("contact_mae_over_W", cm.get("contact_mae_over_W"), bm.get("contact_mae_over_W"), 0.005, 0.10)
         check_gt("dark_excess_mean", cm.get("dark_excess_mean"), bm.get("dark_excess_mean"), 0.005, 0.10)
         check_gt("static_jitter_over_W", ct.get("static_jitter_over_W"), bt.get("static_jitter_over_W"), 0.002, 0.10)
 
+        if missing_metrics:
+            compat_fails.append(f"{r['case']}/{r['camera']}/{r['variant']}: baseline missing required metrics {missing_metrics}")
+            r["baseline_delta"] = {
+                "matched": False,
+                "baseline_revision": b_rev,
+                "reason": f"baseline_missing_metrics:{','.join(missing_metrics)}",
+            }
+            continue
+
         r["baseline_delta"] = {
             "matched": True,
             "baseline_revision": b_rev,
-            "delta_nrmse": (cm["rgb_nrmse"] - bm["rgb_nrmse"])
-            if (cm.get("rgb_nrmse") is not None and bm.get("rgb_nrmse") is not None)
+            "delta_nrmse": (float(cm["rgb_nrmse"]) - float(bm["rgb_nrmse"]))
+            if (is_strict_num(cm.get("rgb_nrmse")) and is_strict_num(bm.get("rgb_nrmse")))
             else None,
-            "delta_bias": (cb - bb) if (cb is not None and bb is not None) else None,
-            "delta_contact_mae_over_W": (cm["contact_mae_over_W"] - bm["contact_mae_over_W"])
-            if (cm.get("contact_mae_over_W") is not None and bm.get("contact_mae_over_W") is not None)
+            "delta_bias": (float(cb) - float(bb)) if (is_strict_num(cb) and is_strict_num(bb)) else None,
+            "delta_contact_mae_over_W": (float(cm["contact_mae_over_W"]) - float(bm["contact_mae_over_W"]))
+            if (is_strict_num(cm.get("contact_mae_over_W")) and is_strict_num(bm.get("contact_mae_over_W")))
             else None,
-            "delta_dark_excess": (cm["dark_excess_mean"] - bm["dark_excess_mean"])
-            if (cm.get("dark_excess_mean") is not None and bm.get("dark_excess_mean") is not None)
+            "delta_dark_excess": (float(cm["dark_excess_mean"]) - float(bm["dark_excess_mean"]))
+            if (is_strict_num(cm.get("dark_excess_mean")) and is_strict_num(bm.get("dark_excess_mean")))
             else None,
             "breaches": breaches,
         }
@@ -793,15 +1314,17 @@ def compare_against_baseline(
         elif r["status"] == "unbaselined":
             r["status"] = "pass"
 
-    # Match optional T90 baselines.
-    bt90_map = {(t.get("case"), t.get("camera"), t.get("variant")): t for t in bdoc.get("t90_experiments", [])}
     for t in t90_list:
-        bt = bt90_map.get((t.get("case"), t.get("camera"), t.get("variant")))
+        tk = (t.get("case"), t.get("camera"), t.get("variant"))
+        bt = bt90_map.get(tk)
         if bt is None:
+            compat_fails.append(f"T90 {t.get('case')}/{t.get('camera')}/{t.get('variant')}: missing baseline T90 entry")
             continue
         b_f = bt.get("t90_frames")
         c_f = t.get("t90_frames")
         if b_f is not None:
+            if not is_strict_int(b_f):
+                return "unbaselined", [f"Invalid baseline t90_frames for {tk}: {b_f!r}"], [], []
             if c_f is None:
                 reg_fails.append(f"T90 {t.get('case')}: regressed from {b_f} frames to non-convergent ({t.get('t90_display')})")
             elif c_f > b_f + 2:
@@ -824,6 +1347,54 @@ def fmt_opt(val: float | None, pct: bool = False, digits: int = 4) -> str:
     return f"{val:.{digits}f}"
 
 
+def _parse_expected_spec(
+    input_root: pathlib.Path, profile: str, data_errors: list[str]
+) -> tuple[dict[tuple[str, str], dict[str, Any]], set[tuple[str, str, str, str]], set[tuple[str, str, str]], list[str]]:
+    exp_cases: dict[tuple[str, str], dict[str, Any]] = {}
+    exp_controls: set[tuple[str, str, str, str]] = set()
+    exp_t90: set[tuple[str, str, str]] = set()
+    exp_extra: list[str] = []
+
+    if profile == "smoke":
+        exp_cases = {k: dict(v) for k, v in SMOKE_EXPECTED["cases"].items()}
+        exp_controls = set(SMOKE_EXPECTED["controls"])
+        exp_t90 = set(SMOKE_EXPECTED["t90"])
+        exp_extra = list(SMOKE_EXPECTED["extra_checks"])
+    elif profile == "full":
+        exp_cases = {k: dict(v) for k, v in FULL_EXPECTED["cases"].items()}
+        exp_controls = set(FULL_EXPECTED["controls"])
+        exp_t90 = set(FULL_EXPECTED["t90"])
+        exp_extra = list(FULL_EXPECTED["extra_checks"])
+
+    rm_path = input_root / "run_manifest.json"
+    if rm_path.is_file():
+        rm, rerr = load_json_strict(rm_path)
+        if rerr or not isinstance(rm, dict) or rm.get("schema") != RUN_MANIFEST_SCHEMA:
+            data_errors.append(rerr or f"Invalid run_manifest.json in {input_root}")
+        else:
+            rm_profile = rm.get("profile")
+            if profile in ("smoke", "full") and rm_profile != profile:
+                data_errors.append(f"Run manifest declares profile='{rm_profile}', cannot evaluate under --profile {profile}")
+            if profile == "partial":
+                for item in rm.get("cases", []):
+                    if isinstance(item, dict) and is_nonempty_str(item.get("case")) and is_nonempty_str(item.get("camera")):
+                        variants_map = item.get("variants", {})
+                        if isinstance(variants_map, dict):
+                            exp_cases[(item["case"], item["camera"])] = {
+                                "seeds": int(item.get("seeds", 1)),
+                                "alignment": bool(item.get("alignment", False)),
+                                "variants": variants_map,
+                            }
+                for c in rm.get("controls", []):
+                    if isinstance(c, dict) and all(is_nonempty_str(c.get(k)) for k in ("kind", "case", "camera", "variant")):
+                        exp_controls.add((c["kind"], c["case"], c["camera"], c["variant"]))
+                for t in rm.get("t90", []):
+                    if isinstance(t, dict) and all(is_nonempty_str(t.get(k)) for k in ("case", "camera", "variant")):
+                        exp_t90.add((t["case"], t["camera"], t["variant"]))
+
+    return exp_cases, exp_controls, exp_t90, exp_extra
+
+
 def evaluate_root(
     input_root: pathlib.Path,
     out_dir: pathlib.Path,
@@ -832,11 +1403,13 @@ def evaluate_root(
     revision: str | None = None,
     baseline_path: pathlib.Path | None = None,
     require_baseline: bool = False,
+    repro_path: pathlib.Path | None = None,
     external_failures: list[str] | None = None,
+    external_invariant_failures: list[str] | None = None,
     quiet: bool = False,
 ) -> tuple[dict[str, Any], int]:
     data_errors: list[str] = list(external_failures or [])
-    invariant_failures: list[str] = []
+    invariant_failures: list[str] = list(external_invariant_failures or [])
     uncertainty_failures: list[str] = []
     baseline_compat_failures: list[str] = []
     rows: list[dict[str, Any]] = []
@@ -844,45 +1417,93 @@ def evaluate_root(
     t90_experiments: list[dict[str, Any]] = []
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    exp_cases, exp_controls, exp_t90, exp_extra = _parse_expected_spec(input_root, profile, data_errors)
+
+    # Validate --repro (or implicit input_root/repro.json) if provided or required (P1-10).
+    effective_repro = repro_path if repro_path is not None else (input_root / "repro.json" if (input_root / "repro.json").is_file() else None)
+    if repro_path is not None and not repro_path.is_file():
+        data_errors.append(f"Specified --repro file not found: {repro_path}")
+    elif effective_repro is not None and effective_repro.is_file():
+        rdoc, rerr = load_json_strict(effective_repro)
+        if rerr or not isinstance(rdoc, dict):
+            data_errors.append(rerr or f"Invalid repro.json: {effective_repro}")
+        else:
+            ec = rdoc.get("extra_checks", {})
+            if not isinstance(ec, dict):
+                data_errors.append(f"Invalid extra_checks in {effective_repro}")
+            else:
+                for ck in exp_extra:
+                    info = ec.get(ck)
+                    if not isinstance(info, dict) or info.get("passed") is not True:
+                        invariant_failures.append(f"Required {profile} check '{ck}' failed or missing in repro.json: {info}")
+            cmds = rdoc.get("commands", [])
+            if not isinstance(cmds, list):
+                data_errors.append(f"Invalid commands list in {effective_repro}")
+            else:
+                for idx, cmd in enumerate(cmds):
+                    if not isinstance(cmd, dict) or not is_strict_int(cmd.get("returncode")):
+                        data_errors.append(f"Malformed command entry commands[{idx}] in {effective_repro}")
+
+    cam_dirs: list[pathlib.Path] = []
     if not input_root.is_dir():
         data_errors.append(f"Input root not found: {input_root}")
-        cam_dirs: list[pathlib.Path] = []
     else:
-        cam_dirs = sorted(
-            {
-                p.parent
-                for p in input_root.glob("*/*/ref")
-                if p.is_dir() and not p.parent.parent.name.startswith("_")
-            }
-        )
+        ref_parents = {
+            p.parent
+            for p in input_root.glob("*/*/ref")
+            if p.is_dir() and not p.parent.parent.name.startswith("_")
+        }
+        gpu_parents = {
+            p.parent
+            for p in input_root.glob("*/*/gpu")
+            if p.is_dir() and not p.parent.parent.name.startswith("_")
+        }
+        for orphan in sorted(gpu_parents - ref_parents):
+            data_errors.append(f"{orphan.parent.name}/{orphan.name}: orphan gpu/ directory without ref/")
+        cam_dirs = sorted(ref_parents)
         if not cam_dirs:
             data_errors.append(f"No <case>/<camera>/ref directories found under {input_root}")
 
-    # Cached steady-state GPU & ref info for cross-case controls (2x scaling, T90).
     steady_cache: dict[tuple[str, str, str], dict[str, Any]] = {}
     deferred_light_steps: list[dict[str, Any]] = []
     deferred_scale2: list[dict[str, Any]] = []
     detected_revision = revision or "unknown"
 
+    observed_cases: dict[tuple[str, str], dict[str, Any]] = {}
+
     for cam_dir in cam_dirs:
         case_name = cam_dir.parent.name
         camera_name = cam_dir.name
-        ref_seed_dirs = sorted([d for d in (cam_dir / "ref").iterdir() if d.is_dir()])
+        exp_cam = exp_cases.get((case_name, camera_name))
+        ref_seed_dirs = sorted([d for d in (cam_dir / "ref").iterdir() if d.is_dir() and not d.name.startswith(".tmp_")])
         if not ref_seed_dirs:
             data_errors.append(f"{case_name}/{camera_name}: no seed folders under ref/")
             continue
 
-        refs: list[tuple[pathlib.Path, dict[str, Any], array.array, array.array, bytes, str]] = []
+        refs: list[tuple[pathlib.Path, dict[str, Any], array.array, array.array, bytes, str, int, str]] = []
         for sdir in ref_seed_dirs:
             m, errs = load_manifest(sdir)
             if errs:
                 data_errors.extend(errs)
                 continue
-            if m.get("generation", {}).get("kind") != "ref":
+            gen_r = m["generation"]
+            if gen_r.get("kind") != "ref":
                 data_errors.append(f"{sdir}: manifest generation.kind != 'ref'")
                 continue
-            if detected_revision == "unknown" and m.get("generation", {}).get("git_sha"):
-                detected_revision = str(m["generation"]["git_sha"])
+            seed_val = gen_r.get("seed")
+            if not is_strict_int(seed_val) or str(seed_val) != sdir.name:
+                data_errors.append(f"{sdir}: generation.seed={seed_val!r} does not match directory name '{sdir.name}'")
+                continue
+            direct_mode = gen_r.get("direct_mode")
+            if not is_nonempty_str(direct_mode) or direct_mode not in VALID_DIRECT_MODES:
+                data_errors.append(f"{sdir}: missing or invalid generation.direct_mode={direct_mode!r}")
+                continue
+            file_errs = verify_all_manifest_files(sdir, m)
+            if file_errs:
+                data_errors.extend(file_errs)
+                continue
+            if detected_revision == "unknown" and is_nonempty_str(gen_r.get("git_sha")):
+                detected_revision = str(gen_r["git_sha"])
             gi_arr, e1 = read_checked_array(sdir, m, "gi.f32.bin", "f32", 3, SEMANTIC_DIFFUSE)
             sid_arr, e2 = read_checked_array(sdir, m, "surface_id.i32.bin", "i32", 1, "surface_id")
             msk_bytes, e3 = read_checked_array(sdir, m, "mask.u8.bin", "u8", 1, "pixel_mask")
@@ -890,24 +1511,36 @@ def evaluate_root(
                 data_errors.extend(e1 + e2 + e3)
                 continue
             assert isinstance(gi_arr, array.array) and isinstance(sid_arr, array.array) and isinstance(msk_bytes, bytes)
-            gi_digest = next((f.get("fnv1a64", "") for f in m.get("files", []) if f.get("name") == "gi.f32.bin"), "")
-            refs.append((sdir, m, gi_arr, sid_arr, msk_bytes, gi_digest))
+            gi_digest = next((f.get("fnv1a64", "") for f in m["files"] if f.get("name") == "gi.f32.bin"), "")
+            refs.append((sdir, m, gi_arr, sid_arr, msk_bytes, gi_digest, seed_val, str(direct_mode)))
 
         if not refs:
             continue
 
-        ref0_dir, ref0_m, ref0_gi, ref0_sid, ref0_mask, ref0_digest = refs[0]
-        ref_input = ref0_m.get("input", {})
+        ref0_dir, ref0_m, ref0_gi, ref0_sid, ref0_mask, ref0_digest, ref0_seed, ref0_dmode = refs[0]
+        ref_input = ref0_m["input"]
+        ref_input_comp = canonical_input_comparable(ref_input)
         ref_input_id = ref0_m["input_id"]
         w = int(ref_input["width"])
         h = int(ref_input["height"])
-        light_scale = float(ref_input.get("light_scale", 1.0))
-        region_ids: dict[str, int] = ref_input.get("region_ids", {})
+        light_scale = float(ref_input["light_scale"])
+        lit_scene = light_scale > 0.0 and has_active_lights(ref_input)
+        raw_regions = ref_input.get("region_ids", {})
+        region_ids: dict[str, int] = raw_regions if isinstance(raw_regions, dict) else {}
 
         if len(refs) >= 2:
-            ref1_dir, ref1_m, ref1_gi, ref1_sid, ref1_mask, ref1_digest = refs[1]
-            if ref1_m["input_id"] != ref_input_id:
-                data_errors.append(f"{case_name}/{camera_name}: dual-seed input_id mismatch")
+            ref1_dir, ref1_m, ref1_gi, ref1_sid, ref1_mask, ref1_digest, ref1_seed, ref1_dmode = refs[1]
+            if ref1_seed == ref0_seed:
+                data_errors.append(f"{case_name}/{camera_name}: dual-seed captures share identical seed {ref0_seed}")
+                continue
+            if ref1_m["input_id"] != ref_input_id or canonical_input_comparable(ref1_m["input"]) != ref_input_comp:
+                data_errors.append(f"{case_name}/{camera_name}: dual-seed input mismatch")
+                continue
+            if ref1_m["generation"].get("backend") != ref0_m["generation"].get("backend"):
+                data_errors.append(f"{case_name}/{camera_name}: dual-seed backend mismatch")
+                continue
+            if ref1_dmode != ref0_dmode:
+                data_errors.append(f"{case_name}/{camera_name}: dual-seed direct_mode mismatch ({ref0_dmode} vs {ref1_dmode})")
                 continue
             if ref1_m["generation"].get("spp") != ref0_m["generation"].get("spp"):
                 data_errors.append(f"{case_name}/{camera_name}: dual-seed spp mismatch")
@@ -916,22 +1549,32 @@ def evaluate_root(
                 data_errors.append(f"{case_name}/{camera_name}: dual-seed geometry/mask mismatch")
                 continue
             ref_rgb, unc = compute_dual_seed_uncertainty(ref0_gi, ref1_gi, ref0_mask, ref0_sid, region_ids)
-            ref_seeds = [ref0_m["generation"].get("seed"), ref1_m["generation"].get("seed")]
+            if lit_scene and unc["status"] != "black_reference" and ref1_digest == ref0_digest:
+                data_errors.append(f"{case_name}/{camera_name}: dual-seed gi.f32.bin digests are byte-identical on lit scene (copied seed)")
+                continue
+            ref_seeds = [ref0_seed, ref1_seed]
             ref_digest = f"{ref0_digest}+{ref1_digest}"
             ref_dirs_rel = [rel_posix(ref0_dir, out_dir), rel_posix(ref1_dir, out_dir)]
-            if profile != "smoke" and light_scale > 0.0 and unc["status"] == "inconclusive_reference":
+            if lit_scene and unc["status"] == "black_reference":
+                invariant_failures.append(f"{case_name}/{camera_name}: lit scene dual-seed reference is all black")
+            elif profile != "smoke" and lit_scene and unc["status"] == "inconclusive_reference":
                 uncertainty_failures.append(
                     f"{case_name}/{camera_name}: reference uncertainty U={fmt_opt(unc['U'], True)}, "
                     f"lum_diff={fmt_opt(unc['full_lum_rel_diff'], True)}, failed_regions={unc.get('region_failed', [])}"
                 )
         else:
             ref_rgb = ref0_gi
-            unc = {"status": "smoke_only" if profile == "smoke" else "single_seed", "U": None, "full_lum_rel_diff": None, "region_lum_rel_diff": {}}
-            ref_seeds = [ref0_m["generation"].get("seed")]
+            unc = {
+                "status": "smoke_only" if profile == "smoke" else "single_seed",
+                "U": None,
+                "full_lum_rel_diff": None,
+                "region_lum_rel_diff": {},
+            }
+            ref_seeds = [ref0_seed]
             ref_digest = ref0_digest
             ref_dirs_rel = [rel_posix(ref0_dir, out_dir)]
-            if profile == "full" and light_scale > 0.0 and not case_name.endswith(("_light2", "_const_field", "_light_step")):
-                uncertainty_failures.append(f"{case_name}/{camera_name}: full profile requires 2 independent reference seeds")
+            if exp_cam is not None and exp_cam.get("seeds", 1) >= 2:
+                data_errors.append(f"{case_name}/{camera_name}: expected 2 distinct reference seeds, found {len(refs)}")
 
         align_info: dict[str, Any] | None = None
         align_dir = cam_dir / "alignment"
@@ -939,55 +1582,97 @@ def evaluate_root(
             am, aerrs = load_manifest(align_dir)
             if aerrs:
                 data_errors.extend(aerrs)
-            elif am.get("input_id") != ref_input_id:
-                data_errors.append(f"{align_dir}: input_id mismatch vs ref")
+            elif am["generation"].get("kind") != "alignment":
+                data_errors.append(f"{align_dir}: manifest generation.kind != 'alignment'")
+            elif am["input_id"] != ref_input_id or canonical_input_comparable(am["input"]) != ref_input_comp:
+                data_errors.append(f"{align_dir}: input mismatch vs ref")
             else:
-                gpu_ids, gerrs = read_checked_array(align_dir, am, "surface_id.i32.bin", "i32", 1, "surface_id")
-                if gerrs:
-                    data_errors.extend(gerrs)
+                a_file_errs = verify_all_manifest_files(align_dir, am)
+                if a_file_errs:
+                    data_errors.extend(a_file_errs)
                 else:
-                    assert isinstance(gpu_ids, array.array)
-                    align_info = compute_alignment(ref0_sid, gpu_ids, w, h)
-                    if align_info["interior_match_rate"] < 0.995:
-                        invariant_failures.append(
-                            f"{case_name}/{camera_name}: alignment interior match "
-                            f"{align_info['interior_match_rate'] * 100.0:.2f}% < 99.5%"
-                        )
+                    gpu_ids, gerrs = read_checked_array(align_dir, am, "surface_id.i32.bin", "i32", 1, "surface_id")
+                    if gerrs:
+                        data_errors.extend(gerrs)
+                    else:
+                        assert isinstance(gpu_ids, array.array)
+                        align_info = compute_alignment(ref0_sid, gpu_ids, w, h)
+                        if align_info["interior_match_rate"] < 0.995:
+                            invariant_failures.append(
+                                f"{case_name}/{camera_name}: alignment interior match "
+                                f"{align_info['interior_match_rate'] * 100.0:.2f}% < 99.5%"
+                            )
+        elif exp_cam is not None and exp_cam.get("alignment", False):
+            data_errors.append(f"{case_name}/{camera_name}: missing required alignment/ directory")
 
         gpu_root = cam_dir / "gpu"
         if not gpu_root.is_dir():
             data_errors.append(f"{case_name}/{camera_name}: missing gpu/ captures (CPU ref alone cannot pass)")
             continue
 
-        variant_dirs = [d for d in gpu_root.iterdir() if d.is_dir()]
+        variant_dirs = [d for d in gpu_root.iterdir() if d.is_dir() and not d.name.startswith(".tmp_")]
         if not variant_dirs:
             data_errors.append(f"{case_name}/{camera_name}: no variant directories under gpu/")
             continue
         variant_dirs.sort(key=lambda d: (VARIANT_ORDER.index(d.name) if d.name in VARIANT_ORDER else 999, d.name))
 
+        obs_cam = observed_cases.setdefault((case_name, camera_name), {"seeds": len(refs), "alignment": align_info is not None, "variants": {}})
+        world_gi_by_trace: dict[int, array.array] = {}
         prev_by_cam: dict[str, Any] | None = None
+
         for vdir in variant_dirs:
-            frame_dirs = sorted([d for d in vdir.iterdir() if d.is_dir() and d.name.startswith("f")])
+            if vdir.name not in VARIANT_CONTRACTS:
+                data_errors.append(f"{vdir}: unrecognized GPU variant directory '{vdir.name}'")
+                continue
+            frame_dirs = sorted([d for d in vdir.iterdir() if d.is_dir() and d.name.startswith("f") and not d.name.startswith(".tmp_")])
             if not frame_dirs:
                 data_errors.append(f"{vdir}: no fNNNN frame directories found")
                 continue
 
             loaded_frames: list[tuple[int, pathlib.Path, dict[str, Any], array.array]] = []
             frame_failed = False
+            seen_frame_nums: set[int] = set()
             for fdir in frame_dirs:
+                if len(fdir.name) < 2 or not fdir.name[1:].isdigit():
+                    data_errors.append(f"{fdir}: invalid frame directory name '{fdir.name}'")
+                    frame_failed = True
+                    continue
+                dir_fnum = int(fdir.name[1:])
                 gm, gerrs = load_manifest(fdir)
                 if gerrs:
                     data_errors.extend(gerrs)
                     frame_failed = True
                     continue
-                if gm.get("input_id") != ref_input_id:
-                    data_errors.append(f"{fdir}: input_id '{gm.get('input_id')}' != ref '{ref_input_id}'")
+                ggen = gm["generation"]
+                if ggen.get("kind") != "gpu":
+                    data_errors.append(f"{fdir}: manifest generation.kind={ggen.get('kind')!r} != 'gpu'")
                     frame_failed = True
                     continue
-                if gm.get("generation", {}).get("primary_semantic") != SEMANTIC_DIFFUSE:
-                    data_errors.append(
-                        f"{fdir}: primary_semantic '{gm.get('generation', {}).get('primary_semantic')}' != '{SEMANTIC_DIFFUSE}'"
-                    )
+                if ggen.get("variant") != vdir.name:
+                    data_errors.append(f"{fdir}: generation.variant={ggen.get('variant')!r} != directory '{vdir.name}'")
+                    frame_failed = True
+                    continue
+                fnum = ggen.get("frame")
+                if not is_strict_int(fnum) or fnum != dir_fnum:
+                    data_errors.append(f"{fdir}: generation.frame={fnum!r} != directory frame {dir_fnum}")
+                    frame_failed = True
+                    continue
+                if fnum in seen_frame_nums:
+                    data_errors.append(f"{fdir}: duplicate frame number {fnum}")
+                    frame_failed = True
+                    continue
+                seen_frame_nums.add(fnum)
+                if gm["input_id"] != ref_input_id or canonical_input_comparable(gm["input"]) != ref_input_comp:
+                    data_errors.append(f"{fdir}: input mismatch vs ref")
+                    frame_failed = True
+                    continue
+                if ggen.get("primary_semantic") != SEMANTIC_DIFFUSE:
+                    data_errors.append(f"{fdir}: primary_semantic '{ggen.get('primary_semantic')}' != '{SEMANTIC_DIFFUSE}'")
+                    frame_failed = True
+                    continue
+                f_all_errs = verify_all_manifest_files(fdir, gm)
+                if f_all_errs:
+                    data_errors.extend(f_all_errs)
                     frame_failed = True
                     continue
                 gpu_gi, e_gi = read_checked_array(fdir, gm, "gi.f32.bin", "f32", 3, SEMANTIC_DIFFUSE)
@@ -996,20 +1681,41 @@ def evaluate_root(
                     frame_failed = True
                     continue
                 assert isinstance(gpu_gi, array.array)
-                fnum = int(gm.get("generation", {}).get("frame", 0))
                 loaded_frames.append((fnum, fdir, gm, gpu_gi))
 
             if frame_failed or not loaded_frames:
                 continue
             loaded_frames.sort(key=lambda x: x[0])
 
+            # Validate effective_config on EVERY captured frame (P1-5, P1-7, P2-8).
             final_fnum, final_dir, final_m, final_gi = loaded_frames[-1]
-            gen = final_m.get("generation", {})
-            if detected_revision == "unknown" and gen.get("git_sha"):
+            gen = final_m["generation"]
+            seq_kind = gen.get("light_sequence", "static")
+            all_frame_data_errs: list[str] = []
+            all_frame_inv_errs: list[str] = []
+            for fnum, fdir, fm, _ in loaded_frames:
+                fg = fm["generation"]
+                if fg.get("light_sequence", "static") != seq_kind:
+                    all_frame_data_errs.append(f"{fdir}: light_sequence '{fg.get('light_sequence')}' != '{seq_kind}'")
+                is_final_frame = (fnum == final_fnum)
+                d_e, i_e = validate_variant_effective_config(vdir.name, fg, require_active_surfels=is_final_frame)
+                for msg in d_e:
+                    all_frame_data_errs.append(f"{fdir.name}: {msg}")
+                for msg in i_e:
+                    all_frame_inv_errs.append(f"{fdir.name}: {msg}")
+
+            if all_frame_data_errs:
+                for msg in all_frame_data_errs:
+                    data_errors.append(f"{case_name}/{camera_name}/{vdir.name}/{msg}")
+                continue
+
+            if detected_revision == "unknown" and is_nonempty_str(gen.get("git_sha")):
                 detected_revision = str(gen["git_sha"])
 
-            # Check light-step T90 sequence separately from static scoring.
-            if gen.get("light_sequence") == "light-step":
+            # Standalone T90 light-step sequence.
+            if seq_kind == "light-step":
+                for msg in all_frame_inv_errs:
+                    invariant_failures.append(f"{case_name}/{camera_name}/{vdir.name}/{msg}")
                 deferred_light_steps.append(
                     {
                         "case": case_name,
@@ -1025,24 +1731,43 @@ def evaluate_root(
                 )
                 continue
 
-            # Check constant-field control separately.
+            # Constant-field control: strict per-channel RGB validation (P1-6).
             const_override = gen.get("constant_field_override")
             if const_override is not None:
+                if not is_strict_num(const_override) or float(const_override) < 0.0:
+                    data_errors.append(f"{final_dir}: invalid constant_field_override={const_override!r}")
+                    continue
                 l0 = float(const_override)
-                inv_c = validate_variant_effective_config(vdir.name, gen)
+                inv_c = list(all_frame_inv_errs)
                 bw_id = region_ids.get("back_wall", -1)
-                vals = []
+                if not is_strict_int(bw_id) or bw_id < 0:
+                    inv_c.append("constant_field requires valid back_wall region_id")
+                rgb_sums = [0.0, 0.0, 0.0]
+                bw_cnt = 0
                 for i in range(w * h):
                     if not is_primary_mask(ref0_mask[i]):
                         continue
-                    if bw_id >= 0 and int(ref0_sid[i]) != bw_id:
+                    if is_strict_int(bw_id) and bw_id >= 0 and int(ref0_sid[i]) != bw_id:
                         continue
-                    vals.append(lum(float(final_gi[3 * i]), float(final_gi[3 * i + 1]), float(final_gi[3 * i + 2])))
-                mean_bw = (sum(vals) / len(vals)) if vals else 0.0
+                    rgb_sums[0] += float(final_gi[3 * i + 0])
+                    rgb_sums[1] += float(final_gi[3 * i + 1])
+                    rgb_sums[2] += float(final_gi[3 * i + 2])
+                    bw_cnt += 1
+                if bw_cnt == 0:
+                    inv_c.append("constant_field back_wall ROI has zero valid pixels")
+                    obs_rgb = [0.0, 0.0, 0.0]
+                else:
+                    obs_rgb = [c / bw_cnt for c in rgb_sums]
+                mean_bw = lum(obs_rgb[0], obs_rgb[1], obs_rgb[2])
                 expected = 0.73 * l0
-                rel_err = abs(mean_bw - expected) / max(expected, 1e-6)
-                if rel_err > 0.05:
-                    inv_c.append(f"constant_field {l0}: back_wall Y={mean_bw:.5f} vs expected 0.73*L0={expected:.5f} (rel={rel_err:.3f})")
+                tol_c = max(0.01, 0.02 * expected)
+                max_ch_err = max(abs(c - expected) for c in obs_rgb)
+                rel_err = max_ch_err / max(expected, 1e-6)
+                if max_ch_err > tol_c:
+                    inv_c.append(
+                        f"constant_field L0={l0}: back_wall RGB={[round(c, 5) for c in obs_rgb]} "
+                        f"vs expected {expected:.5f} (max_ch_err={max_ch_err:.5f} > tol={tol_c:.5f})"
+                    )
                 for e in inv_c:
                     invariant_failures.append(f"{case_name}/{camera_name}/{vdir.name}: {e}")
                 controls.append(
@@ -1054,6 +1779,7 @@ def evaluate_root(
                         "L0": l0,
                         "expected_white_Y": expected,
                         "observed_white_Y": mean_bw,
+                        "observed_white_rgb": obs_rgb,
                         "rel_err": rel_err,
                         "status": "fail" if inv_c else "pass",
                         "artifacts": {"gpu_dir": rel_posix(final_dir, out_dir)},
@@ -1061,12 +1787,23 @@ def evaluate_root(
                 )
                 continue
 
-            # Read optional diagnostics on final frame.
+            # Diagnostics validation on final frame (P1-5).
+            is_surfel = vdir.name.startswith("S-")
+            file_names = {f["name"] for f in final_m["files"] if isinstance(f, dict) and "name" in f}
+            has_any_diag = bool({"ws.f32.bin", "ww.f32.bin", "surfel_gi.f32.bin"} & file_names)
+            exp_var = exp_cam["variants"].get(vdir.name) if (exp_cam and isinstance(exp_cam.get("variants"), dict)) else None
+            need_diag = has_any_diag or (exp_var is not None and exp_var.get("diagnostics", False)) or (is_surfel and light_scale > 0.0)
+
             ws_arr: array.array | None = None
             ww_arr: array.array | None = None
             surfel_gi_arr: array.array | None = None
-            file_names = {f.get("name") for f in final_m.get("files", [])}
-            if "ws.f32.bin" in file_names and "ww.f32.bin" in file_names:
+            if need_diag:
+                missing_diag = [fn for fn in ("ws.f32.bin", "ww.f32.bin") if fn not in file_names]
+                if is_surfel and "surfel_gi.f32.bin" not in file_names:
+                    missing_diag.append("surfel_gi.f32.bin")
+                if missing_diag:
+                    data_errors.append(f"{final_dir}: missing required diagnostic files {missing_diag}")
+                    continue
                 ws_res, e_ws = read_checked_array(final_dir, final_m, "ws.f32.bin", "f32", 1, "surfel_weight")
                 ww_res, e_ww = read_checked_array(final_dir, final_m, "ww.f32.bin", "f32", 1, "world_probe_weight")
                 if e_ws or e_ww:
@@ -1074,20 +1811,25 @@ def evaluate_root(
                     continue
                 assert isinstance(ws_res, array.array) and isinstance(ww_res, array.array)
                 ws_arr, ww_arr = ws_res, ww_res
-            if "surfel_gi.f32.bin" in file_names:
-                sg_res, e_sg = read_checked_array(final_dir, final_m, "surfel_gi.f32.bin", "f32", 3, SEMANTIC_SURFEL_WEIGHTED)
-                if e_sg:
-                    data_errors.extend(e_sg)
-                    continue
-                assert isinstance(sg_res, array.array)
-                surfel_gi_arr = sg_res
+                if "surfel_gi.f32.bin" in file_names:
+                    sg_res, e_sg = read_checked_array(final_dir, final_m, "surfel_gi.f32.bin", "f32", 3, SEMANTIC_SURFEL_WEIGHTED)
+                    if e_sg:
+                        data_errors.extend(e_sg)
+                        continue
+                    assert isinstance(sg_res, array.array)
+                    surfel_gi_arr = sg_res
 
-            # Zero-light black control.
+            # Zero-light black control: BOTH ref and gpu must be <= 1e-5 with valid config (P1-6).
             if light_scale == 0.0:
                 metrics_z, _, inv_z = compute_metrics(
                     ref_rgb, final_gi, ref0_mask, ref0_sid, w, h, region_ids, ws_arr, ww_arr, surfel_gi_arr,
-                    expect_lit=False, is_surfel_variant=vdir.name.startswith("S-"),
+                    expect_lit=False, is_surfel_variant=is_surfel,
                 )
+                inv_z = list(all_frame_inv_errs) + inv_z
+                if metrics_z["ref_max_abs"] > 1e-5:
+                    inv_z.append(f"Zero-light black control ref_max_abs={metrics_z['ref_max_abs']:.6g} > 1e-5")
+                if metrics_z["gpu_max_abs"] > 1e-5:
+                    inv_z.append(f"Zero-light black control gpu_max_abs={metrics_z['gpu_max_abs']:.6g} > 1e-5")
                 if metrics_z["max_abs_err"] > 1e-5:
                     inv_z.append(f"Zero-light black control max_abs_err={metrics_z['max_abs_err']:.6g} > 1e-5")
                 for e in inv_z:
@@ -1099,6 +1841,8 @@ def evaluate_root(
                         "camera": camera_name,
                         "variant": vdir.name,
                         "max_abs_err": metrics_z["max_abs_err"],
+                        "ref_max_abs": metrics_z["ref_max_abs"],
+                        "gpu_max_abs": metrics_z["gpu_max_abs"],
                         "ref_mean_Y": metrics_z["ref_mean_Y"],
                         "gpu_mean_Y": metrics_z["gpu_mean_Y"],
                         "status": "fail" if inv_z else "pass",
@@ -1107,28 +1851,37 @@ def evaluate_root(
                 )
                 continue
 
-            is_surfel = vdir.name.startswith("S-")
-            cfg_errs = validate_variant_effective_config(vdir.name, gen)
+            tmode = int(gen["trace_mode"])
+            if not is_surfel:
+                world_gi_by_trace[tmode] = final_gi
+            sibling_world = world_gi_by_trace.get(tmode) if is_surfel else None
+
             metrics, mask_counts, inv_errs = compute_metrics(
                 ref_rgb, final_gi, ref0_mask, ref0_sid, w, h, region_ids, ws_arr, ww_arr, surfel_gi_arr,
-                expect_lit=True, is_surfel_variant=is_surfel,
+                expect_lit=lit_scene, is_surfel_variant=is_surfel, world_gi_sibling=sibling_world,
             )
-            inv_errs = cfg_errs + inv_errs
+            inv_errs = list(all_frame_inv_errs) + inv_errs
 
-            # Required ROI checks on canonical Cornell cases (C-07).
+            # Required ROI checks on canonical Cornell cases (C-07) & offscreen_red bleed check (P1-6).
             if case_name in ("cornell", "cornell_partition") and camera_name == "front":
                 if metrics["contact_pixels"] == 0:
                     inv_errs.append(f"Required contact band C is empty on {case_name}/front")
                 for req_reg in ("red_wall", "floor", "back_wall"):
                     if metrics["regions"].get(req_reg) is None:
                         inv_errs.append(f"Required ROI '{req_reg}' is empty on {case_name}/front")
+            if case_name == "cornell" and camera_name == "offscreen_red":
+                gr, gg, gb = metrics["gpu_mean_rgb"]
+                if not (gr > gg and gr > gb):
+                    inv_errs.append(f"offscreen_red missing red bleed: gpu_mean_rgb=({gr:.5f}, {gg:.5f}, {gb:.5f})")
 
             for e in inv_errs:
                 invariant_failures.append(f"{case_name}/{camera_name}/{vdir.name}/{final_dir.name}: {e}")
 
-            temporal = compute_temporal_stats(
+            temporal, temp_data_errs = compute_temporal_stats(
                 [(f, arr) for f, _, _, arr in loaded_frames], ref_rgb, ref0_mask, metrics["white_point_W"]
             )
+            for msg in temp_data_errs:
+                data_errors.append(f"{case_name}/{camera_name}/{vdir.name}: {msg}")
 
             delta_prev: dict[str, Any] | None = None
             if prev_by_cam is not None:
@@ -1143,6 +1896,7 @@ def evaluate_root(
                     "delta_dark_excess": sub(metrics["dark_excess_mean"], pm["dark_excess_mean"]),
                 }
 
+            frame_dirs_rel = {f: rel_posix(fd, out_dir) for f, fd, _, _ in loaded_frames}
             row: dict[str, Any] = {
                 "input_id": ref_input_id,
                 "case": case_name,
@@ -1156,6 +1910,7 @@ def evaluate_root(
                 "ref_seeds": ref_seeds,
                 "ref_spp": ref0_m["generation"].get("spp"),
                 "ref_backend": ref0_m["generation"].get("backend"),
+                "ref_direct_mode": ref0_dmode,
                 "ref_digest": ref_digest,
                 "integrator_model": ref_input.get("integrator_model"),
                 "material_policy": ref_input.get("material_policy"),
@@ -1173,6 +1928,7 @@ def evaluate_root(
                 "artifacts": {
                     "ref_dirs": ref_dirs_rel,
                     "gpu_dir": rel_posix(final_dir, out_dir),
+                    "gpu_frame_dirs": {str(f): p for f, p in frame_dirs_rel.items()},
                     "alignment_dir": rel_posix(align_dir, out_dir) if align_dir.is_dir() else None,
                 },
             }
@@ -1181,6 +1937,7 @@ def evaluate_root(
                 deferred_scale2.append(row)
                 continue
 
+            obs_cam["variants"][vdir.name] = {"frames": [f for f, _, _, _ in loaded_frames], "diagnostics": ws_arr is not None and ww_arr is not None}
             rows.append(row)
             prev_by_cam = row
             if light_scale == 1.0:
@@ -1193,7 +1950,7 @@ def evaluate_root(
                     "region_ids": region_ids,
                 }
 
-    # Evaluate deferred 2x light-scale proportionality controls.
+    # Evaluate deferred 2x light-scale controls: MUST have paired 1x anchor at matching frame (P1-6).
     for row2 in deferred_scale2:
         base_case = row2["case"][: -len("_light2")]
         st = steady_cache.get((base_case, row2["camera"], row2["variant"]))
@@ -1202,35 +1959,50 @@ def evaluate_root(
             "case": row2["case"],
             "camera": row2["camera"],
             "variant": row2["variant"],
+            "frame": row2["frame"],
             "gpu_2x_Y": row2["metrics"]["gpu_mean_Y"],
             "ref_2x_Y": row2["metrics"]["ref_mean_Y"],
-            "status": "pass",
+            "status": "fail",
             "artifacts": row2["artifacts"],
         }
-        if st is not None:
-            r1 = st["row"]
-            y1_g = r1["metrics"]["gpu_mean_Y"]
-            y1_r = r1["metrics"]["ref_mean_Y"]
-            gpu_ratio = (row2["metrics"]["gpu_mean_Y"] / y1_g) if y1_g > 1e-8 else None
-            ref_ratio = (row2["metrics"]["ref_mean_Y"] / y1_r) if y1_r > 1e-8 else None
-            ctrl["gpu_ratio_2x_over_1x"] = gpu_ratio
-            ctrl["ref_ratio_2x_over_1x"] = ref_ratio
-            if gpu_ratio is None or abs(gpu_ratio - 2.0) > 0.15:
-                ctrl["status"] = "fail"
-                invariant_failures.append(f"{row2['case']}: 2x GPU scaling ratio={gpu_ratio} outside [1.85, 2.15]")
+        if st is None:
+            invariant_failures.append(f"{row2['case']}/{row2['camera']}/{row2['variant']}: missing paired 1x anchor '{base_case}'")
+        else:
+            st_frames = dict(st["frames"])
+            target_f = row2["frame"]
+            anchor_arr = st_frames.get(target_f)
+            if anchor_arr is None:
+                invariant_failures.append(
+                    f"{row2['case']}/{row2['camera']}/{row2['variant']}: 1x anchor '{base_case}' missing matching frame f{target_f:04d}"
+                )
+            else:
+                msk1 = st["mask"]
+                p_idx = [i for i, b in enumerate(msk1) if is_primary_mask(b)]
+                y1_g = sum(lum(float(anchor_arr[3 * i]), float(anchor_arr[3 * i + 1]), float(anchor_arr[3 * i + 2])) for i in p_idx) / max(len(p_idx), 1)
+                y1_r = st["row"]["metrics"]["ref_mean_Y"]
+                gpu_ratio = (row2["metrics"]["gpu_mean_Y"] / y1_g) if y1_g > 1e-8 else None
+                ref_ratio = (row2["metrics"]["ref_mean_Y"] / y1_r) if y1_r > 1e-8 else None
+                ctrl["gpu_ratio_2x_over_1x"] = gpu_ratio
+                ctrl["ref_ratio_2x_over_1x"] = ref_ratio
+                if gpu_ratio is None or abs(gpu_ratio - 2.0) > 0.15:
+                    invariant_failures.append(f"{row2['case']}: 2x GPU scaling ratio={gpu_ratio} outside [1.85, 2.15]")
+                elif ref_ratio is None or abs(ref_ratio - 2.0) > 0.15:
+                    invariant_failures.append(f"{row2['case']}: 2x Ref scaling ratio={ref_ratio} outside [1.85, 2.15]")
+                else:
+                    ctrl["status"] = "pass"
         controls.append(ctrl)
 
-    # Evaluate deferred T90 light-step experiments.
+    # Evaluate deferred T90 light-step experiments: require complete post-step frames 17..48 & paired steady Y1 (P1-7).
     for ls in deferred_light_steps:
         base_case = ls["case"][: -len("_light_step")] if ls["case"].endswith("_light_step") else ls["case"]
         st = steady_cache.get((base_case, ls["camera"], ls["variant"]))
         roi_id = ls["region_ids"].get("back_wall", -1)
         msk = ls["mask"]
         sids = ls["surface_ids"]
-        roi_idx = [
-            i for i, b in enumerate(msk)
-            if is_primary_mask(b) and (roi_id < 0 or int(sids[i]) == roi_id)
-        ]
+        if not is_strict_int(roi_id) or roi_id < 0:
+            invariant_failures.append(f"{ls['case']}: missing back_wall region_id for T90 ROI")
+            continue
+        roi_idx = [i for i, b in enumerate(msk) if is_primary_mask(b) and int(sids[i]) == roi_id]
         if not roi_idx:
             invariant_failures.append(f"{ls['case']}: empty T90 back_wall ROI")
             continue
@@ -1242,21 +2014,45 @@ def evaluate_root(
         if 16 not in frame_map:
             data_errors.append(f"{ls['case']}: missing warmup frame f0016 for T90 Y0")
             continue
-        y0 = roi_mean(frame_map[16])
-        step_series = [(f - 16, roi_mean(arr)) for f, arr in ls["frames"] if f >= 17]
+        missing_post = [f for f in T90_POST_STEP_FRAMES if f not in frame_map]
+        if missing_post:
+            data_errors.append(f"{ls['case']}: incomplete T90 post-step frames 17..48 (missing {len(missing_post)} frames, e.g. {missing_post[:5]})")
+            continue
 
-        if st is not None:
-            st_trailing = [arr for f, arr in st["frames"] if 25 <= f <= 32]
-            if not st_trailing:
-                st_trailing = [st["frames"][-1][1]]
-            y1 = sum(roi_mean(a) for a in st_trailing) / len(st_trailing)
-            w_pt = st["row"]["metrics"]["white_point_W"]
-            y_ref_roi = roi_mean(st["ref_rgb"])
-        else:
-            # Fallback to final captured step frame if steady-state case was omitted in partial/unit run.
-            y1 = step_series[-1][1] if step_series else y0
-            y_ref_roi = roi_mean(ls["ref_rgb"])
-            w_pt = max(y1, y_ref_roi, 1e-6)
+        y0 = roi_mean(frame_map[16])
+        step_series = [(f - 16, roi_mean(frame_map[f])) for f in T90_POST_STEP_FRAMES]
+
+        if st is None:
+            invariant_failures.append(f"{ls['case']}/{ls['camera']}/{ls['variant']}: missing paired steady-state 1x anchor '{base_case}' for T90 Y1")
+            t90_experiments.append(
+                {
+                    "case": ls["case"],
+                    "base_case": base_case,
+                    "camera": ls["camera"],
+                    "variant": ls["variant"],
+                    "Y0": y0,
+                    "Y1": 0.0,
+                    "Y_ref_roi": roi_mean(ls["ref_rgb"]),
+                    "steady_bias_vs_ref": None,
+                    "response_amplitude": 0.0,
+                    "white_point_W": 0.0,
+                    "t90_frames": None,
+                    "t90_display": "N/A (missing steady Y1)",
+                    "status": "missing_steady_state",
+                    "roi_pixels": len(roi_idx),
+                    "step_series": [{"step": s, "mean_Y": v} for s, v in step_series],
+                    "artifacts": {"gpu_dir": ls["gpu_dir"]},
+                }
+            )
+            continue
+
+        st_map = dict(st["frames"])
+        if not all(f in st_map for f in TRAILING_FRAMES):
+            data_errors.append(f"{ls['case']}: steady-state anchor '{base_case}' missing full trailing frames 25..32 for T90 Y1")
+            continue
+        y1 = sum(roi_mean(st_map[f]) for f in TRAILING_FRAMES) / float(len(TRAILING_FRAMES))
+        w_pt = st["row"]["metrics"]["white_point_W"]
+        y_ref_roi = roi_mean(st["ref_rgb"])
 
         t90_res = compute_t90_metric(y0, y1, step_series, w_pt, y_ref_roi)
         t90_res.update(
@@ -1269,9 +2065,40 @@ def evaluate_root(
                 "artifacts": {"gpu_dir": ls["gpu_dir"]},
             }
         )
+        if t90_res["status"] == "no_effective_response":
+            invariant_failures.append(f"{ls['case']}: T90 no_effective_response (|Y1-Y0| < 0.01W)")
         t90_experiments.append(t90_res)
 
-    if not rows and not controls and not data_errors:
+    # Enforce expected completeness matrix for smoke / full / run_manifest (P0-2).
+    for ck, cspec in sorted(exp_cases.items()):
+        obs = observed_cases.get(ck)
+        if obs is None:
+            data_errors.append(f"Missing expected {profile} case '{ck[0]}/{ck[1]}'")
+            continue
+        if obs["seeds"] < cspec.get("seeds", 1):
+            data_errors.append(f"{ck[0]}/{ck[1]}: expected {cspec['seeds']} reference seeds, found {obs['seeds']}")
+        if cspec.get("alignment", False) and not obs["alignment"]:
+            data_errors.append(f"{ck[0]}/{ck[1]}: missing required alignment pass")
+        for vname, vspec in sorted(cspec.get("variants", {}).items()):
+            ov = obs["variants"].get(vname)
+            if ov is None:
+                data_errors.append(f"{ck[0]}/{ck[1]}: missing expected variant '{vname}'")
+                continue
+            exp_frames = vspec.get("frames", [])
+            missing_f = sorted(set(exp_frames) - set(ov["frames"]))
+            if missing_f:
+                data_errors.append(f"{ck[0]}/{ck[1]}/{vname}: missing expected frames {missing_f}")
+            if vspec.get("diagnostics", False) and not ov["diagnostics"]:
+                data_errors.append(f"{ck[0]}/{ck[1]}/{vname}: missing required diagnostics (ws/ww)")
+
+    obs_controls = {(c["kind"], c["case"], c["camera"], c["variant"]) for c in controls}
+    for req_ctrl in sorted(exp_controls - obs_controls):
+        data_errors.append(f"Missing expected {profile} control {req_ctrl}")
+    obs_t90 = {(t["case"], t["camera"], t["variant"]) for t in t90_experiments}
+    for req_t90 in sorted(exp_t90 - obs_t90):
+        data_errors.append(f"Missing expected {profile} T90 experiment {req_t90}")
+
+    if not rows and not controls and not t90_experiments and not data_errors:
         data_errors.append("No valid GPU comparison rows produced")
 
     # Baseline comparison (if supplied or required).
@@ -1286,7 +2113,7 @@ def evaluate_root(
         quality_status = "baseline_missing_or_incompatible"
         baseline_compat_failures.append("--require-baseline specified without --baseline <path>")
 
-    # Exit-code priority strictly 2 -> 1 -> 3 -> 0 (Spec 0371 R1 / C5).
+    # Exit-code priority strictly 2 -> 1 -> 3 -> 0 (Spec 0371 R1 / Spec 0374 R4).
     if data_errors:
         exit_code = 2
     elif invariant_failures or regression_failures:
@@ -1392,6 +2219,7 @@ def main() -> int:
     parser.add_argument("--profile", choices=["partial", "smoke", "full"], default="partial", help="Evaluation profile")
     parser.add_argument("--run-id", default=None, help="Optional run identifier")
     parser.add_argument("--revision", default=None, help="Optional git SHA override")
+    parser.add_argument("--repro", default=None, help="Optional repro.json path for check verification")
     parser.add_argument("--baseline", default=None, help="Optional approved summary.json baseline path")
     parser.add_argument("--require-baseline", action="store_true", help="Exit 3 if baseline missing or incompatible")
     args = parser.parse_args()
@@ -1401,6 +2229,7 @@ def main() -> int:
         profile=args.profile,
         run_id=args.run_id,
         revision=args.revision,
+        repro_path=pathlib.Path(args.repro) if args.repro else None,
         baseline_path=pathlib.Path(args.baseline) if args.baseline else None,
         require_baseline=args.require_baseline,
     )

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -664,6 +665,24 @@ struct ComputeBindingDesc {
   ComputeDescriptorType type = ComputeDescriptorType::StorageBuffer;
   friend bool operator==(const ComputeBindingDesc&, const ComputeBindingDesc&) = default;
 };
+
+// Spec 0374 / ADR 0404: backend-agnostic physical device & driver provenance.
+struct DeviceInfo {
+  DeviceInfo();
+  DeviceInfo(const DeviceInfo&);
+  DeviceInfo(DeviceInfo&&) noexcept;
+  DeviceInfo& operator=(const DeviceInfo&);
+  DeviceInfo& operator=(DeviceInfo&&) noexcept;
+  ~DeviceInfo();
+
+  std::string gpuName{};
+  std::string driverInfo{};
+  std::string apiVersion{};
+  std::uint32_t vendorId = 0;
+  std::uint32_t deviceId = 0;
+};
+
+[[nodiscard]] bool operator==(const DeviceInfo& lhs, const DeviceInfo& rhs);
 
 struct ComputeCapabilities {
   bool supported = false;

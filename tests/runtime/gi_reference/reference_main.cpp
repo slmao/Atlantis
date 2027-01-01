@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -140,12 +141,14 @@ int main(int argc, char** argv) {
         return 2;
       }
     } else if (arg == "--light-scale") {
-      if (!requireValue(val) || !parseDouble(val, opts.lightScale)) {
+      if (!requireValue(val) || !parseDouble(val, opts.lightScale) || !std::isfinite(opts.lightScale) ||
+          opts.lightScale < 0.0) {
         std::cerr << "Invalid --light-scale\n";
         return 2;
       }
     } else if (arg == "--partition-thickness") {
-      if (!requireValue(val) || !parseDouble(val, opts.partitionThickness)) {
+      if (!requireValue(val) || !parseDouble(val, opts.partitionThickness) || !std::isfinite(opts.partitionThickness) ||
+          opts.partitionThickness < 0.0) {
         std::cerr << "Invalid --partition-thickness\n";
         return 2;
       }
