@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Android.App;
@@ -274,8 +276,94 @@ public abstract class AtlantisGameActivity : Activity, ISurfaceHolderCallback
         return options;
     }
 
-    private static void ExtractPackagedAssets(AssetManager assets, string dataRoot) =>
+    private const string PackageStampFileName = ".atlantis_package_stamp";
+
+    // Validates APK package_manifest.json content stamp so upgrades replace even same-length binaries while preserving saves (Spec 0373 R1 / ADR 0403 D1).
+    private static void ExtractPackagedAssets(AssetManager assets, string dataRoot)
+    {
+        string expectedStamp = ComputeApkPackageStamp(assets);
+        string stampPath = System.IO.Path.Combine(dataRoot, PackageStampFileName);
+        string manifestPath = System.IO.Path.Combine(dataRoot, "package_manifest.json");
+        if (!string.IsNullOrEmpty(expectedStamp) &&
+            File.Exists(stampPath) &&
+            File.Exists(manifestPath) &&
+            string.Equals(File.ReadAllText(stampPath).Trim(), expectedStamp, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        CleanPreviouslyExtractedEntries(dataRoot, manifestPath);
         ExtractPathRecursive(assets, "atlantis", "", dataRoot);
+
+        if (!string.IsNullOrEmpty(expectedStamp))
+        {
+            string tmpStamp = stampPath + ".tmp";
+            File.WriteAllText(tmpStamp, expectedStamp + "\n", new UTF8Encoding(false));
+            File.Move(tmpStamp, stampPath, overwrite: true);
+        }
+    }
+
+    private static string ComputeApkPackageStamp(AssetManager assets)
+    {
+        try
+        {
+            using Stream src = assets.Open("atlantis/package_manifest.json");
+            using var ms = new MemoryStream();
+            src.CopyTo(ms);
+            byte[] bytes = ms.ToArray();
+            using JsonDocument doc = JsonDocument.Parse(bytes);
+            if (doc.RootElement.TryGetProperty("contentSha256", out JsonElement shaEl) &&
+                shaEl.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(shaEl.GetString()))
+            {
+                return shaEl.GetString()!.Trim().ToLowerInvariant();
+            }
+            return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    private static void CleanPreviouslyExtractedEntries(string dataRoot, string priorManifestPath)
+    {
+        // Delete previously extracted runtimeDataFiles outside standard roots without touching user saves/.
+        if (File.Exists(priorManifestPath))
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(priorManifestPath));
+                if (doc.RootElement.TryGetProperty("runtimeDataFiles", out JsonElement rdEl) &&
+                    rdEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement item in rdEl.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.String) continue;
+                        string? rel = item.GetString();
+                        if (string.IsNullOrWhiteSpace(rel) || rel.Contains("..") || System.IO.Path.IsPathRooted(rel)) continue;
+                        string full = System.IO.Path.Combine(dataRoot, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                        if (File.Exists(full)) File.Delete(full);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Ignore corrupt prior manifest and proceed with standard managed root cleanup.
+            }
+        }
+
+        foreach (string dirName in new[] { "cooked", "shaders", "assets", "gameplay" })
+        {
+            string dirPath = System.IO.Path.Combine(dataRoot, dirName);
+            if (Directory.Exists(dirPath)) Directory.Delete(dirPath, recursive: true);
+        }
+        foreach (string fileName in new[] { "package_manifest.json", "atlantis.project.json" })
+        {
+            string filePath = System.IO.Path.Combine(dataRoot, fileName);
+            if (File.Exists(filePath)) File.Delete(filePath);
+        }
+    }
 
     private static void ExtractPathRecursive(AssetManager assets, string apkPath, string targetRelativePath, string dataRoot)
     {
@@ -302,15 +390,8 @@ public abstract class AtlantisGameActivity : Activity, ISurfaceHolderCallback
             string dstPath = System.IO.Path.Combine(dataRoot, targetRelativePath);
             string? dstDir = System.IO.Path.GetDirectoryName(dstPath);
             if (!string.IsNullOrEmpty(dstDir)) Directory.CreateDirectory(dstDir);
-            using var ms = new MemoryStream();
-            src.CopyTo(ms);
-            if (File.Exists(dstPath) && new FileInfo(dstPath).Length == ms.Length &&
-                !targetRelativePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
-                !targetRelativePath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-            File.WriteAllBytes(dstPath, ms.ToArray());
+            using var dst = File.Create(dstPath);
+            src.CopyTo(dst);
         }
         catch (Exception ex) when (ex is IOException or Java.IO.IOException)
         {

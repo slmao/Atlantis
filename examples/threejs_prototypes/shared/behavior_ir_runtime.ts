@@ -303,6 +303,8 @@ export class BehaviorIrRuntime {
   readonly actors: BehaviorActorState[] = [];
   tick = 0;
   rollingDigest = "0".repeat(64);
+  lastTickDigest = "0".repeat(16);
+  readonly tickDigests: string[] = [];
 
   private readonly actionsById = new Map<string, BehaviorActionRule>();
   private readonly actionNextReady = new Map<string, number>();
@@ -463,8 +465,11 @@ export class BehaviorIrRuntime {
       if (!a.active) continue;
       actorParts.push(`${a.itemId}:${a.lane}:${a.hp}:${fmtFixed4(a.x)},${fmtFixed4(a.y)},${fmtFixed4(a.z)}`);
     }
-    const preImage = `${this.rollingDigest}|t=${this.tick}|c=${this.policyCursor}|v:${varsPart}|cd:${cdPart}|a:${actorParts.join(";")}`;
-    this.rollingDigest = this.hashFn(preImage);
+    const statePart = `t=${this.tick}|c=${this.policyCursor}|v:${varsPart}|cd:${cdPart}|a:${actorParts.join(";")}`;
+    // Independent per-tick 16-hex SHA-256 mirrors BehaviorIrEngine.LastTickDigest (Spec 0373 R4).
+    this.lastTickDigest = this.hashFn(statePart).slice(0, 16);
+    this.tickDigests.push(this.lastTickDigest);
+    this.rollingDigest = this.hashFn(`${this.rollingDigest}|${statePart}`);
   }
 
   private pickPolicyAction(): string | undefined {

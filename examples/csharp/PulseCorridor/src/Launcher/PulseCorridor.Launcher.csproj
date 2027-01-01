@@ -26,6 +26,14 @@
              Link="gameplay/protection/baseline.protection.json"
              CopyToOutputDirectory="Always"
              CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/parity/entity_map.json"
+             Link="gameplay/parity/entity_map.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/parity/import_record.json"
+             Link="gameplay/parity/import_record.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
     <Content Include="../../assets/scenes/pulsecorridor_level.scene.txt"
              Link="assets/scenes/pulsecorridor_level.scene.txt"
              CopyToOutputDirectory="Always"

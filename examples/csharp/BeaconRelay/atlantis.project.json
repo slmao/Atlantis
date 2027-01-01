@@ -11,5 +11,12 @@
     "launcherProject": "src/Launcher/BeaconRelay.Launcher.csproj",
     "logicProject": "src/GameLogic/BeaconRelay.GameLogic.csproj",
     "logicAssembly": "BeaconRelay.GameLogic"
-  }
+  },
+  "runtimeData": [
+    "assets/scenes/beaconrelay_level.scene.txt",
+    "gameplay/parity/entity_map.json",
+    "gameplay/parity/import_record.json",
+    "gameplay/protection/baseline.protection.json",
+    "gameplay/schedules/baseline.schedule.json"
+  ]
 }

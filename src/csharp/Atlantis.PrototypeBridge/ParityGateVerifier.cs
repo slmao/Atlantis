@@ -22,14 +22,17 @@ public static class ParityGateVerifier
     public static WorkspaceResult<ParityVerificationReport> VerifyDirectories(
         string goldenDir,
         string candidateDir,
-        double epsilon = DefaultEpsilon) =>
-        VerifyCore(goldenDir, candidateDir, epsilon, expectations: null);
+        double epsilon = DefaultEpsilon,
+        ParityVerifyOptions? options = null) =>
+        VerifyCore(goldenDir, candidateDir, options ?? new ParityVerifyOptions(epsilon), expectations: null);
 
     public static WorkspaceResult<ParityVerificationReport> VerifyAgainstPrototype(
         string prototypeDir,
         string candidateDir,
-        double epsilon = DefaultEpsilon)
+        double epsilon = DefaultEpsilon,
+        ParityVerifyOptions? options = null)
     {
+        ParityVerifyOptions verifyOpts = options ?? new ParityVerifyOptions(epsilon);
         string protoFull = Path.GetFullPath(prototypeDir);
         var mRes = PrototypeContractCodec.LoadManifest(Path.Combine(protoFull, "prototype.manifest.json"));
         if (!mRes.Ok) return WorkspaceResult<ParityVerificationReport>.Fail(mRes.Code, mRes.Message, mRes.FieldPath);
@@ -64,17 +67,27 @@ public static class ParityGateVerifier
             PrototypeContractCodec.Sha256FileUtf8LfNoBom(gltfPath),
             irPath is not null ? PrototypeContractCodec.Sha256FileUtf8LfNoBom(irPath) : null);
 
-        return VerifyCore(goldenDir, candidateDir, epsilon, expectations);
+        return VerifyCore(goldenDir, candidateDir, verifyOpts, expectations);
     }
 
     private static WorkspaceResult<ParityVerificationReport> VerifyCore(
         string goldenDir,
         string candidateDir,
-        double epsilon,
+        ParityVerifyOptions verifyOpts,
         LivePrototypeExpectations? expectations)
     {
+        double epsilon = verifyOpts.Epsilon;
         if (!double.IsFinite(epsilon) || epsilon < 0.0)
             return WorkspaceResult<ParityVerificationReport>.Fail("PB_INVALID_EPSILON", $"Epsilon must be finite and >= 0, got {epsilon}.");
+
+        string? expectedImportRecordSha = null;
+        if (!string.IsNullOrWhiteSpace(verifyOpts.ImportRecordPath))
+        {
+            string recFull = Path.GetFullPath(verifyOpts.ImportRecordPath);
+            if (!File.Exists(recFull))
+                return WorkspaceResult<ParityVerificationReport>.Fail("PB_IMPORT_RECORD_NOT_FOUND", $"Import record not found: '{recFull}'.", "importRecord");
+            expectedImportRecordSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(recFull);
+        }
 
         string gDir = Path.GetFullPath(goldenDir);
         string cDir = Path.GetFullPath(candidateDir);
@@ -147,7 +160,7 @@ public static class ParityGateVerifier
             var cRes = PrototypeContractCodec.LoadTrace(cPath);
             if (!cRes.Ok) return WorkspaceResult<ParityVerificationReport>.Fail(cRes.Code, $"Candidate '{policy}': {cRes.Message}", cRes.FieldPath);
 
-            var (polRes, polDivTicks) = ComparePolicy(policy, gRes.Data!, cRes.Data!, epsilon, expectations);
+            var (polRes, polDivTicks) = ComparePolicy(policy, gRes.Data!, cRes.Data!, verifyOpts, expectedImportRecordSha, expectations);
             results.Add(polRes);
             if (polRes.Verdict == "PASS") passedPolicies++;
             else
@@ -186,13 +199,31 @@ public static class ParityGateVerifier
         string policy,
         ParityTraceDocument golden,
         ParityTraceDocument cand,
-        double epsilon,
+        ParityVerifyOptions verifyOpts,
+        string? expectedImportRecordSha,
         LivePrototypeExpectations? exp)
     {
+        double epsilon = verifyOpts.Epsilon;
         if (!string.Equals(golden.Policy, policy, StringComparison.Ordinal))
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.policy", policy, golden.Policy));
         if (!string.Equals(cand.Policy, policy, StringComparison.Ordinal))
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "candidate.policy", policy, cand.Policy));
+
+        if (verifyOpts.Strict)
+        {
+            if (golden.Schema != ParityTraceDocument.SchemaIdV2)
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.schema", ParityTraceDocument.SchemaIdV2, golden.Schema));
+            if (cand.Schema != ParityTraceDocument.SchemaIdV2)
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "candidate.schema", ParityTraceDocument.SchemaIdV2, cand.Schema));
+            if (string.IsNullOrWhiteSpace(cand.ExecutionSource))
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "candidate.executionSource", "<non-empty>", "<missing>"));
+        }
+        if (expectedImportRecordSha is not null &&
+            !string.Equals(cand.ImportRecordSha256, expectedImportRecordSha, StringComparison.OrdinalIgnoreCase))
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "candidate.importRecordSha256", expectedImportRecordSha, cand.ImportRecordSha256 ?? "<missing>"));
+        if (!string.IsNullOrWhiteSpace(verifyOpts.RequireExecutionSource) &&
+            !string.Equals(cand.ExecutionSource, verifyOpts.RequireExecutionSource, StringComparison.Ordinal))
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "candidate.executionSource", verifyOpts.RequireExecutionSource, cand.ExecutionSource ?? "<missing>"));
 
         // Live prototype provenance & header validation blocks stale golden or candidate traces (B2 / B3).
         if (exp is not null)
@@ -238,9 +269,30 @@ public static class ParityGateVerifier
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "checkpoints.count", golden.Checkpoints.Count.ToString(CultureInfo.InvariantCulture), cand.Checkpoints.Count.ToString(CultureInfo.InvariantCulture)));
 
         bool requireRolling = exp?.BehaviorIrSha256 is not null || golden.BehaviorIrSha256 is not null || cand.BehaviorIrSha256 is not null;
-        ParityFirstDivergence? firstDiv = null;
-        int divTicks = 0;
+        ParityFirstDivergence? firstTickDiv = null;
+        int independentTickDivs = 0;
 
+        // When both traces supply v2 independent per-tick digests, count exact non-propagating divergent ticks (Spec 0373 R4).
+        if (golden.TickDigests is not null && cand.TickDigests is not null)
+        {
+            if (golden.TickDigests.Count != cand.TickDigests.Count)
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "tickDigests.count", golden.TickDigests.Count.ToString(CultureInfo.InvariantCulture), cand.TickDigests.Count.ToString(CultureInfo.InvariantCulture)));
+            for (int tIdx = 0; tIdx < golden.TickDigests.Count; ++tIdx)
+            {
+                if (!string.Equals(golden.TickDigests[tIdx], cand.TickDigests[tIdx], StringComparison.OrdinalIgnoreCase))
+                {
+                    independentTickDivs++;
+                    firstTickDiv ??= new ParityFirstDivergence(policy, (ulong)(tIdx + 1), "tickDigest", golden.TickDigests[tIdx], cand.TickDigests[tIdx]);
+                }
+            }
+        }
+        else if (verifyOpts.Strict)
+        {
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "tickDigests", "<present>", "<missing>"));
+        }
+
+        ParityFirstDivergence? firstCpDiv = null;
+        int cpDivs = 0;
         for (int i = 0; i < golden.Checkpoints.Count; ++i)
         {
             ParityCheckpoint gc = golden.Checkpoints[i];
@@ -248,10 +300,13 @@ public static class ParityGateVerifier
             ParityFirstDivergence? cpDiv = CompareCheckpoint(policy, gc, cc, epsilon, requireRolling);
             if (cpDiv is not null)
             {
-                divTicks++;
-                firstDiv ??= cpDiv;
+                cpDivs++;
+                firstCpDiv ??= cpDiv;
             }
         }
+
+        ParityFirstDivergence? firstDiv = firstTickDiv ?? firstCpDiv;
+        int divTicks = independentTickDivs > 0 ? independentTickDivs : cpDivs;
 
         if (firstDiv is null && !string.Equals(golden.FinalDigest, cand.FinalDigest, StringComparison.OrdinalIgnoreCase))
         {

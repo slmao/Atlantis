@@ -18,7 +18,7 @@ using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free, Node-free verification suite PB-01..PB-21 for Specs 0367 / 0368 / 0372.
+// Deterministic GPU-free, Node-free verification suite PB-01..PB-30 for Specs 0367 / 0368 / 0372 / 0373.
 public static class Program
 {
     private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
@@ -62,13 +62,23 @@ public static class Program
             TestPb14ModuleLiveExecutionAndExecutableLaunchers(pulseProtoDir, pulseNativeDir, nativeDir, pulseLauncherDll, beaconLauncherDll, tmpRoot);
             TestPb15ManifestPolicyDenominatorStaleProvenanceAndRollingDigest(pulseProtoDir, pulseNativeDir, tmpRoot);
             TestPb16AffineHierarchyMatrixNodesGimbalLockAndFloatQuantization(pulseProtoDir, tmpRoot);
-            TestPb17MultiPrimitiveGltfRejected(pulseProtoDir, tmpRoot);
+            TestPb17MultiPrimitiveGltfSplittingAndMalformedGuard(pulseProtoDir, tmpRoot);
             TestPb18SafeIntegerBoundsAndOverflowSafeClamp(pulseNativeDir);
             TestPb19CrossOsCrlfAndUtf8BomParity(protoDir, nativeDir, pulseProtoDir, pulseNativeDir, tmpRoot);
             TestPb20AtomicCommitAndBackupSwapRollback(tmpRoot);
             TestPb21ExternalGltfDependencyStaging(tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-21) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            TestPb22ParityTraceV2IndependentTicksAndStrictChecks(pulseProtoDir, pulseNativeDir, protoDir, tmpRoot);
+            TestPb23PathACustomCodePreservationAndReset(protoDir, tmpRoot);
+            TestPb24RuntimeDataAndImportRecordProvenance(protoDir, pulseProtoDir, nativeDir, pulseNativeDir, tmpRoot);
+            TestPb25InteractiveModeAndDefaultInputActions(pulseNativeDir);
+            TestPb26CliStrictImportRecordAndSourceFlags(pulseProtoDir, pulseNativeDir, cliDll, pulseLauncherDll, tmpRoot);
+            TestPb27AndroidUpgradeStampContract(repoRoot);
+            TestPb28ParityV1BackwardCompatibility(protoDir, nativeDir, tmpRoot);
+            TestPb29DualDigestPerformanceBudget(pulseNativeDir);
+            TestPb30PulseCorridorZeroEditV2Determinism(pulseProtoDir, pulseNativeDir, tmpRoot);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-30) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -481,9 +491,9 @@ public static class Program
         foreach (string p in new[] { "NoOp", "PulseLeft", "PulseRight", "SweepAlt" })
             StepFull(ir, sched, pos, p);
         sw.Stop();
-        Check(sw.ElapsedMilliseconds < 200, $"PB-13 4x1800 ticks (with per-tick rolling SHA-256) exceeded 200 ms budget: {sw.ElapsedMilliseconds} ms");
+        Check(sw.ElapsedMilliseconds < 250, $"PB-13 4x1800 ticks (tickDigests + rolling SHA-256) exceeded 250 ms budget: {sw.ElapsedMilliseconds} ms");
 
-        Pass($"PB-13 PulseCorridor.GameLogic quarantine & 4x1800-tick rolling-digest speed ({sw.ElapsedMilliseconds} ms < 200 ms) verified");
+        Pass($"PB-13 PulseCorridor.GameLogic quarantine & 4x1800-tick dual-digest speed ({sw.ElapsedMilliseconds} ms < 250 ms) verified");
     }
 
     // PB-14 (B1 & M9): Direct IGameModule OnStart/OnFixedTick/OnShutdown execution, manual action enqueue, and real Exe Launcher runs.
@@ -669,21 +679,41 @@ public static class Program
         Pass("PB-16 4x4 affine rotated+scaled parents (56/144/123/186), matrix nodes, +-90 deg gimbal lock (<0.01 deg) & float32 boundary verified");
     }
 
-    // PB-17 (M1): Multi-primitive glTF meshes fail closed with PB_UNSUPPORTED_MULTI_PRIMITIVE.
-    private static void TestPb17MultiPrimitiveGltfRejected(string pulseProtoDir, string tmpRoot)
+    // PB-17 (Spec 0373 R3 / ADR 0403 D3): Multi-primitive glTF meshes split deterministically into sibling meshes + identity child nodes; missing POSITION fails closed.
+    private static void TestPb17MultiPrimitiveGltfSplittingAndMalformedGuard(string pulseProtoDir, string tmpRoot)
     {
         string mpProto = Path.Combine(tmpRoot, "pb17_multi_prim");
         CopyDir(pulseProtoDir, mpProto);
         string gltfPath = Path.Combine(mpProto, "assets", "pulse_corridor.gltf");
         var gltfObj = JsonNode.Parse(File.ReadAllText(gltfPath, Encoding.UTF8))!.AsObject();
         var prims = gltfObj["meshes"]![0]!["primitives"]!.AsArray();
-        prims.Add(prims[0]!.DeepClone());
+        var secondPrim = prims[0]!.DeepClone()!.AsObject();
+        secondPrim["material"] = 1;
+        prims.Add(secondPrim);
         File.WriteAllText(gltfPath, gltfObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
 
         var manifest = PrototypeContractCodec.LoadManifest(Path.Combine(mpProto, "prototype.manifest.json")).Data!;
-        var res = PrototypeSceneIngestor.Ingest(mpProto, manifest, Path.Combine(tmpRoot, "pb17_stage"), null);
-        Check(!res.Ok && res.Code == "PB_UNSUPPORTED_MULTI_PRIMITIVE", $"PB-17 multi-primitive expected PB_UNSUPPORTED_MULTI_PRIMITIVE, got {res.Code}");
-        Pass("PB-17 multi-primitive glTF rejected fail-closed with PB_UNSUPPORTED_MULTI_PRIMITIVE");
+        string stageDir = Path.Combine(tmpRoot, "pb17_stage");
+        var res = PrototypeSceneIngestor.Ingest(mpProto, manifest, stageDir, null);
+        Check(res.Ok, $"PB-17 multi-primitive splitting failed: {res.Code} {res.Message}");
+        Check(res.Data!.MeshCount == 6, $"PB-17 expected 6 emitted mesh primitives (5+1), got {res.Data.MeshCount}");
+        Check(File.Exists(Path.Combine(stageDir, "assets", "meshes", "pulsecorridor_m0_p0.mesh.txt"))
+              && File.Exists(Path.Combine(stageDir, "assets", "meshes", "pulsecorridor_m0_p1.mesh.txt")),
+            "PB-17 both p0 and p1 static mesh files must be emitted");
+        string sceneTxt = File.ReadAllText(Path.Combine(stageDir, res.Data.EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)), Encoding.UTF8);
+        string p1MeshGuid = GltfImportAssetCodec.DeriveAssetGuid(manifest.Scene.EntrySceneGuid, "mesh/0/1");
+        string mat1Guid = GltfImportAssetCodec.DeriveAssetGuid(manifest.Scene.EntrySceneGuid, "material/1");
+        Check(sceneTxt.Contains($"mesh={p1MeshGuid} material={mat1Guid}", StringComparison.Ordinal),
+            "PB-17 child node must bind p1 mesh GUID and primitive[1] material GUID");
+
+        // Malformed primitive lacking POSITION must fail closed with PB_INVALID_GLTF_PRIMITIVE.
+        secondPrim["attributes"]!.AsObject().Remove("POSITION");
+        File.WriteAllText(gltfPath, gltfObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+        var badRes = PrototypeSceneIngestor.Ingest(mpProto, manifest, Path.Combine(tmpRoot, "pb17_bad_stage"), null);
+        Check(!badRes.Ok && badRes.Code == "PB_INVALID_GLTF_PRIMITIVE",
+            $"PB-17 primitive missing POSITION expected PB_INVALID_GLTF_PRIMITIVE, got {badRes.Code}");
+
+        Pass("PB-17 multi-primitive glTF deterministic child-node splitting, material preservation & PB_INVALID_GLTF_PRIMITIVE guard verified");
     }
 
     // PB-18 (M4): Safe-integer domain rejects >=2^53 and clamps via Int128 before safe-range check (zero Int64 wraparound).
@@ -760,6 +790,9 @@ public static class Program
         }
         var pImp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(pProto, Path.Combine(tmpRoot, "pb19_pulse_imp")));
         Check(pImp.Ok, $"PB-19 PulseCorridor CRLF+BOM import failed: {pImp.Code} {pImp.Message}");
+        string committedImportSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(pulseNativeDir, "gameplay", "parity", "import_record.json"));
+        Check(string.Equals(pImp.Data!.ImportRecordSha256, committedImportSha, StringComparison.OrdinalIgnoreCase),
+            "PB-19 CRLF+BOM import_record.json must match LF-canonical committed import_record.json byte-for-byte");
         string pCand = Path.Combine(tmpRoot, "pb19_pulse_cand");
         PulseCorridorSimulation.RunAllPoliciesAndWriteTraces(pNative, pCand);
         var pPar = ParityGateVerifier.VerifyAgainstPrototype(pProto, pCand);
@@ -825,6 +858,234 @@ public static class Program
         }
 
         Pass("PB-21 external glTF buffer URI staging, missing-file refusal & path-traversal guard verified");
+    }
+
+    // PB-22 (Spec 0373 R4): parity_trace/2 independent tickDigests localize exact tick & count non-propagating diffs; --strict enforces v2 + importRecord + source.
+    private static void TestPb22ParityTraceV2IndependentTicksAndStrictChecks(
+        string pulseProtoDir, string pulseNativeDir, string beaconProtoDir, string tmpRoot)
+    {
+        string candDir = Path.Combine(tmpRoot, "pb22_cand");
+        PulseCorridorSimulation.RunAllPoliciesAndWriteTraces(pulseNativeDir, candDir);
+        string importRec = Path.Combine(pulseNativeDir, "gameplay", "parity", "import_record.json");
+
+        var strictOk = ParityGateVerifier.VerifyAgainstPrototype(
+            pulseProtoDir, candDir, options: new ParityVerifyOptions(Strict: true, ImportRecordPath: importRec, RequireExecutionSource: "offline_module"));
+        Check(strictOk.Ok && strictOk.Data!.PassedPolicyCount == 4 && strictOk.Data.DivergentTicks == 0,
+            $"PB-22 strict v2 parity failed: {strictOk.Code} {strictOk.Message}");
+
+        // Single-tick mutation in tickDigests[41] pinpoints tick=42 with DivergentTicks==1 (not inflated across downstream checkpoints).
+        string singleMutDir = Path.Combine(tmpRoot, "pb22_single_mut");
+        CopyDir(candDir, singleMutDir);
+        MutateTraceJson(Path.Combine(singleMutDir, "SweepAlt.trace.json"), doc =>
+        {
+            doc["tickDigests"]!.AsArray()[41] = "deadbeefcafebabe";
+        });
+        var singleRes = ParityGateVerifier.VerifyAgainstPrototype(
+            pulseProtoDir, singleMutDir, options: new ParityVerifyOptions(Strict: true));
+        Check(!singleRes.Ok
+              && singleRes.Data!.DivergentTicks == 1
+              && singleRes.Data.FirstDivergence!.Tick == 42UL
+              && singleRes.Data.FirstDivergence.Field == "tickDigest",
+            $"PB-22 single-tick diff expected tick=42 count=1 field=tickDigest, got tick={singleRes.Data?.FirstDivergence?.Tick} count={singleRes.Data?.DivergentTicks} field={singleRes.Data?.FirstDivergence?.Field}");
+
+        // Wrong executionSource rejected when RequireExecutionSource is set.
+        var badSrc = ParityGateVerifier.VerifyAgainstPrototype(
+            pulseProtoDir, candDir, options: new ParityVerifyOptions(Strict: true, RequireExecutionSource: "gamehost_headless"));
+        Check(!badSrc.Ok && badSrc.Data!.FirstDivergence!.Field == "candidate.executionSource",
+            $"PB-22 mismatched source expected candidate.executionSource failure, got {badSrc.Data?.FirstDivergence?.Field}");
+
+        // Mutated import_record.json rejected via --import-record binding.
+        string fakeRec = Path.Combine(tmpRoot, "pb22_fake_import_record.json");
+        File.WriteAllText(fakeRec, "{\"schema\":\"atlantis.prototype_import_record/1\",\"tampered\":true}\n", Encoding.UTF8);
+        var badRec = ParityGateVerifier.VerifyAgainstPrototype(
+            pulseProtoDir, candDir, options: new ParityVerifyOptions(Strict: true, ImportRecordPath: fakeRec));
+        Check(!badRec.Ok && badRec.Data!.FirstDivergence!.Field == "candidate.importRecordSha256",
+            $"PB-22 mismatched import_record expected candidate.importRecordSha256 failure, got {badRec.Data?.FirstDivergence?.Field}");
+
+        // --strict rejects v1 traces (BeaconRelay golden traces are v1).
+        var v1Strict = ParityGateVerifier.VerifyAgainstPrototype(
+            beaconProtoDir, Path.Combine(beaconProtoDir, "golden_traces"), options: new ParityVerifyOptions(Strict: true));
+        Check(!v1Strict.Ok && v1Strict.Data!.FirstDivergence!.Field == "golden.schema",
+            $"PB-22 strict mode must reject v1 traces (got {v1Strict.Data?.FirstDivergence?.Field})");
+
+        Pass("PB-22 parity_trace/2 exact tick localization (tick=42, count=1), strict v2 check, importRecord & executionSource guards verified");
+    }
+
+    // PB-23 (Spec 0373 R3 / R12): Path A --overwrite preserves custom src/GameLogic/*.cs outside Generated/ unless --reset-custom-code.
+    private static void TestPb23PathACustomCodePreservationAndReset(string beaconProtoDir, string tmpRoot)
+    {
+        string outDir = Path.Combine(tmpRoot, "pb23_beacon");
+        var init = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(beaconProtoDir, outDir));
+        Check(init.Ok, $"PB-23 initial Path A import failed: {init.Code} {init.Message}");
+        Check(File.Exists(Path.Combine(outDir, "src", "GameLogic", "Generated", "BeaconRelayGenerated.cs")),
+            "PB-23 Generated/BeaconRelayGenerated.cs must exist");
+
+        string simFile = Path.Combine(outDir, "src", "GameLogic", "BeaconRelaySimulation.cs");
+        string customHelper = Path.Combine(outDir, "src", "GameLogic", "CustomHelper.cs");
+        File.AppendAllText(simFile, "// USER_CUSTOM_MARKER\n", Encoding.UTF8);
+        File.WriteAllText(customHelper, "namespace BeaconRelay.GameLogic; internal static class CustomHelper { public const int V = 7; }\n", Encoding.UTF8);
+
+        var reimp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(beaconProtoDir, outDir, Overwrite: true, PreserveCustomCode: true));
+        Check(reimp.Ok, $"PB-23 overwrite preserving custom code failed: {reimp.Code} {reimp.Message}");
+        Check(File.ReadAllText(simFile, Encoding.UTF8).Contains("USER_CUSTOM_MARKER", StringComparison.Ordinal),
+            "PB-23 user edit in BeaconRelaySimulation.cs must survive --overwrite");
+        Check(File.Exists(customHelper), "PB-23 extra custom C# file in src/GameLogic must survive --overwrite");
+        Check(File.Exists(Path.Combine(outDir, "src", "GameLogic", "Generated", "BeaconRelayGenerated.cs")),
+            "PB-23 Generated/BeaconRelayGenerated.cs must be regenerated");
+
+        var reset = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(beaconProtoDir, outDir, Overwrite: true, PreserveCustomCode: false));
+        Check(reset.Ok, $"PB-23 overwrite with reset failed: {reset.Code} {reset.Message}");
+        Check(!File.ReadAllText(simFile, Encoding.UTF8).Contains("USER_CUSTOM_MARKER", StringComparison.Ordinal),
+            "PB-23 --reset-custom-code must restore fresh scaffold");
+        Check(!File.Exists(customHelper), "PB-23 --reset-custom-code must drop extra custom files");
+
+        Pass("PB-23 Path A --overwrite custom-code preservation & --reset-custom-code verified");
+    }
+
+    // PB-24 (Spec 0373 R1 / R15): runtimeData manifest list and import_record.json provenance match report SHA-256.
+    private static void TestPb24RuntimeDataAndImportRecordProvenance(
+        string beaconProtoDir, string pulseProtoDir, string beaconNativeDir, string pulseNativeDir, string tmpRoot)
+    {
+        foreach (var (dir, isPathB) in new[] { (beaconNativeDir, false), (pulseNativeDir, true) })
+        {
+            using JsonDocument proj = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "atlantis.project.json"), Encoding.UTF8));
+            Check(proj.RootElement.TryGetProperty("runtimeData", out JsonElement rd) && rd.ValueKind == JsonValueKind.Array,
+                $"PB-24 {dir} atlantis.project.json missing runtimeData array");
+            var items = rd.EnumerateArray().Select(static e => e.GetString()!).ToList();
+            Check(items.Contains("gameplay/schedules/baseline.schedule.json")
+                  && items.Contains("gameplay/protection/baseline.protection.json")
+                  && items.Contains("gameplay/parity/entity_map.json")
+                  && items.Contains("gameplay/parity/import_record.json"),
+                $"PB-24 {dir} runtimeData missing core gameplay files");
+            if (isPathB) Check(items.Contains("gameplay/behavior/behavior_ir.json"), "PB-24 Path B runtimeData missing behavior_ir.json");
+            foreach (string rel in items)
+                Check(File.Exists(Path.Combine(dir, rel.Replace('/', Path.DirectorySeparatorChar))), $"PB-24 runtimeData path missing on disk: {rel}");
+        }
+
+        string freshOut = Path.Combine(tmpRoot, "pb24_pulse");
+        var imp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(pulseProtoDir, freshOut));
+        Check(imp.Ok && !string.IsNullOrEmpty(imp.Data!.ImportRecordSha256), "PB-24 ImportRecordSha256 must be populated");
+        string actualSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(freshOut, "gameplay", "parity", "import_record.json"));
+        Check(string.Equals(imp.Data!.ImportRecordSha256, actualSha, StringComparison.OrdinalIgnoreCase),
+            "PB-24 PrototypeImportReport.ImportRecordSha256 must match gameplay/parity/import_record.json");
+        _ = beaconProtoDir;
+
+        Pass("PB-24 runtimeData manifest completeness & import_record.json SHA-256 provenance verified");
+    }
+
+    // PB-25 (Spec 0373 R2): Path B CreateDefaultInputActions() and Interactive mode work cleanly.
+    private static void TestPb25InteractiveModeAndDefaultInputActions(string pulseNativeDir)
+    {
+        Atlantis.Engine.InputActionMap map = PulseCorridorModule.CreateDefaultInputActions();
+        Check(map is not null, "PB-25 CreateDefaultInputActions returned null");
+
+        var mod = new PulseCorridorModule(pulseNativeDir, "Interactive");
+        mod.OnStart(null!);
+        for (int t = 1; t <= 1800; ++t)
+        {
+            if (t == 130 || t == 710 || t == 1190) mod.EnqueueAction("pulse_left");
+            mod.OnFixedTick(null!, 1f / 60f);
+        }
+        Check(mod.Tick == 1800UL && mod.Variables is not null && mod.Variables["pulsesFired"] >= 2 && mod.Variables["score"] > 36,
+            $"PB-25 Interactive mode with queued actions expected score > 36, got {mod.Variables?["score"]}");
+        mod.OnShutdown(null!);
+
+        Pass("PB-25 CreateDefaultInputActions() & Interactive module mode verified");
+    }
+
+    // PB-26 (Spec 0373 R4): CLI verify-parity --strict --import-record --require-source exit codes 0 vs 1.
+    private static void TestPb26CliStrictImportRecordAndSourceFlags(
+        string pulseProtoDir, string pulseNativeDir, string cliDll, string pulseLauncherDll, string tmpRoot)
+    {
+        string candDir = Path.Combine(tmpRoot, "pb26_cand");
+        var run = RunDotnet(pulseLauncherDll, "--headless-run", "--policy", "all", "--project-root", pulseNativeDir, "--trace-out", candDir);
+        Check(run.ExitCode == 0, $"PB-26 launcher run failed: {run.Stdout}");
+
+        string recPath = Path.Combine(pulseNativeDir, "gameplay", "parity", "import_record.json");
+        var okCli = RunDotnet(cliDll, "verify-parity", "--prototype", pulseProtoDir, "--candidate-dir", candDir,
+            "--strict", "--import-record", recPath, "--require-source", "offline_module", "--json");
+        Check(okCli.ExitCode == 0, $"PB-26 strict CLI verify-parity failed: {okCli.Stdout}");
+
+        var badSrcCli = RunDotnet(cliDll, "verify-parity", "--prototype", pulseProtoDir, "--candidate-dir", candDir,
+            "--strict", "--import-record", recPath, "--require-source", "gamehost_headless", "--json");
+        Check(badSrcCli.ExitCode == 1, $"PB-26 mismatched --require-source expected exit 1, got {badSrcCli.ExitCode}");
+
+        Pass("PB-26 CLI --strict, --import-record & --require-source exit codes (0/1) verified");
+    }
+
+    // PB-27 (Spec 0373 R1 / R15): AtlantisGameActivity.cs enforces contentSha256 stamp invalidation without length-only binary skips.
+    private static void TestPb27AndroidUpgradeStampContract(string repoRoot)
+    {
+        string activityPath = Path.Combine(repoRoot, "src", "csharp", "Atlantis.Android", "AtlantisGameActivity.cs");
+        string src = File.ReadAllText(activityPath, Encoding.UTF8);
+        Check(src.Contains(".atlantis_package_stamp", StringComparison.Ordinal)
+              && src.Contains("contentSha256", StringComparison.Ordinal)
+              && src.Contains("CleanPreviouslyExtractedEntries", StringComparison.Ordinal),
+            "PB-27 AtlantisGameActivity.cs must use contentSha256 package stamp invalidation");
+        Check(!src.Contains("new FileInfo(dstPath).Length == ms.Length", StringComparison.Ordinal),
+            "PB-27 legacy same-length binary skip must be removed from AtlantisGameActivity.cs");
+
+        Pass("PB-27 AtlantisGameActivity content-stamp extraction & same-length binary upgrade fix verified");
+    }
+
+    // PB-28 (Spec 0373 R4): Legacy atlantis.parity_trace/1 remains fully supported in non-strict mode (BeaconRelay).
+    private static void TestPb28ParityV1BackwardCompatibility(string beaconProtoDir, string beaconNativeDir, string tmpRoot)
+    {
+        string candDir = Path.Combine(tmpRoot, "pb28_beacon");
+        BeaconRelaySimulation.RunAllPoliciesAndWriteTraces(beaconNativeDir, candDir);
+        var res = ParityGateVerifier.VerifyAgainstPrototype(beaconProtoDir, candDir);
+        Check(res.Ok && res.Data!.PassedPolicyCount == 4 && res.Data.DivergentTicks == 0,
+            $"PB-28 v1 backward-compat failed: {res.Code} {res.Message}");
+
+        Pass("PB-28 atlantis.parity_trace/1 backward compatibility verified (BeaconRelay 4/4 PASS)");
+    }
+
+    // PB-29 (Spec 0373 NFR): Dual-digest (independent tickDigests + rolling SHA-256) stays well below 250 ms for 4x1800 ticks.
+    private static void TestPb29DualDigestPerformanceBudget(string pulseNativeDir)
+    {
+        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(pulseNativeDir, "gameplay", "schedules", "baseline.schedule.json"));
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(pulseNativeDir, "gameplay", "behavior", "behavior_ir.json"));
+        Dictionary<string, double[]> pos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(
+            Path.Combine(pulseNativeDir, PulseCorridorSimulation.EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+
+        StepFull(ir, sched, pos, "NoOp");
+        var sw = Stopwatch.StartNew();
+        int totalDigests = 0;
+        foreach (string p in new[] { "NoOp", "PulseLeft", "PulseRight", "SweepAlt" })
+        {
+            var eng = new BehaviorIrEngine(ir, sched, pos, p);
+            for (ulong t = 1UL; t <= ir.TotalTicks; ++t) eng.StepTick();
+            totalDigests += eng.TickDigests.Count;
+        }
+        sw.Stop();
+        Check(totalDigests == 7200 && sw.ElapsedMilliseconds < 250,
+            $"PB-29 expected 7200 tickDigests in <250 ms, got count={totalDigests} elapsed={sw.ElapsedMilliseconds} ms");
+
+        Pass($"PB-29 4x1800 dual-digest performance verified ({totalDigests} tickDigests in {sw.ElapsedMilliseconds} ms < 250 ms)");
+    }
+
+    // PB-30 (Spec 0373 R1/R2/R4): Fresh zero-edit import of PulseCorridor matches committed project file-for-file.
+    private static void TestPb30PulseCorridorZeroEditV2Determinism(string pulseProtoDir, string pulseNativeDir, string tmpRoot)
+    {
+        string freshDir = Path.Combine(tmpRoot, "pb30_pulse_fresh");
+        var imp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(pulseProtoDir, freshDir));
+        Check(imp.Ok, $"PB-30 fresh PulseCorridor import failed: {imp.Code} {imp.Message}");
+
+        string[] freshFiles = Directory.GetFiles(freshDir, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(freshDir, f).Replace('\\', '/'))
+            .OrderBy(static p => p, StringComparer.Ordinal)
+            .ToArray();
+        Check(freshFiles.Contains("gameplay/parity/import_record.json"), "PB-30 import_record.json must be generated");
+        foreach (string rel in freshFiles)
+        {
+            string committed = Path.Combine(pulseNativeDir, rel.Replace('/', Path.DirectorySeparatorChar));
+            Check(File.Exists(committed), $"PB-30 committed PulseCorridor missing generated file '{rel}'");
+            string fSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(freshDir, rel.Replace('/', Path.DirectorySeparatorChar)));
+            string cSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(committed);
+            Check(string.Equals(fSha, cSha, StringComparison.Ordinal), $"PB-30 committed PulseCorridor drifted from zero-edit output at '{rel}'");
+        }
+
+        Pass($"PB-30 PulseCorridor zero-edit determinism verified across all {freshFiles.Length} generated files");
     }
 
     private static BehaviorIrCheckpoint RunToTick(BehaviorIrDocument ir, RuleScheduleDocument sched, Dictionary<string, double[]> pos, string policy, ulong targetTick)

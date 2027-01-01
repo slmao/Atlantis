@@ -58,14 +58,19 @@ public sealed class BehaviorIrEngine
     private readonly List<BehaviorActor> _actors;
     private readonly HashSet<int>[] _emitterPreferredLanes;
     private readonly double _spawnDeltaX;
-    private readonly StringBuilder _rollBuf = new(256);
+    private readonly StringBuilder _stateBuf = new(256);
+    private readonly StringBuilder _rollBuf = new(320);
+    private readonly List<string> _tickDigests;
     private int _policyCursor;
     private string _rollingDigest = new('0', 64);
+    private string _lastTickDigest = new('0', 16);
 
     public BehaviorIrDocument Document => _ir;
     public string Policy { get; }
     public ulong Tick { get; private set; }
     public string RollingDigest => _rollingDigest;
+    public string LastTickDigest => _lastTickDigest;
+    public IReadOnlyList<string> TickDigests => _tickDigests;
     public IReadOnlyDictionary<string, long> Variables => _vars;
     public IReadOnlyList<BehaviorActor> Actors => _actors;
 
@@ -73,16 +78,20 @@ public sealed class BehaviorIrEngine
         BehaviorIrDocument document,
         RuleScheduleDocument schedule,
         IReadOnlyDictionary<string, double[]> entityWorldPositions,
-        string policy)
+        string policy,
+        bool interactiveMode = false)
     {
         _ir = document;
         _schedule = schedule;
         _worldPos = entityWorldPositions;
         Policy = policy;
 
-        if (!_ir.Policies.TryGetValue(policy, out BehaviorPolicyDriver? driver))
+        if (_ir.Policies.TryGetValue(policy, out BehaviorPolicyDriver? driver))
+            _policyDriver = driver;
+        else if (interactiveMode)
+            _policyDriver = new BehaviorPolicyDriver("none");
+        else
             throw new InvalidDataException($"[BIR_REF] Policy '{policy}' is not declared in Behavior IR.");
-        _policyDriver = driver;
 
         _vars = new Dictionary<string, long>(_ir.Variables.Count, StringComparer.Ordinal);
         foreach (var kv in _ir.Variables)
@@ -113,6 +122,7 @@ public sealed class BehaviorIrEngine
             RequireWorldPos(obs.EntityGuid);
 
         _actors = new List<BehaviorActor>(Math.Max(16, schedule.Items.Count));
+        _tickDigests = new List<string>((int)Math.Min(document.TotalTicks, 65536UL));
         _spawnDeltaX = _ir.ActorSpawn.GoalX - _ir.ActorSpawn.SpawnX;
     }
 
@@ -233,7 +243,10 @@ public sealed class BehaviorIrEngine
         IReadOnlyList<BehaviorIrCheckpoint> capturedCheckpoints,
         IReadOnlyDictionary<string, long> finalVariables,
         string traceOutPath,
-        ulong seed = DefaultSeed)
+        ulong seed = DefaultSeed,
+        IReadOnlyList<string>? tickDigests = null,
+        string executionSource = "offline_module",
+        string? importRecordSha256 = null)
     {
         string schedPath = Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json");
         string protPath = Path.Combine(projectDir, "gameplay", "protection", "baseline.protection.json");
@@ -244,6 +257,11 @@ public sealed class BehaviorIrEngine
         string protSha = Sha256FileUtf8LfNoBom(protPath);
         string sceneSha = Sha256FileUtf8LfNoBom(scenePath);
         string irSha = Sha256FileUtf8LfNoBom(irPath);
+        if (importRecordSha256 is null)
+        {
+            string importRecPath = Path.Combine(projectDir, "gameplay", "parity", "import_record.json");
+            if (File.Exists(importRecPath)) importRecordSha256 = Sha256FileUtf8LfNoBom(importRecPath);
+        }
 
         var finalBuf = new StringBuilder(capturedCheckpoints.Count * 76);
         var jsonCheckpoints = new List<object>(capturedCheckpoints.Count);
@@ -261,21 +279,40 @@ public sealed class BehaviorIrEngine
         }
 
         string finalDigest = Sha256Hex(Encoding.UTF8.GetBytes(finalBuf.ToString()));
-        var traceDoc = new
-        {
-            schema = "atlantis.parity_trace/1",
-            prototypeName,
-            policy,
-            tickRateHz = ir.TickRateHz,
-            totalTicks = ir.TotalTicks,
-            seed,
-            scheduleSha256 = schedSha,
-            protectionSha256 = protSha,
-            sceneSha256 = sceneSha,
-            behaviorIrSha256 = irSha,
-            checkpoints = jsonCheckpoints,
-            finalDigest,
-        };
+        object traceDoc = tickDigests is not null
+            ? new
+            {
+                schema = "atlantis.parity_trace/2",
+                prototypeName,
+                policy,
+                tickRateHz = ir.TickRateHz,
+                totalTicks = ir.TotalTicks,
+                seed,
+                executionSource,
+                importRecordSha256,
+                scheduleSha256 = schedSha,
+                protectionSha256 = protSha,
+                sceneSha256 = sceneSha,
+                behaviorIrSha256 = irSha,
+                tickDigests,
+                checkpoints = jsonCheckpoints,
+                finalDigest,
+            }
+            : new
+            {
+                schema = "atlantis.parity_trace/1",
+                prototypeName,
+                policy,
+                tickRateHz = ir.TickRateHz,
+                totalTicks = ir.TotalTicks,
+                seed,
+                scheduleSha256 = schedSha,
+                protectionSha256 = protSha,
+                sceneSha256 = sceneSha,
+                behaviorIrSha256 = irSha,
+                checkpoints = jsonCheckpoints,
+                finalDigest,
+            };
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(traceOutPath))!);
         File.WriteAllText(traceOutPath, JsonSerializer.Serialize(traceDoc, new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
@@ -310,7 +347,8 @@ public sealed class BehaviorIrEngine
 
         return WriteTraceFromCheckpoints(
             projectDir, prototypeName, entrySceneRelativePath, behaviorIrRelativePath,
-            policy, ir, checkpoints, engine.Variables, traceOutPath, seed);
+            policy, ir, checkpoints, engine.Variables, traceOutPath, seed,
+            engine.TickDigests, executionSource: "offline_module");
     }
 
     public static IReadOnlyList<BehaviorIrRunSummary> RunAllPoliciesAndWriteTraces(
@@ -424,39 +462,45 @@ public sealed class BehaviorIrEngine
 
     private void AdvanceRollingDigest()
     {
-        _rollBuf.Clear();
-        _rollBuf.Append(_rollingDigest)
-                .Append("|t=").Append(Tick.ToString(CultureInfo.InvariantCulture))
-                .Append("|c=").Append(_policyCursor.ToString(CultureInfo.InvariantCulture))
-                .Append("|v:");
+        _stateBuf.Clear();
+        _stateBuf.Append("t=").Append(Tick.ToString(CultureInfo.InvariantCulture))
+                 .Append("|c=").Append(_policyCursor.ToString(CultureInfo.InvariantCulture))
+                 .Append("|v:");
         for (int i = 0; i < _sortedVarNames.Length; ++i)
         {
-            if (i > 0) _rollBuf.Append(',');
+            if (i > 0) _stateBuf.Append(',');
             string k = _sortedVarNames[i];
-            _rollBuf.Append(k).Append('=').Append(_vars[k].ToString(CultureInfo.InvariantCulture));
+            _stateBuf.Append(k).Append('=').Append(_vars[k].ToString(CultureInfo.InvariantCulture));
         }
-        _rollBuf.Append("|cd:");
+        _stateBuf.Append("|cd:");
         for (int i = 0; i < _sortedActionIds.Length; ++i)
         {
-            if (i > 0) _rollBuf.Append(',');
+            if (i > 0) _stateBuf.Append(',');
             string id = _sortedActionIds[i];
-            _rollBuf.Append(id).Append('=').Append(_actionNextReady[id].ToString(CultureInfo.InvariantCulture));
+            _stateBuf.Append(id).Append('=').Append(_actionNextReady[id].ToString(CultureInfo.InvariantCulture));
         }
-        _rollBuf.Append("|a:");
+        _stateBuf.Append("|a:");
         bool firstActor = true;
         for (int i = 0; i < _actors.Count; ++i)
         {
             BehaviorActor a = _actors[i];
             if (!a.Active) continue;
-            if (!firstActor) _rollBuf.Append(';');
+            if (!firstActor) _stateBuf.Append(';');
             firstActor = false;
-            _rollBuf.Append(a.ItemId).Append(':')
-                    .Append(a.Lane.ToString(CultureInfo.InvariantCulture)).Append(':')
-                    .Append(a.Hp.ToString(CultureInfo.InvariantCulture)).Append(':')
-                    .Append(FmtFixed4(a.X)).Append(',')
-                    .Append(FmtFixed4(a.Y)).Append(',')
-                    .Append(FmtFixed4(a.Z));
+            _stateBuf.Append(a.ItemId).Append(':')
+                     .Append(a.Lane.ToString(CultureInfo.InvariantCulture)).Append(':')
+                     .Append(a.Hp.ToString(CultureInfo.InvariantCulture)).Append(':')
+                     .Append(FmtFixed4(a.X)).Append(',')
+                     .Append(FmtFixed4(a.Y)).Append(',')
+                     .Append(FmtFixed4(a.Z));
         }
+        string statePart = _stateBuf.ToString();
+        // Independent per-tick 16-hex SHA-256 enables exact tick localization and non-propagating divergence counts (Spec 0373 R4).
+        _lastTickDigest = Sha256Hex(Encoding.UTF8.GetBytes(statePart))[..16];
+        _tickDigests.Add(_lastTickDigest);
+
+        _rollBuf.Clear();
+        _rollBuf.Append(_rollingDigest).Append('|').Append(statePart);
         _rollingDigest = Sha256Hex(Encoding.UTF8.GetBytes(_rollBuf.ToString()));
     }
 

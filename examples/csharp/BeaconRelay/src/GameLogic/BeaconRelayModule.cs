@@ -5,19 +5,7 @@ using Atlantis.Rules.Core;
 
 namespace BeaconRelay.GameLogic;
 
-[AtlantisComponent]
-public partial struct ProtectedAnchorConfig
-{
-    public int SlotIndex;
-}
-
-[AtlantisComponent]
-public partial struct WritableNodeConfig
-{
-    public int SlotIndex;
-}
-
-// Native Atlantis IGameModule hosting the ported BeaconRelay fixed-step simulation (Spec 0367 R4).
+// User-owned Path A IGameModule hosting the ported BeaconRelay fixed-step simulation (generated components live in Generated/BeaconRelayGenerated.cs).
 public sealed class BeaconRelayModule : IGameModule
 {
     private BeaconRelaySimulation? _sim;

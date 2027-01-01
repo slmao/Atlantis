@@ -27,7 +27,7 @@ public static class Program
         for (int i = 1; i < args.Length; ++i)
         {
             string a = args[i];
-            if (a is "--json" or "--skip-replay" or "--as-human" or "--overwrite")
+            if (a is "--json" or "--skip-replay" or "--as-human" or "--overwrite" or "--strict" or "--reset-custom-code")
             {
                 flags.Add(a);
             }
@@ -64,7 +64,7 @@ public static class Program
                 "playtest" => RunPlaytest(opts, asJson),
                 "auto-repair" => RunAutoRepair(opts, asJson),
                 "import-prototype" => RunImportPrototype(opts, flags, asJson),
-                "verify-parity" => RunVerifyParity(opts, asJson),
+                "verify-parity" => RunVerifyParity(opts, flags, asJson),
                 _ => UsageError($"Unknown command '{cmd}'."),
             };
         }
@@ -190,11 +190,12 @@ public static class Program
             Req(opts, "--prototype"),
             Req(opts, "--out"),
             gltfImporter,
-            flags.Contains("--overwrite"));
+            flags.Contains("--overwrite"),
+            PreserveCustomCode: !flags.Contains("--reset-custom-code"));
         return Emit(PrototypeProjectScaffolder.ImportPrototype(importOpts), asJson);
     }
 
-    private static int RunVerifyParity(Dictionary<string, string> opts, bool asJson)
+    private static int RunVerifyParity(Dictionary<string, string> opts, HashSet<string> flags, bool asJson)
     {
         double epsilon = ParityGateVerifier.DefaultEpsilon;
         if (opts.TryGetValue("--epsilon", out string? epsText) && !string.IsNullOrWhiteSpace(epsText))
@@ -207,9 +208,12 @@ public static class Program
         bool hasProto = opts.TryGetValue("--prototype", out string? protoDir) && !string.IsNullOrWhiteSpace(protoDir);
         if (hasGolden == hasProto)
             throw new UsageException("Specify exactly one of '--golden-dir <dir>' or '--prototype <dir>'.");
+        opts.TryGetValue("--import-record", out string? importRecord);
+        opts.TryGetValue("--require-source", out string? requireSource);
+        var verifyOpts = new ParityVerifyOptions(epsilon, flags.Contains("--strict"), importRecord, requireSource);
         return hasGolden
-            ? Emit(ParityGateVerifier.VerifyDirectories(goldenDir!, candDir, epsilon), asJson)
-            : Emit(ParityGateVerifier.VerifyAgainstPrototype(protoDir!, candDir, epsilon), asJson);
+            ? Emit(ParityGateVerifier.VerifyDirectories(goldenDir!, candDir, epsilon, verifyOpts), asJson)
+            : Emit(ParityGateVerifier.VerifyAgainstPrototype(protoDir!, candDir, epsilon, verifyOpts), asJson);
     }
 
     private static WorkspaceResult<PlaytestSpec?> LoadOptionalPlaytestSpec(Dictionary<string, string> opts)

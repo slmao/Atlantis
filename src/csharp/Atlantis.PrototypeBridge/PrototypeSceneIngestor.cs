@@ -107,9 +107,9 @@ public static class PrototypeSceneIngestor
             }
         }
 
-        // Emit static meshes (v3); v1 fails closed on multi-primitive meshes so geometry/materials are never silently dropped (Spec 0372 R4 / M1).
-        var meshGuids = new Dictionary<int, string>();
-        var meshDefaultMaterials = new Dictionary<int, string?>();
+        // Emit static meshes (v3) splitting multi-primitive meshes into deterministic sibling mesh assets (Spec 0373 R3 / ADR 0403 D3).
+        var meshPrimitives = new Dictionary<int, List<(string MeshGuid, string? MaterialGuid)>>();
+        int emittedMeshCount = 0;
         if (root.TryGetProperty("meshes", out JsonElement meshesEl) && meshesEl.ValueKind == JsonValueKind.Array)
         {
             int meshIdx = 0;
@@ -120,25 +120,32 @@ public static class PrototypeSceneIngestor
                     meshIdx++;
                     continue;
                 }
-                if (primsEl.GetArrayLength() > 1)
+                var primList = new List<(string MeshGuid, string? MaterialGuid)>(primsEl.GetArrayLength());
+                int primIdx = 0;
+                foreach (JsonElement prim in primsEl.EnumerateArray())
                 {
-                    string meshName = meshEl.TryGetProperty("name", out JsonElement mn) && mn.ValueKind == JsonValueKind.String ? mn.GetString()! : $"mesh_{meshIdx}";
-                    return WorkspaceResult<IngestedSceneOutput>.Fail(
-                        "PB_UNSUPPORTED_MULTI_PRIMITIVE",
-                        $"glTF mesh[{meshIdx}] ('{meshName}') has {primsEl.GetArrayLength()} primitives; v1 requires 1 primitive per mesh.",
-                        $"meshes[{meshIdx}].primitives");
+                    if (!prim.TryGetProperty("attributes", out JsonElement attrsEl)
+                        || attrsEl.ValueKind != JsonValueKind.Object
+                        || !attrsEl.TryGetProperty("POSITION", out _))
+                    {
+                        return WorkspaceResult<IngestedSceneOutput>.Fail(
+                            "PB_INVALID_GLTF_PRIMITIVE",
+                            $"glTF mesh[{meshIdx}].primitives[{primIdx}] is missing required POSITION attribute.",
+                            $"meshes[{meshIdx}].primitives[{primIdx}].attributes.POSITION");
+                    }
+                    string meshGuid = GltfImportAssetCodec.DeriveAssetGuid(manifest.Scene.EntrySceneGuid, $"mesh/{meshIdx}/{primIdx}");
+                    string meshRel = $"meshes/{slug}_m{meshIdx}_p{primIdx}.mesh.txt";
+                    string meshText = BuildStaticMeshSource(root, buffers, prim);
+                    WriteUtf8Lf(Path.Combine(assetsDir, meshRel.Replace('/', Path.DirectorySeparatorChar)), meshText);
+                    string? matGuid = prim.TryGetProperty("material", out JsonElement mRef) && materialGuids.TryGetValue(mRef.GetInt32(), out string? mg)
+                        ? mg
+                        : null;
+                    primList.Add((meshGuid, matGuid));
+                    catalogEntries.Add((meshGuid, "mesh", "assets", meshRel));
+                    emittedMeshCount++;
+                    primIdx++;
                 }
-                JsonElement prim = primsEl[0];
-                string meshGuid = GltfImportAssetCodec.DeriveAssetGuid(manifest.Scene.EntrySceneGuid, $"mesh/{meshIdx}/0");
-                string meshRel = $"meshes/{slug}_m{meshIdx}_p0.mesh.txt";
-                string meshText = BuildStaticMeshSource(root, buffers, prim);
-                WriteUtf8Lf(Path.Combine(assetsDir, meshRel.Replace('/', Path.DirectorySeparatorChar)), meshText);
-                meshGuids[meshIdx] = meshGuid;
-                string? matGuid = prim.TryGetProperty("material", out JsonElement mRef) && materialGuids.TryGetValue(mRef.GetInt32(), out string? mg)
-                    ? mg
-                    : null;
-                meshDefaultMaterials[meshIdx] = matGuid;
-                catalogEntries.Add((meshGuid, "mesh", "assets", meshRel));
+                meshPrimitives[meshIdx] = primList;
                 meshIdx++;
             }
         }
@@ -176,7 +183,8 @@ public static class PrototypeSceneIngestor
         if (!gltfIdxByName.ContainsKey(manifest.Scene.ActiveCameraNode))
             return WorkspaceResult<IngestedSceneOutput>.Fail("PB_CAMERA_NOT_FOUND", $"activeCameraNode '{manifest.Scene.ActiveCameraNode}' not found in '{manifest.Scene.GltfPath}'.", "scene.activeCameraNode");
 
-        var nodeLines = new List<string>(gltfNodeCount + 2);
+        var nodeLines = new List<string>(gltfNodeCount + 4);
+        var extraPrimitiveNodes = new List<(int ParentNodeId, string Guid, string MeshGuid, string? MaterialGuid)>();
         var nodeNameToGuid = new Dictionary<string, string>(StringComparer.Ordinal);
         bool hasDirectionalLight = false;
         int activeCameraNodeId = -1;
@@ -220,14 +228,33 @@ public static class PrototypeSceneIngestor
                 hasDirectionalLight = true;
                 line.Append(" light=directional color=0.96 0.98 1.0 intensity=3.0");
             }
-            else if (nEl.TryGetProperty("mesh", out JsonElement mEl) && meshGuids.TryGetValue(mEl.GetInt32(), out string? mg))
+            else if (nEl.TryGetProperty("mesh", out JsonElement mEl) && meshPrimitives.TryGetValue(mEl.GetInt32(), out List<(string MeshGuid, string? MaterialGuid)>? prims) && prims.Count > 0)
             {
-                line.Append(" mesh=").Append(mg);
-                if (meshDefaultMaterials.TryGetValue(mEl.GetInt32(), out string? matG) && !string.IsNullOrEmpty(matG))
-                    line.Append(" material=").Append(matG);
+                line.Append(" mesh=").Append(prims[0].MeshGuid);
+                if (!string.IsNullOrEmpty(prims[0].MaterialGuid))
+                    line.Append(" material=").Append(prims[0].MaterialGuid);
+                for (int pIdx = 1; pIdx < prims.Count; ++pIdx)
+                {
+                    string childGuid = GltfImportAssetCodec.DeriveAssetGuid(manifest.Scene.EntrySceneGuid, $"node/{i}/{nodeName}/prim/{pIdx}");
+                    extraPrimitiveNodes.Add((nodeId, childGuid, prims[pIdx].MeshGuid, prims[pIdx].MaterialGuid));
+                }
             }
 
             nodeLines.Add(line.ToString());
+        }
+
+        // Append deterministic identity child nodes for primitives 1..k-1 so primary node IDs and bound GUIDs never shift.
+        foreach (var ep in extraPrimitiveNodes)
+        {
+            int childId = nodeLines.Count + 1;
+            var childLine = new StringBuilder(192);
+            childLine.Append("node: node_id=").Append(childId.ToString(CultureInfo.InvariantCulture))
+                     .Append(" guid=").Append(ep.Guid)
+                     .Append(" parent=").Append(ep.ParentNodeId.ToString(CultureInfo.InvariantCulture))
+                     .Append(" position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=").Append(ep.MeshGuid);
+            if (!string.IsNullOrEmpty(ep.MaterialGuid))
+                childLine.Append(" material=").Append(ep.MaterialGuid);
+            nodeLines.Add(childLine.ToString());
         }
 
         if (!hasDirectionalLight)
@@ -269,7 +296,7 @@ public static class PrototypeSceneIngestor
         WriteUtf8Lf(Path.Combine(assetsDir, "asset_catalog.txt"), catSb.ToString());
 
         return WorkspaceResult<IngestedSceneOutput>.Success(new IngestedSceneOutput(
-            sceneRel, sceneSha, meshGuids.Count, materialGuids.Count, nodeLines.Count, usedNativeImporter, nodeNameToGuid));
+            sceneRel, sceneSha, emittedMeshCount, materialGuids.Count, nodeLines.Count, usedNativeImporter, nodeNameToGuid));
     }
 
     internal static WorkspaceResult<bool> StageExternalGltfDependencies(JsonElement root, string gltfDir, string destRoot)

@@ -627,3 +627,64 @@ TEST_CASE("Spec 0329: ProjectManifest parses optional textureCompression and gen
   REQUIRE(badParsed.isErr());
   CHECK(badParsed.error().code == ProjectManifestErrorCode::InvalidField);
 }
+
+TEST_CASE("Spec 0373: ProjectManifest parses and validates optional runtimeData paths safely",
+          "[project_model][spec0373]") {
+  const std::string base = R"({
+    "schemaVersion": 1,
+    "name": "BridgeGame",
+    "engineVersion": "0.1.0",
+    "entryScene": "assets/scenes/main.scene.txt",
+    "entrySceneGuid": "00000000-0000-4000-8000-000000000001",
+    "assetsRoot": "assets",
+    "catalogSource": "assets/asset_catalog.txt",
+    "cookedDir": ".atlantis/cooked",
+    "gameplay": {
+      "launcherProject": "src/Launcher/Launcher.csproj",
+      "logicProject": "src/GameLogic/GameLogic.csproj",
+      "logicAssembly": "GameLogic"
+    }
+  })";
+
+  REQUIRE(parseProjectManifest(base).isOk());
+  CHECK(parseProjectManifest(base).value().runtimeData.empty());
+
+  std::string withRd = base;
+  withRd.insert(withRd.rfind('}'),
+                R"(, "runtimeData": ["gameplay/behavior/behavior_ir.json", "gameplay/schedules", "gameplay/schedules"])");
+  const auto parsed = parseProjectManifest(withRd);
+  REQUIRE(parsed.isOk());
+  REQUIRE(parsed.value().runtimeData.size() == 2);
+  CHECK(parsed.value().runtimeData[0] == "gameplay/behavior/behavior_ir.json");
+  CHECK(parsed.value().runtimeData[1] == "gameplay/schedules");
+
+  std::string traversal = base;
+  traversal.insert(traversal.rfind('}'), R"(, "runtimeData": ["../escape.json"])");
+  const auto badTrav = parseProjectManifest(traversal);
+  REQUIRE(badTrav.isErr());
+  CHECK(badTrav.error().code == ProjectManifestErrorCode::InvalidRelativePath);
+
+  std::string badType = base;
+  badType.insert(badType.rfind('}'), R"(, "runtimeData": "gameplay/behavior")");
+  const auto badArr = parseProjectManifest(badType);
+  REQUIRE(badArr.isErr());
+  CHECK(badArr.error().code == ProjectManifestErrorCode::InvalidField);
+
+  // validateProjectOnDisk fails closed when a declared runtimeData entry is missing on disk.
+  const auto dir = makeTempDir("spec0373_rd");
+  writeText(dir / "assets" / "scenes" / "main.scene.txt", "atlantis_scene_source_version: 7\nnode_count: 0\n");
+  writeText(dir / "assets" / "asset_catalog.txt",
+            "atlantis_asset_catalog_source_version: 1\nentry_count: 1\n"
+            "asset: guid=00000000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/main.scene.txt\n");
+  writeText(dir / "src" / "Launcher" / "Launcher.csproj", "<Project />");
+  writeText(dir / "src" / "GameLogic" / "GameLogic.csproj", "<Project />");
+
+  const auto missingRes = validateProjectOnDisk(dir, parsed.value());
+  REQUIRE(missingRes.isErr());
+  CHECK(missingRes.error().code == ProjectManifestErrorCode::MissingFile);
+
+  writeText(dir / "gameplay" / "behavior" / "behavior_ir.json", "{}");
+  writeText(dir / "gameplay" / "schedules" / "baseline.schedule.json", "{}");
+  CHECK(validateProjectOnDisk(dir, parsed.value()).isOk());
+  std::filesystem::remove_all(dir);
+}

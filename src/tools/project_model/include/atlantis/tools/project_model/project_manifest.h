@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace atlantis::tools::project_model {
 
@@ -34,6 +35,8 @@ struct ProjectManifest {
   // Spec 0329 R5: optional texture cook settings ("auto"|"bc7"|"astc4x4"|"none", default "auto" + mips on).
   std::string textureCompression = "auto";
   bool generateMipmaps = true;
+  // Spec 0373 R1 / ADR 0403 D1: optional safe relative file/directory paths staged into Win & Android packages.
+  std::vector<std::string> runtimeData;
 };
 
 enum class ProjectManifestErrorCode {

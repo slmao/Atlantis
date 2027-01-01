@@ -11,6 +11,7 @@
 #include "process_util.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -1582,11 +1583,196 @@ std::optional<std::string> findForbiddenPublishedAuthoringBinary(const fs::path&
     if (fname.starts_with("Atlantis.Ui.Authoring") || fname.starts_with("Atlantis.Ui.Cli") ||
         fname.starts_with("Atlantis.Animation.Authoring") || fname.starts_with("Atlantis.Animation.Cli") ||
         fname.starts_with("Atlantis.Vfx.Authoring") || fname.starts_with("Atlantis.Vfx.Cli") ||
+        fname.starts_with("Atlantis.PrototypeBridge") || fname.starts_with("Atlantis.Experiment.Authoring") ||
+        fname.starts_with("Atlantis.Experiment.Cli") || fname.starts_with("Atlantis.WebExport.Authoring") ||
         fname.ends_with(".vfx.json")) {
       return fname;
     }
   }
   return std::nullopt;
+}
+
+namespace {
+
+// Self-contained FIPS 180-4 SHA-256 accumulator for deterministic package content stamps (Spec 0373 R1).
+class Sha256Hasher {
+ public:
+  void update(const std::uint8_t* data, std::size_t len) noexcept {
+    totalBits_ += static_cast<std::uint64_t>(len) * 8ull;
+    while (len > 0) {
+      const std::size_t take = std::min(len, 64u - bufLen_);
+      std::copy_n(data, take, buf_.data() + bufLen_);
+      bufLen_ += take;
+      data += take;
+      len -= take;
+      if (bufLen_ == 64u) {
+        compress(buf_.data());
+        bufLen_ = 0;
+      }
+    }
+  }
+
+  void update(std::string_view text) noexcept {
+    update(reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
+  }
+
+  [[nodiscard]] std::string finalHex() noexcept {
+    buf_[bufLen_++] = 0x80u;
+    if (bufLen_ > 56u) {
+      std::fill(buf_.begin() + static_cast<std::ptrdiff_t>(bufLen_), buf_.end(), std::uint8_t{0});
+      compress(buf_.data());
+      bufLen_ = 0;
+    }
+    std::fill(buf_.begin() + static_cast<std::ptrdiff_t>(bufLen_), buf_.begin() + 56, std::uint8_t{0});
+    for (int i = 0; i < 8; ++i) {
+      buf_[56u + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>((totalBits_ >> (56 - i * 8)) & 0xffu);
+    }
+    compress(buf_.data());
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(64);
+    for (std::uint32_t word : h_) {
+      for (int shift = 28; shift >= 0; shift -= 4) hex.push_back(kHex[(word >> shift) & 0xfu]);
+    }
+    return hex;
+  }
+
+ private:
+  static constexpr std::uint32_t rotr(std::uint32_t x, unsigned n) noexcept { return (x >> n) | (x << (32u - n)); }
+
+  void compress(const std::uint8_t* block) noexcept {
+    static constexpr std::array<std::uint32_t, 64> kK = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+    std::array<std::uint32_t, 64> w{};
+    for (std::size_t i = 0; i < 16; ++i) {
+      w[i] = (static_cast<std::uint32_t>(block[i * 4]) << 24u) |
+             (static_cast<std::uint32_t>(block[i * 4 + 1]) << 16u) |
+             (static_cast<std::uint32_t>(block[i * 4 + 2]) << 8u) |
+             static_cast<std::uint32_t>(block[i * 4 + 3]);
+    }
+    for (std::size_t i = 16; i < 64; ++i) {
+      const std::uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+      const std::uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    auto [a, b, c, d, e, f, g, h] = h_;
+    for (std::size_t i = 0; i < 64; ++i) {
+      const std::uint32_t s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const std::uint32_t ch = (e & f) ^ (~e & g);
+      const std::uint32_t t1 = h + s1 + ch + kK[i] + w[i];
+      const std::uint32_t s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+      const std::uint32_t t2 = s0 + maj;
+      h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    h_[0] += a; h_[1] += b; h_[2] += c; h_[3] += d; h_[4] += e; h_[5] += f; h_[6] += g; h_[7] += h;
+  }
+
+  std::array<std::uint32_t, 8> h_ = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                                     0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+  std::array<std::uint8_t, 64> buf_{};
+  std::size_t bufLen_ = 0;
+  std::uint64_t totalBits_ = 0;
+};
+
+void appendRuntimeDataManifestJson(std::ostringstream& pkgJson,
+                                   const std::vector<std::string>& stagedFiles,
+                                   const std::string& contentSha256) {
+  pkgJson << ",\n  \"contentSha256\": \"" << contentSha256 << "\"";
+  pkgJson << ",\n  \"runtimeDataFiles\": [";
+  for (std::size_t i = 0; i < stagedFiles.size(); ++i) {
+    if (i > 0) pkgJson << ", ";
+    pkgJson << '"' << jsonEscape(stagedFiles[i]) << '"';
+  }
+  pkgJson << ']';
+}
+
+}  // namespace
+
+atlantis::Result<std::vector<std::string>, std::string> stageProjectRuntimeData(
+    const fs::path& projectRoot,
+    const pm::ProjectManifest& project,
+    const fs::path& packageRoot) {
+  using R = atlantis::Result<std::vector<std::string>, std::string>;
+  std::error_code ec;
+  std::set<std::string> staged;
+  for (const std::string& rel : project.runtimeData) {
+    const fs::path src = projectRoot / fs::path(rel);
+    if (!fs::exists(src, ec)) return R::Err("missing runtimeData path: " + rel);
+    if (fs::is_regular_file(src, ec)) {
+      const fs::path dst = packageRoot / fs::path(rel);
+      fs::create_directories(dst.parent_path(), ec);
+      if (ec) return R::Err("failed creating parent directory for runtimeData: " + rel);
+      fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+      if (ec) return R::Err("failed copying runtimeData file: " + rel);
+      staged.insert(rel);
+    } else if (fs::is_directory(src, ec)) {
+      for (const auto& entry : fs::recursive_directory_iterator(src, ec)) {
+        if (ec) return R::Err("failed iterating runtimeData directory: " + rel);
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string childRel = fs::relative(entry.path(), projectRoot, ec).generic_string();
+        if (ec || childRel.empty()) return R::Err("failed resolving runtimeData child path under: " + rel);
+        const fs::path dst = packageRoot / fs::path(childRel);
+        fs::create_directories(dst.parent_path(), ec);
+        if (ec) return R::Err("failed creating directory for runtimeData child: " + childRel);
+        fs::copy_file(entry.path(), dst, fs::copy_options::overwrite_existing, ec);
+        if (ec) return R::Err("failed copying runtimeData child: " + childRel);
+        staged.insert(childRel);
+      }
+    } else {
+      return R::Err("unsupported runtimeData entry (must be file or directory): " + rel);
+    }
+  }
+  return R::Ok(std::vector<std::string>(staged.begin(), staged.end()));
+}
+
+std::string computePackageContentSha256(const fs::path& packageRoot,
+                                        const std::vector<std::string>& runtimeDataFiles) {
+  std::error_code ec;
+  std::set<std::string> relFiles;
+  const auto collectDir = [&](const char* sub) {
+    const fs::path dir = packageRoot / sub;
+    if (!fs::is_directory(dir, ec)) return;
+    for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+      if (ec) break;
+      if (!entry.is_regular_file(ec)) continue;
+      const std::string rel = fs::relative(entry.path(), packageRoot, ec).generic_string();
+      if (!ec && !rel.empty()) relFiles.insert(rel);
+    }
+  };
+  collectDir("cooked");
+  collectDir("shaders");
+  collectDir("assets");
+  collectDir("gameplay");
+  if (fs::is_regular_file(packageRoot / "atlantis.project.json", ec)) {
+    relFiles.insert("atlantis.project.json");
+  }
+  for (const std::string& rel : runtimeDataFiles) {
+    if (fs::is_regular_file(packageRoot / fs::path(rel), ec)) relFiles.insert(rel);
+  }
+
+  Sha256Hasher hasher;
+  hasher.update("atlantis.package_content_v1\n");
+  for (const std::string& rel : relFiles) {
+    hasher.update(rel);
+    hasher.update(std::string_view("\0", 1));
+    std::ifstream in(packageRoot / fs::path(rel), std::ios::binary);
+    std::array<char, 8192> chunk{};
+    while (in) {
+      in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+      const auto n = in.gcount();
+      if (n > 0) hasher.update(reinterpret_cast<const std::uint8_t*>(chunk.data()), static_cast<std::size_t>(n));
+    }
+    hasher.update("\n");
+  }
+  return hasher.finalHex();
 }
 
 std::vector<ScriptDiagnostic> parseScriptDiagnostics(std::string_view rawOutput) {
@@ -3307,9 +3493,14 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         }
         hasVfxPackage = true;
       }
+      auto androidRuntimeData = stageProjectRuntimeData(ctx.projectRoot, ctx.project, assetsBundle);
+      if (androidRuntimeData.isErr()) {
+        return failPublish("failed staging Android runtimeData: " + androidRuntimeData.error());
+      }
       if (auto forbidden = findForbiddenPublishedAuthoringBinary(assetsBundle); forbidden.has_value()) {
         return failPublish("forbidden authoring binary found in published Android bundle: " + *forbidden);
       }
+      const std::string androidContentSha = computePackageContentSha256(assetsBundle, androidRuntimeData.value());
 
       const std::string apkName = ctx.project.name + "-android-arm64.apk";
       std::ostringstream pkgJson;
@@ -3330,6 +3521,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       if (hasVfxPackage) {
         pkgJson << ",\n  \"vfxPackage\": \"cooked/vfx_package/vfx_package.manifest.json\"";
       }
+      appendRuntimeDataManifestJson(pkgJson, androidRuntimeData.value(), androidContentSha);
       pkgJson << "\n}\n";
       if (!writeFileText(assetsBundle / "package_manifest.json", pkgJson.str()) ||
           !writeFileText(finalStage / "package_manifest.json", pkgJson.str())) {
@@ -3378,6 +3570,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       const fs::path csprojPath = appDir / (ctx.project.name + "Android.csproj");
       const fs::path engineDll = ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.dll";
       const fs::path gameplayDll = ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Gameplay.dll";
+      const fs::path rulesCoreDll = ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Rules.Core.dll";
       std::ostringstream csproj;
       csproj << "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
              << "  <PropertyGroup>\n"
@@ -3401,8 +3594,12 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
              << "  <ItemGroup>\n"
              << "    <ProjectReference Include=\"" << logicProj.generic_string() << "\" />\n"
              << "    <Reference Include=\"Atlantis.Engine\"><HintPath>" << engineDll.generic_string() << "</HintPath></Reference>\n"
-             << "    <Reference Include=\"Atlantis.Gameplay\"><HintPath>" << gameplayDll.generic_string() << "</HintPath></Reference>\n"
-             << "    <Compile Include=\"" << androidHostCs.generic_string() << "\" Link=\"AtlantisGameActivity.cs\" />\n"
+             << "    <Reference Include=\"Atlantis.Gameplay\"><HintPath>" << gameplayDll.generic_string() << "</HintPath></Reference>\n";
+      if (fs::is_regular_file(rulesCoreDll, ec)) {
+        csproj << "    <Reference Include=\"Atlantis.Rules.Core\"><HintPath>" << rulesCoreDll.generic_string()
+               << "</HintPath></Reference>\n";
+      }
+      csproj << "    <Compile Include=\"" << androidHostCs.generic_string() << "\" Link=\"AtlantisGameActivity.cs\" />\n"
              << "    <AndroidNativeLibrary Include=\"" << (jniLibsDir / "*.so").generic_string() << "\" Abi=\"arm64-v8a\" />\n"
              << "    <AndroidAsset Include=\"" << (assetsBundle / "**" / "*").generic_string()
              << "\" Link=\"atlantis/%(RecursiveDir)%(Filename)%(Extension)\" />\n"
@@ -3579,10 +3776,15 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       }
       hasVfxPackage = true;
     }
-    // Enforce ADR 0278/0286/0339/0344: published standalone games never ship UI, Animation, or VFX authoring/CLI binaries or .vfx.json sources.
+    auto winRuntimeData = stageProjectRuntimeData(ctx.projectRoot, ctx.project, stagingDir);
+    if (winRuntimeData.isErr()) {
+      return failPublish("failed staging runtimeData: " + winRuntimeData.error());
+    }
+    // Enforce ADR 0278/0286/0339/0344/0403: published standalone games never ship authoring/CLI binaries or .vfx.json sources.
     if (auto forbidden = findForbiddenPublishedAuthoringBinary(stagingDir); forbidden.has_value()) {
       return failPublish("forbidden authoring binary found in published package: " + *forbidden);
     }
+    const std::string winContentSha = computePackageContentSha256(stagingDir, winRuntimeData.value());
 
     std::ostringstream pkgJson;
     pkgJson << "{\n"
@@ -3603,6 +3805,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     if (hasVfxPackage) {
       pkgJson << ",\n  \"vfxPackage\": \"cooked/vfx_package/vfx_package.manifest.json\"";
     }
+    appendRuntimeDataManifestJson(pkgJson, winRuntimeData.value(), winContentSha);
     pkgJson << "\n}\n";
     if (!writeFileText(stagingDir / "package_manifest.json", pkgJson.str())) {
       return failPublish("failed to write package_manifest.json");

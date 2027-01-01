@@ -156,6 +156,16 @@ struct IterationTimingReport {
 [[nodiscard]] bool isVfxCacheFresh(const std::filesystem::path& vfxOutDir, std::string_view expectedStamp);
 [[nodiscard]] std::optional<std::string> findForbiddenPublishedAuthoringBinary(const std::filesystem::path& rootDir);
 
+// Stages declared ProjectManifest::runtimeData entries into a package root (Spec 0373 R1 / ADR 0403 D1).
+[[nodiscard]] atlantis::Result<std::vector<std::string>, std::string> stageProjectRuntimeData(
+    const std::filesystem::path& projectRoot,
+    const atlantis::tools::project_model::ProjectManifest& project,
+    const std::filesystem::path& packageRoot);
+// Computes deterministic SHA-256 content stamp over staged package assets, shaders, cooked outputs, and runtimeData.
+[[nodiscard]] std::string computePackageContentSha256(
+    const std::filesystem::path& packageRoot,
+    const std::vector<std::string>& runtimeDataFiles = {});
+
 // Plans offline asset-cook steps from a project's committed asset_catalog.txt (including content/ gltf_import).
 [[nodiscard]] atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(
     const std::filesystem::path& projectRoot, const atlantis::tools::project_model::ProjectManifest& manifest);

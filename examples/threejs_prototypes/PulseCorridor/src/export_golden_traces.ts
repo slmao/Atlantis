@@ -74,16 +74,18 @@ function main(): void {
 
     const finalDigest = sha256Hex(formatFinalDigestInput(checkpoints));
     const traceDoc = {
-      schema: "atlantis.parity_trace/1",
+      schema: "atlantis.parity_trace/2",
       prototypeName: manifest.name,
       policy,
       tickRateHz: ir.tickRateHz,
       totalTicks: ir.totalTicks,
       seed: SEED,
+      executionSource: "browser_node",
       scheduleSha256: schedSha,
       protectionSha256: protSha,
       sceneSha256: sceneSha,
       behaviorIrSha256: irSha,
+      tickDigests: rt.tickDigests,
       checkpoints,
       finalDigest,
     };
