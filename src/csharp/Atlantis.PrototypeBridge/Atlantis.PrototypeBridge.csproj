@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Atlantis.PrototypeBridge</RootNamespace>
+    <AssemblyName>Atlantis.PrototypeBridge</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+    <ProjectReference Include="../Atlantis.Rules.Core/Atlantis.Rules.Core.csproj" />
+    <ProjectReference Include="../Atlantis.Experiment.Authoring/Atlantis.Experiment.Authoring.csproj" />
+    <ProjectReference Include="../Atlantis.WebExport.Authoring/Atlantis.WebExport.Authoring.csproj" />
+  </ItemGroup>
+
+</Project>

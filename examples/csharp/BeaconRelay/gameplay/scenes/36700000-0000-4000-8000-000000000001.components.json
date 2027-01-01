@@ -1,0 +1,61 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "36700000-0000-4000-8000-000000000001",
+  "entities": [
+    {
+      "entity": "36700000-0000-4000-8000-000000000201",
+      "components": [
+        {
+          "type": "BeaconRelay.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36700000-0000-4000-8000-000000000202",
+      "components": [
+        {
+          "type": "BeaconRelay.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36700000-0000-4000-8000-000000000203",
+      "components": [
+        {
+          "type": "BeaconRelay.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 2
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36700000-0000-4000-8000-000000000301",
+      "components": [
+        {
+          "type": "BeaconRelay.GameLogic.WritableNodeConfig",
+          "fields": {
+            "SlotIndex": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36700000-0000-4000-8000-000000000302",
+      "components": [
+        {
+          "type": "BeaconRelay.GameLogic.WritableNodeConfig",
+          "fields": {
+            "SlotIndex": 1
+          }
+        }
+      ]
+    }
+  ]
+}

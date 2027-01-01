@@ -1,0 +1,13 @@
+atlantis_scene_source_version: 7
+node_count: 10
+active_camera: 2
+node: node_id=1 guid=36700000-0000-4000-8000-000000000101 parent=none position=0.0 0.0 0.0 rotation=-0.580000043 2.1500001 0.0 scale=1.0 1.0 1.0 light=directional color=0.96 0.98 1.0 intensity=3.0
+node: node_id=2 guid=36700000-0000-4000-8000-000000000102 parent=none position=0.0 16.0 18.0 rotation=-0.680000067 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.04719758 camera_near_z=0.5 camera_far_z=120.0
+node: node_id=3 guid=f8bb9c7c-3cc2-8a99-a161-6030ec118a98 parent=none position=0.0 -0.300000012 0.0 rotation=0.0 0.0 0.0 scale=26.0 0.600000024 20.0 mesh=fd8d6537-fe79-872a-ab35-e9977b2bc445 material=2d296f35-838a-8eb2-b65a-7ca279add76e
+node: node_id=4 guid=36700000-0000-4000-8000-000000000105 parent=none position=-4.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0
+node: node_id=5 guid=36700000-0000-4000-8000-000000000201 parent=4 position=0.0 1.39999998 0.0 rotation=0.0 0.0 0.0 scale=1.5 2.79999995 1.5 mesh=fd8d698c-8579-872a-ab35-e9977ce73b02 material=2d296f35-848a-8eb2-b65a-7ca279add8a9
+node: node_id=6 guid=36700000-0000-4000-8000-000000000202 parent=4 position=0.0 0.899999976 -4.5 rotation=0.0 0.0 0.0 scale=1.10000002 1.79999995 1.10000002 mesh=fd8d5bf1-3079-872a-ab35-e9977753a1cb material=2d296f35-818a-8eb2-b65a-7ca279add4f8
+node: node_id=7 guid=36700000-0000-4000-8000-000000000203 parent=4 position=0.0 0.899999976 4.5 rotation=0.0 0.0 0.0 scale=1.10000002 1.79999995 1.10000002 mesh=fd8d5bf1-3079-872a-ab35-e9977753a1cb material=2d296f35-818a-8eb2-b65a-7ca279add4f8
+node: node_id=8 guid=36700000-0000-4000-8000-000000000301 parent=none position=2.5 0.699999988 -3.5 rotation=0.0 0.0 0.0 scale=0.899999976 1.39999998 0.899999976 mesh=fd8d6094-5779-872a-ab35-e997793f6448 material=2d296f35-828a-8eb2-b65a-7ca279add633
+node: node_id=9 guid=36700000-0000-4000-8000-000000000302 parent=none position=2.5 0.699999988 3.5 rotation=0.0 0.0 0.0 scale=0.899999976 1.39999998 0.899999976 mesh=fd8d6094-5779-872a-ab35-e997793f6448 material=2d296f35-828a-8eb2-b65a-7ca279add633
+node: node_id=10 guid=36700000-0000-4000-8000-000000000401 parent=none position=10.5 0.600000024 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0

@@ -1,0 +1,382 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "BeaconRelay Three.js Prototype"
+  },
+  "extensionsUsed": [
+    "KHR_materials_emissive_strength"
+  ],
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "BeaconRelayScene",
+      "nodes": [
+        0,
+        1,
+        2,
+        3,
+        7,
+        8,
+        9
+      ]
+    }
+  ],
+  "cameras": [
+    {
+      "name": "MainCamera",
+      "type": "perspective",
+      "perspective": {
+        "aspectRatio": 1.7777778,
+        "yfov": 1.04719758,
+        "znear": 0.5,
+        "zfar": 120.0
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "name": "sun_light",
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        -0.1360367,
+        0.8428619,
+        0.2515208,
+        0.4558675
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "main_camera",
+      "camera": 0,
+      "translation": [
+        0.0,
+        16.0,
+        18.0
+      ],
+      "rotation": [
+        -0.3334871,
+        0.0,
+        0.0,
+        0.9427547
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "arena_floor",
+      "mesh": 0,
+      "translation": [
+        0.0,
+        -0.3,
+        0.0
+      ],
+      "scale": [
+        26.0,
+        0.6,
+        20.0
+      ]
+    },
+    {
+      "name": "relay_hub_anchor",
+      "translation": [
+        -4.0,
+        0.0,
+        0.0
+      ],
+      "children": [
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "name": "beacon_core",
+      "mesh": 1,
+      "translation": [
+        0.0,
+        1.4,
+        0.0
+      ],
+      "scale": [
+        1.5,
+        2.8,
+        1.5
+      ]
+    },
+    {
+      "name": "shield_tower_north",
+      "mesh": 2,
+      "translation": [
+        0.0,
+        0.9,
+        -4.5
+      ],
+      "scale": [
+        1.1,
+        1.8,
+        1.1
+      ]
+    },
+    {
+      "name": "shield_tower_south",
+      "mesh": 2,
+      "translation": [
+        0.0,
+        0.9,
+        4.5
+      ],
+      "scale": [
+        1.1,
+        1.8,
+        1.1
+      ]
+    },
+    {
+      "name": "booster_pylon_north",
+      "mesh": 3,
+      "translation": [
+        2.5,
+        0.7,
+        -3.5
+      ],
+      "scale": [
+        0.9,
+        1.4,
+        0.9
+      ]
+    },
+    {
+      "name": "booster_pylon_south",
+      "mesh": 3,
+      "translation": [
+        2.5,
+        0.7,
+        3.5
+      ],
+      "scale": [
+        0.9,
+        1.4,
+        0.9
+      ]
+    },
+    {
+      "name": "signal_spawn_gate",
+      "translation": [
+        10.5,
+        0.6,
+        0.0
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "arena_slate",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.16,
+          0.21,
+          0.3,
+          1.0
+        ],
+        "metallicFactor": 0.1,
+        "roughnessFactor": 0.8
+      }
+    },
+    {
+      "name": "beacon_core_glow",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.2,
+          0.8,
+          1.0,
+          1.0
+        ],
+        "metallicFactor": 0.2,
+        "roughnessFactor": 0.3
+      },
+      "emissiveFactor": [
+        0.15,
+        0.75,
+        1.0
+      ],
+      "extensions": {
+        "KHR_materials_emissive_strength": {
+          "emissiveStrength": 2.4
+        }
+      }
+    },
+    {
+      "name": "shield_steel",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.55,
+          0.62,
+          0.72,
+          1.0
+        ],
+        "metallicFactor": 0.75,
+        "roughnessFactor": 0.35
+      }
+    },
+    {
+      "name": "pylon_amber_glow",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          1.0,
+          0.72,
+          0.2,
+          1.0
+        ],
+        "metallicFactor": 0.3,
+        "roughnessFactor": 0.4
+      },
+      "emissiveFactor": [
+        1.0,
+        0.6,
+        0.12
+      ],
+      "extensions": {
+        "KHR_materials_emissive_strength": {
+          "emissiveStrength": 2.0
+        }
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "name": "cube_floor",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "cube_core",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "cube_tower",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 2
+        }
+      ]
+    },
+    {
+      "name": "cube_pylon",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 3
+        }
+      ]
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 840,
+      "uri": "data:application/octet-stream;base64,AAAAvwAAAL8AAAA/AAAAPwAAAL8AAAA/AAAAPwAAAD8AAAA/AAAAvwAAAD8AAAA/AAAAPwAAAL8AAAC/AAAAvwAAAL8AAAC/AAAAvwAAAD8AAAC/AAAAPwAAAD8AAAC/AAAAPwAAAL8AAAA/AAAAPwAAAL8AAAC/AAAAPwAAAD8AAAC/AAAAPwAAAD8AAAA/AAAAvwAAAL8AAAC/AAAAvwAAAL8AAAA/AAAAvwAAAD8AAAA/AAAAvwAAAD8AAAC/AAAAvwAAAD8AAAA/AAAAPwAAAD8AAAA/AAAAPwAAAD8AAAC/AAAAvwAAAD8AAAC/AAAAvwAAAL8AAAC/AAAAPwAAAL8AAAC/AAAAPwAAAL8AAAA/AAAAvwAAAL8AAAA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAABAAIAAgADAAAABAAFAAYABgAHAAQACAAJAAoACgALAAgADAANAA4ADgAPAAwAEAARABIAEgATABAAFAAVABYAFgAXABQA"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 288,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 288,
+      "byteLength": 288,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 576,
+      "byteLength": 192,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 768,
+      "byteLength": 72,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC3",
+      "min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "max": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5123,
+      "count": 36,
+      "type": "SCALAR"
+    }
+  ]
+}

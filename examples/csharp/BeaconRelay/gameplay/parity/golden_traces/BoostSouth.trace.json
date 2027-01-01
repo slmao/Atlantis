@@ -1,0 +1,368 @@
+{
+  "schema": "atlantis.parity_trace/1",
+  "prototypeName": "BeaconRelay",
+  "policy": "BoostSouth",
+  "tickRateHz": 60,
+  "totalTicks": 1800,
+  "seed": 20270101,
+  "scheduleSha256": "6c15fdd403d3545bf35a193d4a680a965ef10680949a7c06709da7ef93a3447e",
+  "protectionSha256": "e665c651a742641a669738d9a5042dca49079ee2840210e46a4777b6523e206a",
+  "sceneSha256": "4b5e7f88af311533338354d47d8d81195209ac55e85a8920d6f74b8523b19990",
+  "checkpoints": [
+    {
+      "tick": 300,
+      "stateDigest": "12ba19170f6f0e68177a1b29eb662c89f4fd9f7c887e4716ec35cb60ef9260d1",
+      "counters": {
+        "activated": 1,
+        "breached": 0,
+        "cleared": 1,
+        "coreIntegrity": 100,
+        "overdrivesFired": 0,
+        "score": 10
+      },
+      "entities": [
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000201",
+          "position": [
+            -4,
+            1.4,
+            0
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000202",
+          "position": [
+            -4,
+            0.9,
+            -4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000203",
+          "position": [
+            -4,
+            0.9,
+            4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000301",
+          "position": [
+            2.5,
+            0.7,
+            -3.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000302",
+          "position": [
+            2.5,
+            0.7,
+            3.5
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "tick": 600,
+      "stateDigest": "75bfd0ae7a995a9b24a777da519a92ac335a9534f36c072235d011e18f73ea46",
+      "counters": {
+        "activated": 2,
+        "breached": 0,
+        "cleared": 2,
+        "coreIntegrity": 100,
+        "overdrivesFired": 1,
+        "score": 20
+      },
+      "entities": [
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000201",
+          "position": [
+            -4,
+            1.4,
+            0
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000202",
+          "position": [
+            -4,
+            0.9,
+            -4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000203",
+          "position": [
+            -4,
+            0.9,
+            4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000301",
+          "position": [
+            2.5,
+            0.7,
+            -3.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000302",
+          "position": [
+            2.5,
+            0.7,
+            3.5
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "tick": 900,
+      "stateDigest": "63e73e9866fd60c242b4f9e0f46a558f9d300bb4d472213f41558be839cba1c3",
+      "counters": {
+        "activated": 6,
+        "breached": 1,
+        "cleared": 5,
+        "coreIntegrity": 90,
+        "overdrivesFired": 3,
+        "score": 65
+      },
+      "entities": [
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000201",
+          "position": [
+            -4,
+            1.4,
+            0
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000202",
+          "position": [
+            -4,
+            0.9,
+            -4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000203",
+          "position": [
+            -4,
+            0.9,
+            4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000301",
+          "position": [
+            2.5,
+            0.7,
+            -3.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000302",
+          "position": [
+            2.5,
+            0.7,
+            3.5
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "tick": 1200,
+      "stateDigest": "3f0ec9d96b62dc299748d5d6f542a38d06a152e26f08d94dc1fc06e50e948f15",
+      "counters": {
+        "activated": 10,
+        "breached": 1,
+        "cleared": 6,
+        "coreIntegrity": 90,
+        "overdrivesFired": 4,
+        "score": 85
+      },
+      "entities": [
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000201",
+          "position": [
+            -4,
+            1.4,
+            0
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000202",
+          "position": [
+            -4,
+            0.9,
+            -4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000203",
+          "position": [
+            -4,
+            0.9,
+            4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000301",
+          "position": [
+            2.5,
+            0.7,
+            -3.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000302",
+          "position": [
+            2.5,
+            0.7,
+            3.5
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "tick": 1500,
+      "stateDigest": "315413f3752bf8fe5152c3073ca6bd641c0681140b916e462037d7f9ca30878e",
+      "counters": {
+        "activated": 10,
+        "breached": 2,
+        "cleared": 8,
+        "coreIntegrity": 80,
+        "overdrivesFired": 5,
+        "score": 125
+      },
+      "entities": [
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000201",
+          "position": [
+            -4,
+            1.4,
+            0
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000202",
+          "position": [
+            -4,
+            0.9,
+            -4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000203",
+          "position": [
+            -4,
+            0.9,
+            4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000301",
+          "position": [
+            2.5,
+            0.7,
+            -3.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000302",
+          "position": [
+            2.5,
+            0.7,
+            3.5
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "tick": 1800,
+      "stateDigest": "e16dcfc0be63771ba241c6412671a37e2bedf97414b2dfba4fd9e8de5fe629af",
+      "counters": {
+        "activated": 10,
+        "breached": 2,
+        "cleared": 8,
+        "coreIntegrity": 80,
+        "overdrivesFired": 5,
+        "score": 125
+      },
+      "entities": [
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000201",
+          "position": [
+            -4,
+            1.4,
+            0
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000202",
+          "position": [
+            -4,
+            0.9,
+            -4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000203",
+          "position": [
+            -4,
+            0.9,
+            4.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000301",
+          "position": [
+            2.5,
+            0.7,
+            -3.5
+          ],
+          "active": true
+        },
+        {
+          "entityGuid": "36700000-0000-4000-8000-000000000302",
+          "position": [
+            2.5,
+            0.7,
+            3.5
+          ],
+          "active": true
+        }
+      ]
+    }
+  ],
+  "finalDigest": "111390e84d9cb5aa59c4a6774ad0505206f725c023b5d23ad3b49a515a536932"
+}

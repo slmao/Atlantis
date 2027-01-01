@@ -123,13 +123,26 @@ atlantis_add_dotnet_project(
   DEPENDS atlantis_csharp_experiment_authoring atlantis_csharp_rules_core)
 set(ATLANTIS_CSHARP_WEBEXPORT_AUTHORING_DLL "${atlantis_csharp_webexport_authoring_DLL}" PARENT_SCOPE)
 
+# Spec 0367 / ADR 0399 (Path A): pure-managed zero-NuGet Three.js prototype bridge & multi-policy parity gate.
 atlantis_add_dotnet_project(
-  NAME atlantis_csharp_experiment_cli
-  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Cli/Atlantis.Experiment.Cli.csproj"
-  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Cli"
+  NAME atlantis_csharp_prototype_bridge
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.PrototypeBridge/Atlantis.PrototypeBridge.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.PrototypeBridge"
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.WebExport.Authoring"
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Authoring"
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Rules.Core"
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
-  DEPENDS atlantis_csharp_experiment_authoring atlantis_csharp_webexport_authoring atlantis_csharp_rules_core)
+  DEPENDS atlantis_csharp_webexport_authoring atlantis_csharp_experiment_authoring atlantis_csharp_rules_core)
+set(ATLANTIS_CSHARP_PROTOTYPE_BRIDGE_DLL "${atlantis_csharp_prototype_bridge_DLL}" PARENT_SCOPE)
+
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_experiment_cli
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Cli/Atlantis.Experiment.Cli.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Cli"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.PrototypeBridge"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.WebExport.Authoring"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Authoring"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Rules.Core"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
+  DEPENDS atlantis_csharp_prototype_bridge atlantis_csharp_experiment_authoring atlantis_csharp_webexport_authoring atlantis_csharp_rules_core)
 set(ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL "${atlantis_csharp_experiment_cli_DLL}" PARENT_SCOPE)

@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="../Atlantis.Experiment.Authoring/Atlantis.Experiment.Authoring.csproj" />
     <ProjectReference Include="../Atlantis.WebExport.Authoring/Atlantis.WebExport.Authoring.csproj" />
+    <ProjectReference Include="../Atlantis.PrototypeBridge/Atlantis.PrototypeBridge.csproj" />
   </ItemGroup>
 
 </Project>

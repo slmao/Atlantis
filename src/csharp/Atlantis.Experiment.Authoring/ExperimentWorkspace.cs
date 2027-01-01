@@ -30,6 +30,7 @@ public sealed class ExperimentWorkspace
         "Atlantis.Experiment.Authoring.dll",
         "Atlantis.Experiment.Cli.dll",
         "Atlantis.WebExport.Authoring.dll",
+        "Atlantis.PrototypeBridge.dll",
     };
 
     private readonly string _root;

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "name": "BeaconRelay",
+  "engineVersion": "0.1.0",
+  "entryScene": "assets/scenes/beaconrelay_level.scene.txt",
+  "entrySceneGuid": "36700000-0000-4000-8000-000000000001",
+  "assetsRoot": "assets",
+  "catalogSource": "assets/asset_catalog.txt",
+  "cookedDir": ".atlantis/cooked",
+  "gameplay": {
+    "launcherProject": "src/GameLogic/BeaconRelay.GameLogic.csproj",
+    "logicProject": "src/GameLogic/BeaconRelay.GameLogic.csproj",
+    "logicAssembly": "BeaconRelay.GameLogic"
+  }
+}
