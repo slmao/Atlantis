@@ -678,7 +678,7 @@ bool DecalHost::ensurePbrTargets(atlantis::rhi::Device& device, atlantis::rhi::E
     pbrTargetExtent_ = extent;
   }
   const std::size_t count = needThirdTarget ? 3u : 2u;
-  constexpr std::array<const char*, 3> kNames{"pbr_decal_dbuf_0", "pbr_decal_dbuf_1", "pbr_decal_dbuf_2"};
+  [[maybe_unused]] constexpr std::array<const char*, 3> kNames{"pbr_decal_dbuf_0", "pbr_decal_dbuf_1", "pbr_decal_dbuf_2"};
   for (std::size_t i = 0; i < count; ++i) {
     if (pbrDbufTargets_[i]) continue;
     auto hdr = device.createHdrColorTarget({
