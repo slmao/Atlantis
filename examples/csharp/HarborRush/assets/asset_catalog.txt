@@ -1,0 +1,28 @@
+atlantis_asset_catalog_source_version: 1
+entry_count: 26
+asset: guid=2e6ca04b-d6e7-8dde-94e8-456a37be210f type=material root=assets path=materials/harborrush_mat0.material.txt
+asset: guid=2e6ca04b-d5e7-8dde-94e8-456a37be1fd4 type=material root=assets path=materials/harborrush_mat1.material.txt
+asset: guid=2e6ca04b-d8e7-8dde-94e8-456a37be2385 type=material root=assets path=materials/harborrush_mat2.material.txt
+asset: guid=2e6ca04b-d7e7-8dde-94e8-456a37be224a type=material root=assets path=materials/harborrush_mat3.material.txt
+asset: guid=2e6ca04b-d2e7-8dde-94e8-456a37be1c23 type=material root=assets path=materials/harborrush_mat4.material.txt
+asset: guid=2e6ca04b-d1e7-8dde-94e8-456a37be1ae8 type=material root=assets path=materials/harborrush_mat5.material.txt
+asset: guid=2e6ca04b-d4e7-8dde-94e8-456a37be1e99 type=material root=assets path=materials/harborrush_mat6.material.txt
+asset: guid=2e6ca04b-d3e7-8dde-94e8-456a37be1d5e type=material root=assets path=materials/harborrush_mat7.material.txt
+asset: guid=2e6ca04b-cee7-8dde-94e8-456a37be1737 type=material root=assets path=materials/harborrush_mat8.material.txt
+asset: guid=2e6ca04b-cde7-8dde-94e8-456a37be15fc type=material root=assets path=materials/harborrush_mat9.material.txt
+asset: guid=c0a28994-103a-81c2-9469-00a0d4a043bc type=mesh root=assets path=meshes/harborrush_m0_p0.mesh.txt
+asset: guid=a8cc9560-2ee9-8a6c-9d33-c5e3634beb7f type=mesh root=assets path=meshes/harborrush_m10_p0.mesh.txt
+asset: guid=a8cc9a03-b5e9-8a6c-9d33-c5e36538241c type=mesh root=assets path=meshes/harborrush_m11_p0.mesh.txt
+asset: guid=a8cc9dba-dce9-8a6c-9d33-c5e36692dbf9 type=mesh root=assets path=meshes/harborrush_m12_p0.mesh.txt
+asset: guid=a8cca25e-63e9-8a6c-9d33-c5e3687f1496 type=mesh root=assets path=meshes/harborrush_m13_p0.mesh.txt
+asset: guid=c0a284f0-893a-81c2-9469-00a0d2b40b1f type=mesh root=assets path=meshes/harborrush_m1_p0.mesh.txt
+asset: guid=c0a29329-3e3a-81c2-9469-00a0d8a86336 type=mesh root=assets path=meshes/harborrush_m2_p0.mesh.txt
+asset: guid=c0a28e86-373a-81c2-9469-00a0d6bcc819 type=mesh root=assets path=meshes/harborrush_m3_p0.mesh.txt
+asset: guid=c0a29c21-6c3a-81c2-9469-00a0dc5039f0 type=mesh root=assets path=meshes/harborrush_m4_p0.mesh.txt
+asset: guid=c0a297cc-e53a-81c2-9469-00a0da94c333 type=mesh root=assets path=meshes/harborrush_m5_p0.mesh.txt
+asset: guid=c0a2a568-3a3a-81c2-9469-00a0e0285c6a type=mesh root=assets path=meshes/harborrush_m6_p0.mesh.txt
+asset: guid=c0a2a0c5-133a-81c2-9469-00a0de3c99ed type=mesh root=assets path=meshes/harborrush_m7_p0.mesh.txt
+asset: guid=c0a265b3-d83a-81c2-9469-00a0c6018654 type=mesh root=assets path=meshes/harborrush_m8_p0.mesh.txt
+asset: guid=c0a2615f-313a-81c2-9469-00a0c445e837 type=mesh root=assets path=meshes/harborrush_m9_p0.mesh.txt
+asset: guid=37600000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/harborrush_level.scene.txt
+asset: guid=48b0af36-36c7-879e-85f3-c3e1df9b855d type=texture root=assets path=textures/white_1x1.png

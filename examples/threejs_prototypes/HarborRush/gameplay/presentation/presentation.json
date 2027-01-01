@@ -1,0 +1,15 @@
+{
+  "actorMeshes": {
+    "skiff_mesh": "37600000-0000-4000-8000-000000000501",
+    "barge_mesh": "37600000-0000-4000-8000-000000000502"
+  },
+  "hudCounters": [
+    "score",
+    "cleared",
+    "breached",
+    "integrity",
+    "buoysCleared"
+  ],
+  "hitVfxId": "barrage_splash",
+  "hitAudioId": "barrage_blast"
+}

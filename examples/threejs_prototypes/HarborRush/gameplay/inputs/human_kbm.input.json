@@ -1,0 +1,53 @@
+{
+  "schema": "atlantis.input_stream/1",
+  "events": [
+    {
+      "tick": 360,
+      "sequence": 0,
+      "actionId": "barrage_north",
+      "value": 1
+    },
+    {
+      "tick": 470,
+      "sequence": 0,
+      "actionId": "barrage_south",
+      "value": 1
+    },
+    {
+      "tick": 620,
+      "sequence": 0,
+      "actionId": "barrage_north",
+      "value": 1
+    },
+    {
+      "tick": 740,
+      "sequence": 0,
+      "actionId": "barrage_south",
+      "value": 1
+    },
+    {
+      "tick": 910,
+      "sequence": 0,
+      "actionId": "barrage_north",
+      "value": 1
+    },
+    {
+      "tick": 1050,
+      "sequence": 0,
+      "actionId": "barrage_south",
+      "value": 1
+    },
+    {
+      "tick": 1210,
+      "sequence": 0,
+      "actionId": "barrage_north",
+      "value": 1
+    },
+    {
+      "tick": 1360,
+      "sequence": 0,
+      "actionId": "barrage_south",
+      "value": 1
+    }
+  ]
+}

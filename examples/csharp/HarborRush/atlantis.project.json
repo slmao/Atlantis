@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "name": "HarborRush",
+  "engineVersion": "0.1.0",
+  "entryScene": "assets/scenes/harborrush_level.scene.txt",
+  "entrySceneGuid": "37600000-0000-4000-8000-000000000001",
+  "assetsRoot": "assets",
+  "catalogSource": "assets/asset_catalog.txt",
+  "cookedDir": ".atlantis/cooked",
+  "gameplay": {
+    "launcherProject": "src/Launcher/HarborRush.Launcher.csproj",
+    "logicProject": "src/GameLogic/HarborRush.GameLogic.csproj",
+    "logicAssembly": "HarborRush.GameLogic"
+  },
+  "runtimeData": [
+    "assets/scenes/harborrush_level.scene.txt",
+    "gameplay/behavior/behavior_ir.json",
+    "gameplay/input/input_map.json",
+    "gameplay/inputs/human_kbm.input.json",
+    "gameplay/inputs/human_touch.input.json",
+    "gameplay/parity/entity_map.json",
+    "gameplay/parity/import_record.json",
+    "gameplay/presentation/presentation.json",
+    "gameplay/protection/baseline.protection.json",
+    "gameplay/schedules/baseline.schedule.json",
+    "gameplay/schedules/hr_1k.schedule.json",
+    "gameplay/schedules/hr_3k.schedule.json"
+  ]
+}

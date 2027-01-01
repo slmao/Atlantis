@@ -1,0 +1,478 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Numerics;
+using Atlantis.Engine;
+using Atlantis.Gameplay;
+using Atlantis.Rules.Core;
+
+namespace HarborRush.GameLogic;
+
+[AtlantisComponent]
+public partial struct ProtectedAnchorConfig
+{
+    public int SlotIndex;
+}
+
+[AtlantisComponent]
+public partial struct WritableNodeConfig
+{
+    public int SlotIndex;
+}
+
+// Generic v2 IGameModule driving BehaviorIrEngine with pooled live 3D actor rendering, Pause/Restart, HUD & workload telemetry (Spec 0376).
+public sealed class HarborRushModule : IGameModule
+{
+    private readonly string? _configuredProjectRoot;
+    private readonly string _policy;
+    private readonly string? _traceOutPath;
+    private readonly ulong _seed;
+    private readonly string _executionSource;
+    private readonly bool _exitOnComplete;
+    private readonly bool _interactiveMode;
+    private readonly string? _scheduleOverridePath;
+    private readonly string? _inputStreamPath;
+    private readonly string? _workloadReportPath;
+    private readonly string _workloadName;
+    private readonly int _viewportW;
+    private readonly int _viewportH;
+    private readonly Queue<string> _pendingActions = new();
+    private readonly List<BehaviorIrCheckpoint> _checkpoints = new(16);
+    private readonly List<BehaviorWorkloadSample> _workloadSamples = new(256);
+    private readonly Dictionary<ulong, string> _captureRequests;
+    private readonly Dictionary<EntityGuid, TransformData> _baseTransforms = new();
+    private readonly Dictionary<string, (AssetGuid Mesh, AssetGuid Material)> _actorTemplates = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, (EntityGuid Guid, string Key, bool Ready)> _liveActorEntities = new();
+    private readonly Dictionary<string, Stack<EntityGuid>> _freeActorPool = new(StringComparer.Ordinal);
+    private EntityGuid[] _batchGuids = new EntityGuid[64];
+    private TransformData[] _batchTransforms = new TransformData[64];
+    private (AssetGuid Mesh, AssetGuid Material)? _defaultActorTemplate;
+    private SceneCameraInfo? _activeCamera;
+    private string? _resolvedProjectRoot;
+    private BehaviorIrEngine? _engine;
+    private bool _traceWritten;
+    private int _updateCalls;
+
+    public BehaviorIrEngine? Engine => _engine;
+    public ulong Tick => _engine?.Tick ?? 0UL;
+    public IReadOnlyDictionary<string, long>? Variables => _engine?.Variables;
+    public BehaviorIrRunSummary? LastSummary { get; private set; }
+    public IReadOnlyList<BehaviorWorkloadSample> WorkloadSamples => _workloadSamples;
+
+    public HarborRushModule()
+        : this(null, "BarrageNorth", null, BehaviorIrEngine.DefaultSeed, OperatingSystem.IsAndroid() ? "android_activity" : "gamehost_windowed", false, null)
+    {
+    }
+
+    public HarborRushModule(
+        string? projectRoot,
+        string policy = "BarrageNorth",
+        string? traceOutPath = null,
+        ulong seed = BehaviorIrEngine.DefaultSeed,
+        string executionSource = "offline_module",
+        bool exitOnComplete = false,
+        IReadOnlyDictionary<ulong, string>? captureRequests = null,
+        string? scheduleOverridePath = null,
+        string? inputStreamPath = null,
+        string? workloadReportPath = null,
+        string? workloadName = null,
+        int viewportWidth = 1280,
+        int viewportHeight = 720)
+    {
+        _configuredProjectRoot = projectRoot;
+        _policy = policy;
+        _traceOutPath = traceOutPath;
+        _seed = seed;
+        _executionSource = executionSource;
+        _exitOnComplete = exitOnComplete;
+        _interactiveMode = string.Equals(policy, "Interactive", StringComparison.OrdinalIgnoreCase);
+        _captureRequests = captureRequests is not null ? new Dictionary<ulong, string>(captureRequests) : new Dictionary<ulong, string>();
+        _scheduleOverridePath = scheduleOverridePath;
+        _inputStreamPath = inputStreamPath;
+        _workloadReportPath = workloadReportPath;
+        _workloadName = string.IsNullOrWhiteSpace(workloadName) ? "baseline" : workloadName!;
+        _viewportW = viewportWidth > 0 ? viewportWidth : 1280;
+        _viewportH = viewportHeight > 0 ? viewportHeight : 720;
+    }
+
+    public static InputActionMap CreateDefaultInputActions()
+    {
+        var map = new InputActionMap();
+        map.BindAction("barrage_north", KeyCode.Num1, KeyCode.Q);
+        map.BindAction("barrage_south", KeyCode.Num2, KeyCode.E);
+        map.BindAction("pause", KeyCode.P);
+        map.BindAction("restart", KeyCode.R);
+        return map;
+    }
+
+    public void EnqueueAction(string actionId)
+    {
+        if (!string.IsNullOrWhiteSpace(actionId)) _pendingActions.Enqueue(actionId);
+    }
+
+    public void OnStart(IGameContext ctx)
+    {
+        _checkpoints.Clear();
+        _workloadSamples.Clear();
+        _pendingActions.Clear();
+        _baseTransforms.Clear();
+        _actorTemplates.Clear();
+        _liveActorEntities.Clear();
+        _freeActorPool.Clear();
+        _defaultActorTemplate = null;
+        _traceWritten = false;
+        _updateCalls = 0;
+        LastSummary = null;
+
+        string root = ResolveProjectRoot(_configuredProjectRoot);
+        _resolvedProjectRoot = root;
+        _engine = HarborRushSimulation.CreateEngine(root, _policy, _interactiveMode, _scheduleOverridePath);
+        if (!string.IsNullOrWhiteSpace(_inputStreamPath))
+            _engine.SetInputStream(BehaviorIrEngine.LoadInputStream(_inputStreamPath!));
+
+        string scenePath = Path.Combine(root, HarborRushSimulation.EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        var (renderables, activeCam) = BehaviorIrEngine.LoadSceneMetadataFromSceneTxt(scenePath);
+        _activeCamera = activeCam;
+
+        if (_engine.Document.Presentation?.ActorMeshes is not null)
+        {
+            foreach (var kv in _engine.Document.Presentation.ActorMeshes)
+            {
+                string keyGuid = kv.Value.ToLowerInvariant();
+                if (!renderables.TryGetValue(keyGuid, out var assets)) continue;
+                if (!AssetGuid.TryParse(assets.MeshGuid, out AssetGuid meshId) || !AssetGuid.TryParse(assets.MaterialGuid, out AssetGuid matId)) continue;
+                _actorTemplates[kv.Key] = (meshId, matId);
+                _defaultActorTemplate ??= (meshId, matId);
+                if (ctx is not null && EntityGuid.TryParse(keyGuid, out EntityGuid tplEntity) && ctx.World.Exists(tplEntity))
+                    ctx.Commands.SetActive(tplEntity, false);
+            }
+        }
+
+        if (ctx is not null)
+        {
+            foreach (BehaviorActionRule act in _engine.Document.Actions)
+            {
+                if (EntityGuid.TryParse(act.EntityGuid, out EntityGuid guid)
+                    && ctx.World.Exists(guid)
+                    && (!ctx.World.TryGetParent(guid, out EntityGuid parent) || parent.IsNil))
+                    _baseTransforms[guid] = ctx.World.GetTransform(guid);
+            }
+        }
+    }
+
+    public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+    {
+        if (_engine is null)
+            throw new InvalidOperationException("HarborRushModule.OnFixedTick called before OnStart.");
+
+        if (_interactiveMode && context is not null)
+        {
+            if (context.Actions.WasActionJustPressed("pause"))
+                _engine.SetPaused(!_engine.IsPaused);
+            if (context.Actions.WasActionJustPressed("restart"))
+            {
+                ResetLiveRun(context);
+                return;
+            }
+        }
+        if (_engine.IsPaused || _engine.Tick >= _engine.Document.TotalTicks) return;
+
+        string? manualAction = _pendingActions.Count > 0 ? _pendingActions.Dequeue() : null;
+        if (manualAction is null && _interactiveMode && context is not null)
+        {
+            foreach (BehaviorActionRule act in _engine.Document.Actions)
+            {
+                if (context.Actions.WasActionJustPressed(act.Id))
+                {
+                    manualAction = act.Id;
+                    break;
+                }
+            }
+        }
+
+        long allocBefore = _workloadReportPath is not null ? GC.GetAllocatedBytesForCurrentThread() : 0L;
+        long tsBefore = _workloadReportPath is not null ? Stopwatch.GetTimestamp() : 0L;
+        _engine.StepTick(manualAction);
+        double tickMs = _workloadReportPath is not null ? (Stopwatch.GetTimestamp() - tsBefore) * 1000.0 / Stopwatch.Frequency : 0.0;
+        long allocDelta = _workloadReportPath is not null ? Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - allocBefore) : 0L;
+
+        ulong t = _engine.Tick;
+        if (t % _engine.Document.CheckpointIntervalTicks == 0UL || t == _engine.Document.TotalTicks)
+            _checkpoints.Add(_engine.CaptureCheckpoint());
+
+        if (context is not null)
+        {
+            SyncVisualFeedback(context);
+            SyncActorInstances(context);
+        }
+
+        if (_workloadReportPath is not null && ShouldSampleWorkloadTick(t, _engine.Document.TotalTicks))
+        {
+            int boundCount = context is not null ? _liveActorEntities.Count : (_defaultActorTemplate.HasValue ? _engine.GetActiveActorCount() : 0);
+            int submitted = context is not null ? (int)context.Diagnostics.LastFrameStats.SubmittedDrawItems : boundCount;
+            _workloadSamples.Add(_engine.CaptureWorkloadSample(_activeCamera, _viewportW, _viewportH, boundCount, submitted, tickMs, allocDelta));
+        }
+
+        if (t == _engine.Document.TotalTicks)
+            FinalizeSummaryAndTrace();
+    }
+
+    public void OnUpdate(IGameContext context, float deltaTime)
+    {
+        if (_engine is null || context is null) return;
+        _updateCalls++;
+        DrawLiveHud(context);
+
+        if (_updateCalls > 1 && _captureRequests.Count > 0)
+        {
+            List<ulong>? done = null;
+            foreach (var kv in _captureRequests)
+            {
+                if (_engine.Tick < kv.Key) continue;
+                string? dir = Path.GetDirectoryName(Path.GetFullPath(kv.Value));
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                context.Diagnostics.CaptureFramePng(kv.Value);
+                (done ??= new List<ulong>()).Add(kv.Key);
+            }
+            if (done is not null)
+            {
+                foreach (ulong k in done) _captureRequests.Remove(k);
+            }
+        }
+
+        if (_exitOnComplete && _engine.Tick >= _engine.Document.TotalTicks && _captureRequests.Count == 0 && _updateCalls > 1)
+            context.RequestExit();
+    }
+
+    public void OnShutdown(IGameContext context)
+    {
+        if (_engine is not null && LastSummary is null)
+            FinalizeSummaryAndTrace();
+        _pendingActions.Clear();
+        _baseTransforms.Clear();
+        _liveActorEntities.Clear();
+        _freeActorPool.Clear();
+        _engine = null;
+    }
+
+    public void RunHeadlessToCompletion()
+    {
+        OnStart(null!);
+        float fixedDt = 1.0f / HarborRushSimulation.TickRateHz;
+        ulong total = _engine!.Document.TotalTicks;
+        for (ulong i = 0UL; i < total; ++i)
+            OnFixedTick(null!, fixedDt);
+        OnShutdown(null!);
+    }
+
+    private void ResetLiveRun(IGameContext context)
+    {
+        _engine!.Reset();
+        _checkpoints.Clear();
+        _workloadSamples.Clear();
+        _pendingActions.Clear();
+        _traceWritten = false;
+        LastSummary = null;
+        foreach (var kv in _liveActorEntities)
+        {
+            context.Commands.SetActive(kv.Value.Guid, false);
+            if (!_freeActorPool.TryGetValue(kv.Value.Key, out Stack<EntityGuid>? stack))
+            {
+                stack = new Stack<EntityGuid>();
+                _freeActorPool[kv.Value.Key] = stack;
+            }
+            stack.Push(kv.Value.Guid);
+        }
+        _liveActorEntities.Clear();
+    }
+
+    private void SyncActorInstances(IGameContext context)
+    {
+        if (_engine is null || !_defaultActorTemplate.HasValue) return;
+        IReadOnlyList<BehaviorActor> actors = _engine.Actors;
+        int batchCount = 0;
+
+        for (int i = 0; i < actors.Count; ++i)
+        {
+            BehaviorActor a = actors[i];
+            if (a.Active)
+            {
+                var tr = new TransformData
+                {
+                    Position = new Vector3((float)a.X, (float)a.Y, (float)a.Z),
+                    EulerAnglesRadians = Vector3.Zero,
+                    Scale = Vector3.One,
+                };
+                if (_liveActorEntities.TryGetValue(i, out var slot))
+                {
+                    if (!slot.Ready)
+                        _liveActorEntities[i] = (slot.Guid, slot.Key, true);
+                    AppendBatchTransform(slot.Guid, tr, ref batchCount);
+                }
+                else
+                {
+                    string presKey = ResolveActorPresentationKey(a.Kind);
+                    (AssetGuid Mesh, AssetGuid Material) tpl = _actorTemplates.TryGetValue(presKey, out var found) ? found : _defaultActorTemplate.Value;
+                    if (_freeActorPool.TryGetValue(presKey, out Stack<EntityGuid>? stack) && stack.Count > 0)
+                    {
+                        EntityGuid reused = stack.Pop();
+                        context.Commands.SetActive(reused, true);
+                        _liveActorEntities[i] = (reused, presKey, true);
+                        AppendBatchTransform(reused, tr, ref batchCount);
+                    }
+                    else
+                    {
+                        EntityGuid spawned = context.Commands.Spawn(tr, tpl.Mesh, tpl.Material, active: true);
+                        _liveActorEntities[i] = (spawned, presKey, false);
+                    }
+                }
+            }
+            else if (_liveActorEntities.TryGetValue(i, out var dead))
+            {
+                context.Commands.SetActive(dead.Guid, false);
+                if (!_freeActorPool.TryGetValue(dead.Key, out Stack<EntityGuid>? stack))
+                {
+                    stack = new Stack<EntityGuid>();
+                    _freeActorPool[dead.Key] = stack;
+                }
+                stack.Push(dead.Guid);
+                _liveActorEntities.Remove(i);
+            }
+        }
+
+        if (batchCount > 0)
+            context.World.SetTransforms(_batchGuids.AsSpan(0, batchCount), _batchTransforms.AsSpan(0, batchCount));
+    }
+
+    private void AppendBatchTransform(EntityGuid guid, TransformData tr, ref int count)
+    {
+        if (count >= _batchGuids.Length)
+        {
+            int next = _batchGuids.Length * 2;
+            Array.Resize(ref _batchGuids, next);
+            Array.Resize(ref _batchTransforms, next);
+        }
+        _batchGuids[count] = guid;
+        _batchTransforms[count] = tr;
+        count++;
+    }
+
+    private string ResolveActorPresentationKey(string kind)
+    {
+        if (_engine?.Document.ActorTypes is not null
+            && _engine.Document.ActorTypes.TryGetValue(kind, out BehaviorActorTypeDef? def)
+            && !string.IsNullOrEmpty(def.PresentationKey))
+            return def.PresentationKey!;
+        return kind;
+    }
+
+    private static bool ShouldSampleWorkloadTick(ulong tick, ulong totalTicks) =>
+        tick == 1UL || tick == 250UL || tick == 301UL || tick == 600UL || tick == 900UL || tick == totalTicks || tick % 10UL == 0UL;
+
+    private void SyncVisualFeedback(IGameContext context)
+    {
+        if (_engine is null || _baseTransforms.Count == 0) return;
+        int activeActors = _engine.GetActiveActorCount();
+        float pulse = activeActors > 0 ? 0.12f * MathF.Sin((float)_engine.Tick * 0.25f) : 0.0f;
+        foreach (var kv in _baseTransforms)
+        {
+            TransformData tr = kv.Value with { Position = new Vector3(kv.Value.Position.X, kv.Value.Position.Y + pulse, kv.Value.Position.Z) };
+            context.World.SetTransform(kv.Key, tr);
+        }
+    }
+
+    private void DrawLiveHud(IGameContext context)
+    {
+        if (_engine is null) return;
+        IHudView hud = context.Hud;
+        hud.Clear();
+        long integrity = _engine.Variables.TryGetValue("integrity", out long iv) ? iv : 100L;
+        string state = _engine.IsPaused ? "PAUSED"
+            : integrity <= 0L ? "DEFEAT"
+            : _engine.Tick >= _engine.Document.TotalTicks ? "VICTORY"
+            : "PLAYING";
+        int active = _engine.GetActiveActorCount();
+        string header = $"HarborRush [{_policy}] {state} T={_engine.Tick}/{_engine.Document.TotalTicks} ACT={active}";
+        var parts = new List<string>(6);
+        IReadOnlyList<string>? counters = _engine.Document.Presentation?.HudCounters;
+        if (counters is { Count: > 0 })
+        {
+            for (int i = 0; i < counters.Count; ++i)
+            {
+                string c = counters[i];
+                long v = _engine.Variables.TryGetValue(c, out long cv) ? cv : 0L;
+                parts.Add($"{c.ToUpperInvariant()}={v}");
+            }
+        }
+        else
+        {
+            long score = _engine.Variables.TryGetValue("score", out long sv) ? sv : 0L;
+            long cleared = _engine.Variables.TryGetValue("cleared", out long cv) ? cv : 0L;
+            long breached = _engine.Variables.TryGetValue("breached", out long bv) ? bv : 0L;
+            parts.Add($"SCORE={score}");
+            parts.Add($"CLEARED={cleared}");
+            parts.Add($"BREACHED={breached}");
+        }
+        string counterLine = string.Join(" ", parts);
+        float boxW = MathF.Max(640f, 48f + MathF.Max(header.Length * 12.8f, counterLine.Length * 12.0f));
+        hud.DrawRect(16f, 16f, boxW, 82f, HudColor.PanelDark);
+        hud.DrawOutline(16f, 16f, boxW, 82f, 2f, HudColor.AccentCyan);
+        hud.DrawText(28f, 26f, header, HudColor.White, 1.5f);
+        hud.DrawText(28f, 58f, counterLine, HudColor.AccentGold, 1.4f);
+    }
+
+    private void FinalizeSummaryAndTrace()
+    {
+        if (_engine is null || _resolvedProjectRoot is null) return;
+        if (_workloadReportPath is not null)
+        {
+            BehaviorIrEngine.WriteWorkloadReport(
+                _workloadReportPath, HarborRushSimulation.PrototypeName, _workloadName, _policy, _viewportW, _viewportH, _workloadSamples);
+        }
+        if (!_traceWritten && !string.IsNullOrWhiteSpace(_traceOutPath))
+        {
+            LastSummary = BehaviorIrEngine.WriteTraceFromCheckpoints(
+                _resolvedProjectRoot,
+                HarborRushSimulation.PrototypeName,
+                HarborRushSimulation.EntrySceneRelativePath,
+                HarborRushSimulation.BehaviorIrRelativePath,
+                _policy,
+                _engine.Document,
+                _checkpoints,
+                _engine.Variables,
+                _traceOutPath!,
+                _seed,
+                _engine.TickDigests,
+                _executionSource);
+            _traceWritten = true;
+            return;
+        }
+        LastSummary = new BehaviorIrRunSummary(
+            _policy,
+            _engine.RollingDigest,
+            _engine.Tick,
+            new Dictionary<string, long>(_engine.Variables, StringComparer.Ordinal));
+    }
+
+    private static string ResolveProjectRoot(string? explicitRoot)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitRoot))
+        {
+            string full = Path.GetFullPath(explicitRoot);
+            if (!Directory.Exists(full)) throw new DirectoryNotFoundException($"Project root not found: '{full}'.");
+            return full;
+        }
+        foreach (string start in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
+        {
+            DirectoryInfo? dir = new(start);
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "gameplay", "behavior", "behavior_ir.json")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+        }
+        throw new FileNotFoundException("Unable to locate 'gameplay/behavior/behavior_ir.json' from project root or working directory.");
+    }
+}

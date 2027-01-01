@@ -490,7 +490,7 @@ if(ATLANTIS_CSHARP_ENABLED)
             --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
   set_tests_properties("csharp: playtest-triage" PROPERTIES LABELS csharp TIMEOUT 180)
 
-  # Spec 0367 + 0368 + 0372 + 0373 + 0375 / ADR 0399 + 0400 + 0402 + 0403 + 0405 (Path A + Path B + IR v2): GPU-free, Node-free prototype bridge, Launcher & Behavior IR suite (PB-01..PB-38).
+  # Spec 0367 + 0368 + 0372 + 0373 + 0375 + 0376 / ADR 0399..0406 (Path A + Path B + IR v2 + HarborRush): GPU-free, Node-free suite (PB-01..PB-44).
   atlantis_add_dotnet_project(
     NAME atlantis_csharp_beacon_relay_launcher
     PROJECT "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay/src/Launcher/BeaconRelay.Launcher.csproj"
@@ -512,6 +512,16 @@ if(ATLANTIS_CSHARP_ENABLED)
     DEPENDS atlantis_csharp_rules_core atlantis_csharp_engine)
 
   atlantis_add_dotnet_project(
+    NAME atlantis_csharp_harbor_rush_launcher
+    PROJECT "${CMAKE_SOURCE_DIR}/examples/csharp/HarborRush/src/Launcher/HarborRush.Launcher.csproj"
+    SOURCE_DIRS "${CMAKE_SOURCE_DIR}/examples/csharp/HarborRush/src/Launcher"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/HarborRush/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Rules.Core"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+    DEPENDS atlantis_csharp_rules_core atlantis_csharp_engine)
+
+  atlantis_add_dotnet_project(
     NAME atlantis_csharp_prototype_bridge_tests
     PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.PrototypeBridge.Tests/Atlantis.PrototypeBridge.Tests.csproj"
     SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.PrototypeBridge.Tests"
@@ -522,8 +532,9 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/PulseCorridor/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/HarborRush/src/GameLogic"
     DEPENDS atlantis_csharp_prototype_bridge atlantis_csharp_experiment_cli atlantis_csharp_engine
-            atlantis_csharp_beacon_relay_launcher atlantis_csharp_pulse_corridor_launcher)
+            atlantis_csharp_beacon_relay_launcher atlantis_csharp_pulse_corridor_launcher atlantis_csharp_harbor_rush_launcher)
 
   add_test(NAME "csharp: prototype-bridge"
     COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_prototype_bridge_tests_DLL}"
@@ -532,8 +543,11 @@ if(ATLANTIS_CSHARP_ENABLED)
             --native-dir "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay"
             --pulse-prototype-dir "${CMAKE_SOURCE_DIR}/examples/threejs_prototypes/PulseCorridor"
             --pulse-native-dir "${CMAKE_SOURCE_DIR}/examples/csharp/PulseCorridor"
+            --harbor-prototype-dir "${CMAKE_SOURCE_DIR}/examples/threejs_prototypes/HarborRush"
+            --harbor-native-dir "${CMAKE_SOURCE_DIR}/examples/csharp/HarborRush"
             --beacon-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/BeaconRelay.Launcher/BeaconRelay.dll"
             --pulse-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/PulseCorridor.Launcher/PulseCorridor.dll"
+            --harbor-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/HarborRush.Launcher/HarborRush.dll"
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}")
   set_tests_properties("csharp: prototype-bridge" PROPERTIES LABELS csharp TIMEOUT 180)
 endif()

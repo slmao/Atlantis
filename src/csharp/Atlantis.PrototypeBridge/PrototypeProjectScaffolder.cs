@@ -31,9 +31,11 @@ public static class PrototypeProjectScaffolder
         if (!manifestRes.Ok) return WorkspaceResult<PrototypeImportReport>.Fail(manifestRes.Code, manifestRes.Message, manifestRes.FieldPath);
         PrototypeManifest m = manifestRes.Data!;
 
-        // Resolve and validate schedule, protection, glTF, optional simulation entry, optional Behavior IR, and all golden traces before staging writes.
+        // Resolve and validate schedule, protection, glTF, optional simulation entry, optional Behavior IR, optional workloads/inputStreams, and all golden traces before staging writes.
         string schedPath, protPath, goldenDir, gltfPath;
         string? simPath = null, behaviorIrPath = null, presentationPath = null, inputMapPath = null;
+        var workloadSources = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var inputStreamSources = new SortedDictionary<string, string>(StringComparer.Ordinal);
         try
         {
             schedPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.Rules.SchedulePath, "rules.schedulePath");
@@ -48,6 +50,16 @@ public static class PrototypeProjectScaffolder
                 presentationPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.PresentationPath, "presentation");
             if (m.InputMapPath is not null)
                 inputMapPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.InputMapPath, "inputMap");
+            if (m.Workloads is not null)
+            {
+                foreach (var kv in m.Workloads)
+                    workloadSources[kv.Key] = PrototypeContractCodec.ResolveSafeChildPath(protoDir, kv.Value, $"workloads.{kv.Key}");
+            }
+            if (m.InputStreams is not null)
+            {
+                foreach (var kv in m.InputStreams)
+                    inputStreamSources[kv.Key] = PrototypeContractCodec.ResolveSafeChildPath(protoDir, kv.Value, $"inputStreams.{kv.Key}");
+            }
         }
         catch (ContractException ex)
         {
@@ -61,6 +73,20 @@ public static class PrototypeProjectScaffolder
         if (behaviorIrPath is not null && !File.Exists(behaviorIrPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_BEHAVIOR_IR_NOT_FOUND", $"Behavior IR file not found: '{m.BehaviorIrPath}'.", "behaviorIr");
         if (presentationPath is not null && !File.Exists(presentationPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_PRESENTATION_NOT_FOUND", $"Presentation file not found: '{m.PresentationPath}'.", "presentation");
         if (inputMapPath is not null && !File.Exists(inputMapPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_INPUT_MAP_NOT_FOUND", $"Input map file not found: '{m.InputMapPath}'.", "inputMap");
+        foreach (var kv in workloadSources)
+        {
+            if (!File.Exists(kv.Value)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_WORKLOAD_NOT_FOUND", $"Workload schedule '{kv.Key}' not found.", $"workloads.{kv.Key}");
+            try { _ = RuleDocumentCodec.LoadSchedule(kv.Value); }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException or FormatException)
+            { return WorkspaceResult<PrototypeImportReport>.Fail("PB_INVALID_RULES", $"Workload '{kv.Key}': {ex.Message}", $"workloads.{kv.Key}"); }
+        }
+        foreach (var kv in inputStreamSources)
+        {
+            if (!File.Exists(kv.Value)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_INPUT_STREAM_NOT_FOUND", $"Input stream '{kv.Key}' not found.", $"inputStreams.{kv.Key}");
+            try { _ = BehaviorIrEngine.LoadInputStream(kv.Value); }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException or FormatException)
+            { return WorkspaceResult<PrototypeImportReport>.Fail("PB_INVALID_INPUT_STREAM", $"Input stream '{kv.Key}': {ex.Message}", $"inputStreams.{kv.Key}"); }
+        }
 
         RuleScheduleDocument schedule;
         RuleProtectionDocument protection;
@@ -182,6 +208,19 @@ public static class PrototypeProjectScaffolder
                 PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(stagingDir, "gameplay", "presentation", "presentation.json"), ReadTextNoBom(presentationPath));
             if (inputMapPath is not null)
                 PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(stagingDir, "gameplay", "input", "input_map.json"), ReadTextNoBom(inputMapPath));
+            var extraRuntimeFiles = new List<string>();
+            foreach (var kv in workloadSources)
+            {
+                string rel = $"gameplay/schedules/{kv.Key}.schedule.json";
+                PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(stagingDir, rel.Replace('/', Path.DirectorySeparatorChar)), ReadTextNoBom(kv.Value));
+                extraRuntimeFiles.Add(rel);
+            }
+            foreach (var kv in inputStreamSources)
+            {
+                string rel = $"gameplay/inputs/{kv.Key}.input.json";
+                PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(stagingDir, rel.Replace('/', Path.DirectorySeparatorChar)), ReadTextNoBom(kv.Value));
+                extraRuntimeFiles.Add(rel);
+            }
 
             string dstGoldenDir = Path.Combine(stagingDir, "gameplay", "parity", "golden_traces");
             Directory.CreateDirectory(dstGoldenDir);
@@ -193,9 +232,9 @@ public static class PrototypeProjectScaffolder
             string importRecordPath = EmitImportRecord(stagingDir, m, sceneOut, schedLfSha, protLfSha, irLfSha);
             string importRecordSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(importRecordPath);
             EmitSceneComponents(stagingDir, m, protection, behaviorIr);
-            string projPath = EmitProjectJson(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null, presentationPath is not null, inputMapPath is not null);
+            string projPath = EmitProjectJson(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null, presentationPath is not null, inputMapPath is not null, extraRuntimeFiles);
             EmitGameLogicScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr);
-            EmitLauncherScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null, presentationPath is not null, inputMapPath is not null);
+            EmitLauncherScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr, presentationPath is not null, inputMapPath is not null, extraRuntimeFiles);
 
             // Preserve Path A user-owned src/GameLogic/*.cs outside Generated/ on --overwrite unless --reset-custom-code (Spec 0373 R3 / R12).
             if (options.Overwrite && options.PreserveCustomCode && behaviorIr is null)
@@ -427,7 +466,7 @@ public static class PrototypeProjectScaffolder
     }
 
     private static string EmitProjectJson(
-        string stagingDir, PrototypeManifest m, string entrySceneRel, bool useBehaviorIr, bool hasPresentation, bool hasInputMap)
+        string stagingDir, PrototypeManifest m, string entrySceneRel, bool useBehaviorIr, bool hasPresentation, bool hasInputMap, IReadOnlyList<string> extraRuntimeFiles)
     {
         var runtimeData = new List<string>
         {
@@ -440,6 +479,10 @@ public static class PrototypeProjectScaffolder
         if (useBehaviorIr) runtimeData.Add("gameplay/behavior/behavior_ir.json");
         if (hasPresentation) runtimeData.Add("gameplay/presentation/presentation.json");
         if (hasInputMap) runtimeData.Add("gameplay/input/input_map.json");
+        foreach (string rel in extraRuntimeFiles)
+        {
+            if (!runtimeData.Contains(rel, StringComparer.Ordinal)) runtimeData.Add(rel);
+        }
         runtimeData.Sort(StringComparer.Ordinal);
 
         var doc = new
@@ -514,20 +557,23 @@ public static class PrototypeProjectScaffolder
         }
     }
 
-    // Generates a runnable standalone Exe Launcher wired to GameLogic and staging required gameplay/scene files (Spec 0372 / Spec 0375).
+    // Generates a runnable standalone Exe Launcher wired to GameLogic and staging required gameplay/scene files (Spec 0372 / Spec 0375 / Spec 0376).
     private static void EmitLauncherScaffold(
-        string stagingDir, PrototypeManifest m, string entrySceneRel, bool useBehaviorIr, bool hasPresentation, bool hasInputMap)
+        string stagingDir, PrototypeManifest m, string entrySceneRel, BehaviorIrDocument? behaviorIr, bool hasPresentation, bool hasInputMap, IReadOnlyList<string> extraRuntimeFiles)
     {
         string dir = Path.Combine(stagingDir, "src", "Launcher");
         Directory.CreateDirectory(dir);
+        bool useBehaviorIr = behaviorIr is not null;
 
-        var extraItems = new List<string>(3);
+        var extraItems = new List<string>(3 + extraRuntimeFiles.Count);
         if (useBehaviorIr)
             extraItems.Add("    <Content Include=\"../../gameplay/behavior/behavior_ir.json\"\n             Link=\"gameplay/behavior/behavior_ir.json\"\n             CopyToOutputDirectory=\"Always\"\n             CopyToPublishDirectory=\"Always\" />");
         if (hasPresentation)
             extraItems.Add("    <Content Include=\"../../gameplay/presentation/presentation.json\"\n             Link=\"gameplay/presentation/presentation.json\"\n             CopyToOutputDirectory=\"Always\"\n             CopyToPublishDirectory=\"Always\" />");
         if (hasInputMap)
             extraItems.Add("    <Content Include=\"../../gameplay/input/input_map.json\"\n             Link=\"gameplay/input/input_map.json\"\n             CopyToOutputDirectory=\"Always\"\n             CopyToPublishDirectory=\"Always\" />");
+        foreach (string rel in extraRuntimeFiles)
+            extraItems.Add($"    <Content Include=\"../../{rel}\"\n             Link=\"{rel}\"\n             CopyToOutputDirectory=\"Always\"\n             CopyToPublishDirectory=\"Always\" />");
         string behaviorContentItem = extraItems.Count > 0 ? string.Join("\n", extraItems) : string.Empty;
 
         string csproj = $"""
@@ -583,12 +629,20 @@ public static class PrototypeProjectScaffolder
 """;
         PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}.Launcher.csproj"), csproj + "\n");
 
-        string programCs = useBehaviorIr ? BuildBehaviorIrLauncherProgramCs(m, entrySceneRel) : BuildPathALauncherProgramCs(m, entrySceneRel);
+        string programCs = !useBehaviorIr
+            ? BuildPathALauncherProgramCs(m, entrySceneRel)
+            : (behaviorIr!.Version >= 2 ? BuildBehaviorIrV2LauncherProgramCs(m, entrySceneRel) : BuildBehaviorIrLauncherProgramCs(m, entrySceneRel));
         PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, "Program.cs"), programCs + "\n");
     }
 
     private static string BuildBehaviorIrSimulationCs(PrototypeManifest m, string entrySceneRel, BehaviorIrDocument ir)
     {
+        string createSig = ir.Version >= 2
+            ? "public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null)"
+            : "public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false)";
+        string schedExpr = ir.Version >= 2
+            ? "string schedPath = string.IsNullOrWhiteSpace(scheduleOverridePath) ? Path.Combine(projectDir, \"gameplay\", \"schedules\", \"baseline.schedule.json\") : Path.GetFullPath(scheduleOverridePath);\n        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);"
+            : "RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(projectDir, \"gameplay\", \"schedules\", \"baseline.schedule.json\"));";
         string loadBlock = ir.Version >= 2
             ? "        var (worldPos, worldMats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(\n" +
               "            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));\n" +
@@ -637,9 +691,9 @@ public static class {{m.Name}}Simulation
         return summaries;
     }
 
-    public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false)
+    {{createSig}}
     {
-        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json"));
+        {{schedExpr}}
         BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
 {{loadBlock}}    }
 }
@@ -659,6 +713,7 @@ public static class {{m.Name}}Simulation
 
     private static string BuildBehaviorIrModuleCs(PrototypeManifest m, BehaviorIrDocument ir)
     {
+        if (ir.Version >= 2) return BuildBehaviorIrV2ModuleCs(m, ir);
         var bindLines = new StringBuilder();
         if (ir.InputBindings is { Count: > 0 })
         {
@@ -1126,6 +1181,710 @@ public static class Program
 }
 """;
 
+    // Generic v2 IGameModule: pooled 3D actor instance rendering, Pause/Restart, win/loss HUD & workload telemetry (Spec 0375 / Spec 0376).
+    private static string BuildBehaviorIrV2ModuleCs(PrototypeManifest m, BehaviorIrDocument ir)
+    {
+        var bindLines = new StringBuilder();
+        if (ir.InputBindings is { Count: > 0 })
+        {
+            foreach (BehaviorInputBinding ib in ir.InputBindings)
+            {
+                string keys = string.Join(", ", ib.KeyHints.Select(MapKeyHintToKeyCode));
+                bindLines.Append("        map.BindAction(\"").Append(ib.ActionId).Append("\", ").Append(keys).Append(");\n");
+            }
+        }
+        else
+        {
+            foreach (BehaviorActionRule a in ir.Actions)
+                bindLines.Append("        map.BindAction(\"").Append(a.Id).Append("\", ").Append(MapKeyHintToKeyCode(a.KeyHint)).Append(");\n");
+        }
+        bindLines.Append("        map.BindAction(\"pause\", KeyCode.P);\n");
+        bindLines.Append("        map.BindAction(\"restart\", KeyCode.R);\n");
+        string defaultPolicy = ir.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal).FirstOrDefault() ?? "NoOp";
+
+        return $$"""
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Numerics;
+using Atlantis.Engine;
+using Atlantis.Gameplay;
+using Atlantis.Rules.Core;
+
+namespace {{m.Name}}.GameLogic;
+
+[AtlantisComponent]
+public partial struct ProtectedAnchorConfig
+{
+    public int SlotIndex;
+}
+
+[AtlantisComponent]
+public partial struct WritableNodeConfig
+{
+    public int SlotIndex;
+}
+
+// Generic v2 IGameModule driving BehaviorIrEngine with pooled live 3D actor rendering, Pause/Restart, HUD & workload telemetry (Spec 0376).
+public sealed class {{m.Name}}Module : IGameModule
+{
+    private readonly string? _configuredProjectRoot;
+    private readonly string _policy;
+    private readonly string? _traceOutPath;
+    private readonly ulong _seed;
+    private readonly string _executionSource;
+    private readonly bool _exitOnComplete;
+    private readonly bool _interactiveMode;
+    private readonly string? _scheduleOverridePath;
+    private readonly string? _inputStreamPath;
+    private readonly string? _workloadReportPath;
+    private readonly string _workloadName;
+    private readonly int _viewportW;
+    private readonly int _viewportH;
+    private readonly Queue<string> _pendingActions = new();
+    private readonly List<BehaviorIrCheckpoint> _checkpoints = new(16);
+    private readonly List<BehaviorWorkloadSample> _workloadSamples = new(256);
+    private readonly Dictionary<ulong, string> _captureRequests;
+    private readonly Dictionary<EntityGuid, TransformData> _baseTransforms = new();
+    private readonly Dictionary<string, (AssetGuid Mesh, AssetGuid Material)> _actorTemplates = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, (EntityGuid Guid, string Key, bool Ready)> _liveActorEntities = new();
+    private readonly Dictionary<string, Stack<EntityGuid>> _freeActorPool = new(StringComparer.Ordinal);
+    private EntityGuid[] _batchGuids = new EntityGuid[64];
+    private TransformData[] _batchTransforms = new TransformData[64];
+    private (AssetGuid Mesh, AssetGuid Material)? _defaultActorTemplate;
+    private SceneCameraInfo? _activeCamera;
+    private string? _resolvedProjectRoot;
+    private BehaviorIrEngine? _engine;
+    private bool _traceWritten;
+    private int _updateCalls;
+
+    public BehaviorIrEngine? Engine => _engine;
+    public ulong Tick => _engine?.Tick ?? 0UL;
+    public IReadOnlyDictionary<string, long>? Variables => _engine?.Variables;
+    public BehaviorIrRunSummary? LastSummary { get; private set; }
+    public IReadOnlyList<BehaviorWorkloadSample> WorkloadSamples => _workloadSamples;
+
+    public {{m.Name}}Module()
+        : this(null, "{{defaultPolicy}}", null, BehaviorIrEngine.DefaultSeed, OperatingSystem.IsAndroid() ? "android_activity" : "gamehost_windowed", false, null)
+    {
+    }
+
+    public {{m.Name}}Module(
+        string? projectRoot,
+        string policy = "{{defaultPolicy}}",
+        string? traceOutPath = null,
+        ulong seed = BehaviorIrEngine.DefaultSeed,
+        string executionSource = "offline_module",
+        bool exitOnComplete = false,
+        IReadOnlyDictionary<ulong, string>? captureRequests = null,
+        string? scheduleOverridePath = null,
+        string? inputStreamPath = null,
+        string? workloadReportPath = null,
+        string? workloadName = null,
+        int viewportWidth = 1280,
+        int viewportHeight = 720)
+    {
+        _configuredProjectRoot = projectRoot;
+        _policy = policy;
+        _traceOutPath = traceOutPath;
+        _seed = seed;
+        _executionSource = executionSource;
+        _exitOnComplete = exitOnComplete;
+        _interactiveMode = string.Equals(policy, "Interactive", StringComparison.OrdinalIgnoreCase);
+        _captureRequests = captureRequests is not null ? new Dictionary<ulong, string>(captureRequests) : new Dictionary<ulong, string>();
+        _scheduleOverridePath = scheduleOverridePath;
+        _inputStreamPath = inputStreamPath;
+        _workloadReportPath = workloadReportPath;
+        _workloadName = string.IsNullOrWhiteSpace(workloadName) ? "baseline" : workloadName!;
+        _viewportW = viewportWidth > 0 ? viewportWidth : 1280;
+        _viewportH = viewportHeight > 0 ? viewportHeight : 720;
+    }
+
+    public static InputActionMap CreateDefaultInputActions()
+    {
+        var map = new InputActionMap();
+{{bindLines}}        return map;
+    }
+
+    public void EnqueueAction(string actionId)
+    {
+        if (!string.IsNullOrWhiteSpace(actionId)) _pendingActions.Enqueue(actionId);
+    }
+
+    public void OnStart(IGameContext ctx)
+    {
+        _checkpoints.Clear();
+        _workloadSamples.Clear();
+        _pendingActions.Clear();
+        _baseTransforms.Clear();
+        _actorTemplates.Clear();
+        _liveActorEntities.Clear();
+        _freeActorPool.Clear();
+        _defaultActorTemplate = null;
+        _traceWritten = false;
+        _updateCalls = 0;
+        LastSummary = null;
+
+        string root = ResolveProjectRoot(_configuredProjectRoot);
+        _resolvedProjectRoot = root;
+        _engine = {{m.Name}}Simulation.CreateEngine(root, _policy, _interactiveMode, _scheduleOverridePath);
+        if (!string.IsNullOrWhiteSpace(_inputStreamPath))
+            _engine.SetInputStream(BehaviorIrEngine.LoadInputStream(_inputStreamPath!));
+
+        string scenePath = Path.Combine(root, {{m.Name}}Simulation.EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        var (renderables, activeCam) = BehaviorIrEngine.LoadSceneMetadataFromSceneTxt(scenePath);
+        _activeCamera = activeCam;
+
+        if (_engine.Document.Presentation?.ActorMeshes is not null)
+        {
+            foreach (var kv in _engine.Document.Presentation.ActorMeshes)
+            {
+                string keyGuid = kv.Value.ToLowerInvariant();
+                if (!renderables.TryGetValue(keyGuid, out var assets)) continue;
+                if (!AssetGuid.TryParse(assets.MeshGuid, out AssetGuid meshId) || !AssetGuid.TryParse(assets.MaterialGuid, out AssetGuid matId)) continue;
+                _actorTemplates[kv.Key] = (meshId, matId);
+                _defaultActorTemplate ??= (meshId, matId);
+                if (ctx is not null && EntityGuid.TryParse(keyGuid, out EntityGuid tplEntity) && ctx.World.Exists(tplEntity))
+                    ctx.Commands.SetActive(tplEntity, false);
+            }
+        }
+
+        if (ctx is not null)
+        {
+            foreach (BehaviorActionRule act in _engine.Document.Actions)
+            {
+                if (EntityGuid.TryParse(act.EntityGuid, out EntityGuid guid)
+                    && ctx.World.Exists(guid)
+                    && (!ctx.World.TryGetParent(guid, out EntityGuid parent) || parent.IsNil))
+                    _baseTransforms[guid] = ctx.World.GetTransform(guid);
+            }
+        }
+    }
+
+    public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+    {
+        if (_engine is null)
+            throw new InvalidOperationException("{{m.Name}}Module.OnFixedTick called before OnStart.");
+
+        if (_interactiveMode && context is not null)
+        {
+            if (context.Actions.WasActionJustPressed("pause"))
+                _engine.SetPaused(!_engine.IsPaused);
+            if (context.Actions.WasActionJustPressed("restart"))
+            {
+                ResetLiveRun(context);
+                return;
+            }
+        }
+        if (_engine.IsPaused || _engine.Tick >= _engine.Document.TotalTicks) return;
+
+        string? manualAction = _pendingActions.Count > 0 ? _pendingActions.Dequeue() : null;
+        if (manualAction is null && _interactiveMode && context is not null)
+        {
+            foreach (BehaviorActionRule act in _engine.Document.Actions)
+            {
+                if (context.Actions.WasActionJustPressed(act.Id))
+                {
+                    manualAction = act.Id;
+                    break;
+                }
+            }
+        }
+
+        long allocBefore = _workloadReportPath is not null ? GC.GetAllocatedBytesForCurrentThread() : 0L;
+        long tsBefore = _workloadReportPath is not null ? Stopwatch.GetTimestamp() : 0L;
+        _engine.StepTick(manualAction);
+        double tickMs = _workloadReportPath is not null ? (Stopwatch.GetTimestamp() - tsBefore) * 1000.0 / Stopwatch.Frequency : 0.0;
+        long allocDelta = _workloadReportPath is not null ? Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - allocBefore) : 0L;
+
+        ulong t = _engine.Tick;
+        if (t % _engine.Document.CheckpointIntervalTicks == 0UL || t == _engine.Document.TotalTicks)
+            _checkpoints.Add(_engine.CaptureCheckpoint());
+
+        if (context is not null)
+        {
+            SyncVisualFeedback(context);
+            SyncActorInstances(context);
+        }
+
+        if (_workloadReportPath is not null && ShouldSampleWorkloadTick(t, _engine.Document.TotalTicks))
+        {
+            int boundCount = context is not null ? _liveActorEntities.Count : (_defaultActorTemplate.HasValue ? _engine.GetActiveActorCount() : 0);
+            int submitted = context is not null ? (int)context.Diagnostics.LastFrameStats.SubmittedDrawItems : boundCount;
+            _workloadSamples.Add(_engine.CaptureWorkloadSample(_activeCamera, _viewportW, _viewportH, boundCount, submitted, tickMs, allocDelta));
+        }
+
+        if (t == _engine.Document.TotalTicks)
+            FinalizeSummaryAndTrace();
+    }
+
+    public void OnUpdate(IGameContext context, float deltaTime)
+    {
+        if (_engine is null || context is null) return;
+        _updateCalls++;
+        DrawLiveHud(context);
+
+        if (_updateCalls > 1 && _captureRequests.Count > 0)
+        {
+            List<ulong>? done = null;
+            foreach (var kv in _captureRequests)
+            {
+                if (_engine.Tick < kv.Key) continue;
+                string? dir = Path.GetDirectoryName(Path.GetFullPath(kv.Value));
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                context.Diagnostics.CaptureFramePng(kv.Value);
+                (done ??= new List<ulong>()).Add(kv.Key);
+            }
+            if (done is not null)
+            {
+                foreach (ulong k in done) _captureRequests.Remove(k);
+            }
+        }
+
+        if (_exitOnComplete && _engine.Tick >= _engine.Document.TotalTicks && _captureRequests.Count == 0 && _updateCalls > 1)
+            context.RequestExit();
+    }
+
+    public void OnShutdown(IGameContext context)
+    {
+        if (_engine is not null && LastSummary is null)
+            FinalizeSummaryAndTrace();
+        _pendingActions.Clear();
+        _baseTransforms.Clear();
+        _liveActorEntities.Clear();
+        _freeActorPool.Clear();
+        _engine = null;
+    }
+
+    public void RunHeadlessToCompletion()
+    {
+        OnStart(null!);
+        float fixedDt = 1.0f / {{m.Name}}Simulation.TickRateHz;
+        ulong total = _engine!.Document.TotalTicks;
+        for (ulong i = 0UL; i < total; ++i)
+            OnFixedTick(null!, fixedDt);
+        OnShutdown(null!);
+    }
+
+    private void ResetLiveRun(IGameContext context)
+    {
+        _engine!.Reset();
+        _checkpoints.Clear();
+        _workloadSamples.Clear();
+        _pendingActions.Clear();
+        _traceWritten = false;
+        LastSummary = null;
+        foreach (var kv in _liveActorEntities)
+        {
+            context.Commands.SetActive(kv.Value.Guid, false);
+            if (!_freeActorPool.TryGetValue(kv.Value.Key, out Stack<EntityGuid>? stack))
+            {
+                stack = new Stack<EntityGuid>();
+                _freeActorPool[kv.Value.Key] = stack;
+            }
+            stack.Push(kv.Value.Guid);
+        }
+        _liveActorEntities.Clear();
+    }
+
+    private void SyncActorInstances(IGameContext context)
+    {
+        if (_engine is null || !_defaultActorTemplate.HasValue) return;
+        IReadOnlyList<BehaviorActor> actors = _engine.Actors;
+        int batchCount = 0;
+
+        for (int i = 0; i < actors.Count; ++i)
+        {
+            BehaviorActor a = actors[i];
+            if (a.Active)
+            {
+                var tr = new TransformData
+                {
+                    Position = new Vector3((float)a.X, (float)a.Y, (float)a.Z),
+                    EulerAnglesRadians = Vector3.Zero,
+                    Scale = Vector3.One,
+                };
+                if (_liveActorEntities.TryGetValue(i, out var slot))
+                {
+                    if (!slot.Ready)
+                        _liveActorEntities[i] = (slot.Guid, slot.Key, true);
+                    AppendBatchTransform(slot.Guid, tr, ref batchCount);
+                }
+                else
+                {
+                    string presKey = ResolveActorPresentationKey(a.Kind);
+                    (AssetGuid Mesh, AssetGuid Material) tpl = _actorTemplates.TryGetValue(presKey, out var found) ? found : _defaultActorTemplate.Value;
+                    if (_freeActorPool.TryGetValue(presKey, out Stack<EntityGuid>? stack) && stack.Count > 0)
+                    {
+                        EntityGuid reused = stack.Pop();
+                        context.Commands.SetActive(reused, true);
+                        _liveActorEntities[i] = (reused, presKey, true);
+                        AppendBatchTransform(reused, tr, ref batchCount);
+                    }
+                    else
+                    {
+                        EntityGuid spawned = context.Commands.Spawn(tr, tpl.Mesh, tpl.Material, active: true);
+                        _liveActorEntities[i] = (spawned, presKey, false);
+                    }
+                }
+            }
+            else if (_liveActorEntities.TryGetValue(i, out var dead))
+            {
+                context.Commands.SetActive(dead.Guid, false);
+                if (!_freeActorPool.TryGetValue(dead.Key, out Stack<EntityGuid>? stack))
+                {
+                    stack = new Stack<EntityGuid>();
+                    _freeActorPool[dead.Key] = stack;
+                }
+                stack.Push(dead.Guid);
+                _liveActorEntities.Remove(i);
+            }
+        }
+
+        if (batchCount > 0)
+            context.World.SetTransforms(_batchGuids.AsSpan(0, batchCount), _batchTransforms.AsSpan(0, batchCount));
+    }
+
+    private void AppendBatchTransform(EntityGuid guid, TransformData tr, ref int count)
+    {
+        if (count >= _batchGuids.Length)
+        {
+            int next = _batchGuids.Length * 2;
+            Array.Resize(ref _batchGuids, next);
+            Array.Resize(ref _batchTransforms, next);
+        }
+        _batchGuids[count] = guid;
+        _batchTransforms[count] = tr;
+        count++;
+    }
+
+    private string ResolveActorPresentationKey(string kind)
+    {
+        if (_engine?.Document.ActorTypes is not null
+            && _engine.Document.ActorTypes.TryGetValue(kind, out BehaviorActorTypeDef? def)
+            && !string.IsNullOrEmpty(def.PresentationKey))
+            return def.PresentationKey!;
+        return kind;
+    }
+
+    private static bool ShouldSampleWorkloadTick(ulong tick, ulong totalTicks) =>
+        tick == 1UL || tick == 250UL || tick == 301UL || tick == 600UL || tick == 900UL || tick == totalTicks || tick % 10UL == 0UL;
+
+    private void SyncVisualFeedback(IGameContext context)
+    {
+        if (_engine is null || _baseTransforms.Count == 0) return;
+        int activeActors = _engine.GetActiveActorCount();
+        float pulse = activeActors > 0 ? 0.12f * MathF.Sin((float)_engine.Tick * 0.25f) : 0.0f;
+        foreach (var kv in _baseTransforms)
+        {
+            TransformData tr = kv.Value with { Position = new Vector3(kv.Value.Position.X, kv.Value.Position.Y + pulse, kv.Value.Position.Z) };
+            context.World.SetTransform(kv.Key, tr);
+        }
+    }
+
+    private void DrawLiveHud(IGameContext context)
+    {
+        if (_engine is null) return;
+        IHudView hud = context.Hud;
+        hud.Clear();
+        long integrity = _engine.Variables.TryGetValue("integrity", out long iv) ? iv : 100L;
+        string state = _engine.IsPaused ? "PAUSED"
+            : integrity <= 0L ? "DEFEAT"
+            : _engine.Tick >= _engine.Document.TotalTicks ? "VICTORY"
+            : "PLAYING";
+        int active = _engine.GetActiveActorCount();
+        string header = $"{{m.Name}} [{_policy}] {state} T={_engine.Tick}/{_engine.Document.TotalTicks} ACT={active}";
+        var parts = new List<string>(6);
+        IReadOnlyList<string>? counters = _engine.Document.Presentation?.HudCounters;
+        if (counters is { Count: > 0 })
+        {
+            for (int i = 0; i < counters.Count; ++i)
+            {
+                string c = counters[i];
+                long v = _engine.Variables.TryGetValue(c, out long cv) ? cv : 0L;
+                parts.Add($"{c.ToUpperInvariant()}={v}");
+            }
+        }
+        else
+        {
+            long score = _engine.Variables.TryGetValue("score", out long sv) ? sv : 0L;
+            long cleared = _engine.Variables.TryGetValue("cleared", out long cv) ? cv : 0L;
+            long breached = _engine.Variables.TryGetValue("breached", out long bv) ? bv : 0L;
+            parts.Add($"SCORE={score}");
+            parts.Add($"CLEARED={cleared}");
+            parts.Add($"BREACHED={breached}");
+        }
+        string counterLine = string.Join(" ", parts);
+        float boxW = MathF.Max(640f, 48f + MathF.Max(header.Length * 12.8f, counterLine.Length * 12.0f));
+        hud.DrawRect(16f, 16f, boxW, 82f, HudColor.PanelDark);
+        hud.DrawOutline(16f, 16f, boxW, 82f, 2f, HudColor.AccentCyan);
+        hud.DrawText(28f, 26f, header, HudColor.White, 1.5f);
+        hud.DrawText(28f, 58f, counterLine, HudColor.AccentGold, 1.4f);
+    }
+
+    private void FinalizeSummaryAndTrace()
+    {
+        if (_engine is null || _resolvedProjectRoot is null) return;
+        if (_workloadReportPath is not null)
+        {
+            BehaviorIrEngine.WriteWorkloadReport(
+                _workloadReportPath, {{m.Name}}Simulation.PrototypeName, _workloadName, _policy, _viewportW, _viewportH, _workloadSamples);
+        }
+        if (!_traceWritten && !string.IsNullOrWhiteSpace(_traceOutPath))
+        {
+            LastSummary = BehaviorIrEngine.WriteTraceFromCheckpoints(
+                _resolvedProjectRoot,
+                {{m.Name}}Simulation.PrototypeName,
+                {{m.Name}}Simulation.EntrySceneRelativePath,
+                {{m.Name}}Simulation.BehaviorIrRelativePath,
+                _policy,
+                _engine.Document,
+                _checkpoints,
+                _engine.Variables,
+                _traceOutPath!,
+                _seed,
+                _engine.TickDigests,
+                _executionSource);
+            _traceWritten = true;
+            return;
+        }
+        LastSummary = new BehaviorIrRunSummary(
+            _policy,
+            _engine.RollingDigest,
+            _engine.Tick,
+            new Dictionary<string, long>(_engine.Variables, StringComparer.Ordinal));
+    }
+
+    private static string ResolveProjectRoot(string? explicitRoot)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitRoot))
+        {
+            string full = Path.GetFullPath(explicitRoot);
+            if (!Directory.Exists(full)) throw new DirectoryNotFoundException($"Project root not found: '{full}'.");
+            return full;
+        }
+        foreach (string start in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
+        {
+            DirectoryInfo? dir = new(start);
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "gameplay", "behavior", "behavior_ir.json")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+        }
+        throw new FileNotFoundException("Unable to locate 'gameplay/behavior/behavior_ir.json' from project root or working directory.");
+    }
+}
+""";
+    }
+
+    private static string BuildBehaviorIrV2LauncherProgramCs(PrototypeManifest m, string entrySceneRel) => $$"""
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using Atlantis.Engine;
+using Atlantis.Gameplay;
+using Atlantis.Rules.Core;
+using {{m.Name}}.GameLogic;
+
+namespace {{m.Name}}.Launcher;
+
+// Standalone zero-Authoring v2 launcher driving live GameHost or offline --headless-run with workload/input flags (Spec 0376).
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        bool headlessRun = false;
+        bool exitOnComplete = false;
+        string policy = "NoOp";
+        string? traceOut = null;
+        string? projectRoot = FindProjectRoot();
+        string? executionSourceOverride = null;
+        string? scheduleOverride = null;
+        string? inputStreamPath = null;
+        string? workloadReportPath = null;
+        string? workloadName = null;
+        ulong seed = {{m.Name}}Simulation.DefaultSeed;
+        var captures = new Dictionary<ulong, string>();
+
+        var hostOpts = new GameHostOptions
+        {
+            ApplicationName = "{{m.Name}}",
+            SdkRoot = Environment.GetEnvironmentVariable("ATLANTIS_SDK_ROOT"),
+            FixedDeltaTime = 1.0f / {{m.Name}}Simulation.TickRateHz,
+            ComponentBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry(),
+            InputActions = {{m.Name}}Module.CreateDefaultInputActions(),
+        };
+
+        for (int i = 0; i < args.Length; ++i)
+        {
+            string a = args[i];
+            if (a == "--headless-run") headlessRun = true;
+            else if (a == "--headless") hostOpts.Headless = true;
+            else if (a == "--headless-size" && i + 1 < args.Length && TryParseSize(args[++i], out uint hw, out uint hh))
+            {
+                hostOpts.HeadlessWidth = hw;
+                hostOpts.HeadlessHeight = hh;
+            }
+            else if (a == "--exit-on-complete") exitOnComplete = true;
+            else if (a == "--capture-frame" && i + 1 < args.Length && TryParseCaptureSpec(args[++i], out ulong cTick, out string cPath))
+                captures[cTick] = cPath;
+            else if (a == "--policy" && i + 1 < args.Length) policy = args[++i];
+            else if (a == "--trace-out" && i + 1 < args.Length) traceOut = args[++i];
+            else if (a == "--execution-source" && i + 1 < args.Length) executionSourceOverride = args[++i];
+            else if (a == "--schedule" && i + 1 < args.Length) scheduleOverride = args[++i];
+            else if (a == "--workload" && i + 1 < args.Length) workloadName = args[++i];
+            else if (a == "--input-stream" && i + 1 < args.Length) inputStreamPath = args[++i];
+            else if (a == "--workload-report" && i + 1 < args.Length) workloadReportPath = args[++i];
+            else if (a == "--project-root" && i + 1 < args.Length) projectRoot = args[++i];
+            else if (a == "--seed" && i + 1 < args.Length && ulong.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong s)) seed = s;
+            else if (a == "--catalog" && i + 1 < args.Length) hostOpts.CatalogPath = args[++i];
+            else if (a == "--scene-guid" && i + 1 < args.Length && AssetGuid.TryParse(args[++i], out AssetGuid sg)) hostOpts.SceneGuid = sg;
+            else if (a == "--sdk-root" && i + 1 < args.Length) hostOpts.SdkRoot = args[++i];
+            else if (a == "--shader-manifest" && i + 1 < args.Length) hostOpts.ShaderManifestPath = args[++i];
+            else if (a == "--replay" && i + 1 < args.Length) hostOpts.PlaybackReplayPath = args[++i];
+            else if (a == "--timing-json" && i + 1 < args.Length) hostOpts.TimingReportPath = args[++i];
+            else if (a == "--max-frames" && i + 1 < args.Length && int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int mf)) hostOpts.MaxFrames = mf;
+            else if (a == "--no-validation") hostOpts.EnableValidationLayers = false;
+            else
+            {
+                Console.Error.WriteLine($"Unknown or incomplete option: '{a}'");
+                return GameHost.ExitInitOrConfigError;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot))
+        {
+            Console.Error.WriteLine("[{{m.Name}}] Project root containing atlantis.project.json not found.");
+            return GameHost.ExitInitOrConfigError;
+        }
+        if (string.IsNullOrWhiteSpace(scheduleOverride) && !string.IsNullOrWhiteSpace(workloadName))
+        {
+            string candidate = Path.Combine(projectRoot, "gameplay", "schedules", $"{workloadName}.schedule.json");
+            if (!File.Exists(candidate))
+            {
+                Console.Error.WriteLine($"[{{m.Name}}] Workload schedule not found: '{candidate}'.");
+                return GameHost.ExitInitOrConfigError;
+            }
+            scheduleOverride = candidate;
+        }
+
+        int vpW = (int)(hostOpts.HeadlessWidth > 0 ? hostOpts.HeadlessWidth : 1280u);
+        int vpH = (int)(hostOpts.HeadlessHeight > 0 ? hostOpts.HeadlessHeight : 720u);
+
+        if (headlessRun)
+        {
+            try
+            {
+                if (string.Equals(policy, "all", StringComparison.OrdinalIgnoreCase))
+                {
+                    string outDir = traceOut ?? Path.Combine(projectRoot, ".atlantis", "headless_traces");
+                    IReadOnlyList<BehaviorIrRunSummary> runs = {{m.Name}}Simulation.RunAllPoliciesAndWriteTraces(projectRoot, outDir, seed);
+                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "{{m.Name}}", runs }));
+                }
+                else
+                {
+                    var mod = new {{m.Name}}Module(
+                        projectRoot, policy, traceOut, seed, executionSourceOverride ?? "offline_module",
+                        false, null, scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH);
+                    mod.RunHeadlessToCompletion();
+                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "{{m.Name}}", summary = mod.LastSummary }));
+                }
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[{{m.Name}}] Headless run failed: {ex.Message}");
+                return 1;
+            }
+        }
+
+        LoadHostDefaults(projectRoot, hostOpts);
+        string execSource = executionSourceOverride ?? (hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed");
+        var liveMod = new {{m.Name}}Module(
+            projectRoot, policy, traceOut, seed, execSource, exitOnComplete, captures,
+            scheduleOverride, inputStreamPath, workloadReportPath, workloadName, vpW, vpH);
+        return GameHost.Run(liveMod, hostOpts);
+    }
+
+    private static void LoadHostDefaults(string projectRoot, GameHostOptions opts)
+    {
+        string projJson = Path.Combine(projectRoot, "atlantis.project.json");
+        if (File.Exists(projJson))
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(projJson));
+            if (opts.SceneGuid == default && doc.RootElement.TryGetProperty("entrySceneGuid", out JsonElement sgEl) && AssetGuid.TryParse(sgEl.GetString(), out AssetGuid sg))
+                opts.SceneGuid = sg;
+        }
+        if (string.IsNullOrWhiteSpace(opts.CatalogPath))
+        {
+            string pkgCat = Path.Combine(projectRoot, "cooked", "asset_catalog.txt");
+            string devCat = Path.Combine(projectRoot, ".atlantis", "cooked", "asset_catalog.txt");
+            opts.CatalogPath = File.Exists(pkgCat) ? pkgCat : devCat;
+        }
+        if (string.IsNullOrWhiteSpace(opts.ComponentsManifestPath))
+        {
+            string pkgComp = Path.Combine(projectRoot, "cooked", "scene_components_manifest.json");
+            string devComp = Path.Combine(projectRoot, ".atlantis", "cooked", "scene_components_manifest.json");
+            if (File.Exists(pkgComp)) opts.ComponentsManifestPath = pkgComp;
+            else if (File.Exists(devComp)) opts.ComponentsManifestPath = devComp;
+        }
+        string localShaderManifest = Path.Combine(projectRoot, "shaders", "shader_manifest.json");
+        if (string.IsNullOrWhiteSpace(opts.ShaderManifestPath) && File.Exists(localShaderManifest))
+            opts.ShaderManifestPath = localShaderManifest;
+        if (string.IsNullOrWhiteSpace(opts.SdkRoot) && File.Exists(localShaderManifest))
+            opts.SdkRoot = projectRoot;
+        string envArt = Path.Combine(projectRoot, "assets", "default_environment.aenv");
+        string envMeta = Path.Combine(projectRoot, "assets", "default_environment.aenv.meta");
+        if (string.IsNullOrWhiteSpace(opts.DefaultEnvironmentPath) && File.Exists(envArt) && File.Exists(envMeta))
+        {
+            opts.DefaultEnvironmentPath = envArt;
+            opts.DefaultEnvironmentMetaPath = envMeta;
+        }
+    }
+
+    private static bool TryParseSize(string text, out uint w, out uint h)
+    {
+        w = 0; h = 0;
+        int sep = text.IndexOf('x');
+        if (sep <= 0) sep = text.IndexOf('X');
+        if (sep <= 0 || sep + 1 >= text.Length) return false;
+        return uint.TryParse(text[..sep], NumberStyles.Integer, CultureInfo.InvariantCulture, out w)
+            && uint.TryParse(text[(sep + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out h);
+    }
+
+    private static bool TryParseCaptureSpec(string text, out ulong tick, out string outPath)
+    {
+        tick = 0; outPath = "";
+        int sep = text.IndexOf(':');
+        if (sep <= 0 || sep + 1 >= text.Length) return false;
+        if (!ulong.TryParse(text[..sep], NumberStyles.Integer, CultureInfo.InvariantCulture, out tick)) return false;
+        outPath = text[(sep + 1)..];
+        return !string.IsNullOrWhiteSpace(outPath);
+    }
+
+    private static string? FindProjectRoot()
+    {
+        foreach (string start in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
+        {
+            DirectoryInfo? dir = new(start);
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "atlantis.project.json"))
+                    && File.Exists(Path.Combine(dir.FullName, "{{entrySceneRel}}".Replace('/', Path.DirectorySeparatorChar))))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+        }
+        return null;
+    }
+}
+""";
+
     private static string BuildPathAGeneratedCs(PrototypeManifest m, string entrySceneRel) => $$"""
 // Auto-generated by Atlantis.PrototypeBridge; do not edit manually (re-imports refresh Generated/ while preserving custom GameLogic/*.cs).
 using Atlantis.Engine;
@@ -1338,4 +2097,5 @@ public static class Program
     }
 }
 """;
+
 }

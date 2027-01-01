@@ -1,0 +1,99 @@
+{
+  "schema": "atlantis.rules.protection/1",
+  "policyVersion": 1,
+  "sceneGuid": "37600000-0000-4000-8000-000000000001",
+  "protectedEntities": [
+    {
+      "entityGuid": "37600000-0000-4000-8000-000000000201",
+      "label": "harbor_core",
+      "locks": [
+        "transform",
+        "components",
+        "delete",
+        "ancestors"
+      ],
+      "expectedWorldPosition": [
+        -16,
+        1.8,
+        0
+      ]
+    },
+    {
+      "entityGuid": "37600000-0000-4000-8000-000000000202",
+      "label": "pier_beacon",
+      "locks": [
+        "transform",
+        "components",
+        "delete",
+        "ancestors"
+      ],
+      "expectedWorldPosition": [
+        -15.5,
+        1.4,
+        4.8
+      ]
+    },
+    {
+      "entityGuid": "37600000-0000-4000-8000-000000000203",
+      "label": "sentry_north",
+      "locks": [
+        "transform",
+        "components",
+        "delete",
+        "ancestors"
+      ],
+      "expectedWorldPosition": [
+        -13.5,
+        1.1,
+        -5.5
+      ]
+    },
+    {
+      "entityGuid": "37600000-0000-4000-8000-000000000204",
+      "label": "sentry_south",
+      "locks": [
+        "transform",
+        "components",
+        "delete",
+        "ancestors"
+      ],
+      "expectedWorldPosition": [
+        -13.5,
+        1.1,
+        5.5
+      ]
+    }
+  ],
+  "writableEntities": [
+    {
+      "entityGuid": "37600000-0000-4000-8000-000000000301",
+      "label": "barrage_node_north",
+      "allowedFields": [
+        "position",
+        "rotation",
+        "scale"
+      ]
+    },
+    {
+      "entityGuid": "37600000-0000-4000-8000-000000000302",
+      "label": "barrage_node_south",
+      "allowedFields": [
+        "position",
+        "rotation",
+        "scale"
+      ]
+    }
+  ],
+  "protectedGroupIds": [
+    "phase_1"
+  ],
+  "editableScheduleWindow": {
+    "groupId": "phase_2",
+    "startTick": 600,
+    "endTick": 1500,
+    "allowedItemFields": [
+      "atTick",
+      "subGroupId"
+    ]
+  }
+}

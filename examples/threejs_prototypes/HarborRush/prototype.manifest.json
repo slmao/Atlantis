@@ -1,0 +1,101 @@
+{
+  "schema": "atlantis.threejs_prototype/1",
+  "name": "HarborRush",
+  "tickRateHz": 60,
+  "totalTicks": 1800,
+  "scene": {
+    "gltfPath": "assets/harborrush.gltf",
+    "entrySceneGuid": "37600000-0000-4000-8000-000000000001",
+    "activeCameraNode": "main_camera"
+  },
+  "entityBindings": [
+    {
+      "nodeName": "barge_template",
+      "entityGuid": "37600000-0000-4000-8000-000000000502",
+      "role": "marker"
+    },
+    {
+      "nodeName": "barrage_node_north",
+      "entityGuid": "37600000-0000-4000-8000-000000000301",
+      "role": "writable"
+    },
+    {
+      "nodeName": "barrage_node_south",
+      "entityGuid": "37600000-0000-4000-8000-000000000302",
+      "role": "writable"
+    },
+    {
+      "nodeName": "breach_zone",
+      "entityGuid": "37600000-0000-4000-8000-000000000401",
+      "role": "marker"
+    },
+    {
+      "nodeName": "channel_bonus_buoy",
+      "entityGuid": "37600000-0000-4000-8000-000000000402",
+      "role": "marker"
+    },
+    {
+      "nodeName": "defense_pier_root",
+      "entityGuid": "37600000-0000-4000-8000-000000000105",
+      "role": "marker"
+    },
+    {
+      "nodeName": "harbor_core",
+      "entityGuid": "37600000-0000-4000-8000-000000000201",
+      "role": "protected"
+    },
+    {
+      "nodeName": "main_camera",
+      "entityGuid": "37600000-0000-4000-8000-000000000102",
+      "role": "camera"
+    },
+    {
+      "nodeName": "pier_beacon",
+      "entityGuid": "37600000-0000-4000-8000-000000000202",
+      "role": "protected"
+    },
+    {
+      "nodeName": "sentry_north",
+      "entityGuid": "37600000-0000-4000-8000-000000000203",
+      "role": "protected"
+    },
+    {
+      "nodeName": "sentry_south",
+      "entityGuid": "37600000-0000-4000-8000-000000000204",
+      "role": "protected"
+    },
+    {
+      "nodeName": "skiff_template",
+      "entityGuid": "37600000-0000-4000-8000-000000000501",
+      "role": "marker"
+    },
+    {
+      "nodeName": "sun_light",
+      "entityGuid": "37600000-0000-4000-8000-000000000101",
+      "role": "light"
+    }
+  ],
+  "rules": {
+    "schedulePath": "gameplay/schedules/baseline.schedule.json",
+    "protectionPath": "gameplay/protection/baseline.protection.json"
+  },
+  "policies": [
+    "BarrageNorth",
+    "BarrageSouth",
+    "NoOp",
+    "SweepAlt"
+  ],
+  "goldenTraceDir": "golden_traces",
+  "simulationEntry": null,
+  "behaviorIr": "gameplay/behavior/behavior_ir.json",
+  "presentation": "gameplay/presentation/presentation.json",
+  "inputMap": "gameplay/input/input_map.json",
+  "workloads": {
+    "hr_1k": "gameplay/schedules/hr_1k.schedule.json",
+    "hr_3k": "gameplay/schedules/hr_3k.schedule.json"
+  },
+  "inputStreams": {
+    "human_kbm": "gameplay/inputs/human_kbm.input.json",
+    "human_touch": "gameplay/inputs/human_touch.input.json"
+  }
+}

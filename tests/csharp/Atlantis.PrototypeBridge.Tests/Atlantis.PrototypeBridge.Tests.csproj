@@ -17,6 +17,7 @@
     <ProjectReference Include="../../../src/csharp/Atlantis.PrototypeBridge/Atlantis.PrototypeBridge.csproj" />
     <ProjectReference Include="../../../examples/csharp/BeaconRelay/src/GameLogic/BeaconRelay.GameLogic.csproj" />
     <ProjectReference Include="../../../examples/csharp/PulseCorridor/src/GameLogic/PulseCorridor.GameLogic.csproj" />
+    <ProjectReference Include="../../../examples/csharp/HarborRush/src/GameLogic/HarborRush.GameLogic.csproj" />
   </ItemGroup>
 
 </Project>

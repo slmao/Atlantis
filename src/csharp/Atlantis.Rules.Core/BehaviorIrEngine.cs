@@ -43,6 +43,24 @@ public sealed record BehaviorIrRunSummary(
     ulong TotalTicks,
     IReadOnlyDictionary<string, long> FinalVariables);
 
+public sealed record SceneCameraInfo(
+    Matrix4x4 WorldMatrix,
+    float FovYRad,
+    float NearZ,
+    float FarZ);
+
+public sealed record BehaviorWorkloadSample(
+    ulong Tick,
+    int LogicalActive,
+    int SceneBound,
+    int FrustumVisible,
+    int SubmittedInstances,
+    double MinProjectedAreaPx,
+    double MaxProjectedAreaPx,
+    int OccludedSampleCount,
+    double TickMs,
+    long GcAllocatedBytes);
+
 // Deterministic runtime-safe executor for atlantis.behavior_ir/1 with per-tick rolling digest & 4x4 affine scene eval (Spec 0368 / Spec 0372).
 public sealed class BehaviorIrEngine
 {
@@ -159,6 +177,208 @@ public sealed class BehaviorIrEngine
     }
 
     public void SetPaused(bool paused) => _paused = paused;
+
+    // Resets simulation deterministically back to tick 0 for clean Start/Pause/Restart workflows (Spec 0376 R2/R3).
+    public void Reset()
+    {
+        Tick = 0UL;
+        _rngState = _ir.Rng?.Seed ?? 0UL;
+        foreach (var kv in _ir.Variables) _vars[kv.Key] = kv.Value.Initial;
+        foreach (BehaviorActionRule a in _ir.Actions) _actionNextReady[a.Id] = a.InitialDelayTicks;
+        _actors.Clear();
+        _firedOneShotZones.Clear();
+        _tickDigests.Clear();
+        _inputCursor = 0;
+        _policyCursor = 0;
+        _paused = false;
+        _rollingDigest = new('0', 64);
+        _lastTickDigest = new('0', 16);
+    }
+
+    public int GetActiveActorCount()
+    {
+        int count = 0;
+        for (int i = 0; i < _actors.Count; ++i)
+            if (_actors[i].Active) count++;
+        return count;
+    }
+
+    // Evaluates logical active actors against active camera frustum & screen coverage for atlantis.workload_telemetry/1 (Spec 0376 R3).
+    public BehaviorWorkloadSample CaptureWorkloadSample(
+        SceneCameraInfo? camera,
+        int viewportWidth,
+        int viewportHeight,
+        int sceneBoundCount,
+        int submittedInstances,
+        double tickMs,
+        long gcAllocatedBytes,
+        float actorBoundingRadius = 0.45f)
+    {
+        int logicalActive = 0, frustumVisible = 0, occluded = 0;
+        double minArea = double.PositiveInfinity, maxArea = 0.0;
+        Matrix4x4 viewMat = Matrix4x4.Identity;
+        double tanHalfFov = 0.5, aspect = viewportHeight > 0 ? (double)viewportWidth / viewportHeight : 16.0 / 9.0, focalPx = 400.0;
+        float nearZ = 0.1f, farZ = 200.0f;
+        bool hasCam = camera is not null && Matrix4x4.Invert(camera.WorldMatrix, out viewMat);
+        if (hasCam)
+        {
+            tanHalfFov = Math.Tan(camera!.FovYRad * 0.5);
+            focalPx = (viewportHeight * 0.5) / Math.Max(1e-5, tanHalfFov);
+            nearZ = camera.NearZ;
+            farZ = camera.FarZ;
+        }
+        var screenCells = hasCam ? new HashSet<long>() : null;
+
+        for (int i = 0; i < _actors.Count; ++i)
+        {
+            BehaviorActor a = _actors[i];
+            if (!a.Active) continue;
+            logicalActive++;
+            if (!hasCam) continue;
+            Vector3 vp = Vector3.Transform(new Vector3((float)a.X, (float)a.Y, (float)a.Z), viewMat);
+            double depth = -vp.Z;
+            if (depth < nearZ || depth > farZ) continue;
+            double ndcX = vp.X / (depth * tanHalfFov * aspect);
+            double ndcY = vp.Y / (depth * tanHalfFov);
+            if (Math.Abs(ndcX) > 1.0 || Math.Abs(ndcY) > 1.0) continue;
+            frustumVisible++;
+            double radiusPx = (actorBoundingRadius * focalPx) / depth;
+            double areaPx = Math.PI * radiusPx * radiusPx;
+            if (areaPx < minArea) minArea = areaPx;
+            if (areaPx > maxArea) maxArea = areaPx;
+            int cx = (int)Math.Floor((ndcX * 0.5 + 0.5) * viewportWidth / 4.0);
+            int cy = (int)Math.Floor((0.5 - ndcY * 0.5) * viewportHeight / 4.0);
+            if (!screenCells!.Add(((long)cx << 32) | (uint)cy)) occluded++;
+        }
+
+        if (frustumVisible == 0) minArea = 0.0;
+        return new BehaviorWorkloadSample(
+            Tick,
+            logicalActive,
+            sceneBoundCount,
+            frustumVisible,
+            submittedInstances,
+            Math.Round(minArea, 2),
+            Math.Round(maxArea, 2),
+            occluded,
+            Math.Round(tickMs, 4),
+            gcAllocatedBytes);
+    }
+
+    public static IReadOnlyList<BehaviorInputEvent> LoadInputStream(string path) =>
+        ParseInputStream(File.ReadAllBytes(path));
+
+    // Parses canonical {tick, sequence, actionId, value} streams (object envelope or bare array, Spec 0376 R2).
+    public static IReadOnlyList<BehaviorInputEvent> ParseInputStream(ReadOnlySpan<byte> utf8)
+    {
+        if (utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF) utf8 = utf8[3..];
+        using JsonDocument doc = JsonDocument.Parse(utf8.ToArray(), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+        JsonElement arr;
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            arr = doc.RootElement;
+        else if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("events", out JsonElement evEl) && evEl.ValueKind == JsonValueKind.Array)
+            arr = evEl;
+        else
+            throw new InvalidDataException("[BIR_INPUT] Input stream must be a JSON array or object with 'events' array.");
+
+        var list = new List<BehaviorInputEvent>(arr.GetArrayLength());
+        foreach (JsonElement item in arr.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("tick", out JsonElement tEl) || !tEl.TryGetUInt64(out ulong tick)
+                || !item.TryGetProperty("sequence", out JsonElement sEl) || !sEl.TryGetInt32(out int seq)
+                || !item.TryGetProperty("actionId", out JsonElement aEl) || aEl.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException("[BIR_INPUT] Each input event requires integer tick/sequence and string actionId.");
+            double val = item.TryGetProperty("value", out JsonElement vEl) && vEl.ValueKind == JsonValueKind.Number ? vEl.GetDouble() : 1.0;
+            list.Add(new BehaviorInputEvent(tick, seq, aEl.GetString()!, val));
+        }
+        return list;
+    }
+
+    public static void WriteWorkloadReport(
+        string outPath,
+        string prototypeName,
+        string workloadName,
+        string policy,
+        int viewportWidth,
+        int viewportHeight,
+        IReadOnlyList<BehaviorWorkloadSample> samples)
+    {
+        int peakLogical = 0, peakBound = 0, peakVisible = 0, peakSubmitted = 0;
+        for (int i = 0; i < samples.Count; ++i)
+        {
+            if (samples[i].LogicalActive > peakLogical) peakLogical = samples[i].LogicalActive;
+            if (samples[i].SceneBound > peakBound) peakBound = samples[i].SceneBound;
+            if (samples[i].FrustumVisible > peakVisible) peakVisible = samples[i].FrustumVisible;
+            if (samples[i].SubmittedInstances > peakSubmitted) peakSubmitted = samples[i].SubmittedInstances;
+        }
+        var doc = new
+        {
+            schema = "atlantis.workload_telemetry/1",
+            prototypeName,
+            workload = workloadName,
+            policy,
+            viewport = new[] { viewportWidth, viewportHeight },
+            peakLogicalActive = peakLogical,
+            peakSceneBound = peakBound,
+            peakFrustumVisible = peakVisible,
+            peakSubmittedInstances = peakSubmitted,
+            samples = samples.Select(static s => new
+            {
+                tick = s.Tick,
+                logicalActive = s.LogicalActive,
+                sceneBound = s.SceneBound,
+                frustumVisible = s.FrustumVisible,
+                submittedInstances = s.SubmittedInstances,
+                minProjectedAreaPx = s.MinProjectedAreaPx,
+                maxProjectedAreaPx = s.MaxProjectedAreaPx,
+                occludedSampleCount = s.OccludedSampleCount,
+                tickMs = s.TickMs,
+                gcAllocatedBytes = s.GcAllocatedBytes,
+            }).ToArray(),
+        };
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
+        File.WriteAllText(outPath, JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+    }
+
+    // Extracts renderable (meshGuid, materialGuid) bindings and active camera transform/projection from .scene.txt (Spec 0376 R2/R3).
+    public static (Dictionary<string, (string MeshGuid, string MaterialGuid)> RenderablesByGuid, SceneCameraInfo? ActiveCamera) LoadSceneMetadataFromSceneTxt(string scenePath)
+    {
+        var (_, worldMats) = LoadWorldTransformsFromSceneTxt(scenePath);
+        int activeCamId = -1;
+        var renderables = new Dictionary<string, (string MeshGuid, string MaterialGuid)>(StringComparer.Ordinal);
+        SceneCameraInfo? activeCam = null;
+        foreach (string rawLine in File.ReadAllLines(scenePath, Encoding.UTF8))
+        {
+            string line = rawLine.TrimStart('\uFEFF');
+            if (line.StartsWith("active_camera: ", StringComparison.Ordinal))
+            {
+                int.TryParse(line[15..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out activeCamId);
+                continue;
+            }
+            if (!line.StartsWith("node: ", StringComparison.Ordinal)) continue;
+            string[] toks = line[6..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            int nodeId = 0;
+            string guid = "", mesh = "", mat = "";
+            float fovY = 0f, nearZ = 0.5f, farZ = 120f;
+            for (int i = 0; i < toks.Length; ++i)
+            {
+                string t = toks[i];
+                if (t.StartsWith("node_id=", StringComparison.Ordinal)) nodeId = int.Parse(t[8..], CultureInfo.InvariantCulture);
+                else if (t.StartsWith("guid=", StringComparison.Ordinal)) guid = t[5..].ToLowerInvariant();
+                else if (t.StartsWith("mesh=", StringComparison.Ordinal)) mesh = t[5..].ToLowerInvariant();
+                else if (t.StartsWith("material=", StringComparison.Ordinal)) mat = t[9..].ToLowerInvariant();
+                else if (t.StartsWith("camera_fov_y=", StringComparison.Ordinal)) fovY = float.Parse(t[13..], CultureInfo.InvariantCulture);
+                else if (t.StartsWith("camera_near_z=", StringComparison.Ordinal)) nearZ = float.Parse(t[14..], CultureInfo.InvariantCulture);
+                else if (t.StartsWith("camera_far_z=", StringComparison.Ordinal)) farZ = float.Parse(t[13..], CultureInfo.InvariantCulture);
+            }
+            if (!string.IsNullOrEmpty(guid) && !string.IsNullOrEmpty(mesh) && !string.IsNullOrEmpty(mat))
+                renderables[guid] = (mesh, mat);
+            if (nodeId == activeCamId && fovY > 0f && worldMats.TryGetValue(guid, out Matrix4x4 camWorld))
+                activeCam = new SceneCameraInfo(camWorld, fovY, nearZ, farZ);
+        }
+        return (renderables, activeCam);
+    }
 
     // Canonicalizes discrete inputs by (Tick ASC, Sequence ASC), deduplicating identical (Tick, Sequence) keys (Spec 0375 R2).
     public void SetInputStream(IEnumerable<BehaviorInputEvent> events)
