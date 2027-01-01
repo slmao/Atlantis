@@ -532,8 +532,8 @@ if(ATLANTIS_CSHARP_ENABLED)
             --native-dir "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay"
             --pulse-prototype-dir "${CMAKE_SOURCE_DIR}/examples/threejs_prototypes/PulseCorridor"
             --pulse-native-dir "${CMAKE_SOURCE_DIR}/examples/csharp/PulseCorridor"
-            --beacon-launcher-dll "${atlantis_csharp_beacon_relay_launcher_DLL}"
-            --pulse-launcher-dll "${atlantis_csharp_pulse_corridor_launcher_DLL}"
+            --beacon-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/BeaconRelay.Launcher/BeaconRelay.dll"
+            --pulse-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/PulseCorridor.Launcher/PulseCorridor.dll"
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}")
   set_tests_properties("csharp: prototype-bridge" PROPERTIES LABELS csharp TIMEOUT 180)
 endif()

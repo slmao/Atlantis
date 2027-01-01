@@ -518,8 +518,8 @@ public static class Program
         manualMod.OnShutdown(null!);
 
         // Execute real compiled PulseCorridor.Launcher & BeaconRelay.Launcher executables.
-        Check(File.Exists(pulseLauncherDll), $"PB-14 PulseCorridor launcher missing: {pulseLauncherDll}");
-        Check(File.Exists(beaconLauncherDll), $"PB-14 BeaconRelay launcher missing: {beaconLauncherDll}");
+        Check(File.Exists(pulseLauncherDll) && new FileInfo(pulseLauncherDll).Length > 0, $"PB-14 PulseCorridor launcher missing or empty: {pulseLauncherDll}");
+        Check(File.Exists(beaconLauncherDll) && new FileInfo(beaconLauncherDll).Length > 0, $"PB-14 BeaconRelay launcher missing or empty: {beaconLauncherDll}");
 
         string pulseOutDir = Path.Combine(tmpRoot, "pb14_pulse_launcher_traces");
         var (rcP, outP) = RunDotnet(pulseLauncherDll, "--headless-run", "--policy", "all", "--trace-out", pulseOutDir, "--project-root", pulseNativeDir);
@@ -891,8 +891,9 @@ public static class Program
         foreach (string a in args) psi.ArgumentList.Add(a);
         using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start dotnet.");
         string stdout = p.StandardOutput.ReadToEnd();
+        string stderr = p.StandardError.ReadToEnd();
         p.WaitForExit(30_000);
-        return (p.ExitCode, stdout);
+        return (p.ExitCode, string.IsNullOrEmpty(stderr) ? stdout : (stdout + "\n" + stderr));
     }
 
     private static void MutateTraceJson(string path, Action<JsonObject> mutator)
