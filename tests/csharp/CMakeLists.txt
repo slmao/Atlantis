@@ -490,7 +490,7 @@ if(ATLANTIS_CSHARP_ENABLED)
             --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
   set_tests_properties("csharp: playtest-triage" PROPERTIES LABELS csharp TIMEOUT 180)
 
-  # Spec 0367 + Spec 0368 + Spec 0372 + Spec 0373 / ADR 0399 + ADR 0400 + ADR 0402 + ADR 0403 (Path A + Path B): GPU-free, Node-free prototype bridge, Launcher & Behavior IR suite (PB-01..PB-30).
+  # Spec 0367 + 0368 + 0372 + 0373 + 0375 / ADR 0399 + 0400 + 0402 + 0403 + 0405 (Path A + Path B + IR v2): GPU-free, Node-free prototype bridge, Launcher & Behavior IR suite (PB-01..PB-38).
   atlantis_add_dotnet_project(
     NAME atlantis_csharp_beacon_relay_launcher
     PROJECT "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay/src/Launcher/BeaconRelay.Launcher.csproj"

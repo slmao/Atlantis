@@ -13,6 +13,7 @@ namespace Atlantis.Rules.Core;
 public sealed class BehaviorActor
 {
     public required string ItemId { get; init; }
+    public string Kind { get; init; } = "default";
     public int Lane { get; init; }
     public double X { get; set; }
     public double Y { get; set; }
@@ -21,6 +22,7 @@ public sealed class BehaviorActor
     public int Reward { get; init; }
     public double VxPerTick { get; init; }
     public bool Active { get; set; }
+    public HashSet<string>? TriggeredZones { get; set; }
 }
 
 public sealed record BehaviorObservedSnapshot(
@@ -49,6 +51,9 @@ public sealed class BehaviorIrEngine
     private readonly BehaviorIrDocument _ir;
     private readonly RuleScheduleDocument _schedule;
     private readonly IReadOnlyDictionary<string, double[]> _worldPos;
+    private readonly IReadOnlyDictionary<string, Matrix4x4> _worldMatrices;
+    private readonly List<(BehaviorTriggerZone Zone, Matrix4x4 InvWorld)> _sortedActiveZones = new();
+    private readonly HashSet<string> _firedOneShotZones = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BehaviorActionRule> _actionsById;
     private readonly Dictionary<string, ulong> _actionNextReady;
     private readonly string[] _sortedVarNames;
@@ -61,13 +66,19 @@ public sealed class BehaviorIrEngine
     private readonly StringBuilder _stateBuf = new(256);
     private readonly StringBuilder _rollBuf = new(320);
     private readonly List<string> _tickDigests;
+    private readonly List<BehaviorInputEvent> _inputStream = new();
+    private int _inputCursor;
     private int _policyCursor;
+    private ulong _rngState;
+    private bool _paused;
     private string _rollingDigest = new('0', 64);
     private string _lastTickDigest = new('0', 16);
 
     public BehaviorIrDocument Document => _ir;
     public string Policy { get; }
     public ulong Tick { get; private set; }
+    public ulong RngState => _rngState;
+    public bool IsPaused => _paused;
     public string RollingDigest => _rollingDigest;
     public string LastTickDigest => _lastTickDigest;
     public IReadOnlyList<string> TickDigests => _tickDigests;
@@ -79,11 +90,13 @@ public sealed class BehaviorIrEngine
         RuleScheduleDocument schedule,
         IReadOnlyDictionary<string, double[]> entityWorldPositions,
         string policy,
-        bool interactiveMode = false)
+        bool interactiveMode = false,
+        IReadOnlyDictionary<string, Matrix4x4>? entityWorldMatrices = null)
     {
         _ir = document;
         _schedule = schedule;
         _worldPos = entityWorldPositions;
+        _worldMatrices = entityWorldMatrices ?? BuildTranslationMatrices(entityWorldPositions);
         Policy = policy;
 
         if (_ir.Policies.TryGetValue(policy, out BehaviorPolicyDriver? driver))
@@ -92,6 +105,8 @@ public sealed class BehaviorIrEngine
             _policyDriver = new BehaviorPolicyDriver("none");
         else
             throw new InvalidDataException($"[BIR_REF] Policy '{policy}' is not declared in Behavior IR.");
+
+        _rngState = _ir.Rng?.Seed ?? 0UL;
 
         _vars = new Dictionary<string, long>(_ir.Variables.Count, StringComparer.Ordinal);
         foreach (var kv in _ir.Variables)
@@ -121,66 +136,112 @@ public sealed class BehaviorIrEngine
         foreach (BehaviorObservedEntity obs in _ir.ObservedEntities)
             RequireWorldPos(obs.EntityGuid);
 
+        // Precompute inverse world matrices and canonical (priority DESC, zoneId ASC) order for v2 active trigger zones (Spec 0375 R2).
+        if (_ir.Version >= 2)
+        {
+            foreach (BehaviorTriggerZone tz in _ir.TriggerZones
+                .Where(static z => z.TriggerKind != "passive")
+                .OrderByDescending(static z => z.Priority)
+                .ThenBy(static z => z.ZoneId ?? z.EntityGuid, StringComparer.Ordinal))
+            {
+                RequireWorldPos(tz.EntityGuid);
+                if (!_worldMatrices.TryGetValue(tz.EntityGuid, out Matrix4x4 worldMat))
+                    throw new InvalidDataException($"[BIR_REF] Missing scene world matrix for triggerZone '{tz.ZoneId}'.");
+                if (MathF.Abs(worldMat.GetDeterminant()) < 1e-6f || !Matrix4x4.Invert(worldMat, out Matrix4x4 invWorld))
+                    throw new InvalidDataException($"[BIR_SINGULAR_TRANSFORM] Trigger zone '{tz.ZoneId}' ({tz.EntityGuid}) has singular world transform.");
+                _sortedActiveZones.Add((tz, invWorld));
+            }
+        }
+
         _actors = new List<BehaviorActor>(Math.Max(16, schedule.Items.Count));
         _tickDigests = new List<string>((int)Math.Min(document.TotalTicks, 65536UL));
         _spawnDeltaX = _ir.ActorSpawn.GoalX - _ir.ActorSpawn.SpawnX;
     }
 
+    public void SetPaused(bool paused) => _paused = paused;
+
+    // Canonicalizes discrete inputs by (Tick ASC, Sequence ASC), deduplicating identical (Tick, Sequence) keys (Spec 0375 R2).
+    public void SetInputStream(IEnumerable<BehaviorInputEvent> events)
+    {
+        _inputStream.Clear();
+        _inputCursor = 0;
+        var seen = new HashSet<(ulong Tick, int Seq)>();
+        foreach (BehaviorInputEvent ev in events.OrderBy(static e => e.Tick).ThenBy(static e => e.Sequence))
+        {
+            if (seen.Add((ev.Tick, ev.Sequence))) _inputStream.Add(ev);
+        }
+    }
+
+    // Cross-runtime xorshift64* PRNG (exact match with BigInt mask in TS behavior_ir_v2.ts).
+    public ulong NextRngU64()
+    {
+        if (_rngState == 0UL) throw new InvalidDataException("[BIR_RNG] Behavior IR does not configure an rng seed.");
+        ulong x = _rngState;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        _rngState = x;
+        return unchecked(x * 0x2545F4914F6CDD1DUL);
+    }
+
+    public int NextRngInt(int maxExclusive)
+    {
+        if (maxExclusive <= 0) throw new ArgumentOutOfRangeException(nameof(maxExclusive));
+        return (int)(NextRngU64() % (ulong)maxExclusive);
+    }
+
     public void StepTick(string? manualActionId = null)
     {
+        if (_paused) return;
         Tick++;
 
-        // 1. Scheduled actor spawn in document order.
+        // 1. Scheduled actor spawn in document order (applying optional v2 actorTypes scales).
         BehaviorActorSpawnRule spawn = _ir.ActorSpawn;
         for (int i = 0; i < _schedule.Items.Count; ++i)
         {
             RuleScheduleItem item = _schedule.Items[i];
             if (item.AtTick != Tick) continue;
             double z = item.Lane >= 0 && item.Lane < spawn.LaneZ.Count ? spawn.LaneZ[item.Lane] : 0.0;
-            double vx = _spawnDeltaX / Math.Max(1.0, (double)item.MaxDwellTicks);
+            double hpScale = 1.0, speedScale = 1.0, rewardScale = 1.0;
+            if (_ir.ActorTypes is not null && _ir.ActorTypes.TryGetValue(item.Kind, out BehaviorActorTypeDef? at))
+            {
+                hpScale = at.HpScale;
+                speedScale = at.SpeedScale;
+                rewardScale = at.RewardScale;
+            }
+            int hp = Math.Max(1, (int)Math.Round(item.MaxHp * hpScale, MidpointRounding.AwayFromZero));
+            int reward = Math.Max(0, (int)Math.Round(item.Reward * rewardScale, MidpointRounding.AwayFromZero));
+            double vx = (_spawnDeltaX / Math.Max(1.0, (double)item.MaxDwellTicks)) * speedScale;
             _actors.Add(new BehaviorActor
             {
                 ItemId = item.ItemId,
+                Kind = item.Kind,
                 Lane = item.Lane,
                 X = spawn.SpawnX,
                 Y = spawn.SpawnY,
                 Z = z,
-                Hp = item.MaxHp,
-                Reward = item.Reward,
+                Hp = hp,
+                Reward = reward,
                 VxPerTick = vx,
                 Active = true,
             });
             AddVar(spawn.OnSpawnIncrementVar, 1L);
         }
 
-        // 2. Policy or manual cooldown-gated action.
-        string? actionId = manualActionId ?? PickPolicyAction();
-        if (actionId is not null
-            && _actionsById.TryGetValue(actionId, out BehaviorActionRule? action)
-            && Tick >= _actionNextReady[actionId])
+        // 2. Canonical input stream (ordered by sequence) OR manual/policy cooldown-gated action.
+        bool consumedStream = false;
+        while (_inputCursor < _inputStream.Count && _inputStream[_inputCursor].Tick < Tick)
+            _inputCursor++;
+        while (_inputCursor < _inputStream.Count && _inputStream[_inputCursor].Tick == Tick)
         {
-            double[] pos = _worldPos[action.EntityGuid];
-            double radiusSq = action.Radius * action.Radius;
-            bool hitAny = false;
-            for (int i = 0; i < _actors.Count; ++i)
-            {
-                BehaviorActor a = _actors[i];
-                if (!a.Active) continue;
-                double dx = a.X - pos[0];
-                double dz = a.Z - pos[2];
-                if (dx * dx + dz * dz <= radiusSq)
-                {
-                    a.Hp -= action.Damage;
-                    hitAny = true;
-                }
-            }
-            if (hitAny)
-            {
-                _actionNextReady[actionId] = Tick + action.CooldownTicks;
-                if (action.IncrementVar is not null) AddVar(action.IncrementVar, 1L);
-                if (manualActionId is null && _policyDriver.Mode == "alternate")
-                    _policyCursor = (_policyCursor + 1) % _policyDriver.Actions!.Count;
-            }
+            BehaviorInputEvent ev = _inputStream[_inputCursor++];
+            consumedStream = true;
+            if (ev.Value > 0.0) TryExecuteAction(ev.ActionId, isPolicyDriven: false);
+        }
+        if (!consumedStream)
+        {
+            string? actionId = manualActionId ?? PickPolicyAction();
+            if (actionId is not null) TryExecuteAction(actionId, isPolicyDriven: manualActionId is null);
         }
 
         // 3. Periodic entity-anchored emitters.
@@ -191,7 +252,8 @@ public sealed class BehaviorIrEngine
             FireEmitter(emitter, _worldPos[emitter.EntityGuid], _emitterPreferredLanes[eIdx]);
         }
 
-        // 4. Kill, movement, and goal breach resolution.
+        // 4. Kill, movement, and goalX/enterZone settlement in canonical order (never double-counted).
+        bool useEnterZoneBreach = _ir.Version >= 2 && _ir.BreachMode == "enterZone";
         for (int i = 0; i < _actors.Count; ++i)
         {
             BehaviorActor a = _actors[i];
@@ -203,8 +265,39 @@ public sealed class BehaviorIrEngine
                 AddVar(spawn.OnClearAddRewardVar, a.Reward);
                 continue;
             }
+            double prevX = a.X, prevY = a.Y, prevZ = a.Z;
             a.X += a.VxPerTick;
-            bool breached = (_spawnDeltaX < 0.0 && a.X <= spawn.GoalX) || (_spawnDeltaX > 0.0 && a.X >= spawn.GoalX);
+
+            bool breached = false;
+            if (_sortedActiveZones.Count > 0)
+            {
+                bool breachZoneSettled = false;
+                for (int zi = 0; zi < _sortedActiveZones.Count; ++zi)
+                {
+                    var (zone, invWorld) = _sortedActiveZones[zi];
+                    string zid = zone.ZoneId ?? zone.EntityGuid;
+                    if (zone.OneShot && _firedOneShotZones.Contains(zid)) continue;
+                    if (zone.TriggerKind == "breach" && breachZoneSettled) continue;
+                    if (a.TriggeredZones is not null && a.TriggeredZones.Contains(zid)) continue;
+                    if (!SegmentIntersectsZoneLocalObb(zone, invWorld, prevX, prevY, prevZ, a.X, a.Y, a.Z)) continue;
+
+                    (a.TriggeredZones ??= new HashSet<string>(StringComparer.Ordinal)).Add(zid);
+                    if (zone.OneShot) _firedOneShotZones.Add(zid);
+                    if (zone.OnEnterIncrementVar is not null) AddVar(zone.OnEnterIncrementVar, 1L);
+                    if (zone.OnEnterAddVar is not null && zone.OnEnterDelta != 0L) AddVar(zone.OnEnterAddVar, zone.OnEnterDelta);
+
+                    if (zone.TriggerKind == "breach" && useEnterZoneBreach)
+                    {
+                        breachZoneSettled = true;
+                        breached = true;
+                        break;
+                    }
+                }
+            }
+            if (!useEnterZoneBreach)
+            {
+                breached = (_spawnDeltaX < 0.0 && a.X <= spawn.GoalX) || (_spawnDeltaX > 0.0 && a.X >= spawn.GoalX);
+            }
             if (breached)
             {
                 a.Active = false;
@@ -213,8 +306,36 @@ public sealed class BehaviorIrEngine
             }
         }
 
-        // 5. Fold full per-tick dynamic state (vars, cooldowns, cursor, active actors) into rolling SHA-256 (Spec 0372 R2 / B3).
+        // 5. Fold full per-tick dynamic state (vars, cooldowns, cursor, active actors, optional rng) into tick & rolling digests.
         AdvanceRollingDigest();
+    }
+
+    private void TryExecuteAction(string actionId, bool isPolicyDriven)
+    {
+        if (!_actionsById.TryGetValue(actionId, out BehaviorActionRule? action) || Tick < _actionNextReady[actionId])
+            return;
+        double[] pos = _worldPos[action.EntityGuid];
+        double radiusSq = action.Radius * action.Radius;
+        bool hitAny = false;
+        for (int i = 0; i < _actors.Count; ++i)
+        {
+            BehaviorActor a = _actors[i];
+            if (!a.Active) continue;
+            double dx = a.X - pos[0];
+            double dz = a.Z - pos[2];
+            if (dx * dx + dz * dz <= radiusSq)
+            {
+                a.Hp -= action.Damage;
+                hitAny = true;
+            }
+        }
+        if (hitAny)
+        {
+            _actionNextReady[actionId] = Tick + action.CooldownTicks;
+            if (action.IncrementVar is not null) AddVar(action.IncrementVar, 1L);
+            if (isPolicyDriven && _policyDriver.Mode == "alternate")
+                _policyCursor = (_policyCursor + 1) % _policyDriver.Actions!.Count;
+        }
     }
 
     public BehaviorIrCheckpoint CaptureCheckpoint()
@@ -334,9 +455,9 @@ public sealed class BehaviorIrEngine
 
         RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);
         BehaviorIrDocument ir = BehaviorIrCodec.Load(irPath);
-        Dictionary<string, double[]> worldPos = LoadWorldPositionsFromSceneTxt(scenePath);
+        var (worldPos, worldMats) = LoadWorldTransformsFromSceneTxt(scenePath);
 
-        var engine = new BehaviorIrEngine(ir, sched, worldPos, policy);
+        var engine = new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode: false, entityWorldMatrices: worldMats);
         var checkpoints = new List<BehaviorIrCheckpoint>((int)(ir.TotalTicks / ir.CheckpointIntervalTicks) + 2);
         for (ulong t = 1UL; t <= ir.TotalTicks; ++t)
         {
@@ -367,8 +488,11 @@ public sealed class BehaviorIrEngine
         return summaries;
     }
 
-    // Resolves full 4x4 affine parent hierarchies (local * parent in row-vector convention) directly from .scene.txt (Spec 0372 R3 / B4).
-    public static Dictionary<string, double[]> LoadWorldPositionsFromSceneTxt(string scenePath)
+    // Resolves full 4x4 affine parent hierarchies (positions + full matrices) directly from .scene.txt (Specs 0372 / 0375).
+    public static Dictionary<string, double[]> LoadWorldPositionsFromSceneTxt(string scenePath) =>
+        LoadWorldTransformsFromSceneTxt(scenePath).Positions;
+
+    public static (Dictionary<string, double[]> Positions, Dictionary<string, Matrix4x4> Matrices) LoadWorldTransformsFromSceneTxt(string scenePath)
     {
         var nodes = new Dictionary<int, (string Guid, int? ParentId, float[] Pos, float[] Rot, float[] Scale)>();
         foreach (string rawLine in File.ReadAllLines(scenePath, Encoding.UTF8))
@@ -432,13 +556,71 @@ public sealed class BehaviorIrEngine
         }
 
         var byGuid = new Dictionary<string, double[]>(nodes.Count, StringComparer.Ordinal);
+        var matByGuid = new Dictionary<string, Matrix4x4>(nodes.Count, StringComparer.Ordinal);
         var visiting = new HashSet<int>();
         foreach (int id in nodes.Keys)
         {
             Matrix4x4 w = WorldOf(id, visiting);
             byGuid[nodes[id].Guid] = new[] { Round4(w.M41), Round4(w.M42), Round4(w.M43) };
+            matByGuid[nodes[id].Guid] = w;
         }
-        return byGuid;
+        return (byGuid, matByGuid);
+    }
+
+    // Continuous inclusive segment-vs-OBB test in local zone space via inverse 4x4 world matrix (Spec 0375 R2).
+    public static bool SegmentIntersectsZoneLocalObb(
+        BehaviorTriggerZone zone,
+        Matrix4x4 invZoneWorld,
+        double x0, double y0, double z0,
+        double x1, double y1, double z1)
+    {
+        Vector3 p0 = Vector3.Transform(new Vector3((float)x0, (float)y0, (float)z0), invZoneWorld);
+        Vector3 p1 = Vector3.Transform(new Vector3((float)x1, (float)y1, (float)z1), invZoneWorld);
+
+        double[] minB =
+        {
+            zone.LocalCenter[0] - zone.LocalHalfExtents[0],
+            zone.LocalCenter[1] - zone.LocalHalfExtents[1],
+            zone.LocalCenter[2] - zone.LocalHalfExtents[2],
+        };
+        double[] maxB =
+        {
+            zone.LocalCenter[0] + zone.LocalHalfExtents[0],
+            zone.LocalCenter[1] + zone.LocalHalfExtents[1],
+            zone.LocalCenter[2] + zone.LocalHalfExtents[2],
+        };
+        double[] s0 = { p0.X, p0.Y, p0.Z };
+        double[] s1 = { p1.X, p1.Y, p1.Z };
+
+        const double eps = 1e-6;
+        double tMin = 0.0, tMax = 1.0;
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            double d = s1[axis] - s0[axis];
+            if (Math.Abs(d) < 1e-12)
+            {
+                if (s0[axis] < minB[axis] - eps || s0[axis] > maxB[axis] + eps) return false;
+            }
+            else
+            {
+                double invD = 1.0 / d;
+                double t1 = (minB[axis] - eps - s0[axis]) * invD;
+                double t2 = (maxB[axis] + eps - s0[axis]) * invD;
+                if (t1 > t2) (t1, t2) = (t2, t1);
+                tMin = Math.Max(tMin, t1);
+                tMax = Math.Min(tMax, t2);
+                if (tMin > tMax) return false;
+            }
+        }
+        return tMax >= 0.0 && tMin <= 1.0;
+    }
+
+    private static Dictionary<string, Matrix4x4> BuildTranslationMatrices(IReadOnlyDictionary<string, double[]> positions)
+    {
+        var map = new Dictionary<string, Matrix4x4>(positions.Count, StringComparer.Ordinal);
+        foreach (var kv in positions)
+            map[kv.Key] = Matrix4x4.CreateTranslation((float)kv.Value[0], (float)kv.Value[1], (float)kv.Value[2]);
+        return map;
     }
 
     // Matches GltfTransformMath.ComposeLocalTrs (row-vector S * Rz * Rx * Ry * T == column-vector T * Ry * Rx * Rz * S).
@@ -494,6 +676,8 @@ public sealed class BehaviorIrEngine
                      .Append(FmtFixed4(a.Y)).Append(',')
                      .Append(FmtFixed4(a.Z));
         }
+        if (_ir.Rng is not null)
+            _stateBuf.Append("|r=").Append(_rngState.ToString(CultureInfo.InvariantCulture));
         string statePart = _stateBuf.ToString();
         // Independent per-tick 16-hex SHA-256 enables exact tick localization and non-propagating divergence counts (Spec 0373 R4).
         _lastTickDigest = Sha256Hex(Encoding.UTF8.GetBytes(statePart))[..16];
