@@ -474,6 +474,11 @@ def generate_report(
   </div>
 </div>
 
+<div class="panel" id="panel-kl" style="display:none">
+  <h2>Known Limitations</h2>
+  <div id="kl-content"></div>
+</div>
+
 <div class="panel" id="panel-temporal">
   <h2>Temporal Convergence &amp; T90 Step Response</h2>
   <div id="temporal-content" class="img-grid"></div>
@@ -515,8 +520,21 @@ def generate_report(
     return ` (${{sign}}${{(v * 100).toFixed(2)}}%)`;
   }}
 
+  const bomText = (b) => (b && b.roma_resolution) ? `${{b.roma_resolution}}^3` + (b.nominal_voxel_m ? ` / ${{b.nominal_voxel_m.toFixed(3)}} m` : "") : "N/A";
+  const klList = s.known_limitations || [];
+  if (klList.length) {{
+    const klBox = document.getElementById("kl-content");
+    for (const kl of klList) {{
+      const p = document.createElement("div");
+      p.className = "note";
+      p.textContent = `${{kl.text}} Applies to: ${{kl.applies_to.join(", ")}}.`;
+      klBox.appendChild(p);
+    }}
+    document.getElementById("panel-kl").style.display = "";
+  }}
+
   const tbl = document.getElementById("tbl-metrics");
-  let th = "<thead><tr><th>Case / Camera</th><th>Variant</th><th>Frame</th><th>Valid px</th><th>Ref Y</th><th>GPU Y</th><th>NRMSE (Δprev)</th><th>Bias</th><th>Contact MAE/W</th><th>Dark Exc</th><th>Jitter/W</th><th>ws&gt;0.05</th><th>U (2-seed)</th><th>Status</th></tr></thead><tbody>";
+  let th = "<thead><tr><th>Case / Camera</th><th>BOM</th><th>Variant</th><th>Frame</th><th>Valid px</th><th>Ref Y</th><th>GPU Y</th><th>NRMSE (Δprev)</th><th>Bias</th><th>Contact MAE/W</th><th>Dark Exc</th><th>Jitter/W</th><th>ws&gt;0.05</th><th>U (2-seed)</th><th>Status</th></tr></thead><tbody>";
   for (const r of (s.cases || [])) {{
     const m = r.metrics || {{}};
     const cov = m.coverage;
@@ -524,6 +542,7 @@ def generate_report(
     const dp = r.delta_from_prev || {{}};
     th += `<tr>
       <td><code>${{r.case}}/${{r.camera}}</code></td>
+      <td><code>${{bomText(r.bom)}}</code></td>
       <td><code>${{r.variant}}</code></td>
       <td>${{r.frame}}</td>
       <td>${{m.valid_pixels}}</td>

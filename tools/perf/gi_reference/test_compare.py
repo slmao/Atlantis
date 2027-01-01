@@ -726,5 +726,56 @@ class GiCompareWave21Tests(unittest.TestCase):
             self.assertEqual(p_rep.returncode, 2)
 
 
+    def test_e01_bom_annotation_and_known_limitations(self) -> None:
+        """Spec 0379 R1/R2/R5: BOM annotation on every row; KL-1 only with the cosine supplement; gating unchanged."""
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            geom = {"probe_dims": [11, 11, 11], "probe_spacing": 0.56}
+
+            r_adapt = base / "adapt"
+            _build_synthetic_bundle(r_adapt, variant="S-ADAPT", gen_overrides=geom)
+            s_adapt, rc_adapt = evaluate_root(r_adapt, r_adapt / "out", quiet=True)
+            self.assertEqual(rc_adapt, 0)
+            self.assertEqual(s_adapt["cases"][0]["bom"], {"roma_resolution": 96, "nominal_voxel_m": 0.0642})
+            self.assertEqual([kl["id"] for kl in s_adapt["known_limitations"]], ["KL-1"])
+            self.assertEqual(s_adapt["known_limitations"][0]["applies_to"], ["S-ADAPT"])
+            md = (r_adapt / "out" / "summary.md").read_text(encoding="utf-8")
+            self.assertIn("| BOM |", md)
+            self.assertIn("`96^3 / 0.064 m`", md)
+            self.assertIn("## Known Limitations", md)
+            self.assertIn("KL-1", md)
+            html_text = generate_report(r_adapt / "out" / "summary.json", r_adapt / "report").read_text(encoding="utf-8")
+            self.assertIn("panel-kl", html_text)
+            self.assertIn("KL-1", html_text)
+
+            r_w = base / "world"
+            _build_synthetic_bundle(r_w, variant="W-ROMA", gen_overrides=geom)
+            s_w, rc_w = evaluate_root(r_w, r_w / "out", quiet=True)
+            self.assertEqual(rc_w, 0)
+            self.assertEqual(s_w["known_limitations"], [])
+            md_w = (r_w / "out" / "summary.md").read_text(encoding="utf-8")
+            self.assertIn("| BOM |", md_w)
+            self.assertNotIn("## Known Limitations", md_w)
+
+            # Missing probe_dims degrades to a null voxel size, never a data error or exit-code change.
+            r_nodims = base / "nodims"
+            _build_synthetic_bundle(r_nodims, variant="S-ADAPT")
+            s_nd, rc_nd = evaluate_root(r_nodims, r_nodims / "out", quiet=True)
+            self.assertEqual(rc_nd, 0)
+            self.assertEqual(s_nd["cases"][0]["bom"], {"roma_resolution": 96, "nominal_voxel_m": None})
+            self.assertIn("`96^3`", (r_nodims / "out" / "summary.md").read_text(encoding="utf-8"))
+
+    def test_e02_voxel_shell_bias_scales_with_voxel_size(self) -> None:
+        """Spec 0379 R4/R5: conservative shell over-reads, more at coarser BOM (deterministic seed)."""
+        from voxel_shell_model import shell_bias
+
+        coarse = shell_bias(resolution=48, surfels=24, rays=400, seed=7)
+        shipped = shell_bias(resolution=96, surfels=24, rays=400, seed=7)
+        for sid in (0, 1):
+            self.assertGreater(shipped[sid], 1.0)
+            self.assertLess(shipped[sid], 1.5)
+        self.assertGreater(sum(coarse.values()), sum(shipped.values()))
+
+
 if __name__ == "__main__":
     unittest.main()
