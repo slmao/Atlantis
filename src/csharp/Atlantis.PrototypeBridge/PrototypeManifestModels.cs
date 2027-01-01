@@ -35,7 +35,9 @@ public sealed record PrototypeManifest(
     string SourceSha256,
     string? BehaviorIrPath = null,
     string? PresentationPath = null,
-    string? InputMapPath = null)
+    string? InputMapPath = null,
+    IReadOnlyDictionary<string, string>? Workloads = null,
+    IReadOnlyDictionary<string, string>? InputStreams = null)
 {
     public const string SchemaId = "atlantis.threejs_prototype/1";
 }
@@ -177,6 +179,7 @@ public static class PrototypeContractCodec
             List<PrototypeEntityBinding>? bindings = null;
             PrototypeRulesSpec? rules = null;
             List<string>? policies = null;
+            Dictionary<string, string>? workloads = null, inputStreams = null;
 
             while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
             {
@@ -237,6 +240,12 @@ public static class PrototypeContractCodec
                     case "inputMap":
                         inputMapPath = reader.TokenType == JsonTokenType.Null ? null : ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
                         break;
+                    case "workloads":
+                        workloads = reader.TokenType == JsonTokenType.Null ? null : ReadStringPathMap(ref reader, prop);
+                        break;
+                    case "inputStreams":
+                        inputStreams = reader.TokenType == JsonTokenType.Null ? null : ReadStringPathMap(ref reader, prop);
+                        break;
                     default:
                         return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_UNKNOWN", $"Unknown prototype manifest field '{prop}'.", prop);
                 }
@@ -253,7 +262,7 @@ public static class PrototypeContractCodec
                 return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_POLICIES", "Prototype manifest must declare at least one parity policy.", "policies");
 
             return WorkspaceResult<PrototypeManifest>.Success(new PrototypeManifest(
-                schema, name, tickRate.Value, totalTicks.Value, scene, bindings, rules, policies, goldenTraceDir, simEntry, sha, behaviorIr, presentationPath, inputMapPath));
+                schema, name, tickRate.Value, totalTicks.Value, scene, bindings, rules, policies, goldenTraceDir, simEntry, sha, behaviorIr, presentationPath, inputMapPath, workloads, inputStreams));
         }
         catch (ContractException ex)
         {
@@ -691,6 +700,25 @@ public static class PrototypeContractCodec
             list.Add(s);
         }
         return list;
+    }
+
+    private static Dictionary<string, string> ReadStringPathMap(ref Utf8JsonReader reader, string fp)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new ContractException("PB_MANIFEST_JSON", $"'{fp}' must be an object mapping identifiers to relative paths.", fp);
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string key = reader.GetString()!;
+            if (!IdentifierPattern.IsMatch(key))
+                throw new ContractException("PB_MANIFEST_NAME", $"Invalid key '{key}' in '{fp}'.", $"{fp}.{key}");
+            if (!reader.Read())
+                throw new ContractException("PB_MANIFEST_JSON", $"Unexpected end in '{fp}'.", fp);
+            string rel = ValidateRelativePath(ReadRequiredString(ref reader, $"{fp}.{key}"), $"{fp}.{key}");
+            if (!map.TryAdd(key, rel))
+                throw new ContractException("PB_MANIFEST_DUP", $"Duplicate key '{key}' in '{fp}'.", $"{fp}.{key}");
+        }
+        return map;
     }
 
     private static bool IsLowerHex(string s)

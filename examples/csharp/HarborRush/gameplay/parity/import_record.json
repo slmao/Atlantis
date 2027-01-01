@@ -1,0 +1,20 @@
+{
+  "schema": "atlantis.prototype_import_record/1",
+  "prototypeName": "HarborRush",
+  "entrySceneGuid": "37600000-0000-4000-8000-000000000001",
+  "entryScene": "assets/scenes/harborrush_level.scene.txt",
+  "manifestSha256": "6437960b39c144548caae86db502e8b0c89291adbaa1a5a2d8a8149ee1627dd7",
+  "sceneSha256": "f81e98e6335091fb2a60765fe2cd3593ef948d85bfc4ec9d0bc4675b756fae08",
+  "scheduleSha256": "a75e9021c5f7bf0b588598e9f601d7600c2f0f891ceb47d8c3aa0f3213d3aa39",
+  "protectionSha256": "9e52f045655eb1d80803a004a6ba2d01fd7f3782707478122ca953523b16a2a3",
+  "behaviorIrSha256": "13745077ca27e8c572d51b0c0d40de17d0300eb5098d120afc67b4b8244d38e1",
+  "policies": [
+    "BarrageNorth",
+    "BarrageSouth",
+    "NoOp",
+    "SweepAlt"
+  ],
+  "importedMeshCount": 14,
+  "importedMaterialCount": 10,
+  "importedNodeCount": 19
+}

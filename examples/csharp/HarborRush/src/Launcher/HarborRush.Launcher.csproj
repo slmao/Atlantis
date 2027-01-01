@@ -1,0 +1,76 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props"
+          Condition="'$(ATLANTIS_SDK_ROOT)' != '' And Exists('$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props')" />
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>HarborRush</AssemblyName>
+    <RootNamespace>HarborRush.Launcher</RootNamespace>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../GameLogic/HarborRush.GameLogic.csproj" />
+    <Content Include="../../atlantis.project.json"
+             Link="atlantis.project.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/schedules/baseline.schedule.json"
+             Link="gameplay/schedules/baseline.schedule.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/protection/baseline.protection.json"
+             Link="gameplay/protection/baseline.protection.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/parity/entity_map.json"
+             Link="gameplay/parity/entity_map.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/parity/import_record.json"
+             Link="gameplay/parity/import_record.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../assets/scenes/harborrush_level.scene.txt"
+             Link="assets/scenes/harborrush_level.scene.txt"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/behavior/behavior_ir.json"
+             Link="gameplay/behavior/behavior_ir.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/presentation.json"
+             Link="gameplay/presentation/presentation.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/input/input_map.json"
+             Link="gameplay/input/input_map.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/schedules/hr_1k.schedule.json"
+             Link="gameplay/schedules/hr_1k.schedule.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/schedules/hr_3k.schedule.json"
+             Link="gameplay/schedules/hr_3k.schedule.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/inputs/human_kbm.input.json"
+             Link="gameplay/inputs/human_kbm.input.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/inputs/human_touch.input.json"
+             Link="gameplay/inputs/human_touch.input.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />  </ItemGroup>
+
+  <ItemGroup Condition="'$(ATLANTIS_SDK_ROOT)' == '' Or !Exists('$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props')">
+    <ProjectReference Include="../../../../../src/csharp/Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+    <ProjectReference Include="../../../../../src/csharp/Atlantis.Engine/Atlantis.Engine.csproj" />
+    <ProjectReference Include="../../../../../src/csharp/Atlantis.Rules.Core/Atlantis.Rules.Core.csproj" />
+  </ItemGroup>
+
+</Project>

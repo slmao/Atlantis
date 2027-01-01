@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>HarborRush — Atlantis Three.js Prototype</title>
+  <style>
+    body { margin: 0; background: #071222; color: #e2e8f0; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud { position: fixed; top: 12px; left: 12px; background: rgba(7,18,34,0.88); padding: 10px 14px; border: 1px solid #38bdf8; border-radius: 8px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+    #controls { display: flex; gap: 6px; flex-wrap: wrap; }
+    button, select { background: #0f2744; color: #e2e8f0; border: 1px solid #38bdf8; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 12px; }
+    button:hover { background: #1d4ed8; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./node_modules/three/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div><strong>HarborRush</strong> <span id="stateBadge">PLAYING</span> — <span id="stats">loading...</span></div>
+    <div id="controls">
+      <select id="workloadSel">
+        <option value="baseline">HR-Play</option>
+        <option value="hr_1k">HR-1K (1000 units)</option>
+        <option value="hr_3k">HR-3K (3000 diag)</option>
+      </select>
+      <button id="btnPause">Pause (P)</button>
+      <button id="btnRestart">Restart (R)</button>
+      <button id="btnNorth">Barrage N (1/Q)</button>
+      <button id="btnSouth">Barrage S (2/E)</button>
+    </div>
+  </div>
+  <script type="module" src="./dist/main.js"></script>
+</body>
+</html>

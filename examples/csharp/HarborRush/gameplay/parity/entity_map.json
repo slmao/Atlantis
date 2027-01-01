@@ -1,0 +1,74 @@
+{
+  "schema": "atlantis.prototype_entity_map/1",
+  "prototypeName": "HarborRush",
+  "sceneGuid": "37600000-0000-4000-8000-000000000001",
+  "simulationEntry": null,
+  "behaviorIr": "gameplay/behavior/behavior_ir.json",
+  "bindings": [
+    {
+      "nodeName": "barge_template",
+      "entityGuid": "37600000-0000-4000-8000-000000000502",
+      "role": "marker"
+    },
+    {
+      "nodeName": "barrage_node_north",
+      "entityGuid": "37600000-0000-4000-8000-000000000301",
+      "role": "writable"
+    },
+    {
+      "nodeName": "barrage_node_south",
+      "entityGuid": "37600000-0000-4000-8000-000000000302",
+      "role": "writable"
+    },
+    {
+      "nodeName": "breach_zone",
+      "entityGuid": "37600000-0000-4000-8000-000000000401",
+      "role": "marker"
+    },
+    {
+      "nodeName": "channel_bonus_buoy",
+      "entityGuid": "37600000-0000-4000-8000-000000000402",
+      "role": "marker"
+    },
+    {
+      "nodeName": "defense_pier_root",
+      "entityGuid": "37600000-0000-4000-8000-000000000105",
+      "role": "marker"
+    },
+    {
+      "nodeName": "harbor_core",
+      "entityGuid": "37600000-0000-4000-8000-000000000201",
+      "role": "protected"
+    },
+    {
+      "nodeName": "main_camera",
+      "entityGuid": "37600000-0000-4000-8000-000000000102",
+      "role": "camera"
+    },
+    {
+      "nodeName": "pier_beacon",
+      "entityGuid": "37600000-0000-4000-8000-000000000202",
+      "role": "protected"
+    },
+    {
+      "nodeName": "sentry_north",
+      "entityGuid": "37600000-0000-4000-8000-000000000203",
+      "role": "protected"
+    },
+    {
+      "nodeName": "sentry_south",
+      "entityGuid": "37600000-0000-4000-8000-000000000204",
+      "role": "protected"
+    },
+    {
+      "nodeName": "skiff_template",
+      "entityGuid": "37600000-0000-4000-8000-000000000501",
+      "role": "marker"
+    },
+    {
+      "nodeName": "sun_light",
+      "entityGuid": "37600000-0000-4000-8000-000000000101",
+      "role": "light"
+    }
+  ]
+}

@@ -46,6 +46,8 @@ export interface PrototypeRulesBundle {
   behavior: BehaviorIrDocument;
   presentation?: BehaviorPresentationDef | null;
   input?: BehaviorInputBinding[] | null;
+  workloads?: Record<string, BehaviorScheduleDocument> | null;
+  inputStreams?: Record<string, Array<{ tick: number; sequence: number; actionId: string; value?: number }>> | null;
 }
 
 export interface PrototypeValidationReport {
@@ -112,6 +114,10 @@ export class PrototypeBuilder {
   useRules(rules: PrototypeRulesBundle): this {
     this.rules = rules;
     return this;
+  }
+
+  getRules(): PrototypeRulesBundle | null {
+    return this.rules;
   }
 
   validate(scene: THREE.Scene): PrototypeValidationReport {
@@ -318,6 +324,23 @@ export class PrototypeBuilder {
     if (presRel && rules.presentation) putJson(presRel, rules.presentation);
     if (inputRel && rules.input) putJson(inputRel, { schema: "atlantis.prototype_input_map/1", bindings: rules.input });
 
+    const workloadMap: Record<string, string> = {};
+    if (rules.workloads) {
+      for (const wk of Object.keys(rules.workloads).sort()) {
+        const rel = `gameplay/schedules/${wk}.schedule.json`;
+        putJson(rel, rules.workloads[wk]);
+        workloadMap[wk] = rel;
+      }
+    }
+    const inputStreamMap: Record<string, string> = {};
+    if (rules.inputStreams) {
+      for (const ik of Object.keys(rules.inputStreams).sort()) {
+        const rel = `gameplay/inputs/${ik}.input.json`;
+        putJson(rel, { schema: "atlantis.input_stream/1", events: rules.inputStreams[ik] });
+        inputStreamMap[ik] = rel;
+      }
+    }
+
     const policies = Object.keys(effectiveIr.policies).sort();
     const manifest: Record<string, unknown> = {
       schema: "atlantis.threejs_prototype/1",
@@ -334,6 +357,8 @@ export class PrototypeBuilder {
     };
     if (presRel) manifest.presentation = presRel;
     if (inputRel) manifest.inputMap = inputRel;
+    if (Object.keys(workloadMap).length > 0) manifest.workloads = workloadMap;
+    if (Object.keys(inputStreamMap).length > 0) manifest.inputStreams = inputStreamMap;
     putJson("prototype.manifest.json", manifest);
 
     const { positions, matrices } = resolveGltfWorldTransformsByGuid(ser.gltf as { nodes?: Array<Record<string, unknown>> }, bindingList);

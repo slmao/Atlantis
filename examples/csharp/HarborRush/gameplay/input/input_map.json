@@ -1,0 +1,21 @@
+{
+  "schema": "atlantis.prototype_input_map/1",
+  "bindings": [
+    {
+      "actionId": "barrage_north",
+      "keyHints": [
+        "1",
+        "Q"
+      ],
+      "touchZone": "top_half"
+    },
+    {
+      "actionId": "barrage_south",
+      "keyHints": [
+        "2",
+        "E"
+      ],
+      "touchZone": "bottom_half"
+    }
+  ]
+}

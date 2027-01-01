@@ -1,0 +1,22 @@
+atlantis_scene_source_version: 7
+node_count: 19
+active_camera: 2
+node: node_id=1 guid=37600000-0000-4000-8000-000000000101 parent=none position=0.0 1.0 0.0 rotation=0.323655933 2.05994916 -0.538557053 scale=1.0 1.0 1.0 light=directional color=0.96 0.98 1.0 intensity=3.0
+node: node_id=2 guid=37600000-0000-4000-8000-000000000102 parent=none position=0.0 32.0 22.0 rotation=-0.959999621 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=0.907571018 camera_near_z=0.5 camera_far_z=180.0
+node: node_id=3 guid=db47b6c0-89ad-8037-9975-f9c8c8d933df parent=none position=0.0 -0.200000003 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a28994-103a-81c2-9469-00a0d4a043bc material=2e6ca04b-d6e7-8dde-94e8-456a37be210f
+node: node_id=4 guid=e48e4e2f-548b-82b5-8a2c-9af472f296ea parent=none position=0.0 0.600000024 -9.19999981 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a284f0-893a-81c2-9469-00a0d2b40b1f material=2e6ca04b-d5e7-8dde-94e8-456a37be1fd4
+node: node_id=5 guid=9e9a2475-ae04-815b-9570-6e8fafb831c3 parent=none position=0.0 0.600000024 9.19999981 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a29329-3e3a-81c2-9469-00a0d8a86336 material=2e6ca04b-d5e7-8dde-94e8-456a37be1fd4
+node: node_id=6 guid=b02214ff-e573-847f-be13-509962aafa19 parent=none position=-18.5 0.75 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a28e86-373a-81c2-9469-00a0d6bcc819 material=2e6ca04b-d5e7-8dde-94e8-456a37be1fd4
+node: node_id=7 guid=006c648f-0baf-8d92-9319-e17da207bc86 parent=none position=1.0 0.25 -3.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a29c21-6c3a-81c2-9469-00a0dc5039f0 material=2e6ca04b-d8e7-8dde-94e8-456a37be2385
+node: node_id=8 guid=e44fe7cd-bd1d-8c20-b784-d50069cca3cf parent=none position=1.0 0.25 3.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a297cc-e53a-81c2-9469-00a0da94c333 material=2e6ca04b-d8e7-8dde-94e8-456a37be2385
+node: node_id=9 guid=37600000-0000-4000-8000-000000000105 parent=none position=-15.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0
+node: node_id=10 guid=37600000-0000-4000-8000-000000000201 parent=9 position=-1.0 1.79999995 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a2a568-3a3a-81c2-9469-00a0e0285c6a material=2e6ca04b-d7e7-8dde-94e8-456a37be224a
+node: node_id=11 guid=37600000-0000-4000-8000-000000000202 parent=9 position=-0.5 1.39999998 4.80000019 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a2a0c5-133a-81c2-9469-00a0de3c99ed material=2e6ca04b-d2e7-8dde-94e8-456a37be1c23
+node: node_id=12 guid=37600000-0000-4000-8000-000000000203 parent=9 position=1.5 1.10000002 -5.5 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a265b3-d83a-81c2-9469-00a0c6018654 material=2e6ca04b-d1e7-8dde-94e8-456a37be1ae8
+node: node_id=13 guid=37600000-0000-4000-8000-000000000204 parent=9 position=1.5 1.10000002 5.5 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=c0a2615f-313a-81c2-9469-00a0c445e837 material=2e6ca04b-d1e7-8dde-94e8-456a37be1ae8
+node: node_id=14 guid=37600000-0000-4000-8000-000000000301 parent=none position=-11.5 0.899999976 -3.5 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=a8cc9560-2ee9-8a6c-9d33-c5e3634beb7f material=2e6ca04b-d4e7-8dde-94e8-456a37be1e99
+node: node_id=15 guid=37600000-0000-4000-8000-000000000302 parent=none position=-11.5 0.899999976 3.5 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=a8cc9a03-b5e9-8a6c-9d33-c5e36538241c material=2e6ca04b-d3e7-8dde-94e8-456a37be1d5e
+node: node_id=16 guid=37600000-0000-4000-8000-000000000401 parent=none position=-16.5 0.699999988 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0
+node: node_id=17 guid=37600000-0000-4000-8000-000000000402 parent=none position=2.0 0.699999988 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0
+node: node_id=18 guid=37600000-0000-4000-8000-000000000501 parent=none position=21.0 -5.0 -2.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=a8cc9dba-dce9-8a6c-9d33-c5e36692dbf9 material=2e6ca04b-cee7-8dde-94e8-456a37be1737
+node: node_id=19 guid=37600000-0000-4000-8000-000000000502 parent=none position=21.0 -5.0 2.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=a8cca25e-63e9-8a6c-9d33-c5e3687f1496 material=2e6ca04b-cde7-8dde-94e8-456a37be15fc

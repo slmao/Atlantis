@@ -1,0 +1,122 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "37600000-0000-4000-8000-000000000001",
+  "entities": [
+    {
+      "entity": "37600000-0000-4000-8000-000000000201",
+      "components": [
+        {
+          "type": "HarborRush.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "37600000-0000-4000-8000-000000000202",
+      "components": [
+        {
+          "type": "HarborRush.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "37600000-0000-4000-8000-000000000203",
+      "components": [
+        {
+          "type": "HarborRush.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 2
+          }
+        }
+      ]
+    },
+    {
+      "entity": "37600000-0000-4000-8000-000000000204",
+      "components": [
+        {
+          "type": "HarborRush.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 3
+          }
+        }
+      ]
+    },
+    {
+      "entity": "37600000-0000-4000-8000-000000000301",
+      "components": [
+        {
+          "type": "HarborRush.GameLogic.WritableNodeConfig",
+          "fields": {
+            "SlotIndex": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "37600000-0000-4000-8000-000000000302",
+      "components": [
+        {
+          "type": "HarborRush.GameLogic.WritableNodeConfig",
+          "fields": {
+            "SlotIndex": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "37600000-0000-4000-8000-000000000401",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 1,
+            "InheritScale": 1,
+            "LayerMask": 1,
+            "LocalCenter": [
+              0,
+              0,
+              0
+            ],
+            "LocalHalfExtents": [
+              1.2,
+              2.5,
+              10
+            ],
+            "TagId": 10
+          }
+        }
+      ]
+    },
+    {
+      "entity": "37600000-0000-4000-8000-000000000402",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 1,
+            "InheritScale": 1,
+            "LayerMask": 1,
+            "LocalCenter": [
+              0,
+              0,
+              0
+            ],
+            "LocalHalfExtents": [
+              0.8,
+              2.5,
+              10
+            ],
+            "TagId": 20
+          }
+        }
+      ]
+    }
+  ]
+}

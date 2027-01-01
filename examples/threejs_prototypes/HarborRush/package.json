@@ -1,0 +1,21 @@
+{
+  "name": "atlantis-harbor-rush-prototype",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc && node dist/cli_dev.js",
+    "typecheck": "tsc --noEmit",
+    "validate": "tsc && node dist/cli_validate.js",
+    "export-bundle": "tsc && node dist/cli_export.js"
+  },
+  "dependencies": {
+    "three": "0.174.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.10",
+    "@types/three": "0.174.0",
+    "typescript": "5.8.2"
+  }
+}

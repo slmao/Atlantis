@@ -1,0 +1,50 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Atlantis.Rules.Core;
+
+namespace HarborRush.GameLogic;
+
+// Zero-translation simulation delegating directly through HarborRushModule so host and parity paths share one executor (Spec 0368 / Spec 0372).
+public static class HarborRushSimulation
+{
+    public const string PrototypeName = "HarborRush";
+    public const int TickRateHz = 60;
+    public const ulong TotalTicks = 1800UL;
+    public const ulong DefaultSeed = BehaviorIrEngine.DefaultSeed;
+    public const string EntrySceneRelativePath = "assets/scenes/harborrush_level.scene.txt";
+    public const string BehaviorIrRelativePath = "gameplay/behavior/behavior_ir.json";
+
+    public static BehaviorIrRunSummary RunPolicyAndWriteTrace(
+        string projectDir,
+        string policy,
+        string traceOutPath,
+        ulong seed = DefaultSeed)
+    {
+        var mod = new HarborRushModule(projectDir, policy, traceOutPath, seed);
+        mod.RunHeadlessToCompletion();
+        return mod.LastSummary ?? throw new InvalidDataException("Module finished without producing a run summary.");
+    }
+
+    public static IReadOnlyList<BehaviorIrRunSummary> RunAllPoliciesAndWriteTraces(
+        string projectDir,
+        string outDir,
+        ulong seed = DefaultSeed)
+    {
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        var summaries = new List<BehaviorIrRunSummary>(ir.Policies.Count);
+        foreach (string policy in ir.Policies.Keys.OrderBy(static k => k, System.StringComparer.Ordinal))
+            summaries.Add(RunPolicyAndWriteTrace(projectDir, policy, Path.Combine(outDir, $"{policy}.trace.json"), seed));
+        return summaries;
+    }
+
+    public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null)
+    {
+        string schedPath = string.IsNullOrWhiteSpace(scheduleOverridePath) ? Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json") : Path.GetFullPath(scheduleOverridePath);
+        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        var (worldPos, worldMats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(
+            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats);
+    }
+}
