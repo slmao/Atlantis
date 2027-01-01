@@ -638,7 +638,7 @@ public static class PrototypeProjectScaffolder
     private static string BuildBehaviorIrSimulationCs(PrototypeManifest m, string entrySceneRel, BehaviorIrDocument ir)
     {
         string createSig = ir.Version >= 2
-            ? "public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null)"
+            ? "public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null, bool recordTickDigests = true)"
             : "public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false)";
         string schedExpr = ir.Version >= 2
             ? "string schedPath = string.IsNullOrWhiteSpace(scheduleOverridePath) ? Path.Combine(projectDir, \"gameplay\", \"schedules\", \"baseline.schedule.json\") : Path.GetFullPath(scheduleOverridePath);\n        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);"
@@ -646,7 +646,7 @@ public static class PrototypeProjectScaffolder
         string loadBlock = ir.Version >= 2
             ? "        var (worldPos, worldMats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(\n" +
               "            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));\n" +
-              "        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats);\n"
+              "        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats, useOptimizedKernel: true, recordTickDigests: recordTickDigests);\n"
             : "        Dictionary<string, double[]> worldPos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(\n" +
               "            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));\n" +
               "        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode);\n";
@@ -1328,7 +1328,9 @@ public sealed class {{m.Name}}Module : IGameModule
 
         string root = ResolveProjectRoot(_configuredProjectRoot);
         _resolvedProjectRoot = root;
-        _engine = {{m.Name}}Simulation.CreateEngine(root, _policy, _interactiveMode, _scheduleOverridePath);
+        // Skip per-tick SHA-256 digesting when no trace output is requested (Timing mode, ADR 0408 D2).
+        bool recordDigests = !string.IsNullOrWhiteSpace(_traceOutPath);
+        _engine = {{m.Name}}Simulation.CreateEngine(root, _policy, _interactiveMode, _scheduleOverridePath, recordDigests);
         if (!string.IsNullOrWhiteSpace(_inputStreamPath))
             _engine.SetInputStream(BehaviorIrEngine.LoadInputStream(_inputStreamPath!));
 
@@ -1399,7 +1401,7 @@ public sealed class {{m.Name}}Module : IGameModule
         long allocDelta = _workloadReportPath is not null ? Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - allocBefore) : 0L;
 
         ulong t = _engine.Tick;
-        if (t % _engine.Document.CheckpointIntervalTicks == 0UL || t == _engine.Document.TotalTicks)
+        if (!string.IsNullOrWhiteSpace(_traceOutPath) && (t % _engine.Document.CheckpointIntervalTicks == 0UL || t == _engine.Document.TotalTicks))
             _checkpoints.Add(_engine.CaptureCheckpoint());
 
         if (context is not null)

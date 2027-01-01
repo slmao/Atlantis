@@ -38,13 +38,13 @@ public static class HarborRushSimulation
         return summaries;
     }
 
-    public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null)
+    public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null, bool recordTickDigests = true)
     {
         string schedPath = string.IsNullOrWhiteSpace(scheduleOverridePath) ? Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json") : Path.GetFullPath(scheduleOverridePath);
         RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);
         BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
         var (worldPos, worldMats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(
             Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));
-        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats);
+        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats, useOptimizedKernel: true, recordTickDigests: recordTickDigests);
     }
 }
