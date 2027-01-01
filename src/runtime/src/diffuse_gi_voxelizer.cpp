@@ -359,45 +359,71 @@ std::array<float, 3> resolveRepresentativeMaterialAlbedo(
 std::vector<RomaAxisGpu> generateBoxProjectedRomaAxes(std::uint32_t resolution, const std::array<float, 3>& center,
                                                       const std::array<float, 3>& halfExtents,
                                                       std::uint32_t seed) {
+  // Centered Fibonacci hemisphere sorted by azimuth per 4-axis elevation band (Spec 0382 / ADR 0410):
+  // minimizes covering holes while keeping ScreenProbe's 4x4 8-ray checkerboard parities balanced.
+  constexpr std::uint32_t kDefaultSeed = 20261220U;
+  constexpr double kGoldenAngle = 2.39996322972865332223;
+  double seedTwist = 0.0;
+  if (seed != kDefaultSeed) {
+    std::uint32_t rng = seed == 0U ? 1U : seed;
+    seedTwist = 2.0 * kPi * nextUniform01(rng);
+  }
+
+  struct AxisDir {
+    double wx = 0.0;
+    double wy = 0.0;
+    double wz = 0.0;
+    double az = 0.0;
+  };
+  std::array<AxisDir, 16U> dirs{};
+  for (std::size_t k = 0; k < 16U; ++k) {
+    const double cosTheta = (static_cast<double>(k) + 0.5) / 16.0;
+    const double sinTheta = std::sqrt(std::max(0.0, 1.0 - cosTheta * cosTheta));
+    const double phi = (static_cast<double>(k) + 0.5) * kGoldenAngle + seedTwist;
+    const double wx = sinTheta * std::cos(phi);
+    const double wy = cosTheta;
+    const double wz = sinTheta * std::sin(phi);
+    dirs[k] = AxisDir{wx, wy, wz, std::atan2(wz, wx)};
+  }
+  for (std::size_t band = 0; band < 4U; ++band) {
+    std::sort(dirs.begin() + static_cast<std::ptrdiff_t>(band * 4U),
+              dirs.begin() + static_cast<std::ptrdiff_t>((band + 1U) * 4U),
+              [](const AxisDir& a, const AxisDir& b) { return a.az < b.az; });
+  }
+
   std::vector<RomaAxisGpu> axes;
   axes.reserve(16U);
-  std::uint32_t rng = seed == 0U ? 1U : seed;
   const double invN = 1.0 / static_cast<double>(std::max(resolution, 1U));
-  for (int i = 0; i < 4; ++i) {
-    for (int j = 0; j < 4; ++j) {
-      const double cosTheta = (static_cast<double>(i) + nextUniform01(rng)) * 0.25;
-      const double sinTheta = std::sqrt(std::max(0.0, 1.0 - cosTheta * cosTheta));
-      const double phi = 2.0 * kPi * (static_cast<double>(j) + nextUniform01(rng)) * 0.25;
-      const double wx = sinTheta * std::cos(phi);
-      const double wy = cosTheta;
-      const double wz = sinTheta * std::sin(phi);
-      const double upX = std::fabs(wy) < 0.9 ? 0.0 : 1.0;
-      const double upY = std::fabs(wy) < 0.9 ? 1.0 : 0.0;
-      const double upZ = 0.0;
-      double ux = upY * wz - upZ * wy;
-      double uy = upZ * wx - upX * wz;
-      double uz = upX * wy - upY * wx;
-      const double uLen = std::sqrt(ux * ux + uy * uy + uz * uz);
-      ux /= uLen;
-      uy /= uLen;
-      uz /= uLen;
-      const double vx = wy * uz - wz * uy;
-      const double vy = wz * ux - wx * uz;
-      const double vz = wx * uy - wy * ux;
+  const float maxH = std::max({halfExtents[0], halfExtents[1], halfExtents[2]});
+  auto boxSpan = [&](double ax, double ay, double az) -> float {
+    const double extent =
+        2.0 * (std::fabs(ax) * halfExtents[0] + std::fabs(ay) * halfExtents[1] + std::fabs(az) * halfExtents[2]);
+    return static_cast<float>(extent * invN);
+  };
+  for (const AxisDir& d : dirs) {
+    const double wx = d.wx;
+    const double wy = d.wy;
+    const double wz = d.wz;
+    const double upX = std::fabs(wy) < 0.9 ? 0.0 : 1.0;
+    const double upY = std::fabs(wy) < 0.9 ? 1.0 : 0.0;
+    const double upZ = 0.0;
+    double ux = upY * wz - upZ * wy;
+    double uy = upZ * wx - upX * wz;
+    double uz = upX * wy - upY * wx;
+    const double uLen = std::sqrt(ux * ux + uy * uy + uz * uz);
+    ux /= uLen;
+    uy /= uLen;
+    uz /= uLen;
+    const double vx = wy * uz - wz * uy;
+    const double vy = wz * ux - wx * uz;
+    const double vz = wx * uy - wy * ux;
 
-      auto boxSpan = [&](double ax, double ay, double az) -> float {
-        const double extent = 2.0 * (std::fabs(ax) * halfExtents[0] + std::fabs(ay) * halfExtents[1] +
-                                     std::fabs(az) * halfExtents[2]);
-        return static_cast<float>(extent * invN);
-      };
-      const float maxH = std::max({halfExtents[0], halfExtents[1], halfExtents[2]});
-      axes.push_back(RomaAxisGpu{
-          .uAndDu = {static_cast<float>(ux), static_cast<float>(uy), static_cast<float>(uz), boxSpan(ux, uy, uz)},
-          .vAndDv = {static_cast<float>(vx), static_cast<float>(vy), static_cast<float>(vz), boxSpan(vx, vy, vz)},
-          .wAndDw = {static_cast<float>(wx), static_cast<float>(wy), static_cast<float>(wz), boxSpan(wx, wy, wz)},
-          .centerAndHalf = {center[0], center[1], center[2], maxH},
-      });
-    }
+    axes.push_back(RomaAxisGpu{
+        .uAndDu = {static_cast<float>(ux), static_cast<float>(uy), static_cast<float>(uz), boxSpan(ux, uy, uz)},
+        .vAndDv = {static_cast<float>(vx), static_cast<float>(vy), static_cast<float>(vz), boxSpan(vx, vy, vz)},
+        .wAndDw = {static_cast<float>(wx), static_cast<float>(wy), static_cast<float>(wz), boxSpan(wx, wy, wz)},
+        .centerAndHalf = {center[0], center[1], center[2], maxH},
+    });
   }
   return axes;
 }

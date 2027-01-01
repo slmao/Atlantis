@@ -34,7 +34,7 @@ float4 computeMaintainSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 g
         occ[i] = bomPointToVoxel(bomWords, anchorPos + geoN * offs[i], center, halfExtents, n, wpc, tmpVoxel);
     }
     float chosen = min(0.5 * h, cap);
-    float conf = 0.5;
+    float conf = 0.0;  // Spec 0382 / ADR 0410: buried static origins report unsafeOrigin instead of self-hitting.
     if (!isDynamicBody) {
         if (!occ[1] && !occ[2]) { chosen = offs[2]; conf = 1.0; }
         else if (!occ[1]) { chosen = offs[1]; conf = 0.9; }

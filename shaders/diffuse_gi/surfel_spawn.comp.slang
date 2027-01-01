@@ -95,7 +95,7 @@ float4 computeSurfelSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geo
     }
 
     float chosen = min(0.5 * h, cap);
-    float conf = 0.5;
+    float conf = 0.0;  // Spec 0382 / ADR 0410: buried static origins defer to WorldProbe instead of self-hitting at s=0.
     if (!isDynamicBody) {
         if (!occ[1] && !occ[2]) {
             chosen = offs[2];
@@ -256,19 +256,27 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     float spawnThreshold = max(sp.tuning.w, 0.15);
                     bool allowSpawn = inQuadPhase ? (cov < spawnThreshold) : (cov < 0.05);
                     if (allowSpawn && !(nearEdge && tileCount >= 10u && cov > 0.01)) {
-                        float tanHalfFovY = max(abs(sp.projection.y), 0.1);
-                        float radiusPx = max(sp.tuning.x, 4.0);
-                        float3 toCam = sp.camWorldPosAndBias.xyz - worldPos;
-                        float camDist = max(length(toCam), 1e-3);
-                        float ndv = clamp(abs(dot(geoN, toCam / camDist)), 0.35, 1.0);
-                        float rBase = 2.0 * depth * tanHalfFovY * (radiusPx / max(float(extent.y), 1.0));
-                        // Mild grazing footprint boost for fine high-res tiles so oblique walls stay hole-free.
-                        rBase = min(rBase * rsqrt(ndv), max(rBase, 0.25));
-                        if (nearEdge) rBase *= 0.65;
-                        worldRadius = clamp(rBase, max(sp.tuning.y, 0.03), max(sp.tuning.z, 0.25));
+                        bool buriedStatic = false;
+                        if (sp.projectionOffsetScale.w < 0.0 && pixDynMotion == 0u) {
+                            float4 probeOrig = computeSurfelSafeOrigin(wp, worldPos, geoN, sp.camWorldPosAndBias.w, false);
+                            buriedStatic = (probeOrig.w <= 0.01);
+                        }
+                        if (!(buriedStatic && !hasDynamicBodies)) {
+                            float tanHalfFovY = max(abs(sp.projection.y), 0.1);
+                            float radiusPx = max(sp.tuning.x, 4.0);
+                            float3 toCam = sp.camWorldPosAndBias.xyz - worldPos;
+                            float camDist = max(length(toCam), 1e-3);
+                            float ndv = clamp(abs(dot(geoN, toCam / camDist)), 0.35, 1.0);
+                            float rBase = 2.0 * depth * tanHalfFovY * (radiusPx / max(float(extent.y), 1.0));
+                            // Mild grazing footprint boost for fine high-res tiles so oblique walls stay hole-free.
+                            rBase = min(rBase * rsqrt(ndv), max(rBase, 0.25));
+                            if (nearEdge) rBase *= 0.65;
+                            worldRadius = clamp(rBase, max(sp.tuning.y, 0.03), max(sp.tuning.z, 0.25));
 
-                        uint deficit = uint(clamp((1.0 - cov / spawnThreshold) * 65535.0, 1.0, 65535.0));
-                        candKey = (deficit << 16u) | blueNoiseTieBreak16(px, frameIdx);
+                            uint deficit = buriedStatic ? 1u
+                                                        : uint(clamp((1.0 - cov / spawnThreshold) * 65535.0, 1.0, 65535.0));
+                            candKey = (deficit << 16u) | blueNoiseTieBreak16(px, frameIdx);
+                        }
                     }
                 }
             }
@@ -328,7 +336,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 uint highMetaBits = (sceneGenLow8 << 16u) | (bodySlot << 24u);
                 uint nearDynBit = nearDynStatic ? kSurfelFlagNearDynamic : 0u;
                 float4 winSeed = gCandSeedIrrW[win];
-                bool useSeed = (winSeed.w >= 0.15) && (sp.projectionOffsetScale.w < 0.0) && all(isfinite(winSeed.rgb));
+                bool useSeed = (safeOrigin.w > 0.01) && (winSeed.w >= 0.15) &&
+                               (sp.projectionOffsetScale.w < 0.0) && all(isfinite(winSeed.rgb));
                 SurfelGpu ns;
                 ns.posAndRadius = float4(wPos, wRad);
                 if (useSeed) {

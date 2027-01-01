@@ -119,7 +119,7 @@ float4 computeSafeSurfaceOrigin(WorldProbeParams wp, float3 anchorPos, float3 ge
 
     // Prefer 1.05h clearance when space is open; stop at first free gap before an adjacent thin obstacle.
     float chosen = min(0.5 * h, cap);
-    float conf = 0.5;
+    float conf = 0.0;  // Spec 0382 / ADR 0410: buried static origins defer via coverage = 0.
     if (!occ[1] && !occ[2]) {
         chosen = offs[2];
         conf = 1.0;
@@ -441,7 +441,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         bool highVar = (nValid >= 4u) && (maxRayLum > max(q75Lum * 2.5, 0.75));
         bool periodicProbe = ((tileX + tileY * 2u + frameIdx) & 3u) == 0u;
         bool runSupplement = (wp.surfaceCacheInfo.z == 0u) && (sp.temporalAndFilter.w < 0.0) &&
-                             (rayCount >= 16u) && (highVar || (prevSticky > 0u) || periodicProbe);
+                             (gRayOriginAndConf.w > 0.01) && (rayCount >= 16u) &&
+                             (highVar || (prevSticky > 0u) || periodicProbe);
         gSupplementRomaIrrAndFlag = float4(currIrr, runSupplement ? 1.0 : 0.0);
         gPrevStickyMeta = prevSticky | (highVar ? 0x100u : 0u);
 #endif
@@ -482,7 +483,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             romaCont = (contHit.status == kTraceHit);
             hit.status = romaCont ? kTraceHit : kTraceEscape;
         }
-        if (hit.status == kTraceHit) {
+        if (hit.status == kTraceHit && (romaCont || hit.tWorld > 0.0)) {
             float4 s = romaCont
                 ? evaluateSurfaceCacheHit(wp, contAxis, contHit, contSign, dir, bomWords, columnOffsets,
                                           surfaceStatic, surfaceLitRadiance)

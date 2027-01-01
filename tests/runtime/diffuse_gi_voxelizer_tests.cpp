@@ -1180,3 +1180,79 @@ TEST_CASE("Spec 0363 / ADR 0396 D2: Pure GI card bit-2 voxel flag parity across 
     CHECK(inc1.surfaceStatic[i].emissiveRgb9e5 == full1.surfaceStatic[i].emissiveRgb9e5);
   }
 }
+
+TEST_CASE("Spec 0382 R4: Fibonacci 16-axis ROMA lattice full-set and 8-ray checkerboard parity isotropy",
+          "[runtime][diffuse_gi][voxelizer]") {
+  const auto axes = generateBoxProjectedRomaAxes(96U, {0.0f, 0.0f, 0.0f}, {3.0f, 3.0f, 3.0f});
+  const auto axesRepeat = generateBoxProjectedRomaAxes(96U, {0.0f, 0.0f, 0.0f}, {3.0f, 3.0f, 3.0f});
+  const auto axesAlt = generateBoxProjectedRomaAxes(96U, {0.0f, 0.0f, 0.0f}, {3.0f, 3.0f, 3.0f}, 12345U);
+  REQUIRE(axes.size() == 16U);
+  REQUIRE(axesRepeat.size() == 16U);
+  REQUIRE(axesAlt.size() == 16U);
+
+  auto dot3 = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  };
+  constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+
+  // Determinism, unit orthonormality, positive +Y hemisphere, and distinct non-default seed twist.
+  bool anySeedDiff = false;
+  for (std::size_t i = 0; i < 16U; ++i) {
+    CHECK(axes[i].wAndDw == axesRepeat[i].wAndDw);
+    if (std::abs(axes[i].wAndDw[0] - axesAlt[i].wAndDw[0]) > 1e-4f) anySeedDiff = true;
+    const std::array<double, 3> u{axes[i].uAndDu[0], axes[i].uAndDu[1], axes[i].uAndDu[2]};
+    const std::array<double, 3> v{axes[i].vAndDv[0], axes[i].vAndDv[1], axes[i].vAndDv[2]};
+    const std::array<double, 3> w{axes[i].wAndDw[0], axes[i].wAndDw[1], axes[i].wAndDw[2]};
+    CHECK(w[1] > 0.0);
+    CHECK(dot3(u, u) == Catch::Approx(1.0).margin(1e-5));
+    CHECK(dot3(v, v) == Catch::Approx(1.0).margin(1e-5));
+    CHECK(dot3(w, w) == Catch::Approx(1.0).margin(1e-5));
+    CHECK(std::abs(dot3(u, v)) <= 1e-5);
+    CHECK(std::abs(dot3(u, w)) <= 1e-5);
+    CHECK(std::abs(dot3(v, w)) <= 1e-5);
+    CHECK(axes[i].wAndDw[3] > 0.0f);
+  }
+  CHECK(anySeedDiff);
+
+  auto checkIsotropy = [&](const std::vector<std::array<double, 3>>& subset, double minSepFloorDeg,
+                           double maxHoleCeilDeg) {
+    std::vector<std::array<double, 3>> dirs;
+    dirs.reserve(subset.size() * 2U);
+    for (const auto& a : subset) {
+      dirs.push_back(a);
+      dirs.push_back({-a[0], -a[1], -a[2]});
+    }
+    double minSep = 180.0;
+    for (std::size_t i = 0; i < dirs.size(); ++i) {
+      for (std::size_t j = i + 1; j < dirs.size(); ++j) {
+        const double ang = std::acos(std::clamp(dot3(dirs[i], dirs[j]), -1.0, 1.0)) * kRadToDeg;
+        minSep = std::min(minSep, ang);
+      }
+    }
+    double maxHole = 0.0;
+    constexpr double kGolden = 2.39996322972865332223;
+    for (int k = 0; k < 2000; ++k) {
+      const double y = 1.0 - 2.0 * (static_cast<double>(k) + 0.5) / 2000.0;
+      const double r = std::sqrt(std::max(0.0, 1.0 - y * y));
+      const std::array<double, 3> p{r * std::cos(k * kGolden), y, r * std::sin(k * kGolden)};
+      double bestDot = -1.0;
+      for (const auto& d : dirs) bestDot = std::max(bestDot, dot3(p, d));
+      maxHole = std::max(maxHole, std::acos(std::clamp(bestDot, -1.0, 1.0)) * kRadToDeg);
+    }
+    CHECK(minSep >= minSepFloorDeg);
+    CHECK(maxHole <= maxHoleCeilDeg);
+  };
+
+  std::vector<std::array<double, 3>> all16;
+  std::vector<std::array<double, 3>> parity0;
+  std::vector<std::array<double, 3>> parity1;
+  for (std::size_t i = 0; i < 16U; ++i) {
+    const std::array<double, 3> w{axes[i].wAndDw[0], axes[i].wAndDw[1], axes[i].wAndDw[2]};
+    all16.push_back(w);
+    if ((((i >> 2U) + (i & 3U)) & 1U) == 0U) parity0.push_back(w);
+    else parity1.push_back(w);
+  }
+  checkIsotropy(all16, 20.0, 28.0);
+  checkIsotropy(parity0, 30.0, 45.0);
+  checkIsotropy(parity1, 30.0, 45.0);
+}

@@ -132,7 +132,8 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 float3 pCard = lCenter + lRight * u + lUp * v;
                 if (dot(pCard - rayOrigin, evalN) <= 1e-4) continue;
                 aboveCnt += 1.0;
-                visSum += traceAreaLightBomShadow(bomWords, center, halfExtents, n, wpc, rayOrigin, pCard, maxCellH, 48u);
+                visSum += traceAreaLightBomShadow(bomWords, center, halfExtents, n, wpc, rayOrigin, pCard, maxCellH,
+                                                  max(n + (n >> 1u), 96u));
             }
             float areaVis = (aboveCnt > 0.5) ? (visSum / aboveCnt) : 1.0;
             directIrr += areaLight.colorAndFlags.xyz * (projOmega * wRange * areaVis);
