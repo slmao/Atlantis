@@ -118,8 +118,8 @@ public static class Program
             Check(ba.SequenceEqual(bb), $"PB-02 byte mismatch in '{rel}'");
         }
 
-        // Verify generated GameLogic.csproj has zero *.Authoring or Atlantis.PrototypeBridge references.
-        string csproj = File.ReadAllText(Path.Combine(outA, "src", "GameLogic", "GameLogic.csproj"), Encoding.UTF8);
+        // Verify generated BeaconRelay.GameLogic.csproj has zero *.Authoring or Atlantis.PrototypeBridge references.
+        string csproj = File.ReadAllText(Path.Combine(outA, "src", "GameLogic", "BeaconRelay.GameLogic.csproj"), Encoding.UTF8);
         Check(!csproj.Contains("Authoring", StringComparison.OrdinalIgnoreCase) && !csproj.Contains("PrototypeBridge", StringComparison.OrdinalIgnoreCase),
             "PB-02 generated GameLogic.csproj references zero Authoring/PrototypeBridge assemblies");
 

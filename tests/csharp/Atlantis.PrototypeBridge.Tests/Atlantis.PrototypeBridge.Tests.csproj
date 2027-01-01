@@ -15,7 +15,7 @@
     <ProjectReference Include="../../../src/csharp/Atlantis.Experiment.Authoring/Atlantis.Experiment.Authoring.csproj" />
     <ProjectReference Include="../../../src/csharp/Atlantis.WebExport.Authoring/Atlantis.WebExport.Authoring.csproj" />
     <ProjectReference Include="../../../src/csharp/Atlantis.PrototypeBridge/Atlantis.PrototypeBridge.csproj" />
-    <ProjectReference Include="../../../examples/csharp/BeaconRelay/src/GameLogic/GameLogic.csproj" />
+    <ProjectReference Include="../../../examples/csharp/BeaconRelay/src/GameLogic/BeaconRelay.GameLogic.csproj" />
   </ItemGroup>
 
 </Project>

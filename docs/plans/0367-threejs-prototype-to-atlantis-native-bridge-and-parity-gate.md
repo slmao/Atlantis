@@ -45,7 +45,7 @@ Implement Path A per [Spec 0367](../specs/0367-threejs-prototype-to-atlantis-nat
   - `src/csharp/Atlantis.PrototypeBridge/PrototypeProjectScaffolder.cs`
   - `src/csharp/Atlantis.PrototypeBridge/ParityGateVerifier.cs`
   - `examples/threejs_prototypes/BeaconRelay/` (`package.json`, `package-lock.json`, `.gitignore`, `tsconfig.json`, `index.html`, `prototype.manifest.json`, `assets/beacon_relay.gltf`, `gameplay/schedules/baseline.schedule.json`, `gameplay/protection/baseline.protection.json`, `src/sim/simulation.ts`, `src/browser/main.ts`, `src/export_golden_traces.ts`, `golden_traces/*.trace.json`)
-  - `examples/csharp/BeaconRelay/` (imported native project: `atlantis.project.json`, `assets/*`, `gameplay/*`, `src/GameLogic/GameLogic.csproj`, `BeaconRelaySimulation.cs`, `BeaconRelayModule.cs`)
+  - `examples/csharp/BeaconRelay/` (imported native project: `atlantis.project.json`, `assets/*`, `gameplay/*`, `src/GameLogic/BeaconRelay.GameLogic.csproj`, `BeaconRelaySimulation.cs`, `BeaconRelayModule.cs`)
   - `tests/csharp/Atlantis.PrototypeBridge.Tests/Atlantis.PrototypeBridge.Tests.csproj`
   - `tests/csharp/Atlantis.PrototypeBridge.Tests/Program.cs`
 - **Modified:**

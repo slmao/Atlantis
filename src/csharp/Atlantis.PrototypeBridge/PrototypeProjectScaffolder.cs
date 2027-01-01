@@ -224,8 +224,8 @@ public static class PrototypeProjectScaffolder
             cookedDir = ".atlantis/cooked",
             gameplay = new
             {
-                launcherProject = "src/GameLogic/GameLogic.csproj",
-                logicProject = "src/GameLogic/GameLogic.csproj",
+                launcherProject = $"src/GameLogic/{m.Name}.GameLogic.csproj",
+                logicProject = $"src/GameLogic/{m.Name}.GameLogic.csproj",
                 logicAssembly = $"{m.Name}.GameLogic",
             },
         };
@@ -263,7 +263,8 @@ public static class PrototypeProjectScaffolder
 
 </Project>
 """;
-        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, "GameLogic.csproj"), csproj + "\n");
+        // Unique <Name>.GameLogic.csproj filename avoids $(MSBuildProjectName) obj/bin collisions under parallel AtlantisCSharpBuildRoot builds.
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}.GameLogic.csproj"), csproj + "\n");
 
         string simCs = $$"""
 using System;
