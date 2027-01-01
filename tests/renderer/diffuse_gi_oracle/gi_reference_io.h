@@ -139,6 +139,8 @@ struct CaptureGenerationMeta {
   std::uint32_t romaResolution = 0;
   std::array<std::uint32_t, 3> probeDims{};
   float probeSpacing = 0.0f;
+  std::array<float, 3> volumeHalfExtents{};
+  std::array<float, 3> voxelSizeXyz{};
   std::uint32_t staggeredStride = 0;
   float multiBounceBeta = 0.0f;
   std::uint32_t traceMode = 0;

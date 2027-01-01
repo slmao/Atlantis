@@ -14,9 +14,9 @@ mkdir -p "${ARTIFACT_DIR}"
 echo "=== 0. Headless Vulkan summary ==="
 vulkaninfo --summary | head -n 40 || true
 
-echo "=== 1. vulkan_backend_gpu_tests (WSI-free, compute, deferred, attachment_load, gi_baseline) ==="
+echo "=== 1. vulkan_backend_gpu_tests (WSI-free, compute, deferred, attachment_load, gi_baseline, surfel) ==="
 (cd "${BUILD_DIR}/tests/vulkan_backend" && \
-  ./atlantis_vulkan_backend_gpu_tests "*WSI-free*,[compute],[deferred],[attachment_load],[gi_baseline]")
+  ./atlantis_vulkan_backend_gpu_tests "*WSI-free*,[compute],[deferred],[attachment_load],[gi_baseline],[diffuse_gi][surfel]")
 
 echo "=== 2. runtime_gpu_tests (headless + deferred/terrain/animation/light/wind) ==="
 "${BUILD_DIR}/tests/runtime/atlantis_runtime_gpu_tests" \
@@ -114,9 +114,11 @@ echo "=== 8. Atlantis.Mcp live integration on integrated_showcase_demo ==="
 ctest --test-dir "${BUILD_DIR}" --output-on-failure \
   -R "^mcp: live integration on integrated_showcase_demo$"
 
-echo "=== 9. GI Algorithm Reference smoke (Fatal VVL on lavapipe, Spec 0371) ==="
+echo "=== 9. GI Algorithm Reference smoke (Fatal VVL on lavapipe, Spec 0371/0383) ==="
+GI_REF_DIR="${ARTIFACT_DIR}/gi-reference"
+rm -rf "${GI_REF_DIR}"
 python3 "${REPO_ROOT}/tools/perf/gi_reference/run.py" \
   --build-dir "${BUILD_DIR}" --config "" --profile smoke \
-  --out "${ARTIFACT_DIR}/gi-reference"
+  --out "${GI_REF_DIR}"
 
 echo "=== Tier 2 passed (VVL = 0) ==="

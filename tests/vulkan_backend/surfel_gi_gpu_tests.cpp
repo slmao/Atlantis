@@ -930,6 +930,7 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
               .outputTransformPipeline = *outPipePtr,
               .drawItems = activeDraws,
               .shadowCasterDrawItems = activeDraws,
+              .finalColorState = ResourceState::TransferSource,
           }));
       REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
       pipeline.commitLiveView(view, prep, true);

@@ -119,12 +119,14 @@ struct CornellScene {
 
 [[nodiscard]] CornellScene makeCanonicalCornellScene(double thinPartitionThickness = 0.0);
 
-// Pulls primary bounce origins slightly back along the empty primary ray to prevent 1D/0D corner-seam leaks (Spec 0381).
+// Pulls primary bounce origins back inside the unclipped primary segment (primaryTMin, primaryT) to prevent seam leaks (Spec 0381/0383).
 [[nodiscard]] inline Vec3 offsetPrimaryBounceOrigin(Vec3 point, Vec3 geomNormal, Vec3 incomingRayDir,
-                                                    double primaryT) noexcept {
+                                                    double primaryT, double primaryTMin = 0.0) noexcept {
   const double maxCoord = std::max({1.0, std::abs(point.x), std::abs(point.y), std::abs(point.z)});
   const double epsN = 1e-6 + 64.0 * std::numeric_limits<double>::epsilon() * maxCoord;
-  const double back = std::min(1e-4, 0.25 * std::max(primaryT, 0.0));
+  const double openDist = std::max(primaryT - std::max(primaryTMin, 0.0), 0.0);
+  const double cosInc = std::clamp(-incomingRayDir.dot(geomNormal), 0.0, 1.0);
+  const double back = std::min(1e-4 * cosInc, 0.25 * openDist);
   return point + geomNormal * epsN - incomingRayDir * back;
 }
 

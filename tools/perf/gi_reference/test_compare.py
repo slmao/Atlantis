@@ -84,6 +84,7 @@ def _make_manifest(
         "diffuse_gi_mode": "ProbeWorld" if kind == "gpu" else "",
         "use_surface_cache": True if kind == "gpu" else False,
         "roma_resolution": 96 if kind == "gpu" else 0,
+        "probe_dims": [11, 11, 11] if kind == "gpu" else [0, 0, 0],
         "probe_spacing": 0.5 if kind == "gpu" else 0.0,
         "staggered_stride": 1 if kind == "gpu" else 0,
         "multi_bounce_beta": 0.0,
@@ -757,13 +758,116 @@ class GiCompareWave21Tests(unittest.TestCase):
             self.assertIn("| BOM |", md_w)
             self.assertNotIn("## Known Limitations", md_w)
 
-            # Missing probe_dims degrades to a null voxel size, never a data error or exit-code change.
+            # Missing probe_dims degrades to a null voxel size in unbaselined runs, never a data error.
             r_nodims = base / "nodims"
-            _build_synthetic_bundle(r_nodims, variant="S-ADAPT")
+            _build_synthetic_bundle(r_nodims, variant="S-ADAPT", gen_overrides={"probe_dims": None})
             s_nd, rc_nd = evaluate_root(r_nodims, r_nodims / "out", quiet=True)
             self.assertEqual(rc_nd, 0)
             self.assertEqual(s_nd["cases"][0]["bom"], {"roma_resolution": 96, "nominal_voxel_m": None})
             self.assertIn("`96^3`", (r_nodims / "out" / "summary.md").read_text(encoding="utf-8"))
+
+            # Exact volume_half_extents / voxel_size_xyz export and PBR W-ROMA KL-1 annotation (Spec 0383 R3).
+            r_pbr = base / "pbr_w"
+            _build_synthetic_bundle(
+                r_pbr,
+                case="pbr_material_demo",
+                camera="active",
+                variant="W-ROMA",
+                gen_overrides={"probe_dims": [11, 11, 11], "probe_spacing": 0.56, "volume_half_extents": [2.8, 2.8, 2.8]},
+            )
+            s_pbr, rc_pbr = evaluate_root(r_pbr, r_pbr / "out", quiet=True)
+            self.assertEqual(rc_pbr, 0)
+            self.assertAlmostEqual(s_pbr["cases"][0]["bom"]["voxel_size_xyz"][0], 5.6 / 96.0, delta=1e-4)
+            self.assertIn("`96^3 / 0.058 m`", (r_pbr / "out" / "summary.md").read_text(encoding="utf-8"))
+            self.assertEqual(s_pbr["known_limitations"][0]["applies_to"], ["W-ROMA"])
+
+    def test_f01_wave22_spec0383_gate_hardening(self) -> None:
+        """Spec 0383 R1/R2: P0-1 provenance/T90, P0-2 same-row breach preservation, P2-4 T90 window, P2-5 bad types."""
+        from compare import compare_against_baseline
+
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+
+            # P0-1a: Driverless GPU manifest is rejected with exit 2 (never passes --require-baseline).
+            r_drv = base / "driverless"
+            _build_synthetic_bundle(r_drv, ref_fn=lambda x, y: (0.5, 0.5, 0.5), gpu_fn=lambda x, y: (0.55, 0.55, 0.55))
+            for mp in r_drv.rglob("manifest.json"):
+                doc = json.loads(mp.read_text(encoding="utf-8"))
+                if doc["generation"]["kind"] == "gpu":
+                    doc["generation"].pop("driver_info", None)
+                    mp.write_text(json.dumps(doc), encoding="utf-8")
+            _, rc_drv = evaluate_root(r_drv, base / "drv_out", quiet=True)
+            self.assertEqual(rc_drv, 2)
+
+            # Build valid baseline bundle.
+            r_ok = base / "valid"
+            _build_synthetic_bundle(r_ok, ref_fn=lambda x, y: (0.5, 0.5, 0.5), gpu_fn=lambda x, y: (0.55, 0.55, 0.55))
+            orig, rc_ok = evaluate_root(r_ok, base / "valid_out", quiet=True)
+            self.assertEqual(rc_ok, 0)
+            bpath = base / "approved.json"
+
+            # P0-1b: probe_dims mismatch -> incompatible (exit 3 under --require-baseline).
+            b_dims = json.loads(json.dumps(orig))
+            b_dims["cases"][0]["effective_config"]["probe_dims"] = [21, 21, 21]
+            bpath.write_text(json.dumps(b_dims), encoding="utf-8")
+            s_dims, rc_dims = evaluate_root(r_ok, base / "dims_out", baseline_path=bpath, require_baseline=True, quiet=True)
+            self.assertEqual(rc_dims, 3)
+            self.assertEqual(s_dims["quality_status"], "baseline_missing_or_incompatible")
+
+            # P2-5: Non-hashable list in baseline driver_info -> exit 2 (no TypeError).
+            b_type = json.loads(json.dumps(orig))
+            b_type["cases"][0]["effective_config"]["driver_info"] = []
+            bpath.write_text(json.dumps(b_type), encoding="utf-8")
+            _, rc_type = evaluate_root(r_ok, base / "type_out", baseline_path=bpath, require_baseline=True, quiet=True)
+            self.assertEqual(rc_type, 2)
+
+            # P0-1c: Missing baseline T90 status/provenance + current timeout -> data error (never pass).
+            b_t90 = json.loads(json.dumps(orig))
+            b_t90["t90_experiments"] = [{"case": "cornell_light_step", "camera": "front", "variant": "S-ADAPT"}]
+            bpath.write_text(json.dumps(b_t90), encoding="utf-8")
+            q_st, d_err, r_err, c_err = compare_against_baseline(
+                orig["cases"],
+                [{"case": "cornell_light_step", "camera": "front", "variant": "S-ADAPT", "status": "not_converged", "t90_frames": None, "t90_display": ">32"}],
+                bpath,
+                True,
+            )
+            self.assertNotEqual(q_st, "pass")
+            self.assertTrue(d_err or c_err or r_err)
+
+            # P0-2: Same-row NRMSE breach + missing luminance_bias -> regression FAIL (exit 1) regardless of require_baseline.
+            b_mix = json.loads(json.dumps(orig))
+            b_mix["cases"][0]["metrics"]["rgb_nrmse"] = 0.0
+            b_mix["cases"][0]["metrics"]["luminance_bias"] = None
+            bpath.write_text(json.dumps(b_mix), encoding="utf-8")
+            for req in (False, True):
+                s_mix, rc_mix = evaluate_root(
+                    r_ok, base / f"mix_{req}", baseline_path=bpath, require_baseline=req, quiet=True
+                )
+                self.assertEqual(rc_mix, 1)
+                self.assertEqual(s_mix["quality_status"], "fail")
+                self.assertTrue(s_mix["cases"][0]["baseline_delta"]["breaches"])
+
+            # P2-4: T90 step 31 convergence on 34-step window vs right-censored on 32-step window.
+            t32 = compute_t90_metric(0.0, 1.0, [(s, float(s >= 31)) for s in range(1, 33)], 1.0, 1.0)
+            self.assertEqual(t32["status"], "right_censored")
+            self.assertIsNone(t32["t90_frames"])
+            t34 = compute_t90_metric(0.0, 1.0, [(s, float(s >= 31)) for s in range(1, 35)], 1.0, 1.0)
+            self.assertEqual(t34["status"], "converged")
+            self.assertEqual(t34["t90_frames"], 31)
+            t34_late = compute_t90_metric(0.0, 1.0, [(s, float(s >= 33)) for s in range(1, 35)], 1.0, 1.0)
+            self.assertEqual(t34_late["status"], "not_converged")
+            self.assertEqual(t34_late["t90_display"], ">32")
+
+            # P2-5: Non-int seeds in run_manifest.json partial mode -> exit 2 (no crash).
+            r_rm = base / "bad_rm"
+            _build_synthetic_bundle(r_rm)
+            (r_rm / "run_manifest.json").write_text(
+                json.dumps({"schema": "atlantis.gi_run_manifest/1", "profile": "partial",
+                            "cases": [{"case": "synth", "camera": "front", "seeds": "two", "variants": {}}]}),
+                encoding="utf-8",
+            )
+            _, rc_rm = evaluate_root(r_rm, base / "bad_rm_out", profile="partial", quiet=True)
+            self.assertEqual(rc_rm, 2)
 
     def test_e02_voxel_shell_bias_scales_with_voxel_size(self) -> None:
         """Spec 0379 R4/R5: conservative shell over-reads, more at coarser BOM (deterministic seed)."""

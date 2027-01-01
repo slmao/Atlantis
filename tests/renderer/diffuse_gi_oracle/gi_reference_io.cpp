@@ -529,6 +529,14 @@ std::string formatManifestJson(const CaptureManifest& m, const std::optional<Reg
   o << "    \"roma_resolution\": " << g.romaResolution << ",\n";
   o << "    \"probe_dims\": [" << g.probeDims[0] << ", " << g.probeDims[1] << ", " << g.probeDims[2] << "],\n";
   o << "    \"probe_spacing\": " << fmtFloat(g.probeSpacing) << ",\n";
+  if (g.volumeHalfExtents[0] > 0.0f && g.volumeHalfExtents[1] > 0.0f && g.volumeHalfExtents[2] > 0.0f) {
+    o << "    \"volume_half_extents\": [" << fmtFloat(g.volumeHalfExtents[0]) << ", " << fmtFloat(g.volumeHalfExtents[1])
+      << ", " << fmtFloat(g.volumeHalfExtents[2]) << "],\n";
+  }
+  if (g.voxelSizeXyz[0] > 0.0f && g.voxelSizeXyz[1] > 0.0f && g.voxelSizeXyz[2] > 0.0f) {
+    o << "    \"voxel_size_xyz\": [" << fmtFloat(g.voxelSizeXyz[0]) << ", " << fmtFloat(g.voxelSizeXyz[1]) << ", "
+      << fmtFloat(g.voxelSizeXyz[2]) << "],\n";
+  }
   o << "    \"staggered_stride\": " << g.staggeredStride << ",\n";
   o << "    \"multi_bounce_beta\": " << fmtFloat(g.multiBounceBeta) << ",\n";
   o << "    \"trace_mode\": " << g.traceMode << ",\n";

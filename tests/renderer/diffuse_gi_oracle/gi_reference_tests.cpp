@@ -528,9 +528,47 @@ TEST_CASE("Spec 0374 D-03: BVH slab endpoints, total-order ties, near-light occl
     const double nbrLum = lumVec(analytic.giOnly[cornerNbrIdx]);
     REQUIRE(nbrLum > 0.005);
     CHECK(cornerLum >= 0.70 * nbrLum);
-    // Spec 0381 R3: tiny primaryT clamps pullback <= 0.25 * primaryT so origin never crosses behind camera.
-    const Vec3d nearHit = offsetPrimaryBounceOrigin({0.0, 0.0, 1e-5}, {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0}, 1e-5);
+    // Spec 0381 R3 / Spec 0383 R5: clamp pullback to (primaryTMin, primaryT) and scale by incidence cosine.
+    const Vec3d nearHit = offsetPrimaryBounceOrigin({0.0, 0.0, 1e-5}, {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0}, 1e-5, 0.0);
     CHECK(nearHit.z > 0.0);
+
+    auto makeZSheet = [](int id, double x, double z, double halfSize) {
+      TrianglePrimitive t{};
+      t.p0 = {x - halfSize, -halfSize, z};
+      t.p1 = {x + halfSize, -halfSize, z};
+      t.p2 = {x, halfSize, z};
+      t.geomNormal = {0.0, 0.0, 1.0};
+      t.surfaceId = id;
+      t.primitiveId = static_cast<std::uint32_t>(id);
+      t.doubleSided = true;
+      return t;
+    };
+    {
+      // Near-clipped thin sheet at z=50um must stay in front of the bounce origin when primaryTMin=0.01.
+      TriangleBvh bvhThin;
+      const std::vector<TrianglePrimitive> tris{makeZSheet(1, 0.0, 0.0, 1.0), makeZSheet(2, 0.0, 5e-5, 0.5)};
+      REQUIRE(bvhThin.build(tris, err));
+      const Vec3d eye{0.0, 0.0, 0.01002};
+      const Vec3d dir{0.0, 0.0, -1.0};
+      const TriangleHit prim = bvhThin.closestHit(eye, dir, 0.01, 100.0);
+      REQUIRE(prim.surfaceId == 1);
+      const Vec3d orig = offsetPrimaryBounceOrigin(eye + dir * prim.t, prim.geomNormal, dir, prim.t, 0.01);
+      CHECK(orig.z < 5e-5);
+      CHECK(bvhThin.closestHit(orig, prim.geomNormal, 1e-6, 100.0).surfaceId == 2);
+    }
+    {
+      // Grazing ray must not shift 100um tangentially into an adjacent micro-occluder.
+      TriangleBvh bvhGraze;
+      const std::vector<TrianglePrimitive> tris{makeZSheet(1, 0.0, 0.0, 1.0), makeZSheet(3, -1e-4, 0.01, 5e-5)};
+      REQUIRE(bvhGraze.build(tris, err));
+      const Vec3d dir = Vec3d{1.0, 0.0, -0.001}.normalized();
+      const Vec3d eye = dir * -1.0;
+      const TriangleHit prim = bvhGraze.closestHit(eye, dir, 0.01, 100.0);
+      REQUIRE(prim.surfaceId == 1);
+      const Vec3d orig = offsetPrimaryBounceOrigin(eye + dir * prim.t, prim.geomNormal, dir, prim.t, 0.01);
+      CHECK(std::abs(orig.x) < 1e-5);
+      CHECK_FALSE(bvhGraze.closestHit(orig, prim.geomNormal, 1e-6, 100.0).hit());
+    }
   }
 
   // 7. P1-9 StagedBundleDir abort removes staging dir and invalidates existing target manifest.json.
