@@ -427,7 +427,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             romaCont = (contHit.status == kTraceHit);
             hit.status = romaCont ? kTraceHit : kTraceEscape;
         }
-        if (hit.status == kTraceHit) {
+        if (hit.status == kTraceHit && (romaCont || hit.tWorld > 0.0)) {
             float4 s = romaCont
                 ? evaluateSurfaceCacheHitEx(wp, contAxis, contHit, contSign, cDir, bomWords, columnOffsets,
                                             surfaceStatic, surfaceLitRadiance, stripCardEmissive)
