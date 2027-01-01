@@ -33,7 +33,7 @@ public static class PrototypeProjectScaffolder
 
         // Resolve and validate schedule, protection, glTF, optional simulation entry, optional Behavior IR, and all golden traces before staging writes.
         string schedPath, protPath, goldenDir, gltfPath;
-        string? simPath = null, behaviorIrPath = null;
+        string? simPath = null, behaviorIrPath = null, presentationPath = null, inputMapPath = null;
         try
         {
             schedPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.Rules.SchedulePath, "rules.schedulePath");
@@ -44,6 +44,10 @@ public static class PrototypeProjectScaffolder
                 simPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.SimulationEntry, "simulationEntry");
             if (m.BehaviorIrPath is not null)
                 behaviorIrPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.BehaviorIrPath, "behaviorIr");
+            if (m.PresentationPath is not null)
+                presentationPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.PresentationPath, "presentation");
+            if (m.InputMapPath is not null)
+                inputMapPath = PrototypeContractCodec.ResolveSafeChildPath(protoDir, m.InputMapPath, "inputMap");
         }
         catch (ContractException ex)
         {
@@ -55,6 +59,8 @@ public static class PrototypeProjectScaffolder
         if (!File.Exists(gltfPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_GLTF_NOT_FOUND", $"glTF file not found: '{m.Scene.GltfPath}'.", "scene.gltfPath");
         if (simPath is not null && !File.Exists(simPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_SIM_NOT_FOUND", $"Simulation entry not found: '{m.SimulationEntry}'.", "simulationEntry");
         if (behaviorIrPath is not null && !File.Exists(behaviorIrPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_BEHAVIOR_IR_NOT_FOUND", $"Behavior IR file not found: '{m.BehaviorIrPath}'.", "behaviorIr");
+        if (presentationPath is not null && !File.Exists(presentationPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_PRESENTATION_NOT_FOUND", $"Presentation file not found: '{m.PresentationPath}'.", "presentation");
+        if (inputMapPath is not null && !File.Exists(inputMapPath)) return WorkspaceResult<PrototypeImportReport>.Fail("PB_INPUT_MAP_NOT_FOUND", $"Input map file not found: '{m.InputMapPath}'.", "inputMap");
 
         RuleScheduleDocument schedule;
         RuleProtectionDocument protection;
@@ -172,6 +178,10 @@ public static class PrototypeProjectScaffolder
             PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(stagingDir, "gameplay", "protection", "baseline.protection.json"), ReadTextNoBom(protPath));
             if (behaviorIrPath is not null)
                 PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(stagingDir, "gameplay", "behavior", "behavior_ir.json"), ReadTextNoBom(behaviorIrPath));
+            if (presentationPath is not null)
+                PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(stagingDir, "gameplay", "presentation", "presentation.json"), ReadTextNoBom(presentationPath));
+            if (inputMapPath is not null)
+                PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(stagingDir, "gameplay", "input", "input_map.json"), ReadTextNoBom(inputMapPath));
 
             string dstGoldenDir = Path.Combine(stagingDir, "gameplay", "parity", "golden_traces");
             Directory.CreateDirectory(dstGoldenDir);
@@ -183,9 +193,9 @@ public static class PrototypeProjectScaffolder
             string importRecordPath = EmitImportRecord(stagingDir, m, sceneOut, schedLfSha, protLfSha, irLfSha);
             string importRecordSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(importRecordPath);
             EmitSceneComponents(stagingDir, m, protection, behaviorIr);
-            string projPath = EmitProjectJson(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null);
+            string projPath = EmitProjectJson(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null, presentationPath is not null, inputMapPath is not null);
             EmitGameLogicScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr);
-            EmitLauncherScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null);
+            EmitLauncherScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null, presentationPath is not null, inputMapPath is not null);
 
             // Preserve Path A user-owned src/GameLogic/*.cs outside Generated/ on --overwrite unless --reset-custom-code (Spec 0373 R3 / R12).
             if (options.Overwrite && options.PreserveCustomCode && behaviorIr is null)
@@ -349,8 +359,8 @@ public static class PrototypeProjectScaffolder
                     fields = new Dictionary<string, object>(StringComparer.Ordinal)
                     {
                         ["Enabled"] = 1,
-                        ["InheritRotation"] = 0,
-                        ["InheritScale"] = 0,
+                        ["InheritRotation"] = behaviorIr.Version >= 2 ? 1 : 0,
+                        ["InheritScale"] = behaviorIr.Version >= 2 ? 1 : 0,
                         ["LayerMask"] = tz.LayerMask,
                         ["LocalCenter"] = tz.LocalCenter,
                         ["LocalHalfExtents"] = tz.LocalHalfExtents,
@@ -416,7 +426,8 @@ public static class PrototypeProjectScaffolder
         }
     }
 
-    private static string EmitProjectJson(string stagingDir, PrototypeManifest m, string entrySceneRel, bool useBehaviorIr)
+    private static string EmitProjectJson(
+        string stagingDir, PrototypeManifest m, string entrySceneRel, bool useBehaviorIr, bool hasPresentation, bool hasInputMap)
     {
         var runtimeData = new List<string>
         {
@@ -427,6 +438,8 @@ public static class PrototypeProjectScaffolder
             "gameplay/schedules/baseline.schedule.json",
         };
         if (useBehaviorIr) runtimeData.Add("gameplay/behavior/behavior_ir.json");
+        if (hasPresentation) runtimeData.Add("gameplay/presentation/presentation.json");
+        if (hasInputMap) runtimeData.Add("gameplay/input/input_map.json");
         runtimeData.Sort(StringComparer.Ordinal);
 
         var doc = new
@@ -488,7 +501,7 @@ public static class PrototypeProjectScaffolder
 
         if (useBehaviorIr)
         {
-            PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Simulation.cs"), BuildBehaviorIrSimulationCs(m, entrySceneRel) + "\n");
+            PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Simulation.cs"), BuildBehaviorIrSimulationCs(m, entrySceneRel, behaviorIr!) + "\n");
             PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Module.cs"), BuildBehaviorIrModuleCs(m, behaviorIr!) + "\n");
         }
         else
@@ -501,20 +514,21 @@ public static class PrototypeProjectScaffolder
         }
     }
 
-    // Generates a runnable standalone Exe Launcher wired to GameLogic and staging required gameplay/scene files (Spec 0372 R1 / M9).
-    private static void EmitLauncherScaffold(string stagingDir, PrototypeManifest m, string entrySceneRel, bool useBehaviorIr)
+    // Generates a runnable standalone Exe Launcher wired to GameLogic and staging required gameplay/scene files (Spec 0372 / Spec 0375).
+    private static void EmitLauncherScaffold(
+        string stagingDir, PrototypeManifest m, string entrySceneRel, bool useBehaviorIr, bool hasPresentation, bool hasInputMap)
     {
         string dir = Path.Combine(stagingDir, "src", "Launcher");
         Directory.CreateDirectory(dir);
 
-        string behaviorContentItem = useBehaviorIr
-            ? """
-    <Content Include="../../gameplay/behavior/behavior_ir.json"
-             Link="gameplay/behavior/behavior_ir.json"
-             CopyToOutputDirectory="Always"
-             CopyToPublishDirectory="Always" />
-"""
-            : "";
+        var extraItems = new List<string>(3);
+        if (useBehaviorIr)
+            extraItems.Add("    <Content Include=\"../../gameplay/behavior/behavior_ir.json\"\n             Link=\"gameplay/behavior/behavior_ir.json\"\n             CopyToOutputDirectory=\"Always\"\n             CopyToPublishDirectory=\"Always\" />");
+        if (hasPresentation)
+            extraItems.Add("    <Content Include=\"../../gameplay/presentation/presentation.json\"\n             Link=\"gameplay/presentation/presentation.json\"\n             CopyToOutputDirectory=\"Always\"\n             CopyToPublishDirectory=\"Always\" />");
+        if (hasInputMap)
+            extraItems.Add("    <Content Include=\"../../gameplay/input/input_map.json\"\n             Link=\"gameplay/input/input_map.json\"\n             CopyToOutputDirectory=\"Always\"\n             CopyToPublishDirectory=\"Always\" />");
+        string behaviorContentItem = extraItems.Count > 0 ? string.Join("\n", extraItems) : string.Empty;
 
         string csproj = $"""
 <Project Sdk="Microsoft.NET.Sdk">
@@ -573,7 +587,16 @@ public static class PrototypeProjectScaffolder
         PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, "Program.cs"), programCs + "\n");
     }
 
-    private static string BuildBehaviorIrSimulationCs(PrototypeManifest m, string entrySceneRel) => $$"""
+    private static string BuildBehaviorIrSimulationCs(PrototypeManifest m, string entrySceneRel, BehaviorIrDocument ir)
+    {
+        string loadBlock = ir.Version >= 2
+            ? "        var (worldPos, worldMats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(\n" +
+              "            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));\n" +
+              "        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats);\n"
+            : "        Dictionary<string, double[]> worldPos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(\n" +
+              "            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));\n" +
+              "        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode);\n";
+        return $$"""
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -618,12 +641,10 @@ public static class {{m.Name}}Simulation
     {
         RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json"));
         BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
-        Dictionary<string, double[]> worldPos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(
-            Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));
-        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode);
-    }
+{{loadBlock}}    }
 }
 """;
+    }
 
     private static string MapKeyHintToKeyCode(string? keyHint)
     {
@@ -639,8 +660,19 @@ public static class {{m.Name}}Simulation
     private static string BuildBehaviorIrModuleCs(PrototypeManifest m, BehaviorIrDocument ir)
     {
         var bindLines = new StringBuilder();
-        foreach (BehaviorActionRule a in ir.Actions)
-            bindLines.Append("        map.BindAction(\"").Append(a.Id).Append("\", ").Append(MapKeyHintToKeyCode(a.KeyHint)).Append(");\n");
+        if (ir.InputBindings is { Count: > 0 })
+        {
+            foreach (BehaviorInputBinding ib in ir.InputBindings)
+            {
+                string keys = string.Join(", ", ib.KeyHints.Select(MapKeyHintToKeyCode));
+                bindLines.Append("        map.BindAction(\"").Append(ib.ActionId).Append("\", ").Append(keys).Append(");\n");
+            }
+        }
+        else
+        {
+            foreach (BehaviorActionRule a in ir.Actions)
+                bindLines.Append("        map.BindAction(\"").Append(a.Id).Append("\", ").Append(MapKeyHintToKeyCode(a.KeyHint)).Append(");\n");
+        }
         string defaultPolicy = ir.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal).FirstOrDefault() ?? "NoOp";
 
         return $$"""

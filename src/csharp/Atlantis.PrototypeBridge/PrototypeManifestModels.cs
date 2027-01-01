@@ -33,7 +33,9 @@ public sealed record PrototypeManifest(
     string GoldenTraceDir,
     string? SimulationEntry,
     string SourceSha256,
-    string? BehaviorIrPath = null)
+    string? BehaviorIrPath = null,
+    string? PresentationPath = null,
+    string? InputMapPath = null)
 {
     public const string SchemaId = "atlantis.threejs_prototype/1";
 }
@@ -168,7 +170,7 @@ public static class PrototypeContractCodec
                 return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_JSON", "Prototype manifest root must be a JSON object.");
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            string? schema = null, name = null, goldenTraceDir = null, simEntry = null, behaviorIr = null;
+            string? schema = null, name = null, goldenTraceDir = null, simEntry = null, behaviorIr = null, presentationPath = null, inputMapPath = null;
             int? tickRate = null;
             ulong? totalTicks = null;
             PrototypeSceneSpec? scene = null;
@@ -221,13 +223,19 @@ public static class PrototypeContractCodec
                             : ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
                         break;
                     case "behaviorIr":
-                        // Null retains Path A; relative string activates Path B declarative IR; any other type fails closed (ADR 0400 D1).
+                        // Null retains Path A; relative string activates Path B declarative IR (v1 or v2); any other type fails closed (ADR 0400 D1).
                         if (reader.TokenType == JsonTokenType.Null)
                             behaviorIr = null;
                         else if (reader.TokenType == JsonTokenType.String)
                             behaviorIr = ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
                         else
-                            return WorkspaceResult<PrototypeManifest>.Fail("PB_UNSUPPORTED_BEHAVIOR_IR", "'behaviorIr' must be null (Path A) or a relative path string to an atlantis.behavior_ir/1 file (Path B).", prop);
+                            return WorkspaceResult<PrototypeManifest>.Fail("PB_UNSUPPORTED_BEHAVIOR_IR", "'behaviorIr' must be null (Path A) or a relative path string to an atlantis.behavior_ir/1 or /2 file (Path B).", prop);
+                        break;
+                    case "presentation":
+                        presentationPath = reader.TokenType == JsonTokenType.Null ? null : ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
+                        break;
+                    case "inputMap":
+                        inputMapPath = reader.TokenType == JsonTokenType.Null ? null : ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
                         break;
                     default:
                         return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_UNKNOWN", $"Unknown prototype manifest field '{prop}'.", prop);
@@ -245,7 +253,7 @@ public static class PrototypeContractCodec
                 return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_POLICIES", "Prototype manifest must declare at least one parity policy.", "policies");
 
             return WorkspaceResult<PrototypeManifest>.Success(new PrototypeManifest(
-                schema, name, tickRate.Value, totalTicks.Value, scene, bindings, rules, policies, goldenTraceDir, simEntry, sha, behaviorIr));
+                schema, name, tickRate.Value, totalTicks.Value, scene, bindings, rules, policies, goldenTraceDir, simEntry, sha, behaviorIr, presentationPath, inputMapPath));
         }
         catch (ContractException ex)
         {

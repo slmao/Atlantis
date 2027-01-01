@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace Atlantis.Rules.Core;
 
-// Closed, non-Turing-complete declarative behavior IR models for cross-engine execution (Spec 0368 R1 / ADR 0400 D1).
+// Closed, non-Turing-complete declarative behavior IR models for cross-engine execution (Specs 0368 / 0375).
 public sealed record BehaviorVariableDef(
     long Initial,
     long? Min = null,
@@ -49,11 +49,47 @@ public sealed record BehaviorTriggerZone(
     double[] LocalCenter,
     double[] LocalHalfExtents,
     uint LayerMask,
-    uint TagId);
+    uint TagId,
+    string? ZoneId = null,
+    string TriggerKind = "passive",
+    int Priority = 0,
+    bool OneShot = false,
+    string? OnEnterIncrementVar = null,
+    string? OnEnterAddVar = null,
+    long OnEnterDelta = 0L);
 
 public sealed record BehaviorObservedEntity(
     string EntityGuid,
     string? ActiveIfVarPositive = null);
+
+public sealed record BehaviorRngConfig(
+    string Algorithm,
+    ulong Seed);
+
+public sealed record BehaviorActorTypeDef(
+    double HpScale = 1.0,
+    double SpeedScale = 1.0,
+    double RewardScale = 1.0,
+    string? PresentationKey = null);
+
+public sealed record BehaviorPresentationDef(
+    IReadOnlyDictionary<string, string> ActorMeshes,
+    IReadOnlyList<string> HudCounters,
+    string? HitVfxId = null,
+    string? HitAudioId = null);
+
+public sealed record BehaviorInputBinding(
+    string ActionId,
+    IReadOnlyList<string> KeyHints,
+    string? TouchZone = null,
+    string? PointerButton = null);
+
+// Canonical discrete input event shared across Browser, Node, Windows, and Android (Spec 0375 R2).
+public sealed record BehaviorInputEvent(
+    ulong Tick,
+    int Sequence,
+    string ActionId,
+    double Value = 1.0);
 
 public sealed record BehaviorIrDocument(
     string Schema,
@@ -68,7 +104,13 @@ public sealed record BehaviorIrDocument(
     IReadOnlyDictionary<string, BehaviorPolicyDriver> Policies,
     IReadOnlyList<BehaviorTriggerZone> TriggerZones,
     IReadOnlyList<BehaviorObservedEntity> ObservedEntities,
-    string Sha256Hex)
+    string Sha256Hex,
+    string BreachMode = "goalX",
+    BehaviorRngConfig? Rng = null,
+    IReadOnlyDictionary<string, BehaviorActorTypeDef>? ActorTypes = null,
+    BehaviorPresentationDef? Presentation = null,
+    IReadOnlyList<BehaviorInputBinding>? InputBindings = null)
 {
     public const string SchemaId = "atlantis.behavior_ir/1";
+    public const string SchemaIdV2 = "atlantis.behavior_ir/2";
 }

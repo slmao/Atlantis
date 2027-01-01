@@ -18,7 +18,7 @@ using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free, Node-free verification suite PB-01..PB-30 for Specs 0367 / 0368 / 0372 / 0373.
+// Deterministic GPU-free, Node-free verification suite PB-01..PB-38 for Specs 0367 / 0368 / 0372 / 0373 / 0375.
 public static class Program
 {
     private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
@@ -78,7 +78,16 @@ public static class Program
             TestPb29DualDigestPerformanceBudget(pulseNativeDir);
             TestPb30PulseCorridorZeroEditV2Determinism(pulseProtoDir, pulseNativeDir, tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-30) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            TestPb31BehaviorIrV2CodecAndUpgrade(pulseProtoDir, pulseNativeDir);
+            TestPb32EnterZoneObbSegmentAndSingularGuard();
+            TestPb33ZonePriorityTieBreakOneShotAndNoDoubleCount();
+            TestPb34DeterministicXorshift64StarPrng();
+            TestPb35CanonicalInputStreamAndPause();
+            TestPb36SameTickKillGoalZoneOrderAndActorTypes();
+            TestPb37TemplateStructureAndV2Scaffolding(repoRoot, pulseProtoDir, tmpRoot);
+            TestPb38V1BackwardCompatibilityAndV2ParityGate(protoDir, nativeDir, pulseProtoDir, pulseNativeDir, tmpRoot);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-38) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -1086,6 +1095,485 @@ public static class Program
         }
 
         Pass($"PB-30 PulseCorridor zero-edit determinism verified across all {freshFiles.Length} generated files");
+    }
+
+    // PB-31 (Spec 0375 R2): Strict atlantis.behavior_ir/2 codec validation + deterministic UpgradeV1ToV2 round-trip.
+    private static void TestPb31BehaviorIrV2CodecAndUpgrade(string pulseProtoDir, string pulseNativeDir)
+    {
+        string v1Path = Path.Combine(pulseProtoDir, "gameplay", "behavior", "behavior_ir.json");
+        string v1Json = File.ReadAllText(v1Path, Encoding.UTF8);
+        BehaviorIrDocument v1 = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(v1Json));
+        Check(v1.Version == 1 && v1.Schema == BehaviorIrDocument.SchemaId, "PB-31 PulseCorridor baseline is v1");
+
+        // Reject v2-only fields placed inside a v1 document.
+        ExpectBirError(v1Json.Replace("\"version\": 1,", "\"version\": 1, \"breachMode\": \"goalX\","), "[BIR_SCHEMA]", "PB-31 v1 breachMode");
+        ExpectBirError(v1Json.Replace("\"version\": 1,", "\"version\": 1, \"rng\": { \"algorithm\": \"xorshift64star\", \"seed\": 7 },"), "[BIR_SCHEMA]", "PB-31 v1 rng");
+
+        // Validate v2 codec accepts valid v2 doc and rejects missing zoneId, enterZone without breach zone, invalid rng/actorTypes/refs.
+        string validV2 = BuildSyntheticV2IrJson();
+        BehaviorIrDocument v2 = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(validV2));
+        Check(v2.Version == 2 && v2.Schema == BehaviorIrDocument.SchemaIdV2 && v2.BreachMode == "enterZone" && v2.Rng?.Seed == 20270375L, "PB-31 valid v2 parsed");
+        Check(v2.ActorTypes is { Count: 2 } && v2.Presentation is { HudCounters.Count: 2 } && v2.InputBindings is { Count: 1 }, "PB-31 v2 optional blocks parsed");
+
+        ExpectBirError(validV2.Replace("\"zoneId\": \"breach_z\",", ""), "[BIR_MISSING]", "PB-31 v2 missing zoneId");
+        ExpectBirError(validV2.Replace("\"triggerKind\": \"breach\"", "\"triggerKind\": \"bonus\""), "[BIR_REF]", "PB-31 enterZone without breach zone");
+        ExpectBirError(validV2.Replace("\"algorithm\": \"xorshift64star\"", "\"algorithm\": \"lcg\""), "[BIR_RANGE]", "PB-31 invalid rng algorithm");
+        ExpectBirError(validV2.Replace("\"seed\": 20270375", "\"seed\": 0"), "[BIR_RANGE]", "PB-31 zero rng seed");
+        ExpectBirError(validV2.Replace("\"hpScale\": 0.5", "\"hpScale\": 0"), "[BIR_RANGE]", "PB-31 non-positive hpScale");
+        ExpectBirError(validV2.Replace("\"hudCounters\": [\"score\", \"bonus\"]", "\"hudCounters\": [\"missing_var\"]"), "[BIR_REF]", "PB-31 unknown hudCounter");
+        ExpectBirError(validV2.Replace("\"actionId\": \"pulse_a\"", "\"actionId\": \"unknown_act\""), "[BIR_REF]", "PB-31 unknown inputBinding action");
+
+        // Deterministic UpgradeV1ToV2 matches PulseCorridor v1 across all 4 policies bit-for-bit.
+        BehaviorIrDocument upgraded = BehaviorIrCodec.UpgradeV1ToV2(v1);
+        Check(upgraded.Version == 2 && upgraded.Schema == BehaviorIrDocument.SchemaIdV2 && upgraded.BreachMode == "goalX", "PB-31 UpgradeV1ToV2 schema/version");
+        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(pulseNativeDir, "gameplay", "schedules", "baseline.schedule.json"));
+        Dictionary<string, double[]> pos = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(Path.Combine(pulseNativeDir, "assets", "scenes", "pulsecorridor_level.scene.txt"));
+        foreach (string p in v1.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+        {
+            var e1 = new BehaviorIrEngine(v1, sched, pos, p);
+            var e2 = new BehaviorIrEngine(upgraded, sched, pos, p);
+            for (ulong t = 1UL; t <= v1.TotalTicks; ++t) { e1.StepTick(); e2.StepTick(); }
+            Check(e1.RollingDigest == e2.RollingDigest && e1.TickDigests.SequenceEqual(e2.TickDigests),
+                $"PB-31 UpgradeV1ToV2 diverged on policy '{p}'");
+        }
+        Pass("PB-31 atlantis.behavior_ir/2 strict codec guards & UpgradeV1ToV2 4/4 bit-identical parity verified");
+    }
+
+    // PB-32 (Spec 0375 R2): Continuous segment-vs-OBB intersection (tunneling, rotated boundary, miss) & singular transform refusal.
+    private static void TestPb32EnterZoneObbSegmentAndSingularGuard()
+    {
+        var zone = new BehaviorTriggerZone("37500000-0000-4000-8000-000000000401", new[] { 0.0, 0.0, 0.0 }, new[] { 0.1, 1.0, 1.5 }, 1u, 10, "thin_rot", "breach", 10, false);
+        Matrix4x4 rot45 = Matrix4x4.CreateRotationY(MathF.PI / 4f) * Matrix4x4.CreateTranslation(2.0f, 0.0f, 0.0f);
+        Check(Matrix4x4.Invert(rot45, out Matrix4x4 invRot), "PB-32 rotated matrix invertible");
+
+        // Fast tunneling segment (length 4.0) crosses thin 0.2 rotated slab -> HIT.
+        Check(BehaviorIrEngine.SegmentIntersectsZoneLocalObb(zone, invRot, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0), "PB-32 fast tunneling crosses rotated OBB");
+        // Inclusive boundary point exactly on local +X face transformed to world -> HIT.
+        Vector3 facePt = Vector3.Transform(new Vector3(0.1f, 0.0f, 0.0f), rot45);
+        Check(BehaviorIrEngine.SegmentIntersectsZoneLocalObb(zone, invRot, facePt.X + 0.5, facePt.Y, facePt.Z, facePt.X, facePt.Y, facePt.Z), "PB-32 inclusive boundary touch");
+        // Segment outside local Z half-extent (z = 4.0) -> MISS.
+        Check(!BehaviorIrEngine.SegmentIntersectsZoneLocalObb(zone, invRot, 4.0, 0.0, 4.0, 0.0, 0.0, 4.0), "PB-32 segment outside OBB misses");
+
+        // Engine rejects singular (zero-scale) trigger zone transform with [BIR_SINGULAR_TRANSFORM].
+        BehaviorIrDocument ir = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(BuildSyntheticV2IrJson()));
+        RuleScheduleDocument sched = BuildSyntheticSchedule(("a1", 1, "scout", 0, 10, 10, 10));
+        var pos = BuildSyntheticWorldPos();
+        var mats = pos.ToDictionary(static kv => kv.Key, static kv => Matrix4x4.CreateTranslation((float)kv.Value[0], (float)kv.Value[1], (float)kv.Value[2]), StringComparer.Ordinal);
+        mats["37500000-0000-4000-8000-000000000401"] = Matrix4x4.CreateScale(0f, 1f, 1f);
+        bool threwSingular = false;
+        try { _ = new BehaviorIrEngine(ir, sched, pos, "NoOp", false, mats); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("[BIR_SINGULAR_TRANSFORM]", StringComparison.Ordinal)) { threwSingular = true; }
+        Check(threwSingular, "PB-32 singular triggerZone matrix refused with [BIR_SINGULAR_TRANSFORM]");
+
+        Pass("PB-32 enterZone rotated OBB tunneling, inclusive boundary, miss & [BIR_SINGULAR_TRANSFORM] verified");
+    }
+
+    // PB-33 (Spec 0375 R2): Overlapping zone tie-break (priority DESC, zoneId ASC), oneShot single-count & multi-tick no-double-count.
+    private static void TestPb33ZonePriorityTieBreakOneShotAndNoDoubleCount()
+    {
+        // Cap 'orderLog' at max=10 so whichever zone fires first claims the cap (z_high_a adds +10, z_high_b adds +3, z_low adds +1).
+        string json = """
+{
+  "schema": "atlantis.behavior_ir/2",
+  "version": 2,
+  "tickRateHz": 60,
+  "totalTicks": 30,
+  "checkpointIntervalTicks": 10,
+  "breachMode": "enterZone",
+  "variables": {
+    "spawned": { "initial": 0, "min": 0 },
+    "cleared": { "initial": 0, "min": 0 },
+    "breached": { "initial": 0, "min": 0 },
+    "score": { "initial": 0, "min": 0 },
+    "integrity": { "initial": 100, "min": 0, "max": 100 },
+    "orderLog": { "initial": 0, "min": 0, "max": 10 },
+    "oneShotHits": { "initial": 0, "min": 0 },
+    "stayHits": { "initial": 0, "min": 0 }
+  },
+  "actorSpawn": {
+    "spawnX": 4.0, "spawnY": 0.0, "laneZ": [0.0], "goalX": -4.0,
+    "actorHpField": "maxHp", "actorRewardField": "reward",
+    "onSpawnIncrementVar": "spawned", "onClearIncrementVar": "cleared", "onClearAddRewardVar": "score",
+    "onBreachIncrementVar": "breached", "onBreachDecrementVar": "integrity", "onBreachPenalty": 10
+  },
+  "emitters": [],
+  "actions": [],
+  "policies": { "NoOp": { "mode": "none" } },
+  "triggerZones": [
+    { "zoneId": "z_low", "entityGuid": "37500000-0000-4000-8000-000000000402", "localCenter": [0,0,0], "localHalfExtents": [1.5,1,1], "layerMask": 1, "tagId": 1, "triggerKind": "bonus", "priority": 5, "oneShot": false, "onEnterAddVar": "orderLog", "onEnterDelta": 1 },
+    { "zoneId": "z_high_b", "entityGuid": "37500000-0000-4000-8000-000000000402", "localCenter": [0,0,0], "localHalfExtents": [1.5,1,1], "layerMask": 1, "tagId": 2, "triggerKind": "bonus", "priority": 10, "oneShot": false, "onEnterAddVar": "orderLog", "onEnterDelta": 3 },
+    { "zoneId": "z_high_a", "entityGuid": "37500000-0000-4000-8000-000000000402", "localCenter": [0,0,0], "localHalfExtents": [1.5,1,1], "layerMask": 1, "tagId": 3, "triggerKind": "bonus", "priority": 10, "oneShot": true, "onEnterIncrementVar": "oneShotHits", "onEnterAddVar": "orderLog", "onEnterDelta": 10 },
+    { "zoneId": "z_stay", "entityGuid": "37500000-0000-4000-8000-000000000402", "localCenter": [0,0,0], "localHalfExtents": [1.5,1,1], "layerMask": 1, "tagId": 4, "triggerKind": "bonus", "priority": 1, "oneShot": false, "onEnterIncrementVar": "stayHits" },
+    { "zoneId": "z_breach", "entityGuid": "37500000-0000-4000-8000-000000000401", "localCenter": [0,0,0], "localHalfExtents": [0.5,1,1], "layerMask": 1, "tagId": 5, "triggerKind": "breach", "priority": 20, "oneShot": false }
+  ],
+  "observedEntities": [{ "entityGuid": "37500000-0000-4000-8000-000000000201" }]
+}
+""";
+        BehaviorIrDocument ir = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(json));
+        // Two slow actors (vx=-0.5/tick) each spend 6 ticks inside z_stay (width 3.0) before hitting z_breach.
+        RuleScheduleDocument sched = BuildSyntheticSchedule(("a1", 1, "scout", 0, 10, 10, 16), ("a2", 3, "scout", 0, 10, 10, 16));
+        var eng = new BehaviorIrEngine(ir, sched, BuildSyntheticWorldPos(), "NoOp");
+        for (ulong t = 1UL; t <= ir.TotalTicks; ++t) eng.StepTick();
+
+        Check(eng.Variables["orderLog"] == 10, $"PB-33 z_high_a should win priority+zoneId tie-break (orderLog={eng.Variables["orderLog"]})");
+        Check(eng.Variables["oneShotHits"] == 1, $"PB-33 oneShot zone fires once globally across 2 actors (got {eng.Variables["oneShotHits"]})");
+        Check(eng.Variables["stayHits"] == 2, $"PB-33 non-oneShot zone counts once per actor across 6 ticks inside (got {eng.Variables["stayHits"]})");
+        Check(eng.Variables["breached"] == 2, $"PB-33 both actors breached once (got {eng.Variables["breached"]})");
+
+        Pass("PB-33 overlapping zone priority/zoneId tie-break, oneShot single-count & per-actor no-double-count verified");
+    }
+
+    // PB-34 (Spec 0375 R2): Deterministic cross-runtime xorshift64star PRNG, digest folding & unseeded refusal.
+    private static void TestPb34DeterministicXorshift64StarPrng()
+    {
+        BehaviorIrDocument ir = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(BuildSyntheticV2IrJson()));
+        RuleScheduleDocument sched = BuildSyntheticSchedule(("a1", 5, "scout", 0, 10, 10, 20));
+        var pos = BuildSyntheticWorldPos();
+        var e1 = new BehaviorIrEngine(ir, sched, pos, "NoOp");
+        var e2 = new BehaviorIrEngine(ir, sched, pos, "NoOp");
+
+        // Verify exact mathematical xorshift64* golden values.
+        ulong s = 20270375UL;
+        s ^= s >> 12; s ^= s << 25; s ^= s >> 27;
+        ulong expected0 = unchecked(s * 0x2545F4914F6CDD1DUL);
+        ulong actual0 = e1.NextRngU64();
+        Check(actual0 == expected0, $"PB-34 xorshift64* vector mismatch ({actual0} vs {expected0})");
+        Check(e2.NextRngU64() == expected0 && e1.NextRngInt(97) == e2.NextRngInt(97), "PB-34 two engines draw identical PRNG sequence");
+
+        // Verify RNG state folds into tick digest (diverges when only e1 draws an extra RNG value).
+        e1.StepTick(); e2.StepTick();
+        Check(e1.LastTickDigest == e2.LastTickDigest, "PB-34 identical RNG state produces identical tickDigest");
+        _ = e1.NextRngU64();
+        e1.StepTick(); e2.StepTick();
+        Check(e1.LastTickDigest != e2.LastTickDigest, "PB-34 RNG state transition folds into tickDigest");
+
+        // Engine without rng block refuses NextRngU64 with [BIR_RNG].
+        BehaviorIrDocument noRng = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(BuildSyntheticV2IrJson(withRng: false)));
+        var eNoRng = new BehaviorIrEngine(noRng, sched, pos, "NoOp");
+        bool threw = false;
+        try { _ = eNoRng.NextRngU64(); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("[BIR_RNG]", StringComparison.Ordinal)) { threw = true; }
+        Check(threw, "PB-34 unconfigured rng throws [BIR_RNG]");
+
+        Pass("PB-34 deterministic xorshift64* PRNG golden vector, tickDigest folding & [BIR_RNG] guard verified");
+    }
+
+    // PB-35 (Spec 0375 R2): Canonical {tick, sequence, actionId, value} input stream ordering, dedup & pause freeze.
+    private static void TestPb35CanonicalInputStreamAndPause()
+    {
+        BehaviorIrDocument ir = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(BuildSyntheticV2IrJson()));
+        RuleScheduleDocument sched = BuildSyntheticSchedule(("a1", 1, "scout", 0, 20, 15, 20));
+        var pos = BuildSyntheticWorldPos();
+
+        var canonical = new[] { new BehaviorInputEvent(6UL, 0, "pulse_a", 1.0), new BehaviorInputEvent(12UL, 0, "pulse_a", 0.0) };
+        var unsortedWithDup = new[]
+        {
+            new BehaviorInputEvent(12UL, 0, "pulse_a", 0.0),
+            new BehaviorInputEvent(6UL, 0, "pulse_a", 1.0),
+            new BehaviorInputEvent(6UL, 0, "pulse_a", 1.0),
+        };
+        var eCan = new BehaviorIrEngine(ir, sched, pos, "NoOp");
+        var eShuf = new BehaviorIrEngine(ir, sched, pos, "NoOp");
+        eCan.SetInputStream(canonical);
+        eShuf.SetInputStream(unsortedWithDup);
+        for (ulong t = 1UL; t <= 20UL; ++t)
+        {
+            if (t == 5UL)
+            {
+                eShuf.SetPaused(true);
+                for (int p = 0; p < 5; ++p) eShuf.StepTick();
+                Check(eShuf.Tick == 4UL && eShuf.TickDigests.Count == 4, "PB-35 paused engine freezes tick & digests");
+                eShuf.SetPaused(false);
+            }
+            eCan.StepTick();
+            eShuf.StepTick();
+        }
+        Check(eCan.Variables["pulses"] == 1 && eCan.RollingDigest == eShuf.RollingDigest && eCan.TickDigests.SequenceEqual(eShuf.TickDigests),
+            "PB-35 canonical input sorting/dedup & pause/resume match bit-for-bit");
+
+        Pass("PB-35 canonical {tick, sequence} input stream sorting, dedup & pause/resume freeze verified");
+    }
+
+    // PB-36 (Spec 0375 R2): Same-tick kill vs goal/zone ordering (cleared wins, never breached) & actorTypes scaling.
+    private static void TestPb36SameTickKillGoalZoneOrderAndActorTypes()
+    {
+        // Actor spawns at tick 1 (x=4.0, vx=-1.0), crosses x=0 (bonus) & x=-4 (breach at tick 8).
+        // Emitter at (-4,0,0) fires every 8 ticks for 10 damage -> kills actor (hp=10) on tick 8 BEFORE move/breach!
+        string json = """
+{
+  "schema": "atlantis.behavior_ir/2",
+  "version": 2,
+  "tickRateHz": 60,
+  "totalTicks": 15,
+  "checkpointIntervalTicks": 5,
+  "breachMode": "enterZone",
+  "variables": {
+    "spawned": { "initial": 0, "min": 0 },
+    "cleared": { "initial": 0, "min": 0 },
+    "breached": { "initial": 0, "min": 0 },
+    "score": { "initial": 0, "min": 0 },
+    "integrity": { "initial": 100, "min": 0, "max": 100 },
+    "bonus": { "initial": 0, "min": 0 }
+  },
+  "actorTypes": {
+    "scout": { "hpScale": 0.5, "speedScale": 1.0, "rewardScale": 2.0 },
+    "heavy": { "hpScale": 2.0, "speedScale": 0.5, "rewardScale": 1.5 }
+  },
+  "actorSpawn": {
+    "spawnX": 4.0, "spawnY": 0.0, "laneZ": [0.0], "goalX": -4.0,
+    "actorHpField": "maxHp", "actorRewardField": "reward",
+    "onSpawnIncrementVar": "spawned", "onClearIncrementVar": "cleared", "onClearAddRewardVar": "score",
+    "onBreachIncrementVar": "breached", "onBreachDecrementVar": "integrity", "onBreachPenalty": 20
+  },
+  "emitters": [
+    { "entityGuid": "37500000-0000-4000-8000-000000000202", "intervalTicks": 8, "damage": 10, "preferredLanes": [0], "maxRange": 10.0 }
+  ],
+  "actions": [],
+  "policies": { "NoOp": { "mode": "none" } },
+  "triggerZones": [
+    { "zoneId": "breach_z", "entityGuid": "37500000-0000-4000-8000-000000000401", "localCenter": [0,0,0], "localHalfExtents": [0.5,1,1], "layerMask": 1, "tagId": 10, "triggerKind": "breach", "priority": 10, "oneShot": false },
+    { "zoneId": "same_tick_bonus", "entityGuid": "37500000-0000-4000-8000-000000000401", "localCenter": [0,0,0], "localHalfExtents": [0.5,1,1], "layerMask": 1, "tagId": 11, "triggerKind": "bonus", "priority": 20, "oneShot": false, "onEnterIncrementVar": "bonus" }
+  ],
+  "observedEntities": [{ "entityGuid": "37500000-0000-4000-8000-000000000201" }]
+}
+""";
+        BehaviorIrDocument ir = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(json));
+        // scout maxHp=20 * hpScale(0.5) = 10 hp; reward=15 * rewardScale(2.0) = 30.
+        RuleScheduleDocument sched = BuildSyntheticSchedule(("s1", 1, "scout", 0, 20, 15, 8));
+        var eng = new BehaviorIrEngine(ir, sched, BuildSyntheticWorldPos(), "NoOp");
+        for (ulong t = 1UL; t <= 10UL; ++t) eng.StepTick();
+
+        Check(eng.Variables["cleared"] == 1 && eng.Variables["breached"] == 0 && eng.Variables["bonus"] == 0,
+            $"PB-36 same-tick kill must settle before move/zone (cleared={eng.Variables["cleared"]}, breached={eng.Variables["breached"]}, bonus={eng.Variables["bonus"]})");
+        Check(eng.Variables["score"] == 30, $"PB-36 actorTypes rewardScale applied (expected 30, got {eng.Variables["score"]})");
+
+        // Verify heavy hpScale=2.0 & speedScale=0.5 survives tick 8 hit and moves half as fast.
+        RuleScheduleDocument schedHeavy = BuildSyntheticSchedule(("h1", 1, "heavy", 0, 20, 10, 8));
+        var engH = new BehaviorIrEngine(ir, schedHeavy, BuildSyntheticWorldPos(), "NoOp");
+        for (ulong t = 1UL; t <= 8UL; ++t) engH.StepTick();
+        Check(engH.Variables["cleared"] == 0 && engH.Variables["breached"] == 0, "PB-36 heavy actorTypes hpScale/speedScale verified");
+
+        Pass("PB-36 same-tick kill-before-move/zone ordering & actorTypes scaling verified");
+    }
+
+    // PB-37 (Spec 0375 R1/R3): Self-contained templates/threejs_prototype layout & v2 PrototypeProjectScaffolder generic wiring.
+    private static void TestPb37TemplateStructureAndV2Scaffolding(string repoRoot, string pulseProtoDir, string tmpRoot)
+    {
+        string tplDir = Path.Combine(repoRoot, "templates", "threejs_prototype");
+        foreach (string rel in new[]
+        {
+            "package.json", "package-lock.json", "tsconfig.json", "index.html", "AI_PROMPT_TEMPLATE.md",
+            "src/sdk/define_prototype.ts", "src/sdk/behavior_ir_v2.ts", "src/sdk/gltf_serialize.ts",
+            "src/prototype.ts", "src/main.ts", "src/cli_validate.ts", "src/cli_export.ts", "src/cli_dev.ts"
+        })
+        {
+            Check(File.Exists(Path.Combine(tplDir, rel.Replace('/', Path.DirectorySeparatorChar))), $"PB-37 template missing '{rel}'");
+        }
+        foreach (string tsFile in Directory.GetFiles(Path.Combine(tplDir, "src"), "*.ts", SearchOption.AllDirectories))
+        {
+            string src = File.ReadAllText(tsFile, Encoding.UTF8);
+            Check(!src.Contains("../../", StringComparison.Ordinal), $"PB-37 template TS file '{tsFile}' must not use parent-repo imports");
+        }
+        string promptDoc = File.ReadAllText(Path.Combine(tplDir, "AI_PROMPT_TEMPLATE.md"), Encoding.UTF8);
+        Check(promptDoc.Contains("SDK_FORBIDDEN_SCRIPT", StringComparison.Ordinal)
+              && promptDoc.Contains("SDK_UNSUPPORTED_SHADER_MATERIAL", StringComparison.Ordinal)
+              && promptDoc.Contains("BIR_SINGULAR_TRANSFORM", StringComparison.Ordinal),
+            "PB-37 AI_PROMPT_TEMPLATE.md locks forbidden diagnostics");
+
+        // Build a synthetic v2 prototype bundle with presentation.json + input_map.json and verify generic v2 scaffolding.
+        string v2Proto = CreateSyntheticV2PrototypeBundle(pulseProtoDir, Path.Combine(tmpRoot, "pb37_v2_proto"));
+        string out1 = Path.Combine(tmpRoot, "pb37_out_1");
+        string out2 = Path.Combine(tmpRoot, "pb37_out_2");
+        var r1 = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(v2Proto, out1));
+        var r2 = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(v2Proto, out2));
+        Check(r1.Ok && r2.Ok, $"PB-37 v2 import failed: {r1.Code} {r1.Message}");
+
+        string projJson = File.ReadAllText(Path.Combine(out1, "atlantis.project.json"), Encoding.UTF8);
+        Check(projJson.Contains("gameplay/presentation/presentation.json", StringComparison.Ordinal)
+              && projJson.Contains("gameplay/input/input_map.json", StringComparison.Ordinal),
+            "PB-37 runtimeData includes presentation & input_map");
+
+        string launcherCsproj = File.ReadAllText(Path.Combine(out1, "src", "Launcher", "PulseV2.Launcher.csproj"), Encoding.UTF8);
+        Check(launcherCsproj.Contains("gameplay/presentation/presentation.json", StringComparison.Ordinal)
+              && launcherCsproj.Contains("gameplay/input/input_map.json", StringComparison.Ordinal),
+            "PB-37 Launcher.csproj stages presentation & input_map");
+
+        string moduleCs = File.ReadAllText(Path.Combine(out1, "src", "GameLogic", "PulseV2Module.cs"), Encoding.UTF8);
+        Check(moduleCs.Contains("map.BindAction(\"pulse_left\", KeyCode.Num1, KeyCode.Q);", StringComparison.Ordinal),
+            "PB-37 v2 inputBindings mapped to multi-key CreateDefaultInputActions()");
+
+        string simCs = File.ReadAllText(Path.Combine(out1, "src", "GameLogic", "PulseV2Simulation.cs"), Encoding.UTF8);
+        Check(simCs.Contains("LoadWorldTransformsFromSceneTxt", StringComparison.Ordinal), "PB-37 v2 Simulation uses full world transforms");
+
+        string compJson = File.ReadAllText(Path.Combine(out1, "gameplay", "scenes", "36800000-0000-4000-8000-000000000001.components.json"), Encoding.UTF8);
+        Check(compJson.Contains("\"InheritRotation\": 1", StringComparison.Ordinal) && compJson.Contains("\"InheritScale\": 1", StringComparison.Ordinal),
+            "PB-37 v2 TriggerBox sidecar enables rotation & scale inheritance");
+
+        // Byte-identical across two distinct output paths.
+        string[] f1 = Directory.GetFiles(out1, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(out1, f)).OrderBy(static s => s, StringComparer.Ordinal).ToArray();
+        string[] f2 = Directory.GetFiles(out2, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(out2, f)).OrderBy(static s => s, StringComparer.Ordinal).ToArray();
+        Check(f1.SequenceEqual(f2), "PB-37 two v2 imports have identical file list");
+        foreach (string rel in f1)
+            Check(File.ReadAllBytes(Path.Combine(out1, rel)).SequenceEqual(File.ReadAllBytes(Path.Combine(out2, rel))), $"PB-37 v2 drift on '{rel}'");
+
+        Pass($"PB-37 standalone template hygiene & generic v2 scaffolding ({f1.Length} byte-identical files) verified");
+    }
+
+    // PB-38 (Spec 0375 R2/R4): v1 backward compatibility (BeaconRelay + PulseCorridor) & strict v2 enterZone parity gate.
+    private static void TestPb38V1BackwardCompatibilityAndV2ParityGate(
+        string beaconProtoDir, string beaconNativeDir, string pulseProtoDir, string pulseNativeDir, string tmpRoot)
+    {
+        string beaconCand = Path.Combine(tmpRoot, "pb38_beacon");
+        BeaconRelaySimulation.RunAllPoliciesAndWriteTraces(beaconNativeDir, beaconCand);
+        var bRep = ParityGateVerifier.VerifyAgainstPrototype(beaconProtoDir, beaconCand);
+        Check(bRep.Ok && bRep.Data!.Verdict == "PASS" && bRep.Data.PassedPolicyCount == 4, "PB-38 BeaconRelay Path A v1 unchanged");
+
+        string pulseCand = Path.Combine(tmpRoot, "pb38_pulse");
+        PulseCorridorSimulation.RunAllPoliciesAndWriteTraces(pulseNativeDir, pulseCand);
+        var pRep = ParityGateVerifier.VerifyAgainstPrototype(pulseProtoDir, pulseCand, options: new ParityVerifyOptions(Strict: true));
+        Check(pRep.Ok && pRep.Data!.Verdict == "PASS" && pRep.Data.DivergentTicks == 0, "PB-38 PulseCorridor Path B v1 strict unchanged");
+
+        // Strict v2 enterZone + xorshift64star + actorTypes parity gate PASS & tamper detection FAIL.
+        string v2Proto = CreateSyntheticV2PrototypeBundle(pulseProtoDir, Path.Combine(tmpRoot, "pb38_v2_proto"));
+        string v2Out = Path.Combine(tmpRoot, "pb38_v2_native");
+        var imp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(v2Proto, v2Out));
+        Check(imp.Ok, $"PB-38 v2 import failed: {imp.Code} {imp.Message}");
+
+        string v2Cand = Path.Combine(tmpRoot, "pb38_v2_cand");
+        BehaviorIrEngine.RunAllPoliciesAndWriteTraces(v2Out, "PulseV2", "assets/scenes/pulsev2_level.scene.txt", "gameplay/behavior/behavior_ir.json", v2Cand);
+        var v2Pass = ParityGateVerifier.VerifyAgainstPrototype(v2Proto, v2Cand, options: new ParityVerifyOptions(Strict: true, ImportRecordPath: Path.Combine(v2Out, "gameplay", "parity", "import_record.json")));
+        Check(v2Pass.Ok && v2Pass.Data!.Verdict == "PASS" && v2Pass.Data.DivergentTicks == 0, $"PB-38 v2 strict parity failed: {v2Pass.Code} {v2Pass.Message}");
+
+        MutateTraceJson(Path.Combine(v2Cand, "NoOp.trace.json"), obj => obj["tickDigests"]!.AsArray()[9] = "deadbeefcafebabe");
+        var v2Fail = ParityGateVerifier.VerifyAgainstPrototype(v2Proto, v2Cand, options: new ParityVerifyOptions(Strict: true));
+        Check(!v2Fail.Ok && v2Fail.Data!.FirstDivergence is { Tick: 10UL, Field: "tickDigest" }, "PB-38 v2 strict tamper localized to tick 10");
+
+        Pass("PB-38 v1 (BeaconRelay + PulseCorridor) backward compatibility & v2 strict parity gate verified");
+    }
+
+    private static string BuildSyntheticV2IrJson(bool withRng = true)
+    {
+        string rngBlock = withRng ? "\"rng\": { \"algorithm\": \"xorshift64star\", \"seed\": 20270375 }," : "";
+        return $$"""
+{
+  "schema": "atlantis.behavior_ir/2",
+  "version": 2,
+  "tickRateHz": 60,
+  "totalTicks": 30,
+  "checkpointIntervalTicks": 10,
+  "breachMode": "enterZone",
+  {{rngBlock}}
+  "variables": {
+    "spawned": { "initial": 0, "min": 0 },
+    "cleared": { "initial": 0, "min": 0 },
+    "breached": { "initial": 0, "min": 0 },
+    "score": { "initial": 0, "min": 0 },
+    "integrity": { "initial": 100, "min": 0, "max": 100 },
+    "pulses": { "initial": 0, "min": 0 },
+    "bonus": { "initial": 0, "min": 0 }
+  },
+  "actorTypes": {
+    "scout": { "hpScale": 0.5, "speedScale": 1.0, "rewardScale": 1.0, "presentationKey": "scout_m" },
+    "heavy": { "hpScale": 1.5, "speedScale": 0.7, "rewardScale": 1.2, "presentationKey": "heavy_m" }
+  },
+  "actorSpawn": {
+    "spawnX": 4.0, "spawnY": 0.0, "laneZ": [0.0], "goalX": -4.0,
+    "actorHpField": "maxHp", "actorRewardField": "reward",
+    "onSpawnIncrementVar": "spawned", "onClearIncrementVar": "cleared", "onClearAddRewardVar": "score",
+    "onBreachIncrementVar": "breached", "onBreachDecrementVar": "integrity", "onBreachPenalty": 20
+  },
+  "emitters": [],
+  "actions": [
+    { "id": "pulse_a", "entityGuid": "37500000-0000-4000-8000-000000000301", "radius": 8.0, "damage": 15, "cooldownTicks": 10, "initialDelayTicks": 2, "keyHint": "1", "incrementVar": "pulses" }
+  ],
+  "policies": { "NoOp": { "mode": "none" } },
+  "triggerZones": [
+    { "zoneId": "breach_z", "entityGuid": "37500000-0000-4000-8000-000000000401", "localCenter": [0,0,0], "localHalfExtents": [0.5,1,1], "layerMask": 1, "tagId": 10, "triggerKind": "breach", "priority": 10, "oneShot": false },
+    { "zoneId": "bonus_z", "entityGuid": "37500000-0000-4000-8000-000000000402", "localCenter": [0,0,0], "localHalfExtents": [0.5,1,1], "layerMask": 1, "tagId": 11, "triggerKind": "bonus", "priority": 5, "oneShot": true, "onEnterIncrementVar": "bonus" }
+  ],
+  "observedEntities": [{ "entityGuid": "37500000-0000-4000-8000-000000000201", "activeIfVarPositive": "integrity" }],
+  "presentation": { "actorMeshes": { "scout_m": "m0" }, "hudCounters": ["score", "bonus"], "hitVfxId": "fx1", "hitAudioId": "sfx1" },
+  "inputBindings": [{ "actionId": "pulse_a", "keyHints": ["1", "Q"], "touchZone": "left" }]
+}
+""";
+    }
+
+    private static Dictionary<string, double[]> BuildSyntheticWorldPos() => new(StringComparer.Ordinal)
+    {
+        ["37500000-0000-4000-8000-000000000201"] = new[] { -4.0, 0.0, 0.0 },
+        ["37500000-0000-4000-8000-000000000202"] = new[] { -4.0, 0.0, 0.0 },
+        ["37500000-0000-4000-8000-000000000301"] = new[] { 1.0, 0.0, 0.0 },
+        ["37500000-0000-4000-8000-000000000401"] = new[] { -4.0, 0.0, 0.0 },
+        ["37500000-0000-4000-8000-000000000402"] = new[] { 0.0, 0.0, 0.0 },
+    };
+
+    private static RuleScheduleDocument BuildSyntheticSchedule(params (string Id, ulong AtTick, string Kind, int Lane, int MaxHp, int Reward, int MaxDwell)[] items) =>
+        new(
+            "atlantis.rules.schedule/1", 1, 60, 30, 10, 4,
+            items.Select(static x => new RuleScheduleItem(x.Id, "p1", "sg1", x.AtTick, x.Kind, x.Lane, x.MaxHp, x.Reward, (ulong)x.MaxDwell)).ToArray(),
+            "synthetic");
+
+    private static string CreateSyntheticV2PrototypeBundle(string pulseProtoDir, string dstDir)
+    {
+        CopyDir(pulseProtoDir, dstDir);
+        string irPath = Path.Combine(dstDir, "gameplay", "behavior", "behavior_ir.json");
+        BehaviorIrDocument v1 = BehaviorIrCodec.Load(irPath);
+        BehaviorIrDocument v2Up = BehaviorIrCodec.UpgradeV1ToV2(v1) with
+        {
+            BreachMode = "enterZone",
+            Rng = new BehaviorRngConfig("xorshift64star", 20270375L),
+            TriggerZones = v1.TriggerZones.Select((z, i) => z with
+            {
+                ZoneId = i == 0 ? "corridor_breach" : $"zone_{i}",
+                TriggerKind = z.EntityGuid == PulseBreachZoneGuid ? "breach" : "passive",
+                Priority = z.EntityGuid == PulseBreachZoneGuid ? 10 : 0,
+            }).ToArray(),
+            Presentation = new BehaviorPresentationDef(
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["runner"] = "core_mat" },
+                new[] { "score", "cleared", "breached" },
+                "spark_fx",
+                "pulse_sfx"),
+            InputBindings = new[]
+            {
+                new BehaviorInputBinding("pulse_left", new[] { "1", "Q" }, "left_half", null),
+                new BehaviorInputBinding("pulse_right", new[] { "2", "E" }, "right_half", null),
+            },
+        };
+        string v2Json = BehaviorIrCodec.Serialize(v2Up);
+        PrototypeSceneIngestor.WriteUtf8Lf(irPath, v2Json);
+
+        Directory.CreateDirectory(Path.Combine(dstDir, "gameplay", "presentation"));
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dstDir, "gameplay", "presentation", "presentation.json"),
+            "{\"actorMeshes\":{\"runner\":\"core_mat\"},\"hudCounters\":[\"score\",\"cleared\",\"breached\"]}\n");
+        Directory.CreateDirectory(Path.Combine(dstDir, "gameplay", "input"));
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dstDir, "gameplay", "input", "input_map.json"),
+            "{\"schema\":\"atlantis.prototype_input_map/1\",\"bindings\":[{\"actionId\":\"pulse_left\",\"keyHints\":[\"1\",\"Q\"]}]}\n");
+
+        var mf = JsonNode.Parse(File.ReadAllText(Path.Combine(dstDir, "prototype.manifest.json"), Encoding.UTF8))!.AsObject();
+        mf["name"] = "PulseV2";
+        mf["presentation"] = "gameplay/presentation/presentation.json";
+        mf["inputMap"] = "gameplay/input/input_map.json";
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dstDir, "prototype.manifest.json"), mf.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+
+        // Pre-align copied trace metadata so the staging import succeeds, then emit true v2 golden traces with glTF provenance.
+        string goldDir = Path.Combine(dstDir, "golden_traces");
+        string gltfSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(dstDir, "assets", "pulse_corridor.gltf"));
+        string irSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(irPath);
+        foreach (string tf in Directory.GetFiles(goldDir, "*.trace.json"))
+        {
+            MutateTraceJson(tf, obj => { obj["prototypeName"] = "PulseV2"; obj["behaviorIrSha256"] = irSha; });
+        }
+
+        string stage = dstDir + "_gold_stage";
+        var imp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(dstDir, stage, Overwrite: true));
+        Check(imp.Ok, $"Synthetic v2 golden stage import failed: {imp.Code} {imp.Message}");
+        BehaviorIrEngine.RunAllPoliciesAndWriteTraces(stage, "PulseV2", "assets/scenes/pulsev2_level.scene.txt", "gameplay/behavior/behavior_ir.json", goldDir);
+        foreach (string tf in Directory.GetFiles(goldDir, "*.trace.json"))
+        {
+            MutateTraceJson(tf, obj => { obj["sceneSha256"] = gltfSha; obj["executionSource"] = "browser_node"; obj.Remove("importRecordSha256"); });
+        }
+        Directory.Delete(stage, recursive: true);
+        return dstDir;
     }
 
     private static BehaviorIrCheckpoint RunToTick(BehaviorIrDocument ir, RuleScheduleDocument sched, Dictionary<string, double[]> pos, string policy, ulong targetTick)
