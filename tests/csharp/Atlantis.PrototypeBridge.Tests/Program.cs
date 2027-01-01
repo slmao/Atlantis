@@ -790,6 +790,9 @@ public static class Program
         }
         var pImp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(pProto, Path.Combine(tmpRoot, "pb19_pulse_imp")));
         Check(pImp.Ok, $"PB-19 PulseCorridor CRLF+BOM import failed: {pImp.Code} {pImp.Message}");
+        string committedImportSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(pulseNativeDir, "gameplay", "parity", "import_record.json"));
+        Check(string.Equals(pImp.Data!.ImportRecordSha256, committedImportSha, StringComparison.OrdinalIgnoreCase),
+            "PB-19 CRLF+BOM import_record.json must match LF-canonical committed import_record.json byte-for-byte");
         string pCand = Path.Combine(tmpRoot, "pb19_pulse_cand");
         PulseCorridorSimulation.RunAllPoliciesAndWriteTraces(pNative, pCand);
         var pPar = ParityGateVerifier.VerifyAgainstPrototype(pProto, pCand);

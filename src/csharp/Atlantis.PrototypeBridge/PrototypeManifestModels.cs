@@ -158,10 +158,11 @@ public static class PrototypeContractCodec
 
     public static WorkspaceResult<PrototypeManifest> ParseManifest(ReadOnlySpan<byte> utf8)
     {
-        string sha = Sha256Hex(utf8);
+        ReadOnlySpan<byte> span = StripUtf8Bom(utf8);
+        // Normalize CRLF->LF before hashing SourceSha256 so import_record.json is identical across Windows and Linux checkouts.
+        string sha = Sha256Hex(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(span).Replace("\r\n", "\n")));
         try
         {
-            ReadOnlySpan<byte> span = StripUtf8Bom(utf8);
             var reader = new Utf8JsonReader(span, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
                 return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_JSON", "Prototype manifest root must be a JSON object.");
