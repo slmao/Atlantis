@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Atlantis.Experiment.Authoring;
 using Atlantis.PrototypeBridge;
+using Atlantis.PrototypeBridge.Optimization;
 using Atlantis.Rules.Core;
 using Atlantis.WebExport.Authoring;
 using BeaconRelay.GameLogic;
@@ -19,7 +20,7 @@ using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free, Node-free verification suite PB-01..PB-44 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376.
+// Deterministic GPU-free, Node-free verification suite PB-01..PB-52 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378.
 public static class Program
 {
     private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
@@ -98,7 +99,16 @@ public static class Program
             TestPb43HarborRushPauseRestartAndHudContract(harborNativeDir);
             TestPb44TwoIterationAuthoringDrillZeroEditReimport(harborProtoDir, tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-44) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            TestPb45O1SemanticEquivalence32SeedsAndThreeGames(pulseNativeDir, harborNativeDir);
+            TestPb46O1ZeroAllocAnd6480SpeedupGate(pulseNativeDir);
+            TestPb47O2GeometryMaterialDedup1000Probe(harborNativeDir, tmpRoot);
+            TestPb48O3AssetTextureClosurePruningProbe(harborNativeDir, tmpRoot);
+            TestPb49O4O5AnalysisPlanIdempotenceAndToggles(harborNativeDir, tmpRoot);
+            TestPb50ContentAddressedCacheAndSameMtimeInvalidation(harborNativeDir, tmpRoot);
+            TestPb51FaultInjectedRejectionAndSelectRollbackToN0(harborProtoDir, harborNativeDir, tmpRoot);
+            TestPb52CliOptimizeCommandsAndExitCodes(harborProtoDir, harborNativeDir, cliDll, tmpRoot);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-52) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -1709,6 +1719,334 @@ public static class Program
         Check(dIter2 != dIter1, "PB-44 Iter 2 skill+wave edit produced distinct verified simulation trajectory");
 
         Pass("PB-44 two-iteration authoring drill (hierarchy transform + skill/wave edit) zero-edit re-import & 4/4 parity verified");
+    }
+
+    // PB-45 (Spec 0378 R3): N0 vs N1 (O1) zero-divergence equivalence across PulseCorridor, HarborRush (incl. HR-1K/KBM) & 32 fixed seeds.
+    private static void TestPb45O1SemanticEquivalence32SeedsAndThreeGames(string pulseNative, string harborNative)
+    {
+        // Verify PulseCorridor (4/4) & HarborRush (4/4 + HR-1K + KBM input stream) bit-identical between N0 and N1.
+        void CompareProject(string dir, string sceneRel, string? workloadFile = null, string? inputStreamFile = null)
+        {
+            BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(dir, "gameplay", "behavior", "behavior_ir.json"));
+            RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(Path.Combine(dir, "gameplay", "schedules", workloadFile ?? "baseline.schedule.json"));
+            var (pos, mats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(Path.Combine(dir, sceneRel.Replace('/', Path.DirectorySeparatorChar)));
+            IReadOnlyList<BehaviorInputEvent>? stream = inputStreamFile is not null
+                ? BehaviorIrEngine.LoadInputStream(Path.Combine(dir, "gameplay", "inputs", inputStreamFile))
+                : null;
+            IEnumerable<string> policies = workloadFile is not null || stream is not null ? new[] { "SweepAlt" } : ir.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal);
+            foreach (string p in policies)
+            {
+                var e0 = new BehaviorIrEngine(ir, sched, pos, p, false, mats, useOptimizedKernel: false, recordTickDigests: true);
+                var e1 = new BehaviorIrEngine(ir, sched, pos, p, false, mats, useOptimizedKernel: true, recordTickDigests: true);
+                if (stream is not null) { e0.SetInputStream(stream); e1.SetInputStream(stream); }
+                for (ulong t = 1UL; t <= ir.TotalTicks; ++t) { e0.StepTick(); e1.StepTick(); }
+                Check(e0.RollingDigest == e1.RollingDigest && e0.TickDigests.SequenceEqual(e1.TickDigests),
+                    $"PB-45 N0 vs O1 diverged on '{dir}' policy='{p}' wl='{workloadFile}'");
+            }
+        }
+        CompareProject(pulseNative, "assets/scenes/pulsecorridor_level.scene.txt");
+        CompareProject(harborNative, "assets/scenes/harborrush_level.scene.txt");
+        CompareProject(harborNative, "assets/scenes/harborrush_level.scene.txt", workloadFile: "hr_1k.schedule.json");
+        CompareProject(harborNative, "assets/scenes/harborrush_level.scene.txt", inputStreamFile: "human_kbm.input.json");
+
+        // 32 deterministic random seeds covering equal-distance ties, multi-lane fallback, Reset pool reuse, zone re-entry & clamping.
+        BehaviorIrDocument v2Ir = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(BuildSyntheticV2IrJson()));
+        var synPos = BuildSyntheticWorldPos();
+        for (int seed = 1; seed <= 32; ++seed)
+        {
+            ulong x = (ulong)(seed * 0x9E3779B9 + 1337);
+            ulong Next() { x ^= x >> 12; x ^= x << 25; x ^= x >> 27; return unchecked(x * 0x2545F4914F6CDD1DUL); }
+            var items = new List<RuleScheduleItem>(12);
+            for (int i = 0; i < 12; ++i)
+            {
+                ulong atTick = 1UL + (Next() % 12UL); // force frequent simultaneous same-tick equal-distance spawns
+                string kind = (Next() & 1UL) == 0 ? "scout" : "heavy";
+                int hp = 8 + (int)(Next() % 25UL);
+                int dwell = 6 + (int)(Next() % 12UL);
+                items.Add(new RuleScheduleItem($"s{seed}_{i:D2}", "p1", "sg1", atTick, kind, 0, hp, 10, (ulong)dwell));
+            }
+            var sched = new RuleScheduleDocument("atlantis.rules.schedule/1", 1, 60, 30, 10, 12, items, $"seed_{seed}");
+            var e0 = new BehaviorIrEngine(v2Ir, sched, synPos, "NoOp", false, null, useOptimizedKernel: false, recordTickDigests: true);
+            var e1 = new BehaviorIrEngine(v2Ir, sched, synPos, "NoOp", false, null, useOptimizedKernel: true, recordTickDigests: true);
+            var evs = new[] { new BehaviorInputEvent(4UL + (ulong)(seed % 5), 0, "pulse_a", 1.0), new BehaviorInputEvent(15UL, 0, "pulse_a", 1.0) };
+            e0.SetInputStream(evs); e1.SetInputStream(evs);
+            for (int round = 0; round < 2; ++round)
+            {
+                if (round == 1) { e0.Reset(); e1.Reset(); }
+                for (ulong t = 1UL; t <= v2Ir.TotalTicks; ++t) { e0.StepTick(); e1.StepTick(); }
+                Check(e0.RollingDigest == e1.RollingDigest && e0.TickDigests.SequenceEqual(e1.TickDigests),
+                    $"PB-45 seed={seed} round={round} diverged between N0 and O1");
+            }
+        }
+        Pass("PB-45 N0 vs O1 bit-identical equivalence verified across PulseCorridor, HarborRush (incl. HR-1K/KBM) & 32 seeds");
+    }
+
+    // PB-46 (Spec 0378 R2/R3): O1 6480-spawn micro-probe reduces runtime >=25% with 0 B steady-state managed allocation.
+    private static void TestPb46O1ZeroAllocAnd6480SpeedupGate(string pulseNative)
+    {
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(pulseNative, "gameplay", "behavior", "behavior_ir.json"));
+        var (pos, mats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(Path.Combine(pulseNative, "assets", "scenes", "pulsecorridor_level.scene.txt"));
+        var items = new List<RuleScheduleItem>(6480);
+        for (int i = 0; i < 6480; ++i)
+            items.Add(new RuleScheduleItem($"b_{i:D4}", "phase_1", "probe", (ulong)(1 + (i / 4) % 1620), "runner", i % 3, 48, 12, 170UL));
+        var sched = new RuleScheduleDocument("atlantis.rules.schedule/1", 1, 60, 1620, 180, 4, items, "probe6480");
+
+        var e0 = new BehaviorIrEngine(ir, sched, pos, "SweepAlt", false, mats, useOptimizedKernel: false, recordTickDigests: false);
+        var e1 = new BehaviorIrEngine(ir, sched, pos, "SweepAlt", false, mats, useOptimizedKernel: true, recordTickDigests: false);
+        for (int w = 0; w < 3; ++w)
+        {
+            e0.Reset(); e1.Reset();
+            for (ulong t = 1UL; t <= ir.TotalTicks; ++t) { e0.StepTick(); e1.StepTick(); }
+        }
+
+        double[] t0s = new double[7], t1s = new double[7];
+        long maxAlloc = 0L;
+        for (int r = 0; r < 7; ++r)
+        {
+            e0.Reset();
+            long s0 = Stopwatch.GetTimestamp();
+            for (ulong t = 1UL; t <= ir.TotalTicks; ++t) e0.StepTick();
+            t0s[r] = (Stopwatch.GetTimestamp() - s0) * 1000.0 / Stopwatch.Frequency;
+
+            e1.Reset();
+            long a0 = GC.GetAllocatedBytesForCurrentThread();
+            long s1 = Stopwatch.GetTimestamp();
+            for (ulong t = 1UL; t <= ir.TotalTicks; ++t) e1.StepTick();
+            long s1End = Stopwatch.GetTimestamp();
+            long alloc = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - a0);
+            if (alloc > maxAlloc) maxAlloc = alloc;
+            t1s[r] = (s1End - s1) * 1000.0 / Stopwatch.Frequency;
+        }
+        Array.Sort(t0s); Array.Sort(t1s);
+        double p50N0 = t0s[3], p50N1 = t1s[3];
+        double reductionPct = (p50N0 - p50N1) / p50N0 * 100.0;
+        Check(e0.Variables["score"] == e1.Variables["score"] && e0.Variables["cleared"] == e1.Variables["cleared"], "PB-46 6480 scores identical");
+        Check(maxAlloc == 0L, $"PB-46 expected 0 B steady-state alloc in O1 timing mode, got {maxAlloc} B");
+        Check(reductionPct >= 25.0, $"PB-46 expected O1 6480 reduction >=25%, got {reductionPct:F1}% (N0={p50N0:F2}ms, N1={p50N1:F2}ms)");
+
+        Pass($"PB-46 O1 6480 probe verified (N0={p50N0:F2}ms -> N1={p50N1:F2}ms, -{reductionPct:F1}% >=25%, 0 B steady-state alloc)");
+    }
+
+    // PB-47 (Spec 0378 R2/R3): O2 deduplicates >=80% unique meshes/materials on 1,000-duplicate fixture while preserving protected/negative-scale/transparent nodes.
+    private static void TestPb47O2GeometryMaterialDedup1000Probe(string harborNative, string tmpRoot)
+    {
+        string n0Dir = Path.Combine(tmpRoot, "pb47_n0");
+        string n1Dir = Path.Combine(tmpRoot, "pb47_n1");
+        CopyDir(harborNative, n0Dir);
+
+        // Append 100 duplicate mesh+material assets & 100 scene nodes (including negative scale & transparent slot) to prove >=80% dedup.
+        string meshSrc = File.ReadAllText(Path.Combine(n0Dir, "assets", "meshes", "harborrush_m0_p0.mesh.txt"), Encoding.UTF8);
+        string matOpaque = File.ReadAllText(Path.Combine(n0Dir, "assets", "materials", "harborrush_mat0.material.txt"), Encoding.UTF8);
+        string matTrans = matOpaque + "\nalpha_mode: blend\n";
+        string catPath = Path.Combine(n0Dir, "assets", "asset_catalog.txt");
+        string scenePath = Path.Combine(n0Dir, "assets", "scenes", "harborrush_level.scene.txt");
+        var catLines = File.ReadAllLines(catPath, Encoding.UTF8).ToList();
+        var sceneLines = File.ReadAllLines(scenePath, Encoding.UTF8).ToList();
+        int nextNodeId = 100;
+        for (int i = 0; i < 100; ++i)
+        {
+            string mg = $"37800000-0000-4000-8000-{i + 1:x12}";
+            string tg = $"37800001-0000-4000-8000-{i + 1:x12}";
+            string eg = $"37800002-0000-4000-8000-{i + 1:x12}";
+            string mRel = $"meshes/dup_box_{i:D3}.mesh.txt";
+            string tRel = $"materials/dup_mat_{i:D3}.material.txt";
+            PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(n0Dir, "assets", mRel.Replace('/', Path.DirectorySeparatorChar)), meshSrc);
+            PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(n0Dir, "assets", tRel.Replace('/', Path.DirectorySeparatorChar)), i == 99 ? matTrans : matOpaque);
+            catLines.Add($"asset: guid={mg} type=mesh root=assets path={mRel}");
+            catLines.Add($"asset: guid={tg} type=material root=assets path={tRel}");
+            string scaleTok = i == 98 ? "-1.0 1.0 1.0" : "1.0 1.0 1.0";
+            sceneLines.Add($"node: node_id={nextNodeId++} guid={eg} parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale={scaleTok} mesh={mg} material={tg}");
+        }
+        catLines[1] = $"entry_count: {catLines.Count - 2}";
+        sceneLines[1] = $"node_count: {sceneLines.Count - 3}";
+        PrototypeSceneIngestor.WriteUtf8Lf(catPath, string.Join("\n", catLines) + "\n");
+        PrototypeSceneIngestor.WriteUtf8Lf(scenePath, string.Join("\n", sceneLines) + "\n");
+
+        var app = OptimizationPipeline.Apply(n0Dir, n1Dir, new OptimizationOptions(EnabledPasses: new[] { "O2", "O5" }));
+        Check(app.Ok, $"PB-47 O2 apply failed: {app.Code} {app.Message}");
+        OptimizationApplyReport rep = app.Data!;
+        double meshDedupPct = (double)(rep.BeforeUniqueMeshes - rep.AfterUniqueMeshes) / rep.BeforeUniqueMeshes * 100.0;
+        double matDedupPct = (double)(rep.BeforeUniqueMaterials - rep.AfterUniqueMaterials) / rep.BeforeUniqueMaterials * 100.0;
+        Check(meshDedupPct >= 80.0 && matDedupPct >= 80.0,
+            $"PB-47 expected >=80% mesh/mat dedup, got mesh={meshDedupPct:F1}% ({rep.BeforeUniqueMeshes}->{rep.AfterUniqueMeshes}), mat={matDedupPct:F1}% ({rep.BeforeUniqueMaterials}->{rep.AfterUniqueMaterials})");
+
+        string n1Scene = File.ReadAllText(Path.Combine(n1Dir, "assets", "scenes", "harborrush_level.scene.txt"), Encoding.UTF8);
+        Check(n1Scene.Contains("scale=-1.0 1.0 1.0", StringComparison.Ordinal), "PB-47 negative-scale node preserved");
+        Check(n1Scene.Contains("37800002-0000-4000-8000-000000000064", StringComparison.Ordinal), "PB-47 transparent node entity GUID preserved");
+        var ver = OptimizationPipeline.Verify(n0Dir, n1Dir);
+        Check(ver.Ok && ver.Data!.AssetClosurePassed && ver.Data.ProtectionIntact && ver.Data.SemanticPassed,
+            $"PB-47 O2 verify failed: {ver.Code} {ver.Message}");
+
+        Pass($"PB-47 O2 dedup verified (meshes {rep.BeforeUniqueMeshes}->{rep.AfterUniqueMeshes} -{meshDedupPct:F1}%, mats {rep.BeforeUniqueMaterials}->{rep.AfterUniqueMaterials} -{matDedupPct:F1}%, closure & protection intact)");
+    }
+
+    // PB-48 (Spec 0378 R2/R3): O3 cuts exclusive payload >=25% on duplicate-texture & orphan-asset fixture while preserving UI textures.
+    private static void TestPb48O3AssetTextureClosurePruningProbe(string harborNative, string tmpRoot)
+    {
+        string n0Dir = Path.Combine(tmpRoot, "pb48_n0");
+        string n1Dir = Path.Combine(tmpRoot, "pb48_n1");
+        CopyDir(harborNative, n0Dir);
+
+        byte[] padTex = new byte[64 * 1024];
+        padTex[0] = 0x89; padTex[1] = 0x50; padTex[2] = 0x4E; padTex[3] = 0x47;
+        for (int i = 24; i < padTex.Length; ++i) padTex[i] = (byte)(i * 31);
+        File.WriteAllBytes(Path.Combine(n0Dir, "assets", "textures", "dup_tex_a.png"), padTex);
+        File.WriteAllBytes(Path.Combine(n0Dir, "assets", "textures", "dup_tex_b.png"), padTex);
+        Directory.CreateDirectory(Path.Combine(n0Dir, "assets", "ui"));
+        File.WriteAllBytes(Path.Combine(n0Dir, "assets", "ui", "hud_icon.png"), new byte[128]);
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(n0Dir, "assets", "meshes", "orphan_unused.mesh.txt"), new string('X', 32 * 1024) + "\n");
+
+        string catPath = Path.Combine(n0Dir, "assets", "asset_catalog.txt");
+        var catLines = File.ReadAllLines(catPath, Encoding.UTF8).ToList();
+        catLines.Add("asset: guid=37800010-0000-4000-8000-000000000001 type=texture root=assets path=textures/dup_tex_a.png");
+        catLines.Add("asset: guid=37800010-0000-4000-8000-000000000002 type=texture root=assets path=textures/dup_tex_b.png");
+        catLines.Add("asset: guid=37800010-0000-4000-8000-000000000003 type=texture root=assets path=ui/hud_icon.png");
+        catLines.Add("asset: guid=37800010-0000-4000-8000-000000000004 type=mesh root=assets path=meshes/orphan_unused.mesh.txt");
+        catLines[1] = $"entry_count: {catLines.Count - 2}";
+        PrototypeSceneIngestor.WriteUtf8Lf(catPath, string.Join("\n", catLines) + "\n");
+
+        // Reference dup_tex_b from mat0 so dup_tex_b deduplicates into dup_tex_a while orphan_unused is pruned.
+        string mat0Path = Path.Combine(n0Dir, "assets", "materials", "harborrush_mat0.material.txt");
+        PrototypeSceneIngestor.WriteUtf8Lf(mat0Path, File.ReadAllText(mat0Path, Encoding.UTF8).Replace("textures/white_1x1.png", "textures/dup_tex_b.png"));
+
+        var app = OptimizationPipeline.Apply(n0Dir, n1Dir, new OptimizationOptions(EnabledPasses: new[] { "O3", "O5" }));
+        Check(app.Ok, $"PB-48 O3 apply failed: {app.Code} {app.Message}");
+        double byteRedPct = (double)(app.Data!.BeforeBytes - app.Data.AfterBytes) / app.Data.BeforeBytes * 100.0;
+        Check(byteRedPct >= 25.0, $"PB-48 expected >=25% asset byte reduction, got {byteRedPct:F1}% ({app.Data.BeforeBytes}->{app.Data.AfterBytes})");
+        Check(File.Exists(Path.Combine(n1Dir, "assets", "ui", "hud_icon.png")), "PB-48 protected UI texture must not be pruned");
+        Check(!File.Exists(Path.Combine(n1Dir, "assets", "meshes", "orphan_unused.mesh.txt")), "PB-48 orphan mesh pruned");
+        var ver = OptimizationPipeline.Verify(n0Dir, n1Dir);
+        Check(ver.Ok && ver.Data!.AssetClosurePassed, $"PB-48 O3 verify failed: {ver.Code} {ver.Message}");
+
+        Pass($"PB-48 O3 asset/texture pruning verified ({app.Data.BeforeBytes}->{app.Data.AfterBytes} B, -{byteRedPct:F1}% >=25%, UI texture preserved)");
+    }
+
+    // PB-49 (Spec 0378 R1/R2): Analysis/Plan honesty (unsupported passes), --disable-all N0 identity, idempotence & in-place refusal.
+    private static void TestPb49O4O5AnalysisPlanIdempotenceAndToggles(string harborNative, string tmpRoot)
+    {
+        var an = OptimizationPipeline.Analyze(harborNative);
+        Check(an.Ok && an.Data!.Opportunities.Any(static o => o.Status == "unsupported" && o.PassId == "O2_MeshSimplifier"),
+            "PB-49 unsupported passes reported honestly");
+        var pl = OptimizationPipeline.Plan(harborNative);
+        Check(pl.Ok && pl.Data!.UnsupportedPasses.Count >= 3 && pl.Data.Steps.Count >= 1, "PB-49 deterministic plan generated");
+
+        // In-place mutation refused.
+        var inPlace = OptimizationPipeline.Apply(harborNative, harborNative, new OptimizationOptions(Overwrite: true));
+        Check(!inPlace.Ok && inPlace.Code == "OPT_INPLACE_FORBIDDEN", "PB-49 in-place apply refused");
+
+        // --disable-all yields N0 identity on scene and catalog.
+        string disDir = Path.Combine(tmpRoot, "pb49_disabled");
+        var dis = OptimizationPipeline.Apply(harborNative, disDir, new OptimizationOptions(DisableAll: true));
+        Check(dis.Ok && dis.Data!.AppliedPasses.Count == 0 && dis.Data.Remaps.Count == 0, "PB-49 DisableAll applies 0 transforms");
+        Check(PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(harborNative, "assets", "asset_catalog.txt"))
+              == PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(disDir, "assets", "asset_catalog.txt")),
+            "PB-49 DisableAll catalog byte-identical to N0");
+
+        // Idempotent second apply on N1 reports AlreadyOptimized and 0 remaps.
+        string n1a = Path.Combine(tmpRoot, "pb49_n1a");
+        string n1b = Path.Combine(tmpRoot, "pb49_n1b");
+        var a1 = OptimizationPipeline.Apply(harborNative, n1a);
+        var a2 = OptimizationPipeline.Apply(n1a, n1b);
+        Check(a1.Ok && a2.Ok && a2.Data!.AlreadyOptimized && a2.Data.Remaps.Count == 0, "PB-49 re-apply is idempotent (AlreadyOptimized=true, 0 remaps)");
+
+        Pass("PB-49 O4/O5 unsupported-pass honesty, DisableAll N0 identity, idempotence & in-place guard verified");
+    }
+
+    // PB-50 (Spec 0378 R1/R3): Content-addressed cache hit identity, platform key split & same-mtime content invalidation.
+    private static void TestPb50ContentAddressedCacheAndSameMtimeInvalidation(string harborNative, string tmpRoot)
+    {
+        string src = Path.Combine(tmpRoot, "pb50_src");
+        string cacheDir = Path.Combine(tmpRoot, "pb50_cache");
+        string outCold = Path.Combine(tmpRoot, "pb50_cold");
+        string outWarm = Path.Combine(tmpRoot, "pb50_warm");
+        string outAfterEdit = Path.Combine(tmpRoot, "pb50_after_edit");
+        CopyDir(harborNative, src);
+
+        var anWin = OptimizationPipeline.Analyze(src, new OptimizationOptions(Platform: "windows"));
+        var anAnd = OptimizationPipeline.Analyze(src, new OptimizationOptions(Platform: "android"));
+        Check(anWin.Data!.CrossPlatformCacheKey == anAnd.Data!.CrossPlatformCacheKey
+              && anWin.Data.DeviceCacheKey != anAnd.Data.DeviceCacheKey,
+            "PB-50 cross-platform cache key shared while device cache key splits by platform");
+
+        var rCold = OptimizationPipeline.Apply(src, outCold, new OptimizationOptions(CacheDir: cacheDir));
+        var rWarm = OptimizationPipeline.Apply(src, outWarm, new OptimizationOptions(CacheDir: cacheDir));
+        Check(rCold.Ok && !rCold.Data!.CacheHit && rWarm.Ok && rWarm.Data!.CacheHit, "PB-50 cold miss -> warm cache hit");
+        Check(PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(outCold, "assets", "asset_catalog.txt"))
+              == PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(outWarm, "assets", "asset_catalog.txt")),
+            "PB-50 cold & warm outputs byte-identical");
+
+        // Mutate mesh file content while preserving exact original LastWriteTimeUtc (same mtime!).
+        string meshFile = Path.Combine(src, "assets", "meshes", "harborrush_m0_p0.mesh.txt");
+        DateTime origMtime = File.GetLastWriteTimeUtc(meshFile);
+        File.AppendAllText(meshFile, "# same-mtime-change\n", new UTF8Encoding(false));
+        File.SetLastWriteTimeUtc(meshFile, origMtime);
+
+        var rEdit = OptimizationPipeline.Apply(src, outAfterEdit, new OptimizationOptions(CacheDir: cacheDir));
+        Check(rEdit.Ok && !rEdit.Data!.CacheHit && rEdit.Data.CrossPlatformCacheKey != rCold.Data!.CrossPlatformCacheKey,
+            "PB-50 same-mtime content edit invalidated cache key");
+
+        Pass("PB-50 content-addressed cache hit, platform key split & same-mtime invalidation verified");
+    }
+
+    // PB-51 (Spec 0378 R1/R3): Fault-injected bad candidates rejected cleanly & Select rolls back / retains N0.
+    private static void TestPb51FaultInjectedRejectionAndSelectRollbackToN0(string harborProto, string harborNative, string tmpRoot)
+    {
+        string goodN1 = Path.Combine(tmpRoot, "pb51_good");
+        var app = OptimizationPipeline.Apply(harborNative, goodN1);
+        Check(app.Ok, "PB-51 good N1 staged");
+
+        // Fault 1: Missing material file.
+        string badMat = Path.Combine(tmpRoot, "pb51_bad_mat");
+        CopyDir(goodN1, badMat);
+        File.Delete(Path.Combine(badMat, "assets", "materials", "harborrush_mat0.material.txt"));
+        var vMat = OptimizationPipeline.Verify(harborNative, badMat);
+        Check(!vMat.Ok && !vMat.Data!.AssetClosurePassed, "PB-51 missing material caught");
+
+        // Fault 2: Mutated protected entity position.
+        string badProt = Path.Combine(tmpRoot, "pb51_bad_prot");
+        CopyDir(goodN1, badProt);
+        string sp = Path.Combine(badProt, "assets", "scenes", "harborrush_level.scene.txt");
+        PrototypeSceneIngestor.WriteUtf8Lf(sp, File.ReadAllText(sp, Encoding.UTF8).Replace("position=-1.0 1.79999995 0.0", "position=-9.0 1.79999995 0.0"));
+        var vProt = OptimizationPipeline.Verify(harborNative, badProt);
+        Check(!vProt.Ok && !vProt.Data!.ProtectionIntact, "PB-51 protected entity tamper caught");
+
+        // Fault 3: Semantic divergence via tampered behavior_ir damage.
+        string badSem = Path.Combine(tmpRoot, "pb51_bad_sem");
+        CopyDir(goodN1, badSem);
+        string irp = Path.Combine(badSem, "gameplay", "behavior", "behavior_ir.json");
+        PrototypeSceneIngestor.WriteUtf8Lf(irp, File.ReadAllText(irp, Encoding.UTF8).Replace("\"damage\": 34", "\"damage\": 99"));
+        var vSem = OptimizationPipeline.Verify(harborNative, badSem, harborProto);
+        Check(!vSem.Ok && !vSem.Data!.SemanticPassed, "PB-51 semantic divergence caught");
+
+        // Select over bad-only candidates retains N0; Select including goodN1 picks goodN1 and rejects all 3 faults.
+        var selFail = OptimizationPipeline.Select(harborNative, new[] { badMat, badProt, badSem }, harborProto);
+        Check(selFail.Ok && selFail.Data!.RetainedBaselineN0 && selFail.Data.RejectedCount == 3, "PB-51 all-bad Select retains N0");
+        var selMix = OptimizationPipeline.Select(harborNative, new[] { badMat, badProt, badSem, goodN1 }, harborProto);
+        Check(selMix.Ok && !selMix.Data!.RetainedBaselineN0 && selMix.Data.SelectedCandidateDir == Path.GetFullPath(goodN1) && selMix.Data.RejectedCount == 3,
+            "PB-51 mixed Select chooses valid N1 and records all 3 rejections");
+
+        Pass("PB-51 fault-injected bad candidates (missing material, protection tamper, semantic drift) rejected & Select rollback verified");
+    }
+
+    // PB-52 (Spec 0378 R1): CLI optimize-{analyze,plan,apply,verify,select,bench-o1} end-to-end exit codes (0/1/2).
+    private static void TestPb52CliOptimizeCommandsAndExitCodes(string harborProto, string harborNative, string cliDll, string tmpRoot)
+    {
+        string outN1 = Path.Combine(tmpRoot, "pb52_n1");
+        var rAn = RunDotnet(cliDll, "optimize-analyze", "--project", harborNative, "--json");
+        var rPl = RunDotnet(cliDll, "optimize-plan", "--project", harborNative, "--json");
+        var rAp = RunDotnet(cliDll, "optimize-apply", "--project", harborNative, "--out", outN1, "--json");
+        var rVe = RunDotnet(cliDll, "optimize-verify", "--baseline", harborNative, "--candidate", outN1, "--prototype", harborProto, "--json");
+        var rSe = RunDotnet(cliDll, "optimize-select", "--baseline", harborNative, "--candidates", outN1, "--prototype", harborProto, "--json");
+        var rBe = RunDotnet(cliDll, "optimize-bench-o1", "--project", harborNative, "--kernel", "n1", "--warmup", "1", "--runs", "3", "--json");
+        Check(rAn.ExitCode == 0 && rPl.ExitCode == 0 && rAp.ExitCode == 0 && rVe.ExitCode == 0 && rSe.ExitCode == 0 && rBe.ExitCode == 0,
+            $"PB-52 CLI optimize commands expected 0, got {rAn.ExitCode}/{rPl.ExitCode}/{rAp.ExitCode}/{rVe.ExitCode}/{rSe.ExitCode}/{rBe.ExitCode}");
+
+        var rUsage = RunDotnet(cliDll, "optimize-analyze");
+        Check(rUsage.ExitCode == 2, $"PB-52 missing --project expected exit 2, got {rUsage.ExitCode}");
+        var rDomainFail = RunDotnet(cliDll, "optimize-apply", "--project", harborNative, "--out", harborNative, "--json");
+        Check(rDomainFail.ExitCode == 1, $"PB-52 in-place apply expected exit 1, got {rDomainFail.ExitCode}");
+
+        Pass("PB-52 CLI optimize-{analyze,plan,apply,verify,select,bench-o1} & exit codes (0/1/2) verified");
     }
 
     private static string BuildSyntheticV2IrJson(bool withRng = true)

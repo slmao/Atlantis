@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Experiment.Authoring;
 using Atlantis.PrototypeBridge;
+using Atlantis.PrototypeBridge.Optimization;
+using Atlantis.Rules.Core;
 using Atlantis.WebExport.Authoring;
 
 namespace Atlantis.Experiment.Cli;
@@ -27,7 +31,7 @@ public static class Program
         for (int i = 1; i < args.Length; ++i)
         {
             string a = args[i];
-            if (a is "--json" or "--skip-replay" or "--as-human" or "--overwrite" or "--strict" or "--reset-custom-code")
+            if (a is "--json" or "--skip-replay" or "--as-human" or "--overwrite" or "--strict" or "--reset-custom-code" or "--dry-run" or "--disable-all" or "--with-digests")
             {
                 flags.Add(a);
             }
@@ -65,6 +69,12 @@ public static class Program
                 "auto-repair" => RunAutoRepair(opts, asJson),
                 "import-prototype" => RunImportPrototype(opts, flags, asJson),
                 "verify-parity" => RunVerifyParity(opts, flags, asJson),
+                "optimize-analyze" => Emit(OptimizationPipeline.Analyze(Req(opts, "--project"), ParseOptOptions(opts, flags)), asJson),
+                "optimize-plan" => Emit(OptimizationPipeline.Plan(Req(opts, "--project"), ParseOptOptions(opts, flags)), asJson),
+                "optimize-apply" => Emit(OptimizationPipeline.Apply(Req(opts, "--project"), Req(opts, "--out"), ParseOptOptions(opts, flags)), asJson),
+                "optimize-verify" => Emit(OptimizationPipeline.Verify(Req(opts, "--baseline"), Req(opts, "--candidate"), opts.GetValueOrDefault("--prototype")), asJson),
+                "optimize-select" => RunOptimizeSelect(opts, asJson),
+                "optimize-bench-o1" => RunOptimizeBenchO1(opts, flags, asJson),
                 _ => UsageError($"Unknown command '{cmd}'."),
             };
         }
@@ -216,6 +226,112 @@ public static class Program
             : Emit(ParityGateVerifier.VerifyAgainstPrototype(protoDir!, candDir, epsilon, verifyOpts), asJson);
     }
 
+    private static OptimizationOptions ParseOptOptions(Dictionary<string, string> opts, HashSet<string> flags)
+    {
+        string platform = opts.GetValueOrDefault("--platform") ?? "windows";
+        string profile = opts.GetValueOrDefault("--profile") ?? "balanced";
+        string[]? enabled = opts.TryGetValue("--enable", out string? en) && !string.IsNullOrWhiteSpace(en)
+            ? en.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
+        string[]? disabled = opts.TryGetValue("--disable", out string? dis) && !string.IsNullOrWhiteSpace(dis)
+            ? dis.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
+        return new OptimizationOptions(
+            platform, profile, enabled, disabled,
+            DisableAll: flags.Contains("--disable-all"),
+            DryRun: flags.Contains("--dry-run"),
+            Overwrite: flags.Contains("--overwrite"),
+            CacheDir: opts.GetValueOrDefault("--cache-dir"),
+            MaxCandidates: OptInt(opts, "--max-candidates") ?? 6);
+    }
+
+    private static int RunOptimizeSelect(Dictionary<string, string> opts, bool asJson)
+    {
+        string baseline = Req(opts, "--baseline");
+        string[] cands = Req(opts, "--candidates").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return Emit(OptimizationPipeline.Select(baseline, cands, opts.GetValueOrDefault("--prototype"), OptInt(opts, "--max-candidates") ?? 6), asJson);
+    }
+
+    // Single-process O1 micro-probe & real-project timing runner invoked across independent processes by run_opt_bench.py (Spec 0378 R3).
+    private static int RunOptimizeBenchO1(Dictionary<string, string> opts, HashSet<string> flags, bool asJson)
+    {
+        string projDir = Req(opts, "--project");
+        string kernel = (opts.GetValueOrDefault("--kernel") ?? "n1").ToLowerInvariant();
+        bool useOpt = kernel != "n0";
+        bool withDigests = flags.Contains("--with-digests");
+        int warmup = OptInt(opts, "--warmup") ?? 10;
+        int runs = OptInt(opts, "--runs") ?? 21;
+        int? syntheticSpawns = OptInt(opts, "--spawns");
+        string policy = opts.GetValueOrDefault("--policy") ?? "SweepAlt";
+        string? workload = opts.GetValueOrDefault("--workload");
+
+        string irPath = Path.Combine(projDir, "gameplay", "behavior", "behavior_ir.json");
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(irPath);
+        string sceneRel = JsonDocument.Parse(File.ReadAllText(Path.Combine(projDir, "atlantis.project.json"), Encoding.UTF8)).RootElement.GetProperty("entryScene").GetString()!;
+        var (pos, mats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(Path.Combine(projDir, sceneRel.Replace('/', Path.DirectorySeparatorChar)));
+
+        RuleScheduleDocument sched;
+        if (syntheticSpawns.HasValue)
+        {
+            int count = syntheticSpawns.Value;
+            int laneCount = Math.Max(1, ir.ActorSpawn.LaneZ.Count);
+            var items = new List<RuleScheduleItem>(count);
+            int perTick = count >= 6480 ? 4 : 1;
+            int spanTicks = count == 11 ? 11 : 1620;
+            for (int i = 0; i < count; ++i)
+            {
+                ulong atTick = count == 11 ? (ulong)(90 + i * 100) : (ulong)(1 + (i / perTick) % spanTicks);
+                items.Add(new RuleScheduleItem($"p_{i:D5}", "phase_1", "probe", atTick, "runner", i % laneCount, 48, 12, 170UL));
+            }
+            sched = new RuleScheduleDocument("atlantis.rules.schedule/1", 1, ir.TickRateHz, 1620UL, 180UL, perTick, items, "probe");
+        }
+        else
+        {
+            string schedFile = string.IsNullOrWhiteSpace(workload) ? "baseline.schedule.json" : $"{workload}.schedule.json";
+            sched = RuleDocumentCodec.LoadSchedule(Path.Combine(projDir, "gameplay", "schedules", schedFile));
+        }
+
+        var eng = new BehaviorIrEngine(ir, sched, pos, policy, false, mats, useOptimizedKernel: useOpt, recordTickDigests: withDigests);
+        for (int w = 0; w < warmup; ++w)
+        {
+            eng.Reset();
+            for (ulong t = 1UL; t <= ir.TotalTicks; ++t) eng.StepTick();
+        }
+
+        var samples = new double[runs];
+        long allocMin = long.MaxValue, allocMax = 0L;
+        for (int r = 0; r < runs; ++r)
+        {
+            eng.Reset();
+            long a0 = GC.GetAllocatedBytesForCurrentThread();
+            long ts0 = Stopwatch.GetTimestamp();
+            for (ulong t = 1UL; t <= ir.TotalTicks; ++t) eng.StepTick();
+            long ts1 = Stopwatch.GetTimestamp();
+            long alloc = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - a0);
+            samples[r] = (ts1 - ts0) * 1000.0 / Stopwatch.Frequency;
+            if (alloc < allocMin) allocMin = alloc;
+            if (alloc > allocMax) allocMax = alloc;
+        }
+        Array.Sort(samples);
+        double p50 = samples[samples.Length / 2];
+        double p95 = samples[(int)Math.Min(samples.Length - 1, Math.Ceiling(samples.Length * 0.95) - 1)];
+        var data = new
+        {
+            kernel,
+            withDigests,
+            policy,
+            spawnCount = sched.Items.Count,
+            totalTicks = ir.TotalTicks,
+            warmup,
+            runs,
+            p50Ms = Math.Round(p50, 4),
+            p95Ms = Math.Round(p95, 4),
+            minAllocBytes = allocMin,
+            maxAllocBytes = allocMax,
+            rollingDigest = eng.RollingDigest,
+            score = eng.Variables.GetValueOrDefault("score"),
+        };
+        return Emit(WorkspaceResult<object>.Success(data), asJson);
+    }
+
     private static WorkspaceResult<PlaytestSpec?> LoadOptionalPlaytestSpec(Dictionary<string, string> opts)
     {
         if (opts.TryGetValue("--spec-json", out string? inline))
@@ -302,7 +418,7 @@ public static class Program
     private static void PrintUsage()
     {
         Console.WriteLine("usage: Atlantis.Experiment.Cli <command> [options] [--json]");
-        Console.WriteLine("commands: init | status | describe | diagnose | playtest | auto-repair | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent | import-prototype | verify-parity");
+        Console.WriteLine("commands: init | status | describe | diagnose | playtest | auto-repair | propose-wave | propose-scene | propose-combined | verify | accept | human-edit | rollback | publish-active | export-web | import-web-intent | import-prototype | verify-parity | optimize-analyze | optimize-plan | optimize-apply | optimize-verify | optimize-select | optimize-bench-o1");
     }
 
     private sealed class UsageException(string message) : Exception(message);

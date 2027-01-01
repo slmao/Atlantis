@@ -12,17 +12,18 @@ namespace Atlantis.Rules.Core;
 
 public sealed class BehaviorActor
 {
-    public required string ItemId { get; init; }
-    public string Kind { get; init; } = "default";
-    public int Lane { get; init; }
+    public required string ItemId { get; set; }
+    public string Kind { get; set; } = "default";
+    public int Lane { get; set; }
     public double X { get; set; }
     public double Y { get; set; }
     public double Z { get; set; }
     public int Hp { get; set; }
-    public int Reward { get; init; }
-    public double VxPerTick { get; init; }
+    public int Reward { get; set; }
+    public double VxPerTick { get; set; }
     public bool Active { get; set; }
     public HashSet<string>? TriggeredZones { get; set; }
+    internal ulong TriggeredZoneMask { get; set; }
 }
 
 public sealed record BehaviorObservedSnapshot(
@@ -85,6 +86,34 @@ public sealed class BehaviorIrEngine
     private readonly StringBuilder _rollBuf = new(320);
     private readonly List<string> _tickDigests;
     private readonly List<BehaviorInputEvent> _inputStream = new();
+    private readonly bool _useOptimizedKernel;
+    private readonly bool _recordTickDigests;
+
+    // O1 zero-alloc hot-path structures: pre-sorted spawn cursor, integer var/action slots & compact active-actor table (Spec 0378 R2).
+    private readonly PreparedSpawn[] _sortedSpawns;
+    private readonly BehaviorActor[] _actorPool;
+    private int[] _activeIndices;
+    private int _activeCount;
+    private int _scheduleCursor;
+    private readonly Dictionary<string, int> _varIndexByName;
+    private readonly long[] _varValues;
+    private readonly long[] _varInitials;
+    private readonly long[] _varMins;
+    private readonly long[] _varMaxs;
+    private readonly bool[] _varHasMin;
+    private readonly bool[] _varHasMax;
+    private readonly SlotBackedVarView _varView;
+    private readonly int _onSpawnVarIdx, _onClearVarIdx, _onClearRewardVarIdx, _onBreachVarIdx, _onBreachDecVarIdx;
+    private readonly Dictionary<string, int> _actionIndexById;
+    private readonly PreparedAction[] _preparedActions;
+    private readonly ulong[] _actionNextReadyArr;
+    private readonly int _policySingleActionIdx;
+    private readonly int[] _policyAlternateIndices;
+    private readonly PreparedEmitter[] _preparedEmitters;
+    private readonly PreparedZone[] _preparedZones;
+    private ulong _firedOneShotMask;
+    private byte[] _utf8Scratch = new byte[1024];
+
     private int _inputCursor;
     private int _policyCursor;
     private ulong _rngState;
@@ -97,12 +126,97 @@ public sealed class BehaviorIrEngine
     public ulong Tick { get; private set; }
     public ulong RngState => _rngState;
     public bool IsPaused => _paused;
+    public bool UsesOptimizedKernel => _useOptimizedKernel;
+    public bool RecordsTickDigests => _recordTickDigests;
     public string RollingDigest => _rollingDigest;
     public string LastTickDigest => _lastTickDigest;
     public IReadOnlyList<string> TickDigests => _tickDigests;
-    public IReadOnlyDictionary<string, long> Variables => _vars;
+    public IReadOnlyDictionary<string, long> Variables => _useOptimizedKernel ? _varView : _vars;
     public IReadOnlyList<BehaviorActor> Actors => _actors;
 
+    private readonly struct PreparedSpawn
+    {
+        public readonly ulong AtTick;
+        public readonly string ItemId;
+        public readonly string Kind;
+        public readonly int Lane;
+        public readonly double Z;
+        public readonly int Hp;
+        public readonly int Reward;
+        public readonly double VxPerTick;
+
+        public PreparedSpawn(ulong atTick, string itemId, string kind, int lane, double z, int hp, int reward, double vx)
+        {
+            AtTick = atTick; ItemId = itemId; Kind = kind; Lane = lane; Z = z; Hp = hp; Reward = reward; VxPerTick = vx;
+        }
+    }
+
+    private readonly struct PreparedAction
+    {
+        public readonly double PosX, PosZ, RadiusSq;
+        public readonly int Damage, IncrementVarIdx;
+        public readonly ulong CooldownTicks, InitialDelayTicks;
+
+        public PreparedAction(double posX, double posZ, double radiusSq, int damage, int incVarIdx, ulong cooldown, ulong initialDelay)
+        {
+            PosX = posX; PosZ = posZ; RadiusSq = radiusSq; Damage = damage; IncrementVarIdx = incVarIdx; CooldownTicks = cooldown; InitialDelayTicks = initialDelay;
+        }
+    }
+
+    private readonly struct PreparedEmitter
+    {
+        public readonly ulong IntervalTicks;
+        public readonly double PosX, PosZ, MaxRangeSq;
+        public readonly int Damage;
+        public readonly bool HasPreferredLanes;
+        public readonly ulong PreferredLaneMask;
+        public readonly HashSet<int>? PreferredLaneOverflow;
+
+        public PreparedEmitter(ulong interval, double posX, double posZ, double maxRangeSq, int damage, bool hasPref, ulong mask, HashSet<int>? overflow)
+        {
+            IntervalTicks = interval; PosX = posX; PosZ = posZ; MaxRangeSq = maxRangeSq; Damage = damage; HasPreferredLanes = hasPref; PreferredLaneMask = mask; PreferredLaneOverflow = overflow;
+        }
+    }
+
+    private readonly struct PreparedZone
+    {
+        public readonly BehaviorTriggerZone Zone;
+        public readonly Matrix4x4 InvWorld;
+        public readonly string ZoneId;
+        public readonly bool IsBreach, OneShot;
+        public readonly int IncVarIdx, AddVarIdx;
+        public readonly long AddDelta;
+
+        public PreparedZone(BehaviorTriggerZone zone, Matrix4x4 invWorld, string zoneId, bool isBreach, bool oneShot, int incVarIdx, int addVarIdx, long addDelta)
+        {
+            Zone = zone; InvWorld = invWorld; ZoneId = zoneId; IsBreach = isBreach; OneShot = oneShot; IncVarIdx = incVarIdx; AddVarIdx = addVarIdx; AddDelta = addDelta;
+        }
+    }
+
+    private sealed class SlotBackedVarView : IReadOnlyDictionary<string, long>
+    {
+        private readonly Dictionary<string, int> _index;
+        private readonly long[] _values;
+        public SlotBackedVarView(Dictionary<string, int> index, long[] values) { _index = index; _values = values; }
+        public long this[string key] => _values[_index[key]];
+        public IEnumerable<string> Keys => _index.Keys;
+        public IEnumerable<long> Values => _values;
+        public int Count => _index.Count;
+        public bool ContainsKey(string key) => _index.ContainsKey(key);
+        public bool TryGetValue(string key, out long value)
+        {
+            if (_index.TryGetValue(key, out int idx)) { value = _values[idx]; return true; }
+            value = 0L;
+            return false;
+        }
+        public IEnumerator<KeyValuePair<string, long>> GetEnumerator()
+        {
+            foreach (var kv in _index) yield return new KeyValuePair<string, long>(kv.Key, _values[kv.Value]);
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    // Binary-compatible 6-parameter overload forwarding to the dual-mode constructor with O1 optimized kernel enabled by default.
     public BehaviorIrEngine(
         BehaviorIrDocument document,
         RuleScheduleDocument schedule,
@@ -110,11 +224,26 @@ public sealed class BehaviorIrEngine
         string policy,
         bool interactiveMode = false,
         IReadOnlyDictionary<string, Matrix4x4>? entityWorldMatrices = null)
+        : this(document, schedule, entityWorldPositions, policy, interactiveMode, entityWorldMatrices, useOptimizedKernel: true, recordTickDigests: true)
+    {
+    }
+
+    public BehaviorIrEngine(
+        BehaviorIrDocument document,
+        RuleScheduleDocument schedule,
+        IReadOnlyDictionary<string, double[]> entityWorldPositions,
+        string policy,
+        bool interactiveMode,
+        IReadOnlyDictionary<string, Matrix4x4>? entityWorldMatrices,
+        bool useOptimizedKernel,
+        bool recordTickDigests = true)
     {
         _ir = document;
         _schedule = schedule;
         _worldPos = entityWorldPositions;
         _worldMatrices = entityWorldMatrices ?? BuildTranslationMatrices(entityWorldPositions);
+        _useOptimizedKernel = useOptimizedKernel;
+        _recordTickDigests = recordTickDigests;
         Policy = policy;
 
         if (_ir.Policies.TryGetValue(policy, out BehaviorPolicyDriver? driver))
@@ -172,8 +301,129 @@ public sealed class BehaviorIrEngine
         }
 
         _actors = new List<BehaviorActor>(Math.Max(16, schedule.Items.Count));
-        _tickDigests = new List<string>((int)Math.Min(document.TotalTicks, 65536UL));
+        _tickDigests = new List<string>(recordTickDigests ? (int)Math.Min(document.TotalTicks, 65536UL) : 0);
         _spawnDeltaX = _ir.ActorSpawn.GoalX - _ir.ActorSpawn.SpawnX;
+
+        // Pre-bind integer variable slots in sorted canonical order (Spec 0378 R2 O1).
+        int vc = _sortedVarNames.Length;
+        _varIndexByName = new Dictionary<string, int>(vc, StringComparer.Ordinal);
+        _varValues = new long[vc];
+        _varInitials = new long[vc];
+        _varMins = new long[vc];
+        _varMaxs = new long[vc];
+        _varHasMin = new bool[vc];
+        _varHasMax = new bool[vc];
+        for (int i = 0; i < vc; ++i)
+        {
+            string vn = _sortedVarNames[i];
+            BehaviorVariableDef def = _ir.Variables[vn];
+            _varIndexByName[vn] = i;
+            _varValues[i] = def.Initial;
+            _varInitials[i] = def.Initial;
+            _varHasMin[i] = def.Min.HasValue;
+            _varMins[i] = def.Min ?? 0L;
+            _varHasMax[i] = def.Max.HasValue;
+            _varMaxs[i] = def.Max ?? 0L;
+        }
+        _varView = new SlotBackedVarView(_varIndexByName, _varValues);
+
+        BehaviorActorSpawnRule sp = _ir.ActorSpawn;
+        _onSpawnVarIdx = _varIndexByName[sp.OnSpawnIncrementVar];
+        _onClearVarIdx = _varIndexByName[sp.OnClearIncrementVar];
+        _onClearRewardVarIdx = _varIndexByName[sp.OnClearAddRewardVar];
+        _onBreachVarIdx = _varIndexByName[sp.OnBreachIncrementVar];
+        _onBreachDecVarIdx = _varIndexByName[sp.OnBreachDecrementVar];
+
+        // Pre-bind actions in sorted canonical order so cooldown arrays avoid dictionary hashing.
+        int ac = _sortedActionIds.Length;
+        _actionIndexById = new Dictionary<string, int>(ac, StringComparer.Ordinal);
+        _preparedActions = new PreparedAction[ac];
+        _actionNextReadyArr = new ulong[ac];
+        for (int i = 0; i < ac; ++i)
+        {
+            string id = _sortedActionIds[i];
+            BehaviorActionRule a = _actionsById[id];
+            double[] p = _worldPos[a.EntityGuid];
+            _actionIndexById[id] = i;
+            _preparedActions[i] = new PreparedAction(
+                p[0], p[2], a.Radius * a.Radius, a.Damage,
+                a.IncrementVar is not null ? _varIndexByName[a.IncrementVar] : -1,
+                a.CooldownTicks, a.InitialDelayTicks);
+            _actionNextReadyArr[i] = a.InitialDelayTicks;
+        }
+        _policySingleActionIdx = _policyDriver.Mode == "repeat" && _policyDriver.Action is not null ? _actionIndexById[_policyDriver.Action] : -1;
+        _policyAlternateIndices = _policyDriver.Mode == "alternate" && _policyDriver.Actions is not null
+            ? _policyDriver.Actions.Select(id => _actionIndexById[id]).ToArray()
+            : Array.Empty<int>();
+
+        // Pre-bind emitters with fast 64-lane bitmask when all preferred lanes are in [0..63].
+        _preparedEmitters = new PreparedEmitter[_ir.Emitters.Count];
+        for (int i = 0; i < _ir.Emitters.Count; ++i)
+        {
+            BehaviorEmitterRule em = _ir.Emitters[i];
+            double[] p = _worldPos[em.EntityGuid];
+            double maxRangeSq = em.MaxRange.HasValue ? em.MaxRange.Value * em.MaxRange.Value : double.PositiveInfinity;
+            ulong laneMask = 0UL;
+            bool overflow = false;
+            foreach (int ln in em.PreferredLanes)
+            {
+                if (ln >= 0 && ln < 64) laneMask |= 1UL << ln;
+                else overflow = true;
+            }
+            _preparedEmitters[i] = new PreparedEmitter(
+                em.IntervalTicks, p[0], p[2], maxRangeSq, em.Damage,
+                em.PreferredLanes.Count > 0, laneMask, overflow ? _emitterPreferredLanes[i] : null);
+        }
+
+        // Pre-bind active trigger zones with integer var indices.
+        _preparedZones = new PreparedZone[_sortedActiveZones.Count];
+        for (int i = 0; i < _sortedActiveZones.Count; ++i)
+        {
+            var (tz, invW) = _sortedActiveZones[i];
+            _preparedZones[i] = new PreparedZone(
+                tz, invW, tz.ZoneId ?? tz.EntityGuid,
+                tz.TriggerKind == "breach", tz.OneShot,
+                tz.OnEnterIncrementVar is not null ? _varIndexByName[tz.OnEnterIncrementVar] : -1,
+                tz.OnEnterAddVar is not null && tz.OnEnterDelta != 0L ? _varIndexByName[tz.OnEnterAddVar] : -1,
+                tz.OnEnterDelta);
+        }
+
+        // Pre-sort schedule items stably by (AtTick ASC, OriginalIndex ASC) and pre-allocate actor pool for 0 B/tick steady-state runs.
+        int sc = schedule.Items.Count;
+        if (useOptimizedKernel && sc > 0)
+        {
+            var order = new int[sc];
+            for (int i = 0; i < sc; ++i) order[i] = i;
+            Array.Sort(order, (a, b) =>
+            {
+                int cmp = schedule.Items[a].AtTick.CompareTo(schedule.Items[b].AtTick);
+                return cmp != 0 ? cmp : a.CompareTo(b);
+            });
+            _sortedSpawns = new PreparedSpawn[sc];
+            _actorPool = new BehaviorActor[sc];
+            for (int i = 0; i < sc; ++i)
+            {
+                RuleScheduleItem item = schedule.Items[order[i]];
+                double z = item.Lane >= 0 && item.Lane < sp.LaneZ.Count ? sp.LaneZ[item.Lane] : 0.0;
+                double hpScale = 1.0, speedScale = 1.0, rewardScale = 1.0;
+                if (_ir.ActorTypes is not null && _ir.ActorTypes.TryGetValue(item.Kind, out BehaviorActorTypeDef? at))
+                {
+                    hpScale = at.HpScale; speedScale = at.SpeedScale; rewardScale = at.RewardScale;
+                }
+                int hp = Math.Max(1, (int)Math.Round(item.MaxHp * hpScale, MidpointRounding.AwayFromZero));
+                int reward = Math.Max(0, (int)Math.Round(item.Reward * rewardScale, MidpointRounding.AwayFromZero));
+                double vx = (_spawnDeltaX / Math.Max(1.0, (double)item.MaxDwellTicks)) * speedScale;
+                _sortedSpawns[i] = new PreparedSpawn(item.AtTick, item.ItemId, item.Kind, item.Lane, z, hp, reward, vx);
+                _actorPool[i] = new BehaviorActor { ItemId = item.ItemId, Kind = item.Kind };
+            }
+            _activeIndices = new int[Math.Max(16, sc)];
+        }
+        else
+        {
+            _sortedSpawns = Array.Empty<PreparedSpawn>();
+            _actorPool = Array.Empty<BehaviorActor>();
+            _activeIndices = Array.Empty<int>();
+        }
     }
 
     public void SetPaused(bool paused) => _paused = paused;
@@ -183,10 +433,19 @@ public sealed class BehaviorIrEngine
     {
         Tick = 0UL;
         _rngState = _ir.Rng?.Seed ?? 0UL;
-        foreach (var kv in _ir.Variables) _vars[kv.Key] = kv.Value.Initial;
-        foreach (BehaviorActionRule a in _ir.Actions) _actionNextReady[a.Id] = a.InitialDelayTicks;
+        Array.Copy(_varInitials, _varValues, _varInitials.Length);
+        for (int i = 0; i < _preparedActions.Length; ++i)
+            _actionNextReadyArr[i] = _preparedActions[i].InitialDelayTicks;
+        if (!_useOptimizedKernel)
+        {
+            foreach (var kv in _ir.Variables) _vars[kv.Key] = kv.Value.Initial;
+            foreach (BehaviorActionRule a in _ir.Actions) _actionNextReady[a.Id] = a.InitialDelayTicks;
+        }
         _actors.Clear();
-        _firedOneShotZones.Clear();
+        _activeCount = 0;
+        _scheduleCursor = 0;
+        _firedOneShotMask = 0UL;
+        if (_firedOneShotZones.Count > 0) _firedOneShotZones.Clear();
         _tickDigests.Clear();
         _inputCursor = 0;
         _policyCursor = 0;
@@ -197,6 +456,7 @@ public sealed class BehaviorIrEngine
 
     public int GetActiveActorCount()
     {
+        if (_useOptimizedKernel) return _activeCount;
         int count = 0;
         for (int i = 0; i < _actors.Count; ++i)
             if (_actors[i].Active) count++;
@@ -413,6 +673,11 @@ public sealed class BehaviorIrEngine
     public void StepTick(string? manualActionId = null)
     {
         if (_paused) return;
+        if (_useOptimizedKernel)
+        {
+            StepTickOptimized(manualActionId);
+            return;
+        }
         Tick++;
 
         // 1. Scheduled actor spawn in document order (applying optional v2 actorTypes scales).
@@ -527,7 +792,229 @@ public sealed class BehaviorIrEngine
         }
 
         // 5. Fold full per-tick dynamic state (vars, cooldowns, cursor, active actors, optional rng) into tick & rolling digests.
-        AdvanceRollingDigest();
+        if (_recordTickDigests) AdvanceRollingDigest();
+    }
+
+    // O1 hot-path tick: O(S) schedule cursor, integer slots, compact active-actor table (stable order) & 0 B/tick steady-state alloc (Spec 0378 R2).
+    private void StepTickOptimized(string? manualActionId)
+    {
+        Tick++;
+        BehaviorActorSpawnRule spawn = _ir.ActorSpawn;
+
+        // 1. Pre-sorted schedule cursor spawn (exact original-document tie order preserved).
+        int schedLen = _sortedSpawns.Length;
+        while (_scheduleCursor < schedLen && _sortedSpawns[_scheduleCursor].AtTick < Tick)
+            _scheduleCursor++;
+        while (_scheduleCursor < schedLen && _sortedSpawns[_scheduleCursor].AtTick == Tick)
+        {
+            ref readonly PreparedSpawn ps = ref _sortedSpawns[_scheduleCursor];
+            BehaviorActor a = _actorPool[_scheduleCursor];
+            a.ItemId = ps.ItemId;
+            a.Kind = ps.Kind;
+            a.Lane = ps.Lane;
+            a.X = spawn.SpawnX;
+            a.Y = spawn.SpawnY;
+            a.Z = ps.Z;
+            a.Hp = ps.Hp;
+            a.Reward = ps.Reward;
+            a.VxPerTick = ps.VxPerTick;
+            a.Active = true;
+            a.TriggeredZoneMask = 0UL;
+            if (a.TriggeredZones is not null && a.TriggeredZones.Count > 0) a.TriggeredZones.Clear();
+
+            int actorIdx = _actors.Count;
+            _actors.Add(a);
+            if (_activeCount >= _activeIndices.Length)
+                Array.Resize(ref _activeIndices, _activeIndices.Length * 2);
+            _activeIndices[_activeCount++] = actorIdx;
+            AddVarSlot(_onSpawnVarIdx, 1L);
+            _scheduleCursor++;
+        }
+
+        // 2. Canonical input stream OR manual/policy cooldown-gated action via pre-bound integer action index.
+        bool consumedStream = false;
+        while (_inputCursor < _inputStream.Count && _inputStream[_inputCursor].Tick < Tick)
+            _inputCursor++;
+        while (_inputCursor < _inputStream.Count && _inputStream[_inputCursor].Tick == Tick)
+        {
+            BehaviorInputEvent ev = _inputStream[_inputCursor++];
+            consumedStream = true;
+            if (ev.Value > 0.0 && _actionIndexById.TryGetValue(ev.ActionId, out int actIdx))
+                TryExecuteActionOptimized(actIdx, isPolicyDriven: false);
+        }
+        if (!consumedStream)
+        {
+            if (manualActionId is not null)
+            {
+                if (_actionIndexById.TryGetValue(manualActionId, out int actIdx))
+                    TryExecuteActionOptimized(actIdx, isPolicyDriven: false);
+            }
+            else
+            {
+                int pAct = _policySingleActionIdx >= 0
+                    ? _policySingleActionIdx
+                    : (_policyAlternateIndices.Length > 0 ? _policyAlternateIndices[_policyCursor] : -1);
+                if (pAct >= 0) TryExecuteActionOptimized(pAct, isPolicyDriven: true);
+            }
+        }
+
+        // 3. Periodic entity-anchored emitters scanning compact active table in exact monotonic spawn order.
+        for (int eIdx = 0; eIdx < _preparedEmitters.Length; ++eIdx)
+        {
+            ref readonly PreparedEmitter em = ref _preparedEmitters[eIdx];
+            if (Tick % em.IntervalTicks != 0UL) continue;
+            FireEmitterOptimized(in em);
+        }
+
+        // 4. Kill, movement, goalX/enterZone settlement & stable in-place active-list compaction (preserves exact spawn order).
+        bool useEnterZoneBreach = _ir.Version >= 2 && _ir.BreachMode == "enterZone";
+        int zoneCount = _preparedZones.Length;
+        int write = 0;
+        for (int k = 0; k < _activeCount; ++k)
+        {
+            int actorIdx = _activeIndices[k];
+            BehaviorActor a = _actors[actorIdx];
+            if (a.Hp <= 0)
+            {
+                a.Active = false;
+                AddVarSlot(_onClearVarIdx, 1L);
+                AddVarSlot(_onClearRewardVarIdx, a.Reward);
+                continue;
+            }
+            double prevX = a.X, prevY = a.Y, prevZ = a.Z;
+            a.X += a.VxPerTick;
+
+            bool breached = false;
+            if (zoneCount > 0)
+            {
+                bool breachZoneSettled = false;
+                for (int zi = 0; zi < zoneCount; ++zi)
+                {
+                    ref readonly PreparedZone pz = ref _preparedZones[zi];
+                    ulong zBit = zi < 64 ? (1UL << zi) : 0UL;
+                    if (pz.OneShot)
+                    {
+                        if (zi < 64 ? ((_firedOneShotMask & zBit) != 0UL) : _firedOneShotZones.Contains(pz.ZoneId)) continue;
+                    }
+                    if (pz.IsBreach && breachZoneSettled) continue;
+                    if (zi < 64 ? ((a.TriggeredZoneMask & zBit) != 0UL) : (a.TriggeredZones is not null && a.TriggeredZones.Contains(pz.ZoneId))) continue;
+                    if (!SegmentIntersectsZoneLocalObb(pz.Zone, pz.InvWorld, prevX, prevY, prevZ, a.X, a.Y, a.Z)) continue;
+
+                    if (zi < 64) a.TriggeredZoneMask |= zBit;
+                    else (a.TriggeredZones ??= new HashSet<string>(StringComparer.Ordinal)).Add(pz.ZoneId);
+
+                    if (pz.OneShot)
+                    {
+                        if (zi < 64) _firedOneShotMask |= zBit;
+                        else _firedOneShotZones.Add(pz.ZoneId);
+                    }
+                    if (pz.IncVarIdx >= 0) AddVarSlot(pz.IncVarIdx, 1L);
+                    if (pz.AddVarIdx >= 0) AddVarSlot(pz.AddVarIdx, pz.AddDelta);
+
+                    if (pz.IsBreach && useEnterZoneBreach)
+                    {
+                        breachZoneSettled = true;
+                        breached = true;
+                        break;
+                    }
+                }
+            }
+            if (!useEnterZoneBreach)
+            {
+                breached = (_spawnDeltaX < 0.0 && a.X <= spawn.GoalX) || (_spawnDeltaX > 0.0 && a.X >= spawn.GoalX);
+            }
+            if (breached)
+            {
+                a.Active = false;
+                AddVarSlot(_onBreachVarIdx, 1L);
+                AddVarSlot(_onBreachDecVarIdx, -spawn.OnBreachPenalty);
+                continue;
+            }
+            _activeIndices[write++] = actorIdx;
+        }
+        _activeCount = write;
+
+        // 5. Optional per-tick SHA-256 digest (skipped in zero-alloc timing mode).
+        if (_recordTickDigests) AdvanceRollingDigest();
+    }
+
+    private void TryExecuteActionOptimized(int actionIdx, bool isPolicyDriven)
+    {
+        if (Tick < _actionNextReadyArr[actionIdx]) return;
+        ref readonly PreparedAction act = ref _preparedActions[actionIdx];
+        double px = act.PosX, pz = act.PosZ, radSq = act.RadiusSq;
+        int dmg = act.Damage;
+        bool hitAny = false;
+        for (int k = 0; k < _activeCount; ++k)
+        {
+            BehaviorActor a = _actors[_activeIndices[k]];
+            double dx = a.X - px;
+            double dz = a.Z - pz;
+            if (dx * dx + dz * dz <= radSq)
+            {
+                a.Hp -= dmg;
+                hitAny = true;
+            }
+        }
+        if (hitAny)
+        {
+            _actionNextReadyArr[actionIdx] = Tick + act.CooldownTicks;
+            if (act.IncrementVarIdx >= 0) AddVarSlot(act.IncrementVarIdx, 1L);
+            if (isPolicyDriven && _policyAlternateIndices.Length > 0)
+                _policyCursor = (_policyCursor + 1) % _policyAlternateIndices.Length;
+        }
+    }
+
+    private void FireEmitterOptimized(in PreparedEmitter em)
+    {
+        double px = em.PosX, pz = em.PosZ, maxRangeSq = em.MaxRangeSq;
+        BehaviorActor? bestPref = null;
+        double bestPrefDistSq = double.PositiveInfinity;
+        BehaviorActor? bestAny = null;
+        double bestAnyDistSq = double.PositiveInfinity;
+        bool hasPref = em.HasPreferredLanes;
+        ulong prefMask = em.PreferredLaneMask;
+        HashSet<int>? prefOverflow = em.PreferredLaneOverflow;
+
+        // Single pass in strictly ascending spawn-index order guarantees preferred-lane -> fallback -> earliest-spawned tie-break.
+        for (int k = 0; k < _activeCount; ++k)
+        {
+            BehaviorActor a = _actors[_activeIndices[k]];
+            if (a.Hp <= 0) continue;
+            double dx = a.X - px;
+            double dz = a.Z - pz;
+            double distSq = dx * dx + dz * dz;
+            if (distSq > maxRangeSq) continue;
+
+            if (hasPref)
+            {
+                bool isPref = prefOverflow is null
+                    ? (a.Lane >= 0 && a.Lane < 64 && ((prefMask & (1UL << a.Lane)) != 0UL))
+                    : prefOverflow.Contains(a.Lane);
+                if (isPref && distSq < bestPrefDistSq)
+                {
+                    bestPrefDistSq = distSq;
+                    bestPref = a;
+                }
+            }
+            if (bestPref is null && distSq < bestAnyDistSq)
+            {
+                bestAnyDistSq = distSq;
+                bestAny = a;
+            }
+        }
+        BehaviorActor? target = bestPref ?? bestAny;
+        if (target is not null) target.Hp -= em.Damage;
+    }
+
+    private void AddVarSlot(int idx, long delta)
+    {
+        Int128 v = (Int128)_varValues[idx] + delta;
+        if (_varHasMin[idx] && v < _varMins[idx]) v = _varMins[idx];
+        if (_varHasMax[idx] && v > _varMaxs[idx]) v = _varMaxs[idx];
+        if (v < BehaviorIrCodec.MinSafeInteger || v > BehaviorIrCodec.MaxSafeInteger)
+            throw new InvalidDataException($"[BIR_OVERFLOW] Variable '{_sortedVarNames[idx]}' value {v} exceeds safe integer bounds.");
+        _varValues[idx] = (long)v;
     }
 
     private void TryExecuteAction(string actionId, bool isPolicyDriven)
@@ -560,14 +1047,19 @@ public sealed class BehaviorIrEngine
 
     public BehaviorIrCheckpoint CaptureCheckpoint()
     {
-        var counters = new Dictionary<string, long>(_vars.Count, StringComparer.Ordinal);
-        foreach (string k in _sortedVarNames) counters[k] = _vars[k];
+        IReadOnlyDictionary<string, long> vars = Variables;
+        var counters = new Dictionary<string, long>(vars.Count, StringComparer.Ordinal);
+        for (int i = 0; i < _sortedVarNames.Length; ++i)
+        {
+            string k = _sortedVarNames[i];
+            counters[k] = _useOptimizedKernel ? _varValues[i] : _vars[k];
+        }
 
         var entities = new List<BehaviorObservedSnapshot>(_ir.ObservedEntities.Count);
         foreach (BehaviorObservedEntity obs in _ir.ObservedEntities)
         {
             double[] p = _worldPos[obs.EntityGuid];
-            bool active = obs.ActiveIfVarPositive is null || _vars[obs.ActiveIfVarPositive] > 0L;
+            bool active = obs.ActiveIfVarPositive is null || vars[obs.ActiveIfVarPositive] > 0L;
             entities.Add(new BehaviorObservedSnapshot(obs.EntityGuid, new[] { Round4(p[0]), Round4(p[1]), Round4(p[2]) }, active));
         }
         string digest = ComputeStateDigest(Tick, counters, entities, _rollingDigest);
@@ -787,7 +1279,7 @@ public sealed class BehaviorIrEngine
         return (byGuid, matByGuid);
     }
 
-    // Continuous inclusive segment-vs-OBB test in local zone space via inverse 4x4 world matrix (Spec 0375 R2).
+    // Continuous inclusive segment-vs-OBB test in local zone space via inverse 4x4 world matrix (0 B heap allocation, Spec 0375 / 0378).
     public static bool SegmentIntersectsZoneLocalObb(
         BehaviorTriggerZone zone,
         Matrix4x4 invZoneWorld,
@@ -796,43 +1288,29 @@ public sealed class BehaviorIrEngine
     {
         Vector3 p0 = Vector3.Transform(new Vector3((float)x0, (float)y0, (float)z0), invZoneWorld);
         Vector3 p1 = Vector3.Transform(new Vector3((float)x1, (float)y1, (float)z1), invZoneWorld);
+        double[] c = zone.LocalCenter;
+        double[] h = zone.LocalHalfExtents;
 
-        double[] minB =
-        {
-            zone.LocalCenter[0] - zone.LocalHalfExtents[0],
-            zone.LocalCenter[1] - zone.LocalHalfExtents[1],
-            zone.LocalCenter[2] - zone.LocalHalfExtents[2],
-        };
-        double[] maxB =
-        {
-            zone.LocalCenter[0] + zone.LocalHalfExtents[0],
-            zone.LocalCenter[1] + zone.LocalHalfExtents[1],
-            zone.LocalCenter[2] + zone.LocalHalfExtents[2],
-        };
-        double[] s0 = { p0.X, p0.Y, p0.Z };
-        double[] s1 = { p1.X, p1.Y, p1.Z };
-
-        const double eps = 1e-6;
         double tMin = 0.0, tMax = 1.0;
-        for (int axis = 0; axis < 3; ++axis)
-        {
-            double d = s1[axis] - s0[axis];
-            if (Math.Abs(d) < 1e-12)
-            {
-                if (s0[axis] < minB[axis] - eps || s0[axis] > maxB[axis] + eps) return false;
-            }
-            else
-            {
-                double invD = 1.0 / d;
-                double t1 = (minB[axis] - eps - s0[axis]) * invD;
-                double t2 = (maxB[axis] + eps - s0[axis]) * invD;
-                if (t1 > t2) (t1, t2) = (t2, t1);
-                tMin = Math.Max(tMin, t1);
-                tMax = Math.Min(tMax, t2);
-                if (tMin > tMax) return false;
-            }
-        }
+        if (!ClipSlabAxis(p0.X, p1.X, c[0] - h[0], c[0] + h[0], ref tMin, ref tMax)) return false;
+        if (!ClipSlabAxis(p0.Y, p1.Y, c[1] - h[1], c[1] + h[1], ref tMin, ref tMax)) return false;
+        if (!ClipSlabAxis(p0.Z, p1.Z, c[2] - h[2], c[2] + h[2], ref tMin, ref tMax)) return false;
         return tMax >= 0.0 && tMin <= 1.0;
+    }
+
+    private static bool ClipSlabAxis(double s0, double s1, double minB, double maxB, ref double tMin, ref double tMax)
+    {
+        const double eps = 1e-6;
+        double d = s1 - s0;
+        if (Math.Abs(d) < 1e-12)
+            return s0 >= minB - eps && s0 <= maxB + eps;
+        double invD = 1.0 / d;
+        double t1 = (minB - eps - s0) * invD;
+        double t2 = (maxB + eps - s0) * invD;
+        if (t1 > t2) (t1, t2) = (t2, t1);
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        return tMin <= tMax;
     }
 
     private static Dictionary<string, Matrix4x4> BuildTranslationMatrices(IReadOnlyDictionary<string, double[]> positions)
@@ -872,40 +1350,70 @@ public sealed class BehaviorIrEngine
         {
             if (i > 0) _stateBuf.Append(',');
             string k = _sortedVarNames[i];
-            _stateBuf.Append(k).Append('=').Append(_vars[k].ToString(CultureInfo.InvariantCulture));
+            long val = _useOptimizedKernel ? _varValues[i] : _vars[k];
+            _stateBuf.Append(k).Append('=').Append(val.ToString(CultureInfo.InvariantCulture));
         }
         _stateBuf.Append("|cd:");
         for (int i = 0; i < _sortedActionIds.Length; ++i)
         {
             if (i > 0) _stateBuf.Append(',');
             string id = _sortedActionIds[i];
-            _stateBuf.Append(id).Append('=').Append(_actionNextReady[id].ToString(CultureInfo.InvariantCulture));
+            ulong cd = _useOptimizedKernel ? _actionNextReadyArr[i] : _actionNextReady[id];
+            _stateBuf.Append(id).Append('=').Append(cd.ToString(CultureInfo.InvariantCulture));
         }
         _stateBuf.Append("|a:");
-        bool firstActor = true;
-        for (int i = 0; i < _actors.Count; ++i)
+        if (_useOptimizedKernel)
         {
-            BehaviorActor a = _actors[i];
-            if (!a.Active) continue;
-            if (!firstActor) _stateBuf.Append(';');
-            firstActor = false;
-            _stateBuf.Append(a.ItemId).Append(':')
-                     .Append(a.Lane.ToString(CultureInfo.InvariantCulture)).Append(':')
-                     .Append(a.Hp.ToString(CultureInfo.InvariantCulture)).Append(':')
-                     .Append(FmtFixed4(a.X)).Append(',')
-                     .Append(FmtFixed4(a.Y)).Append(',')
-                     .Append(FmtFixed4(a.Z));
+            for (int k = 0; k < _activeCount; ++k)
+            {
+                if (k > 0) _stateBuf.Append(';');
+                BehaviorActor a = _actors[_activeIndices[k]];
+                _stateBuf.Append(a.ItemId).Append(':')
+                         .Append(a.Lane.ToString(CultureInfo.InvariantCulture)).Append(':')
+                         .Append(a.Hp.ToString(CultureInfo.InvariantCulture)).Append(':')
+                         .Append(FmtFixed4(a.X)).Append(',')
+                         .Append(FmtFixed4(a.Y)).Append(',')
+                         .Append(FmtFixed4(a.Z));
+            }
+        }
+        else
+        {
+            bool firstActor = true;
+            for (int i = 0; i < _actors.Count; ++i)
+            {
+                BehaviorActor a = _actors[i];
+                if (!a.Active) continue;
+                if (!firstActor) _stateBuf.Append(';');
+                firstActor = false;
+                _stateBuf.Append(a.ItemId).Append(':')
+                         .Append(a.Lane.ToString(CultureInfo.InvariantCulture)).Append(':')
+                         .Append(a.Hp.ToString(CultureInfo.InvariantCulture)).Append(':')
+                         .Append(FmtFixed4(a.X)).Append(',')
+                         .Append(FmtFixed4(a.Y)).Append(',')
+                         .Append(FmtFixed4(a.Z));
+            }
         }
         if (_ir.Rng is not null)
             _stateBuf.Append("|r=").Append(_rngState.ToString(CultureInfo.InvariantCulture));
         string statePart = _stateBuf.ToString();
         // Independent per-tick 16-hex SHA-256 enables exact tick localization and non-propagating divergence counts (Spec 0373 R4).
-        _lastTickDigest = Sha256Hex(Encoding.UTF8.GetBytes(statePart))[..16];
+        _lastTickDigest = Sha256HexString(statePart)[..16];
         _tickDigests.Add(_lastTickDigest);
 
         _rollBuf.Clear();
         _rollBuf.Append(_rollingDigest).Append('|').Append(statePart);
-        _rollingDigest = Sha256Hex(Encoding.UTF8.GetBytes(_rollBuf.ToString()));
+        _rollingDigest = Sha256HexString(_rollBuf.ToString());
+    }
+
+    private string Sha256HexString(string text)
+    {
+        int maxBytes = Encoding.UTF8.GetMaxByteCount(text.Length);
+        if (maxBytes > _utf8Scratch.Length)
+            Array.Resize(ref _utf8Scratch, Math.Max(maxBytes, _utf8Scratch.Length * 2));
+        int written = Encoding.UTF8.GetBytes(text, 0, text.Length, _utf8Scratch, 0);
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.TryHashData(_utf8Scratch.AsSpan(0, written), hash, out _);
+        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
     private string? PickPolicyAction() => _policyDriver.Mode switch
