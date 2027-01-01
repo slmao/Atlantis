@@ -1,10 +1,11 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Atlantis.Rules.Core;
 
 namespace PulseCorridor.GameLogic;
 
-// Zero-translation simulation generated from 'PulseCorridor' declarative Behavior IR (Spec 0368 / ADR 0400).
+// Zero-translation simulation delegating directly through PulseCorridorModule so host and parity paths share one executor (Spec 0368 / Spec 0372).
 public static class PulseCorridorSimulation
 {
     public const string PrototypeName = "PulseCorridor";
@@ -18,16 +19,24 @@ public static class PulseCorridorSimulation
         string projectDir,
         string policy,
         string traceOutPath,
-        ulong seed = DefaultSeed) =>
-        BehaviorIrEngine.RunPolicyAndWriteTrace(
-            projectDir, PrototypeName, EntrySceneRelativePath, BehaviorIrRelativePath, policy, traceOutPath, seed);
+        ulong seed = DefaultSeed)
+    {
+        var mod = new PulseCorridorModule(projectDir, policy, traceOutPath, seed);
+        mod.RunHeadlessToCompletion();
+        return mod.LastSummary ?? throw new InvalidDataException("Module finished without producing a run summary.");
+    }
 
     public static IReadOnlyList<BehaviorIrRunSummary> RunAllPoliciesAndWriteTraces(
         string projectDir,
         string outDir,
-        ulong seed = DefaultSeed) =>
-        BehaviorIrEngine.RunAllPoliciesAndWriteTraces(
-            projectDir, PrototypeName, EntrySceneRelativePath, BehaviorIrRelativePath, outDir, seed);
+        ulong seed = DefaultSeed)
+    {
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        var summaries = new List<BehaviorIrRunSummary>(ir.Policies.Count);
+        foreach (string policy in ir.Policies.Keys.OrderBy(static k => k, System.StringComparer.Ordinal))
+            summaries.Add(RunPolicyAndWriteTrace(projectDir, policy, Path.Combine(outDir, $"{policy}.trace.json"), seed));
+        return summaries;
+    }
 
     public static BehaviorIrEngine CreateEngine(string projectDir, string policy)
     {

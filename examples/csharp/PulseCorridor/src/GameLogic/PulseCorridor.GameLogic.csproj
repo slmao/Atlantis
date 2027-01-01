@@ -16,6 +16,8 @@
     <ProjectReference Include="../../../../../src/csharp/Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
     <ProjectReference Include="../../../../../src/csharp/Atlantis.Engine/Atlantis.Engine.csproj" />
     <ProjectReference Include="../../../../../src/csharp/Atlantis.Rules.Core/Atlantis.Rules.Core.csproj" />
+    <ProjectReference Include="../../../../../src/csharp/Atlantis.Engine.Generators/Atlantis.Engine.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

@@ -1,8 +1,13 @@
-// Headless Node exporter emitting atlantis.parity_trace/1 golden traces for all BeaconRelay policies (Spec 0367 R2 & R4).
+// Headless Node exporter emitting atlantis.parity_trace/1 golden traces for all BeaconRelay policies (Spec 0367 / Spec 0372).
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  normalizeUtf8LfNoBom,
+  resolveGltfWorldPositionsByName,
+  round4AwayFromZero,
+} from "../../shared/behavior_ir_runtime.ts";
 import {
   BeaconRelaySimulation,
   type PolicyName,
@@ -15,13 +20,16 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEED = 20270101;
 const CHECKPOINT_INTERVAL = 300;
 
-function sha256Hex(buf: Buffer | string): string {
-  return crypto.createHash("sha256").update(buf).digest("hex");
+function sha256Hex(text: string): string {
+  return crypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function readUtf8LfNoBom(filePath: string): string {
+  return normalizeUtf8LfNoBom(fs.readFileSync(filePath, "utf8"));
 }
 
 function fmtFixed4(v: number): string {
-  const r = Math.round(v * 10000) / 10000;
-  return (Math.abs(r) < 0.00005 ? 0 : r).toFixed(4);
+  return round4AwayFromZero(v).toFixed(4);
 }
 
 function computeStateDigest(cp: SimCheckpointData): string {
@@ -29,27 +37,15 @@ function computeStateDigest(cp: SimCheckpointData): string {
   for (const k of Object.keys(cp.counters).sort()) {
     parts.push(`${k}=${cp.counters[k]}`);
   }
-  const ents = [...cp.entities].sort((a, b) => a.entityGuid.localeCompare(b.entityGuid));
+  const ents = [...cp.entities].sort((a, b) => (a.entityGuid < b.entityGuid ? -1 : a.entityGuid > b.entityGuid ? 1 : 0));
   for (const e of ents) {
     parts.push(`${e.entityGuid}:${e.active ? 1 : 0}:${fmtFixed4(e.position[0])},${fmtFixed4(e.position[1])},${fmtFixed4(e.position[2])}`);
   }
   return sha256Hex(parts.join("|"));
 }
 
-function resolveGltfWorldPositions(gltfPath: string): ScenePositions {
-  const gltf = JSON.parse(fs.readFileSync(gltfPath, "utf8"));
-  const nodes: Array<{ name?: string; translation?: [number, number, number]; children?: number[] }> = gltf.nodes ?? [];
-  const parent = new Array<number | null>(nodes.length).fill(null);
-  nodes.forEach((n, i) => (n.children ?? []).forEach((c) => { parent[c] = i; }));
-  const worldOf = (idx: number): [number, number, number] => {
-    const t = nodes[idx].translation ?? [0, 0, 0];
-    const p = parent[idx];
-    if (p === null) return [t[0], t[1], t[2]];
-    const pw = worldOf(p);
-    return [pw[0] + t[0], pw[1] + t[1], pw[2] + t[2]];
-  };
-  const byName = new Map<string, [number, number, number]>();
-  nodes.forEach((n, i) => { if (n.name) byName.set(n.name, worldOf(i)); });
+function resolveBeaconPositions(gltfText: string): ScenePositions {
+  const byName = resolveGltfWorldPositionsByName(JSON.parse(gltfText));
   const req = (name: string): [number, number, number] => {
     const p = byName.get(name);
     if (!p) throw new Error(`Missing glTF node '${name}'`);
@@ -65,20 +61,20 @@ function resolveGltfWorldPositions(gltfPath: string): ScenePositions {
 }
 
 function main(): void {
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "prototype.manifest.json"), "utf8"));
+  const manifest = JSON.parse(readUtf8LfNoBom(path.join(ROOT, "prototype.manifest.json")));
   const gltfPath = path.join(ROOT, manifest.scene.gltfPath);
   const schedPath = path.join(ROOT, manifest.rules.schedulePath);
   const protPath = path.join(ROOT, manifest.rules.protectionPath);
 
-  const scheduleBytes = fs.readFileSync(schedPath);
-  const protBytes = fs.readFileSync(protPath);
-  const gltfBytes = fs.readFileSync(gltfPath);
-  const schedule: ScheduleDoc = JSON.parse(scheduleBytes.toString("utf8"));
-  const positions = resolveGltfWorldPositions(gltfPath);
+  const schedText = readUtf8LfNoBom(schedPath);
+  const protText = readUtf8LfNoBom(protPath);
+  const gltfText = readUtf8LfNoBom(gltfPath);
+  const schedule: ScheduleDoc = JSON.parse(schedText);
+  const positions = resolveBeaconPositions(gltfText);
 
-  const schedSha = sha256Hex(scheduleBytes);
-  const protSha = sha256Hex(protBytes);
-  const sceneSha = sha256Hex(gltfBytes);
+  const schedSha = sha256Hex(schedText);
+  const protSha = sha256Hex(protText);
+  const sceneSha = sha256Hex(gltfText);
   const outDir = path.join(ROOT, manifest.goldenTraceDir);
   fs.mkdirSync(outDir, { recursive: true });
 

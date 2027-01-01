@@ -8,7 +8,7 @@
   "catalogSource": "assets/asset_catalog.txt",
   "cookedDir": ".atlantis/cooked",
   "gameplay": {
-    "launcherProject": "src/GameLogic/BeaconRelay.GameLogic.csproj",
+    "launcherProject": "src/Launcher/BeaconRelay.Launcher.csproj",
     "logicProject": "src/GameLogic/BeaconRelay.GameLogic.csproj",
     "logicAssembly": "BeaconRelay.GameLogic"
   }

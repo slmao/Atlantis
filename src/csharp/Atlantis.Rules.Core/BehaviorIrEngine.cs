@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -30,6 +31,7 @@ public sealed record BehaviorObservedSnapshot(
 public sealed record BehaviorIrCheckpoint(
     ulong Tick,
     string StateDigest,
+    string RollingDigest,
     IReadOnlyDictionary<string, long> Counters,
     IReadOnlyList<BehaviorObservedSnapshot> Entities);
 
@@ -39,7 +41,7 @@ public sealed record BehaviorIrRunSummary(
     ulong TotalTicks,
     IReadOnlyDictionary<string, long> FinalVariables);
 
-// Deterministic runtime-safe executor for atlantis.behavior_ir/1 matching shared Three.js behavior_ir_runtime.ts (Spec 0368 R2).
+// Deterministic runtime-safe executor for atlantis.behavior_ir/1 with per-tick rolling digest & 4x4 affine scene eval (Spec 0368 / Spec 0372).
 public sealed class BehaviorIrEngine
 {
     public const ulong DefaultSeed = 20270101UL;
@@ -49,16 +51,21 @@ public sealed class BehaviorIrEngine
     private readonly IReadOnlyDictionary<string, double[]> _worldPos;
     private readonly Dictionary<string, BehaviorActionRule> _actionsById;
     private readonly Dictionary<string, ulong> _actionNextReady;
+    private readonly string[] _sortedVarNames;
+    private readonly string[] _sortedActionIds;
     private readonly Dictionary<string, long> _vars;
     private readonly BehaviorPolicyDriver _policyDriver;
     private readonly List<BehaviorActor> _actors;
     private readonly HashSet<int>[] _emitterPreferredLanes;
     private readonly double _spawnDeltaX;
+    private readonly StringBuilder _rollBuf = new(256);
     private int _policyCursor;
+    private string _rollingDigest = new('0', 64);
 
     public BehaviorIrDocument Document => _ir;
     public string Policy { get; }
     public ulong Tick { get; private set; }
+    public string RollingDigest => _rollingDigest;
     public IReadOnlyDictionary<string, long> Variables => _vars;
     public IReadOnlyList<BehaviorActor> Actors => _actors;
 
@@ -78,7 +85,13 @@ public sealed class BehaviorIrEngine
         _policyDriver = driver;
 
         _vars = new Dictionary<string, long>(_ir.Variables.Count, StringComparer.Ordinal);
-        foreach (var kv in _ir.Variables) _vars[kv.Key] = kv.Value.Initial;
+        foreach (var kv in _ir.Variables)
+        {
+            if (kv.Value.Initial < BehaviorIrCodec.MinSafeInteger || kv.Value.Initial > BehaviorIrCodec.MaxSafeInteger)
+                throw new InvalidDataException($"[BIR_RANGE] Variable '{kv.Key}' initial exceeds safe integer domain.");
+            _vars[kv.Key] = kv.Value.Initial;
+        }
+        _sortedVarNames = _ir.Variables.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
 
         _actionsById = new Dictionary<string, BehaviorActionRule>(_ir.Actions.Count, StringComparer.Ordinal);
         _actionNextReady = new Dictionary<string, ulong>(_ir.Actions.Count, StringComparer.Ordinal);
@@ -88,6 +101,7 @@ public sealed class BehaviorIrEngine
             _actionsById[a.Id] = a;
             _actionNextReady[a.Id] = a.InitialDelayTicks;
         }
+        _sortedActionIds = _actionsById.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
 
         _emitterPreferredLanes = new HashSet<int>[_ir.Emitters.Count];
         for (int i = 0; i < _ir.Emitters.Count; ++i)
@@ -188,13 +202,15 @@ public sealed class BehaviorIrEngine
                 AddVar(spawn.OnBreachDecrementVar, -spawn.OnBreachPenalty);
             }
         }
+
+        // 5. Fold full per-tick dynamic state (vars, cooldowns, cursor, active actors) into rolling SHA-256 (Spec 0372 R2 / B3).
+        AdvanceRollingDigest();
     }
 
     public BehaviorIrCheckpoint CaptureCheckpoint()
     {
         var counters = new Dictionary<string, long>(_vars.Count, StringComparer.Ordinal);
-        foreach (string k in _vars.Keys.OrderBy(static x => x, StringComparer.Ordinal))
-            counters[k] = _vars[k];
+        foreach (string k in _sortedVarNames) counters[k] = _vars[k];
 
         var entities = new List<BehaviorObservedSnapshot>(_ir.ObservedEntities.Count);
         foreach (BehaviorObservedEntity obs in _ir.ObservedEntities)
@@ -203,16 +219,19 @@ public sealed class BehaviorIrEngine
             bool active = obs.ActiveIfVarPositive is null || _vars[obs.ActiveIfVarPositive] > 0L;
             entities.Add(new BehaviorObservedSnapshot(obs.EntityGuid, new[] { Round4(p[0]), Round4(p[1]), Round4(p[2]) }, active));
         }
-        string digest = ComputeStateDigest(Tick, counters, entities);
-        return new BehaviorIrCheckpoint(Tick, digest, counters, entities);
+        string digest = ComputeStateDigest(Tick, counters, entities, _rollingDigest);
+        return new BehaviorIrCheckpoint(Tick, digest, _rollingDigest, counters, entities);
     }
 
-    public static BehaviorIrRunSummary RunPolicyAndWriteTrace(
+    public static BehaviorIrRunSummary WriteTraceFromCheckpoints(
         string projectDir,
         string prototypeName,
         string entrySceneRelativePath,
         string behaviorIrRelativePath,
         string policy,
+        BehaviorIrDocument ir,
+        IReadOnlyList<BehaviorIrCheckpoint> capturedCheckpoints,
+        IReadOnlyDictionary<string, long> finalVariables,
         string traceOutPath,
         ulong seed = DefaultSeed)
     {
@@ -221,33 +240,24 @@ public sealed class BehaviorIrEngine
         string scenePath = Path.Combine(projectDir, entrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar));
         string irPath = Path.Combine(projectDir, behaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar));
 
-        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);
-        RuleProtectionDocument prot = RuleDocumentCodec.LoadProtection(protPath);
-        BehaviorIrDocument ir = BehaviorIrCodec.Load(irPath);
-        string schedSha = Sha256FileUtf8Lf(schedPath);
-        string protSha = Sha256FileUtf8Lf(protPath);
-        string sceneSha = Sha256FileUtf8Lf(scenePath);
-        Dictionary<string, double[]> worldPos = LoadWorldPositionsFromSceneTxt(scenePath);
+        string schedSha = Sha256FileUtf8LfNoBom(schedPath);
+        string protSha = Sha256FileUtf8LfNoBom(protPath);
+        string sceneSha = Sha256FileUtf8LfNoBom(scenePath);
+        string irSha = Sha256FileUtf8LfNoBom(irPath);
 
-        var engine = new BehaviorIrEngine(ir, sched, worldPos, policy);
-        var checkpoints = new List<object>((int)(ir.TotalTicks / ir.CheckpointIntervalTicks) + 2);
-        var finalBuf = new StringBuilder(512);
-
-        for (ulong t = 1UL; t <= ir.TotalTicks; ++t)
+        var finalBuf = new StringBuilder(capturedCheckpoints.Count * 76);
+        var jsonCheckpoints = new List<object>(capturedCheckpoints.Count);
+        foreach (BehaviorIrCheckpoint cp in capturedCheckpoints)
         {
-            engine.StepTick();
-            if (t % ir.CheckpointIntervalTicks == 0UL || t == ir.TotalTicks)
+            finalBuf.Append(cp.Tick.ToString(CultureInfo.InvariantCulture)).Append(':').Append(cp.StateDigest).Append('\n');
+            jsonCheckpoints.Add(new
             {
-                BehaviorIrCheckpoint cp = engine.CaptureCheckpoint();
-                finalBuf.Append(cp.Tick.ToString(CultureInfo.InvariantCulture)).Append(':').Append(cp.StateDigest).Append('\n');
-                checkpoints.Add(new
-                {
-                    tick = cp.Tick,
-                    stateDigest = cp.StateDigest,
-                    counters = cp.Counters,
-                    entities = cp.Entities.Select(static e => new { entityGuid = e.EntityGuid, position = e.Position, active = e.Active }).ToArray(),
-                });
-            }
+                tick = cp.Tick,
+                stateDigest = cp.StateDigest,
+                rollingDigest = cp.RollingDigest,
+                counters = cp.Counters,
+                entities = cp.Entities.Select(static e => new { entityGuid = e.EntityGuid, position = e.Position, active = e.Active }).ToArray(),
+            });
         }
 
         string finalDigest = Sha256Hex(Encoding.UTF8.GetBytes(finalBuf.ToString()));
@@ -262,13 +272,45 @@ public sealed class BehaviorIrEngine
             scheduleSha256 = schedSha,
             protectionSha256 = protSha,
             sceneSha256 = sceneSha,
-            checkpoints,
+            behaviorIrSha256 = irSha,
+            checkpoints = jsonCheckpoints,
             finalDigest,
         };
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(traceOutPath))!);
         File.WriteAllText(traceOutPath, JsonSerializer.Serialize(traceDoc, new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
-        return new BehaviorIrRunSummary(policy, finalDigest, ir.TotalTicks, new Dictionary<string, long>(engine.Variables, StringComparer.Ordinal));
+        return new BehaviorIrRunSummary(policy, finalDigest, ir.TotalTicks, new Dictionary<string, long>(finalVariables, StringComparer.Ordinal));
+    }
+
+    public static BehaviorIrRunSummary RunPolicyAndWriteTrace(
+        string projectDir,
+        string prototypeName,
+        string entrySceneRelativePath,
+        string behaviorIrRelativePath,
+        string policy,
+        string traceOutPath,
+        ulong seed = DefaultSeed)
+    {
+        string schedPath = Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json");
+        string scenePath = Path.Combine(projectDir, entrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        string irPath = Path.Combine(projectDir, behaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar));
+
+        RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(irPath);
+        Dictionary<string, double[]> worldPos = LoadWorldPositionsFromSceneTxt(scenePath);
+
+        var engine = new BehaviorIrEngine(ir, sched, worldPos, policy);
+        var checkpoints = new List<BehaviorIrCheckpoint>((int)(ir.TotalTicks / ir.CheckpointIntervalTicks) + 2);
+        for (ulong t = 1UL; t <= ir.TotalTicks; ++t)
+        {
+            engine.StepTick();
+            if (t % ir.CheckpointIntervalTicks == 0UL || t == ir.TotalTicks)
+                checkpoints.Add(engine.CaptureCheckpoint());
+        }
+
+        return WriteTraceFromCheckpoints(
+            projectDir, prototypeName, entrySceneRelativePath, behaviorIrRelativePath,
+            policy, ir, checkpoints, engine.Variables, traceOutPath, seed);
     }
 
     public static IReadOnlyList<BehaviorIrRunSummary> RunAllPoliciesAndWriteTraces(
@@ -287,18 +329,22 @@ public sealed class BehaviorIrEngine
         return summaries;
     }
 
-    // Resolves parented entity world positions directly from Atlantis .scene.txt (zero authoring dependency).
+    // Resolves full 4x4 affine parent hierarchies (local * parent in row-vector convention) directly from .scene.txt (Spec 0372 R3 / B4).
     public static Dictionary<string, double[]> LoadWorldPositionsFromSceneTxt(string scenePath)
     {
-        var nodes = new Dictionary<int, (string Guid, int? ParentId, double[] Pos)>();
+        var nodes = new Dictionary<int, (string Guid, int? ParentId, float[] Pos, float[] Rot, float[] Scale)>();
         foreach (string rawLine in File.ReadAllLines(scenePath, Encoding.UTF8))
         {
-            if (!rawLine.StartsWith("node: ", StringComparison.Ordinal)) continue;
-            string[] toks = rawLine[6..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            string line = rawLine.TrimStart('\uFEFF');
+            if (!line.StartsWith("node: ", StringComparison.Ordinal)) continue;
+            string[] toks = line[6..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
             int nodeId = 0;
             int? parentId = null;
             string guid = "";
-            var pos = new double[3];
+            float[] pos = { 0f, 0f, 0f };
+            float[] rot = { 0f, 0f, 0f };
+            float[] scale = { 1f, 1f, 1f };
+
             for (int i = 0; i < toks.Length; ++i)
             {
                 string t = toks[i];
@@ -311,47 +357,108 @@ public sealed class BehaviorIrEngine
                 }
                 else if (t.StartsWith("position=", StringComparison.Ordinal) && i + 2 < toks.Length)
                 {
-                    pos[0] = double.Parse(t[9..], CultureInfo.InvariantCulture);
-                    pos[1] = double.Parse(toks[i + 1], CultureInfo.InvariantCulture);
-                    pos[2] = double.Parse(toks[i + 2], CultureInfo.InvariantCulture);
+                    pos[0] = float.Parse(t[9..], CultureInfo.InvariantCulture);
+                    pos[1] = float.Parse(toks[i + 1], CultureInfo.InvariantCulture);
+                    pos[2] = float.Parse(toks[i + 2], CultureInfo.InvariantCulture);
+                    i += 2;
+                }
+                else if (t.StartsWith("rotation=", StringComparison.Ordinal) && i + 2 < toks.Length)
+                {
+                    rot[0] = float.Parse(t[9..], CultureInfo.InvariantCulture);
+                    rot[1] = float.Parse(toks[i + 1], CultureInfo.InvariantCulture);
+                    rot[2] = float.Parse(toks[i + 2], CultureInfo.InvariantCulture);
+                    i += 2;
+                }
+                else if (t.StartsWith("scale=", StringComparison.Ordinal) && i + 2 < toks.Length)
+                {
+                    scale[0] = float.Parse(t[6..], CultureInfo.InvariantCulture);
+                    scale[1] = float.Parse(toks[i + 1], CultureInfo.InvariantCulture);
+                    scale[2] = float.Parse(toks[i + 2], CultureInfo.InvariantCulture);
                     i += 2;
                 }
             }
-            nodes[nodeId] = (guid, parentId, pos);
+            nodes[nodeId] = (guid, parentId, pos, rot, scale);
         }
 
-        var cache = new Dictionary<int, double[]>(nodes.Count);
-        double[] WorldOf(int id, HashSet<int> visiting)
+        var cache = new Dictionary<int, Matrix4x4>(nodes.Count);
+        Matrix4x4 WorldOf(int id, HashSet<int> visiting)
         {
-            if (cache.TryGetValue(id, out double[]? cached)) return cached;
+            if (cache.TryGetValue(id, out Matrix4x4 cached)) return cached;
             if (!visiting.Add(id)) throw new InvalidDataException($"[BIR_SCENE] Cycle detected at node_id={id}.");
             var n = nodes[id];
-            double[] res;
-            if (!n.ParentId.HasValue)
-            {
-                res = new[] { Round4(n.Pos[0]), Round4(n.Pos[1]), Round4(n.Pos[2]) };
-            }
-            else
-            {
-                double[] pw = WorldOf(n.ParentId.Value, visiting);
-                res = new[] { Round4(pw[0] + n.Pos[0]), Round4(pw[1] + n.Pos[1]), Round4(pw[2] + n.Pos[2]) };
-            }
+            Matrix4x4 local = ComposeLocalTrsYxz(n.Pos, n.Rot, n.Scale);
+            Matrix4x4 world = n.ParentId.HasValue ? local * WorldOf(n.ParentId.Value, visiting) : local;
             visiting.Remove(id);
-            cache[id] = res;
-            return res;
+            cache[id] = world;
+            return world;
         }
 
         var byGuid = new Dictionary<string, double[]>(nodes.Count, StringComparer.Ordinal);
         var visiting = new HashSet<int>();
         foreach (int id in nodes.Keys)
-            byGuid[nodes[id].Guid] = WorldOf(id, visiting);
+        {
+            Matrix4x4 w = WorldOf(id, visiting);
+            byGuid[nodes[id].Guid] = new[] { Round4(w.M41), Round4(w.M42), Round4(w.M43) };
+        }
         return byGuid;
     }
+
+    // Matches GltfTransformMath.ComposeLocalTrs (row-vector S * Rz * Rx * Ry * T == column-vector T * Ry * Rx * Rz * S).
+    public static Matrix4x4 ComposeLocalTrsYxz(float[] pos, float[] eulerYxz, float[] scale) =>
+        Matrix4x4.CreateScale(scale[0], scale[1], scale[2])
+        * (Matrix4x4.CreateRotationZ(eulerYxz[2]) * Matrix4x4.CreateRotationX(eulerYxz[0]) * Matrix4x4.CreateRotationY(eulerYxz[1]))
+        * Matrix4x4.CreateTranslation(pos[0], pos[1], pos[2]);
 
     public static bool IsPointInsideTriggerZone(BehaviorTriggerZone zone, double[] zoneWorldPos, double x, double y, double z) =>
         Math.Abs(x - (zoneWorldPos[0] + zone.LocalCenter[0])) <= zone.LocalHalfExtents[0]
         && Math.Abs(y - (zoneWorldPos[1] + zone.LocalCenter[1])) <= zone.LocalHalfExtents[1]
         && Math.Abs(z - (zoneWorldPos[2] + zone.LocalCenter[2])) <= zone.LocalHalfExtents[2];
+
+    // Normalizes UTF-8 BOM and CRLF->LF before hashing so provenance is invariant across OS checkouts and editors (M5 / m2).
+    public static string Sha256FileUtf8LfNoBom(string path)
+    {
+        string text = File.ReadAllText(path, Encoding.UTF8);
+        if (text.Length > 0 && text[0] == '\uFEFF') text = text[1..];
+        return Sha256Hex(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n")));
+    }
+
+    private void AdvanceRollingDigest()
+    {
+        _rollBuf.Clear();
+        _rollBuf.Append(_rollingDigest)
+                .Append("|t=").Append(Tick.ToString(CultureInfo.InvariantCulture))
+                .Append("|c=").Append(_policyCursor.ToString(CultureInfo.InvariantCulture))
+                .Append("|v:");
+        for (int i = 0; i < _sortedVarNames.Length; ++i)
+        {
+            if (i > 0) _rollBuf.Append(',');
+            string k = _sortedVarNames[i];
+            _rollBuf.Append(k).Append('=').Append(_vars[k].ToString(CultureInfo.InvariantCulture));
+        }
+        _rollBuf.Append("|cd:");
+        for (int i = 0; i < _sortedActionIds.Length; ++i)
+        {
+            if (i > 0) _rollBuf.Append(',');
+            string id = _sortedActionIds[i];
+            _rollBuf.Append(id).Append('=').Append(_actionNextReady[id].ToString(CultureInfo.InvariantCulture));
+        }
+        _rollBuf.Append("|a:");
+        bool firstActor = true;
+        for (int i = 0; i < _actors.Count; ++i)
+        {
+            BehaviorActor a = _actors[i];
+            if (!a.Active) continue;
+            if (!firstActor) _rollBuf.Append(';');
+            firstActor = false;
+            _rollBuf.Append(a.ItemId).Append(':')
+                    .Append(a.Lane.ToString(CultureInfo.InvariantCulture)).Append(':')
+                    .Append(a.Hp.ToString(CultureInfo.InvariantCulture)).Append(':')
+                    .Append(FmtFixed4(a.X)).Append(',')
+                    .Append(FmtFixed4(a.Y)).Append(',')
+                    .Append(FmtFixed4(a.Z));
+        }
+        _rollingDigest = Sha256Hex(Encoding.UTF8.GetBytes(_rollBuf.ToString()));
+    }
 
     private string? PickPolicyAction() => _policyDriver.Mode switch
     {
@@ -394,13 +501,16 @@ public sealed class BehaviorIrEngine
         if (best is not null) best.Hp -= emitter.Damage;
     }
 
+    // Computes in Int128 and clamps [min, max] before checking JS safe-integer bounds (Spec 0372 R4 / M4).
     private void AddVar(string name, long delta)
     {
         BehaviorVariableDef def = _ir.Variables[name];
-        long v = _vars[name] + delta;
+        Int128 v = (Int128)_vars[name] + delta;
         if (def.Min.HasValue && v < def.Min.Value) v = def.Min.Value;
         if (def.Max.HasValue && v > def.Max.Value) v = def.Max.Value;
-        _vars[name] = v;
+        if (v < BehaviorIrCodec.MinSafeInteger || v > BehaviorIrCodec.MaxSafeInteger)
+            throw new InvalidDataException($"[BIR_OVERFLOW] Variable '{name}' value {v} exceeds safe integer bounds.");
+        _vars[name] = (long)v;
     }
 
     private void RequireWorldPos(string guid)
@@ -412,9 +522,10 @@ public sealed class BehaviorIrEngine
     private static string ComputeStateDigest(
         ulong tick,
         IReadOnlyDictionary<string, long> counters,
-        IReadOnlyList<BehaviorObservedSnapshot> entities)
+        IReadOnlyList<BehaviorObservedSnapshot> entities,
+        string rollingDigest)
     {
-        var sb = new StringBuilder(256);
+        var sb = new StringBuilder(320);
         sb.Append("t=").Append(tick.ToString(CultureInfo.InvariantCulture));
         foreach (var kv in counters.OrderBy(static k => k.Key, StringComparer.Ordinal))
             sb.Append('|').Append(kv.Key).Append('=').Append(kv.Value.ToString(CultureInfo.InvariantCulture));
@@ -423,21 +534,21 @@ public sealed class BehaviorIrEngine
             sb.Append('|').Append(e.EntityGuid).Append(':').Append(e.Active ? '1' : '0').Append(':')
               .Append(FmtFixed4(e.Position[0])).Append(',').Append(FmtFixed4(e.Position[1])).Append(',').Append(FmtFixed4(e.Position[2]));
         }
+        sb.Append("|roll=").Append(rollingDigest);
         return Sha256Hex(Encoding.UTF8.GetBytes(sb.ToString()));
     }
 
-    private static double Round4(double v) => Math.Round(v, 4, MidpointRounding.AwayFromZero);
+    private static double Round4(double v)
+    {
+        double r = Math.Round(v, 4, MidpointRounding.AwayFromZero);
+        return Math.Abs(r) < 0.00005 ? 0.0 : r;
+    }
 
     private static string FmtFixed4(double v)
     {
         double r = Round4(v);
-        if (Math.Abs(r) < 0.00005) r = 0.0;
         return r.ToString("0.0000", CultureInfo.InvariantCulture);
     }
 
     private static string Sha256Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-
-    // Normalizes CRLF->LF before hashing so provenance SHA-256 is invariant to Git core.autocrlf on Windows.
-    private static string Sha256FileUtf8Lf(string path) =>
-        Sha256Hex(Encoding.UTF8.GetBytes(File.ReadAllText(path, Encoding.UTF8).Replace("\r\n", "\n")));
 }

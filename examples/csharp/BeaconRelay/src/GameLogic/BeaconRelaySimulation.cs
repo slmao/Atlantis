@@ -172,8 +172,10 @@ public sealed class BeaconRelaySimulation
         string scenePath = Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar));
 
         RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);
-        RuleProtectionDocument prot = RuleDocumentCodec.LoadProtection(protPath);
-        string sceneSha = Sha256Hex(File.ReadAllBytes(scenePath));
+        _ = RuleDocumentCodec.LoadProtection(protPath);
+        string schedSha = BehaviorIrEngine.Sha256FileUtf8LfNoBom(schedPath);
+        string protSha = BehaviorIrEngine.Sha256FileUtf8LfNoBom(protPath);
+        string sceneSha = BehaviorIrEngine.Sha256FileUtf8LfNoBom(scenePath);
         RelayScenePositions positions = LoadWorldPositionsFromSceneTxt(scenePath);
 
         var sim = new BeaconRelaySimulation(sched, positions, policy);
@@ -223,8 +225,8 @@ public sealed class BeaconRelaySimulation
             tickRateHz = TickRateHz,
             totalTicks = TotalTicks,
             seed,
-            scheduleSha256 = sched.Sha256Hex,
-            protectionSha256 = prot.Sha256Hex,
+            scheduleSha256 = schedSha,
+            protectionSha256 = protSha,
             sceneSha256 = sceneSha,
             checkpoints,
             finalDigest,
@@ -244,50 +246,10 @@ public sealed class BeaconRelaySimulation
         return summaries;
     }
 
-    // Resolves world positions across parented nodes directly from Atlantis .scene.txt (no authoring dependency).
+    // Resolves full 4x4 affine parent hierarchies directly from Atlantis .scene.txt via shared Rules.Core loader (Spec 0372 R3 / B4).
     public static RelayScenePositions LoadWorldPositionsFromSceneTxt(string scenePath)
     {
-        var nodes = new Dictionary<int, (string Guid, int? ParentId, double[] Pos)>();
-        foreach (string rawLine in File.ReadAllLines(scenePath, Encoding.UTF8))
-        {
-            if (!rawLine.StartsWith("node: ", StringComparison.Ordinal)) continue;
-            string[] toks = rawLine[6..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            int nodeId = 0;
-            int? parentId = null;
-            string guid = "";
-            var pos = new double[3];
-            for (int i = 0; i < toks.Length; ++i)
-            {
-                string t = toks[i];
-                if (t.StartsWith("node_id=", StringComparison.Ordinal)) nodeId = int.Parse(t[8..], CultureInfo.InvariantCulture);
-                else if (t.StartsWith("guid=", StringComparison.Ordinal)) guid = t[5..].ToLowerInvariant();
-                else if (t.StartsWith("parent=", StringComparison.Ordinal))
-                {
-                    string pv = t[7..];
-                    parentId = pv == "none" ? null : int.Parse(pv, CultureInfo.InvariantCulture);
-                }
-                else if (t.StartsWith("position=", StringComparison.Ordinal) && i + 2 < toks.Length)
-                {
-                    pos[0] = double.Parse(t[9..], CultureInfo.InvariantCulture);
-                    pos[1] = double.Parse(toks[i + 1], CultureInfo.InvariantCulture);
-                    pos[2] = double.Parse(toks[i + 2], CultureInfo.InvariantCulture);
-                    i += 2;
-                }
-            }
-            nodes[nodeId] = (guid, parentId, pos);
-        }
-
-        double[] WorldOf(int id)
-        {
-            var n = nodes[id];
-            if (!n.ParentId.HasValue) return new[] { Round4(n.Pos[0]), Round4(n.Pos[1]), Round4(n.Pos[2]) };
-            double[] pw = WorldOf(n.ParentId.Value);
-            return new[] { Round4(pw[0] + n.Pos[0]), Round4(pw[1] + n.Pos[1]), Round4(pw[2] + n.Pos[2]) };
-        }
-
-        var byGuid = new Dictionary<string, double[]>(StringComparer.Ordinal);
-        foreach (int id in nodes.Keys) byGuid[nodes[id].Guid] = WorldOf(id);
-
+        Dictionary<string, double[]> byGuid = BehaviorIrEngine.LoadWorldPositionsFromSceneTxt(scenePath);
         return new RelayScenePositions(
             byGuid[GuidBeaconCore],
             byGuid[GuidShieldNorth],

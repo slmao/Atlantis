@@ -7,7 +7,14 @@ using Atlantis.Experiment.Authoring;
 
 namespace Atlantis.PrototypeBridge;
 
-// Deterministic multi-policy equivalence gate comparing native Atlantis traces against Three.js golden traces (Spec 0367 R3 / ADR 0399 D3).
+internal sealed record LivePrototypeExpectations(
+    PrototypeManifest Manifest,
+    string ScheduleSha256,
+    string ProtectionSha256,
+    string GltfSha256,
+    string? BehaviorIrSha256);
+
+// Deterministic multi-policy equivalence gate enforcing manifest policy sets, live provenance & rolling digests (Spec 0367 / Spec 0372).
 public static class ParityGateVerifier
 {
     public const double DefaultEpsilon = 1e-4;
@@ -15,7 +22,56 @@ public static class ParityGateVerifier
     public static WorkspaceResult<ParityVerificationReport> VerifyDirectories(
         string goldenDir,
         string candidateDir,
+        double epsilon = DefaultEpsilon) =>
+        VerifyCore(goldenDir, candidateDir, epsilon, expectations: null);
+
+    public static WorkspaceResult<ParityVerificationReport> VerifyAgainstPrototype(
+        string prototypeDir,
+        string candidateDir,
         double epsilon = DefaultEpsilon)
+    {
+        string protoFull = Path.GetFullPath(prototypeDir);
+        var mRes = PrototypeContractCodec.LoadManifest(Path.Combine(protoFull, "prototype.manifest.json"));
+        if (!mRes.Ok) return WorkspaceResult<ParityVerificationReport>.Fail(mRes.Code, mRes.Message, mRes.FieldPath);
+        PrototypeManifest m = mRes.Data!;
+
+        string goldenDir, schedPath, protPath, gltfPath;
+        string? irPath = null;
+        try
+        {
+            goldenDir = PrototypeContractCodec.ResolveSafeChildPath(protoFull, m.GoldenTraceDir, "goldenTraceDir");
+            schedPath = PrototypeContractCodec.ResolveSafeChildPath(protoFull, m.Rules.SchedulePath, "rules.schedulePath");
+            protPath = PrototypeContractCodec.ResolveSafeChildPath(protoFull, m.Rules.ProtectionPath, "rules.protectionPath");
+            gltfPath = PrototypeContractCodec.ResolveSafeChildPath(protoFull, m.Scene.GltfPath, "scene.gltfPath");
+            if (m.BehaviorIrPath is not null)
+                irPath = PrototypeContractCodec.ResolveSafeChildPath(protoFull, m.BehaviorIrPath, "behaviorIr");
+        }
+        catch (ContractException ex)
+        {
+            return WorkspaceResult<ParityVerificationReport>.Fail(ex.Code, ex.Message, ex.FieldPath);
+        }
+
+        if (!File.Exists(schedPath)) return WorkspaceResult<ParityVerificationReport>.Fail("PB_SCHEDULE_NOT_FOUND", $"Schedule not found: '{m.Rules.SchedulePath}'.", "rules.schedulePath");
+        if (!File.Exists(protPath)) return WorkspaceResult<ParityVerificationReport>.Fail("PB_PROTECTION_NOT_FOUND", $"Protection not found: '{m.Rules.ProtectionPath}'.", "rules.protectionPath");
+        if (!File.Exists(gltfPath)) return WorkspaceResult<ParityVerificationReport>.Fail("PB_GLTF_NOT_FOUND", $"glTF not found: '{m.Scene.GltfPath}'.", "scene.gltfPath");
+        if (irPath is not null && !File.Exists(irPath))
+            return WorkspaceResult<ParityVerificationReport>.Fail("PB_BEHAVIOR_IR_NOT_FOUND", $"Behavior IR not found: '{m.BehaviorIrPath}'.", "behaviorIr");
+
+        var expectations = new LivePrototypeExpectations(
+            m,
+            PrototypeContractCodec.Sha256FileUtf8LfNoBom(schedPath),
+            PrototypeContractCodec.Sha256FileUtf8LfNoBom(protPath),
+            PrototypeContractCodec.Sha256FileUtf8LfNoBom(gltfPath),
+            irPath is not null ? PrototypeContractCodec.Sha256FileUtf8LfNoBom(irPath) : null);
+
+        return VerifyCore(goldenDir, candidateDir, epsilon, expectations);
+    }
+
+    private static WorkspaceResult<ParityVerificationReport> VerifyCore(
+        string goldenDir,
+        string candidateDir,
+        double epsilon,
+        LivePrototypeExpectations? expectations)
     {
         if (!double.IsFinite(epsilon) || epsilon < 0.0)
             return WorkspaceResult<ParityVerificationReport>.Fail("PB_INVALID_EPSILON", $"Epsilon must be finite and >= 0, got {epsilon}.");
@@ -32,20 +88,46 @@ public static class ParityGateVerifier
         var candidateFiles = Directory.GetFiles(cDir, "*.trace.json")
             .ToDictionary(static f => StripTraceSuffix(Path.GetFileName(f)), StringComparer.Ordinal);
 
-        if (goldenFiles.Count == 0)
-            return WorkspaceResult<ParityVerificationReport>.Fail("PB_GOLDEN_EMPTY", $"No '*.trace.json' files found in '{gDir}'.");
+        // In prototype mode, manifest.Policies is the authoritative denominator (B2); extra undeclared traces also fail closed.
+        List<string> requiredPolicies;
+        HashSet<string>? manifestPolicySet = null;
+        string scope;
+        if (expectations is not null)
+        {
+            scope = "prototype_manifest";
+            manifestPolicySet = new HashSet<string>(expectations.Manifest.Policies, StringComparer.Ordinal);
+            requiredPolicies = expectations.Manifest.Policies.OrderBy(static p => p, StringComparer.Ordinal).ToList();
+        }
+        else
+        {
+            scope = "directory_existing_files";
+            if (goldenFiles.Count == 0)
+                return WorkspaceResult<ParityVerificationReport>.Fail("PB_GOLDEN_EMPTY", $"No '*.trace.json' files found in '{gDir}'.");
+            requiredPolicies = goldenFiles.Keys.Union(candidateFiles.Keys, StringComparer.Ordinal).OrderBy(static p => p, StringComparer.Ordinal).ToList();
+        }
 
-        var allPolicies = goldenFiles.Keys.Union(candidateFiles.Keys, StringComparer.Ordinal).OrderBy(static p => p, StringComparer.Ordinal).ToList();
-        var results = new List<ParityPolicyResult>(allPolicies.Count);
+        var results = new List<ParityPolicyResult>(requiredPolicies.Count);
         ParityFirstDivergence? firstOverall = null;
         int passedPolicies = 0;
         int divergentTicks = 0;
 
-        foreach (string policy in allPolicies)
+        // Reject extra undeclared trace files when validating against a prototype manifest.
+        if (manifestPolicySet is not null)
+        {
+            foreach (string extra in goldenFiles.Keys.Union(candidateFiles.Keys, StringComparer.Ordinal).OrderBy(static p => p, StringComparer.Ordinal))
+            {
+                if (manifestPolicySet.Contains(extra)) continue;
+                var div = new ParityFirstDivergence(extra, 0, "policy.undeclared", "<absent>", extra);
+                firstOverall ??= div;
+                divergentTicks++;
+            }
+        }
+
+        foreach (string policy in requiredPolicies)
         {
             if (!goldenFiles.TryGetValue(policy, out string? gPath))
             {
-                var div = new ParityFirstDivergence(policy, 0, "policy", "<absent>", policy);
+                var div = new ParityFirstDivergence(policy, 0, "policy.golden", policy, "<missing>");
                 firstOverall ??= div;
                 divergentTicks++;
                 results.Add(new ParityPolicyResult(policy, "FAIL", 0, "", "", div));
@@ -65,7 +147,7 @@ public static class ParityGateVerifier
             var cRes = PrototypeContractCodec.LoadTrace(cPath);
             if (!cRes.Ok) return WorkspaceResult<ParityVerificationReport>.Fail(cRes.Code, $"Candidate '{policy}': {cRes.Message}", cRes.FieldPath);
 
-            var (polRes, polDivTicks) = ComparePolicy(policy, gRes.Data!, cRes.Data!, epsilon);
+            var (polRes, polDivTicks) = ComparePolicy(policy, gRes.Data!, cRes.Data!, epsilon, expectations);
             results.Add(polRes);
             if (polRes.Verdict == "PASS") passedPolicies++;
             else
@@ -75,19 +157,20 @@ public static class ParityGateVerifier
             }
         }
 
-        bool allPass = passedPolicies == allPolicies.Count && firstOverall is null;
+        bool allPass = passedPolicies == requiredPolicies.Count && firstOverall is null;
         var report = new ParityVerificationReport(
             ParityVerificationReport.SchemaId,
             allPass ? "PASS" : "FAIL",
             epsilon,
-            allPolicies.Count,
+            requiredPolicies.Count,
             passedPolicies,
             allPass ? 0 : divergentTicks,
             firstOverall,
-            results);
+            results,
+            scope);
 
         if (allPass)
-            return WorkspaceResult<ParityVerificationReport>.Success(report, $"Parity PASS across {allPolicies.Count}/{allPolicies.Count} policies (0 divergent ticks).");
+            return WorkspaceResult<ParityVerificationReport>.Success(report, $"Parity PASS across {requiredPolicies.Count}/{requiredPolicies.Count} policies (0 divergent ticks, scope={scope}).");
 
         return new WorkspaceResult<ParityVerificationReport>(
             false,
@@ -99,31 +182,43 @@ public static class ParityGateVerifier
             firstOverall.EntityGuid);
     }
 
-    public static WorkspaceResult<ParityVerificationReport> VerifyAgainstPrototype(
-        string prototypeDir,
-        string candidateDir,
-        double epsilon = DefaultEpsilon)
-    {
-        var mRes = PrototypeContractCodec.LoadManifest(Path.Combine(Path.GetFullPath(prototypeDir), "prototype.manifest.json"));
-        if (!mRes.Ok) return WorkspaceResult<ParityVerificationReport>.Fail(mRes.Code, mRes.Message, mRes.FieldPath);
-        string goldenDir;
-        try
-        {
-            goldenDir = PrototypeContractCodec.ResolveSafeChildPath(prototypeDir, mRes.Data!.GoldenTraceDir, "goldenTraceDir");
-        }
-        catch (ContractException ex)
-        {
-            return WorkspaceResult<ParityVerificationReport>.Fail(ex.Code, ex.Message, ex.FieldPath);
-        }
-        return VerifyDirectories(goldenDir, candidateDir, epsilon);
-    }
-
     private static (ParityPolicyResult Result, int DivergentTicks) ComparePolicy(
         string policy,
         ParityTraceDocument golden,
         ParityTraceDocument cand,
-        double epsilon)
+        double epsilon,
+        LivePrototypeExpectations? exp)
     {
+        if (!string.Equals(golden.Policy, policy, StringComparison.Ordinal))
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.policy", policy, golden.Policy));
+        if (!string.Equals(cand.Policy, policy, StringComparison.Ordinal))
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "candidate.policy", policy, cand.Policy));
+
+        // Live prototype provenance & header validation blocks stale golden or candidate traces (B2 / B3).
+        if (exp is not null)
+        {
+            PrototypeManifest m = exp.Manifest;
+            if (!string.Equals(golden.PrototypeName, m.Name, StringComparison.Ordinal))
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.prototypeName", m.Name, golden.PrototypeName));
+            if (golden.TickRateHz != m.TickRateHz)
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.tickRateHz", m.TickRateHz.ToString(CultureInfo.InvariantCulture), golden.TickRateHz.ToString(CultureInfo.InvariantCulture)));
+            if (golden.TotalTicks != m.TotalTicks)
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.totalTicks", m.TotalTicks.ToString(CultureInfo.InvariantCulture), golden.TotalTicks.ToString(CultureInfo.InvariantCulture)));
+            if (!string.Equals(golden.ScheduleSha256, exp.ScheduleSha256, StringComparison.OrdinalIgnoreCase))
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.scheduleSha256", exp.ScheduleSha256, golden.ScheduleSha256));
+            if (!string.Equals(golden.ProtectionSha256, exp.ProtectionSha256, StringComparison.OrdinalIgnoreCase))
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.protectionSha256", exp.ProtectionSha256, golden.ProtectionSha256));
+            if (!string.Equals(golden.SceneSha256, exp.GltfSha256, StringComparison.OrdinalIgnoreCase))
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.sceneSha256", exp.GltfSha256, golden.SceneSha256));
+            if (exp.BehaviorIrSha256 is not null)
+            {
+                if (!string.Equals(golden.BehaviorIrSha256, exp.BehaviorIrSha256, StringComparison.OrdinalIgnoreCase))
+                    return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.behaviorIrSha256", exp.BehaviorIrSha256, golden.BehaviorIrSha256 ?? "<missing>"));
+                if (!string.Equals(cand.BehaviorIrSha256, exp.BehaviorIrSha256, StringComparison.OrdinalIgnoreCase))
+                    return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "behaviorIrSha256", exp.BehaviorIrSha256, cand.BehaviorIrSha256 ?? "<missing>"));
+            }
+        }
+
         if (!string.Equals(golden.PrototypeName, cand.PrototypeName, StringComparison.Ordinal))
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "prototypeName", golden.PrototypeName, cand.PrototypeName));
         if (golden.TickRateHz != cand.TickRateHz)
@@ -136,9 +231,13 @@ public static class ParityGateVerifier
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "scheduleSha256", golden.ScheduleSha256, cand.ScheduleSha256));
         if (!string.Equals(golden.ProtectionSha256, cand.ProtectionSha256, StringComparison.OrdinalIgnoreCase))
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "protectionSha256", golden.ProtectionSha256, cand.ProtectionSha256));
+        if ((golden.BehaviorIrSha256 is not null || cand.BehaviorIrSha256 is not null)
+            && !string.Equals(golden.BehaviorIrSha256, cand.BehaviorIrSha256, StringComparison.OrdinalIgnoreCase))
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "behaviorIrSha256", golden.BehaviorIrSha256 ?? "<missing>", cand.BehaviorIrSha256 ?? "<missing>"));
         if (golden.Checkpoints.Count != cand.Checkpoints.Count)
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "checkpoints.count", golden.Checkpoints.Count.ToString(CultureInfo.InvariantCulture), cand.Checkpoints.Count.ToString(CultureInfo.InvariantCulture)));
 
+        bool requireRolling = exp?.BehaviorIrSha256 is not null || golden.BehaviorIrSha256 is not null || cand.BehaviorIrSha256 is not null;
         ParityFirstDivergence? firstDiv = null;
         int divTicks = 0;
 
@@ -146,7 +245,7 @@ public static class ParityGateVerifier
         {
             ParityCheckpoint gc = golden.Checkpoints[i];
             ParityCheckpoint cc = cand.Checkpoints[i];
-            ParityFirstDivergence? cpDiv = CompareCheckpoint(policy, gc, cc, epsilon);
+            ParityFirstDivergence? cpDiv = CompareCheckpoint(policy, gc, cc, epsilon, requireRolling);
             if (cpDiv is not null)
             {
                 divTicks++;
@@ -166,7 +265,12 @@ public static class ParityGateVerifier
         return (new ParityPolicyResult(policy, "PASS", golden.Checkpoints.Count, golden.FinalDigest, cand.FinalDigest), 0);
     }
 
-    private static ParityFirstDivergence? CompareCheckpoint(string policy, ParityCheckpoint gc, ParityCheckpoint cc, double epsilon)
+    private static ParityFirstDivergence? CompareCheckpoint(
+        string policy,
+        ParityCheckpoint gc,
+        ParityCheckpoint cc,
+        double epsilon,
+        bool requireRolling)
     {
         if (gc.Tick != cc.Tick)
             return new ParityFirstDivergence(policy, gc.Tick, "tick", gc.Tick.ToString(CultureInfo.InvariantCulture), cc.Tick.ToString(CultureInfo.InvariantCulture));
@@ -202,6 +306,13 @@ public static class ParityGateVerifier
                         guid);
                 }
             }
+        }
+
+        if (requireRolling || gc.RollingDigest is not null || cc.RollingDigest is not null)
+        {
+            if (gc.RollingDigest is null || cc.RollingDigest is null
+                || !string.Equals(gc.RollingDigest, cc.RollingDigest, StringComparison.OrdinalIgnoreCase))
+                return new ParityFirstDivergence(policy, gc.Tick, "rollingDigest", gc.RollingDigest ?? "<missing>", cc.RollingDigest ?? "<missing>");
         }
 
         if (!string.Equals(gc.StateDigest, cc.StateDigest, StringComparison.OrdinalIgnoreCase))

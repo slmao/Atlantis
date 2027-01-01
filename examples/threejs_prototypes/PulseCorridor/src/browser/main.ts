@@ -1,4 +1,4 @@
-// Interactive Three.js browser player driven directly by declarative behavior_ir.json + shared BehaviorIrRuntime (Spec 0368 R4).
+// Interactive Three.js browser player resolving resources from manifest with fixed-timestep accumulator (Spec 0368 / Spec 0372 M6 & m4).
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
@@ -8,15 +8,18 @@ import {
 } from "../../../shared/behavior_ir_runtime.ts";
 
 interface ManifestLite {
+  scene: { gltfPath: string };
+  rules: { schedulePath: string };
+  behaviorIr: string;
   entityBindings: Array<{ nodeName: string; entityGuid: string }>;
 }
 
 async function boot(): Promise<void> {
-  const [manifest, ir, sched, gltfResp] = await Promise.all([
-    fetch("./prototype.manifest.json").then((r) => r.json() as Promise<ManifestLite>),
-    fetch("./gameplay/behavior/behavior_ir.json").then((r) => r.json() as Promise<BehaviorIrDocument>),
-    fetch("./gameplay/schedules/baseline.schedule.json").then((r) => r.json() as Promise<BehaviorScheduleDocument>),
-    new GLTFLoader().loadAsync("./assets/pulse_corridor.gltf"),
+  const manifest = await fetch("./prototype.manifest.json").then((r) => r.json() as Promise<ManifestLite>);
+  const [ir, sched, gltfResp] = await Promise.all([
+    fetch(`./${manifest.behaviorIr}`).then((r) => r.json() as Promise<BehaviorIrDocument>),
+    fetch(`./${manifest.rules.schedulePath}`).then((r) => r.json() as Promise<BehaviorScheduleDocument>),
+    new GLTFLoader().loadAsync(`./${manifest.scene.gltfPath}`),
   ]);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -50,22 +53,38 @@ async function boot(): Promise<void> {
   const actorGeo = new THREE.BoxGeometry(0.75, 0.75, 0.75);
   const actorMat = new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x7c2d12 });
   const actorMeshes = new Map<string, THREE.Mesh>();
-  let pendingAction: string | undefined;
+  const actionQueue: string[] = [];
 
-  document.getElementById("btn-left")?.addEventListener("click", () => { pendingAction = "pulse_left"; });
-  document.getElementById("btn-right")?.addEventListener("click", () => { pendingAction = "pulse_right"; });
+  document.getElementById("btn-left")?.addEventListener("click", () => { actionQueue.push("pulse_left"); });
+  document.getElementById("btn-right")?.addEventListener("click", () => { actionQueue.push("pulse_right"); });
   window.addEventListener("keydown", (e) => {
     for (const a of ir.actions) {
-      if (e.key === a.keyHint) pendingAction = a.id;
+      if (e.key === a.keyHint) actionQueue.push(a.id);
     }
   });
 
+  // Refresh-rate-independent fixed-timestep accumulator capped against spiral-of-death catch-up (Spec 0372 M6).
+  const fixedStepMs = 1000 / Math.max(1, ir.tickRateHz);
+  const maxStepsPerFrame = 6;
+  let lastTs: number | null = null;
+  let accumMs = 0;
+
   const statsEl = document.getElementById("stats");
-  const animate = (): void => {
-    if (runtime.tick < ir.totalTicks) {
-      runtime.stepTick(pendingAction);
-      pendingAction = undefined;
+  const animate = (nowMs: number): void => {
+    if (lastTs === null) lastTs = nowMs;
+    const frameDt = Math.min(100, Math.max(0, nowMs - lastTs));
+    lastTs = nowMs;
+    accumMs += frameDt;
+
+    let steps = 0;
+    while (accumMs >= fixedStepMs && steps < maxStepsPerFrame && runtime.tick < ir.totalTicks) {
+      const nextAction = actionQueue.length > 0 ? actionQueue.shift() : undefined;
+      runtime.stepTick(nextAction);
+      accumMs -= fixedStepMs;
+      steps += 1;
     }
+    if (steps === maxStepsPerFrame && accumMs > fixedStepMs) accumMs = fixedStepMs;
+
     for (const a of runtime.actors) {
       let mesh = actorMeshes.get(a.itemId);
       if (a.active && !mesh) {

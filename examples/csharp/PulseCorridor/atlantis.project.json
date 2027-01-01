@@ -8,7 +8,7 @@
   "catalogSource": "assets/asset_catalog.txt",
   "cookedDir": ".atlantis/cooked",
   "gameplay": {
-    "launcherProject": "src/GameLogic/PulseCorridor.GameLogic.csproj",
+    "launcherProject": "src/Launcher/PulseCorridor.Launcher.csproj",
     "logicProject": "src/GameLogic/PulseCorridor.GameLogic.csproj",
     "logicAssembly": "PulseCorridor.GameLogic"
   }
