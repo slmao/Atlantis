@@ -519,6 +519,18 @@ TEST_CASE("Spec 0374 D-03: BVH slab endpoints, total-order ties, near-light occl
     CHECK(matchedNrmse <= 0.001);
     const std::size_t cornerIdx = 28U * 40U + 33U;
     CHECK(std::abs(bvhBuf.giRgb[3U * cornerIdx] - analytic.giOnly[cornerIdx].x) <= 1e-4);
+    // Spec 0381 R4: exact diagonal-seam pixel (33,28) must not leak through the floor relative to neighbor (34,28).
+    const std::size_t cornerNbrIdx = 28U * 40U + 34U;
+    REQUIRE(analytic.surfaceId[cornerIdx] == c.redWallId);
+    REQUIRE(analytic.surfaceId[cornerNbrIdx] == c.redWallId);
+    auto lumVec = [](Vec3d v) { return 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z; };
+    const double cornerLum = lumVec(analytic.giOnly[cornerIdx]);
+    const double nbrLum = lumVec(analytic.giOnly[cornerNbrIdx]);
+    REQUIRE(nbrLum > 0.005);
+    CHECK(cornerLum >= 0.70 * nbrLum);
+    // Spec 0381 R3: tiny primaryT clamps pullback <= 0.25 * primaryT so origin never crosses behind camera.
+    const Vec3d nearHit = offsetPrimaryBounceOrigin({0.0, 0.0, 1e-5}, {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0}, 1e-5);
+    CHECK(nearHit.z > 0.0);
   }
 
   // 7. P1-9 StagedBundleDir abort removes staging dir and invalidates existing target manifest.json.

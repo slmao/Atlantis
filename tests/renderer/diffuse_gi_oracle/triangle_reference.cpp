@@ -382,7 +382,8 @@ bool renderTriangleSingleBounceReference(const TriangleBvh& bvh, const TriangleS
         std::mt19937 rng(seed ^ static_cast<std::uint32_t>(idx * 2654435761U + 17U));
         auto rand01 = [&]() { return (static_cast<double>(rng()) + 0.5) / 4294967296.0; };
 
-        const Vec3d bounceOrigin = offsetRayOrigin(pos, n, 1.0);
+        const Vec3d bounceOrigin =
+            atlantis::diffuse_gi_oracle::offsetPrimaryBounceOrigin(pos, n, rayDir, primary.t);
         Vec3d accumRadiance{};
         for (int s = 0; s < spp; ++s) {
           const double r1 = rand01();

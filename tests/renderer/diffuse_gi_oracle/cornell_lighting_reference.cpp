@@ -207,7 +207,7 @@ CornellReferenceBuffers renderCornellSingleBounceReference(const CornellScene& s
       std::mt19937 rng(seed ^ static_cast<std::uint32_t>(idx * 2654435761u + 17u));
       auto rand01 = [&]() { return (static_cast<double>(rng()) + 0.5) / 4294967296.0; };
 
-      const Vec3 bounceOrigin = pos + n * 1e-4;
+      const Vec3 bounceOrigin = offsetPrimaryBounceOrigin(pos, n, rayDir, primary.t);
       Vec3 accumRadiance{};
       for (int s = 0; s < spp; ++s) {
         const double r1 = rand01();
