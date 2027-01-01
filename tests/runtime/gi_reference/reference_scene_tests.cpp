@@ -217,4 +217,3 @@ TEST_CASE("Spec 0370 B-06: runGiReference is byte-identical across runs and leav
 
   std::filesystem::remove_all(tmpRoot, ec);
 }
-
