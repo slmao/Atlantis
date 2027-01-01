@@ -1347,6 +1347,45 @@ def fmt_opt(val: float | None, pct: bool = False, digits: int = 4) -> str:
     return f"{val:.{digits}f}"
 
 
+KL1_DOC = "docs/architecture/gi_reference_known_limitations.md"
+KL1_TEXT = (
+    "KL-1 (Spec 0379): surfel cosine BOM-DDA (`S-*` with the cosine supplement, e.g. `S-ADAPT`) reads high on curved, sparsely "
+    "lit geometry because the conservative voxel shell extends up to half a voxel diagonal outside the surface; the bias scales "
+    "with voxel size ({kl1_numbers}). It is a measured estimator property, not a regression, and is not gated or baselined "
+    "away. See `{doc}`."
+)
+KL1_NUMBERS = "CPU model E_vox/E_ana: 48^3 ~1.4, 96^3 ~1.18, 192^3 ~1.1"
+
+
+def bom_info(gen: dict[str, Any]) -> dict[str, Any]:
+    """Row-level BOM annotation (Spec 0379 R1); invalid or missing inputs yield nulls, never a data error."""
+    roma = gen.get("roma_resolution")
+    roma_ok = isinstance(roma, int) and not isinstance(roma, bool) and roma > 0
+    dims, spacing = gen.get("probe_dims"), gen.get("probe_spacing")
+    voxel = None
+    if (roma_ok and isinstance(dims, list) and dims and isinstance(dims[0], (int, float)) and not isinstance(dims[0], bool)
+            and isinstance(spacing, (int, float)) and not isinstance(spacing, bool) and spacing > 0):
+        voxel = round(dims[0] * spacing / roma, 4)
+    return {"roma_resolution": roma if roma_ok else None, "nominal_voxel_m": voxel}
+
+
+def bom_label(bom: dict[str, Any] | None) -> str:
+    bom = bom or {}
+    n, h = bom.get("roma_resolution"), bom.get("nominal_voxel_m")
+    if n is None:
+        return "N/A"
+    return f"{n}^3 / {h:.3f} m" if h is not None else f"{n}^3"
+
+
+def known_limitations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    variants = sorted({r["variant"] for r in rows if (r.get("effective_config") or {}).get("surfel_cosine_supplement") is True},
+                      key=lambda v: VARIANT_ORDER.index(v) if v in VARIANT_ORDER else len(VARIANT_ORDER))
+    if not variants:
+        return []
+    return [{"id": "KL-1", "applies_to": variants, "doc": KL1_DOC,
+             "text": KL1_TEXT.format(kl1_numbers=KL1_NUMBERS, doc=KL1_DOC)}]
+
+
 def _parse_expected_spec(
     input_root: pathlib.Path, profile: str, data_errors: list[str]
 ) -> tuple[dict[tuple[str, str], dict[str, Any]], set[tuple[str, str, str, str]], set[tuple[str, str, str]], list[str]]:
@@ -1916,6 +1955,7 @@ def evaluate_root(
                 "material_policy": ref_input.get("material_policy"),
                 "normal_policy": ref_input.get("normal_policy"),
                 "effective_config": gen,
+                "bom": bom_info(gen),
                 "mask_counts": mask_counts,
                 "alignment": align_info,
                 "uncertainty": unc,
@@ -2140,6 +2180,7 @@ def evaluate_root(
         "quality_status": quality_status,
         "exit_code": exit_code,
         "cases": rows,
+        "known_limitations": known_limitations(rows),
         "controls": controls,
         "t90_experiments": t90_experiments,
         "failures": {
@@ -2158,8 +2199,8 @@ def evaluate_root(
         f"- Run: `{summary['run_id']}` | Rev: `{summary['revision']}` | Profile: `{profile}` | "
         f"Tool: `{summary['tool_status']}` | Reference: `{ref_status}` | Quality: `{quality_status}` | Exit: `{exit_code}`",
         "",
-        "| Case / Camera | Res | Variant | Frame | Valid px | Ref Y | GPU Y | NRMSE | Bias | Contact MAE/W | Dark Exc | Jitter/W | ws>0.05 | U (2-seed) |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Case / Camera | Res | BOM | Variant | Frame | Valid px | Ref Y | GPU Y | NRMSE | Bias | Contact MAE/W | Dark Exc | Jitter/W | ws>0.05 | U (2-seed) |",
+        "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in rows:
         m = r["metrics"]
@@ -2167,7 +2208,7 @@ def evaluate_root(
         temp = r.get("temporal") or {}
         ws_str = fmt_opt(cov["ws_gt_0_05_ratio"], pct=True) if cov else "N/A"
         md.append(
-            f"| `{r['case']}/{r['camera']}` | `{r['resolution']}` | `{r['variant']}` | {r['frame']} | "
+            f"| `{r['case']}/{r['camera']}` | `{r['resolution']}` | `{bom_label(r.get('bom'))}` | `{r['variant']}` | {r['frame']} | "
             f"{m['valid_pixels']} | {m['ref_mean_Y']:.5f} | {m['gpu_mean_Y']:.5f} | "
             f"{fmt_opt(m['rgb_nrmse'], pct=True)} | {fmt_opt(m['luminance_bias'], pct=True)} | "
             f"{fmt_opt(m['contact_mae_over_W'], pct=True)} | {fmt_opt(m['dark_excess_mean'], pct=True)} | "
@@ -2191,6 +2232,11 @@ def evaluate_root(
             elif c["kind"] == "light_scale_2x":
                 detail = f"gpu_ratio={fmt_opt(c.get('gpu_ratio_2x_over_1x'), digits=3)}"
             md.append(f"| `{c['kind']}` | `{c['case']}` | `{c['variant']}` | `{c['status']}` | {detail} |")
+
+    if summary["known_limitations"]:
+        md.extend(["", "## Known Limitations"])
+        for kl in summary["known_limitations"]:
+            md.append(f"- {kl['text']} Applies to: `{'`, `'.join(kl['applies_to'])}`.")
 
     all_fail_groups = [
         ("DataError", data_errors),
