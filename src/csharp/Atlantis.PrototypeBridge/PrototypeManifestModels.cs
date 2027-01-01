@@ -28,8 +28,9 @@ public sealed record PrototypeManifest(
     PrototypeRulesSpec Rules,
     IReadOnlyList<string> Policies,
     string GoldenTraceDir,
-    string SimulationEntry,
-    string SourceSha256)
+    string? SimulationEntry,
+    string SourceSha256,
+    string? BehaviorIrPath = null)
 {
     public const string SchemaId = "atlantis.threejs_prototype/1";
 }
@@ -79,7 +80,9 @@ public sealed record PrototypeImportReport(
     string ProjectFileSha256,
     string SceneSha256,
     string ScheduleSha256,
-    string ProtectionSha256)
+    string ProtectionSha256,
+    string? BehaviorIrSha256 = null,
+    int TriggerZoneCount = 0)
 {
     public const string SchemaId = "atlantis.prototype_import_report/1";
 }
@@ -146,7 +149,7 @@ public static class PrototypeContractCodec
                 return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_JSON", "Prototype manifest root must be a JSON object.");
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            string? schema = null, name = null, goldenTraceDir = null, simEntry = null;
+            string? schema = null, name = null, goldenTraceDir = null, simEntry = null, behaviorIr = null;
             int? tickRate = null;
             ulong? totalTicks = null;
             PrototypeSceneSpec? scene = null;
@@ -194,12 +197,18 @@ public static class PrototypeContractCodec
                         goldenTraceDir = ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
                         break;
                     case "simulationEntry":
-                        simEntry = ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
+                        simEntry = reader.TokenType == JsonTokenType.Null
+                            ? null
+                            : ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
                         break;
                     case "behaviorIr":
-                        // Reserved Path B extension slot; Path A fails closed when non-null (ADR 0399 D1).
-                        if (reader.TokenType != JsonTokenType.Null)
-                            return WorkspaceResult<PrototypeManifest>.Fail("PB_UNSUPPORTED_BEHAVIOR_IR", "Non-null 'behaviorIr' requires future Path B declarative IR support.", prop);
+                        // Null retains Path A; relative string activates Path B declarative IR; any other type fails closed (ADR 0400 D1).
+                        if (reader.TokenType == JsonTokenType.Null)
+                            behaviorIr = null;
+                        else if (reader.TokenType == JsonTokenType.String)
+                            behaviorIr = ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
+                        else
+                            return WorkspaceResult<PrototypeManifest>.Fail("PB_UNSUPPORTED_BEHAVIOR_IR", "'behaviorIr' must be null (Path A) or a relative path string to an atlantis.behavior_ir/1 file (Path B).", prop);
                         break;
                     default:
                         return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_UNKNOWN", $"Unknown prototype manifest field '{prop}'.", prop);
@@ -209,13 +218,15 @@ public static class PrototypeContractCodec
             EnsureNoTrailingTokens(ref reader, "PB_MANIFEST_TRAILING");
             if (schema != PrototypeManifest.SchemaId)
                 return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_SCHEMA", $"Expected schema '{PrototypeManifest.SchemaId}', got '{schema}'.", "schema");
-            if (name is null || !tickRate.HasValue || !totalTicks.HasValue || scene is null || bindings is null || rules is null || policies is null || goldenTraceDir is null || simEntry is null)
+            if (name is null || !tickRate.HasValue || !totalTicks.HasValue || scene is null || bindings is null || rules is null || policies is null || goldenTraceDir is null)
                 return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_MISSING", "Prototype manifest is missing one or more required fields.");
+            if (behaviorIr is null && simEntry is null)
+                return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_MISSING", "Prototype manifest requires 'simulationEntry' when 'behaviorIr' is null.", "simulationEntry");
             if (policies.Count == 0)
                 return WorkspaceResult<PrototypeManifest>.Fail("PB_MANIFEST_POLICIES", "Prototype manifest must declare at least one parity policy.", "policies");
 
             return WorkspaceResult<PrototypeManifest>.Success(new PrototypeManifest(
-                schema, name, tickRate.Value, totalTicks.Value, scene, bindings, rules, policies, goldenTraceDir, simEntry, sha));
+                schema, name, tickRate.Value, totalTicks.Value, scene, bindings, rules, policies, goldenTraceDir, simEntry, sha, behaviorIr));
         }
         catch (ContractException ex)
         {

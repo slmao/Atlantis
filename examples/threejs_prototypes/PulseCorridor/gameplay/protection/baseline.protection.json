@@ -1,0 +1,44 @@
+{
+  "schema": "atlantis.rules.protection/1",
+  "policyVersion": 1,
+  "sceneGuid": "36800000-0000-4000-8000-000000000001",
+  "protectedEntities": [
+    {
+      "entityGuid": "36800000-0000-4000-8000-000000000201",
+      "label": "corridor_core",
+      "locks": ["transform", "components", "delete", "ancestors"],
+      "expectedWorldPosition": [-5.0, 1.5, 0.0]
+    },
+    {
+      "entityGuid": "36800000-0000-4000-8000-000000000202",
+      "label": "sentry_left",
+      "locks": ["transform", "components", "delete", "ancestors"],
+      "expectedWorldPosition": [-4.0, 1.0, -3.2]
+    },
+    {
+      "entityGuid": "36800000-0000-4000-8000-000000000203",
+      "label": "sentry_right",
+      "locks": ["transform", "components", "delete", "ancestors"],
+      "expectedWorldPosition": [-4.0, 1.0, 3.2]
+    }
+  ],
+  "writableEntities": [
+    {
+      "entityGuid": "36800000-0000-4000-8000-000000000301",
+      "label": "overdrive_node_left",
+      "allowedFields": ["position", "rotation", "scale"]
+    },
+    {
+      "entityGuid": "36800000-0000-4000-8000-000000000302",
+      "label": "overdrive_node_right",
+      "allowedFields": ["position", "rotation", "scale"]
+    }
+  ],
+  "protectedGroupIds": ["phase_1"],
+  "editableScheduleWindow": {
+    "groupId": "phase_2",
+    "startTick": 600,
+    "endTick": 1500,
+    "allowedItemFields": ["atTick", "subGroupId"]
+  }
+}

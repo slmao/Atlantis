@@ -1,0 +1,86 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "36800000-0000-4000-8000-000000000001",
+  "entities": [
+    {
+      "entity": "36800000-0000-4000-8000-000000000201",
+      "components": [
+        {
+          "type": "PulseCorridor.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36800000-0000-4000-8000-000000000202",
+      "components": [
+        {
+          "type": "PulseCorridor.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36800000-0000-4000-8000-000000000203",
+      "components": [
+        {
+          "type": "PulseCorridor.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 2
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36800000-0000-4000-8000-000000000301",
+      "components": [
+        {
+          "type": "PulseCorridor.GameLogic.WritableNodeConfig",
+          "fields": {
+            "SlotIndex": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36800000-0000-4000-8000-000000000302",
+      "components": [
+        {
+          "type": "PulseCorridor.GameLogic.WritableNodeConfig",
+          "fields": {
+            "SlotIndex": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "36800000-0000-4000-8000-000000000402",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 0,
+            "InheritScale": 0,
+            "LayerMask": 2,
+            "LocalCenter": [
+              0,
+              0.75,
+              0
+            ],
+            "LocalHalfExtents": [
+              0.8,
+              1.5,
+              5.2
+            ],
+            "TagId": 1
+          }
+        }
+      ]
+    }
+  ]
+}

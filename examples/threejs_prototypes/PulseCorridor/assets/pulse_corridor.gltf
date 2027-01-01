@@ -1,0 +1,449 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "PulseCorridor Three.js Prototype (Path B)"
+  },
+  "extensionsUsed": [
+    "KHR_materials_emissive_strength"
+  ],
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "PulseCorridorScene",
+      "nodes": [
+        0,
+        1,
+        2,
+        3,
+        7,
+        8,
+        9,
+        10
+      ]
+    }
+  ],
+  "cameras": [
+    {
+      "name": "MainCamera",
+      "type": "perspective",
+      "perspective": {
+        "aspectRatio": 1.7777778,
+        "yfov": 1.0122909,
+        "znear": 0.5,
+        "zfar": 120.0
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "name": "sun_light",
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        -0.1170847,
+        0.8683651,
+        0.245008,
+        0.4149751
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "main_camera",
+      "camera": 0,
+      "translation": [
+        1.0,
+        15.0,
+        17.0
+      ],
+      "rotation": [
+        -0.3334871,
+        0.0,
+        0.0,
+        0.9427547
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "corridor_deck",
+      "mesh": 0,
+      "translation": [
+        2.0,
+        -0.3,
+        0.0
+      ],
+      "scale": [
+        26.0,
+        0.6,
+        13.0
+      ]
+    },
+    {
+      "name": "corridor_nexus_anchor",
+      "translation": [
+        -5.0,
+        0.0,
+        0.0
+      ],
+      "children": [
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "name": "corridor_core",
+      "mesh": 1,
+      "translation": [
+        0.0,
+        1.5,
+        0.0
+      ],
+      "scale": [
+        1.6,
+        3.0,
+        1.6
+      ]
+    },
+    {
+      "name": "sentry_left",
+      "mesh": 2,
+      "translation": [
+        1.0,
+        1.0,
+        -3.2
+      ],
+      "scale": [
+        1.1,
+        2.0,
+        1.1
+      ]
+    },
+    {
+      "name": "sentry_right",
+      "mesh": 2,
+      "translation": [
+        1.0,
+        1.0,
+        3.2
+      ],
+      "scale": [
+        1.1,
+        2.0,
+        1.1
+      ]
+    },
+    {
+      "name": "overdrive_node_left",
+      "mesh": 3,
+      "translation": [
+        2.0,
+        0.8,
+        -2.6
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ]
+    },
+    {
+      "name": "overdrive_node_right",
+      "mesh": 3,
+      "translation": [
+        2.0,
+        0.8,
+        2.6
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ]
+    },
+    {
+      "name": "corridor_spawn_gate",
+      "mesh": 4,
+      "translation": [
+        11.0,
+        1.2,
+        0.0
+      ],
+      "scale": [
+        0.9,
+        2.4,
+        8.6
+      ]
+    },
+    {
+      "name": "corridor_breach_zone",
+      "translation": [
+        -5.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "deck_slate",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.11,
+          0.14,
+          0.2,
+          1.0
+        ],
+        "metallicFactor": 0.2,
+        "roughnessFactor": 0.82
+      }
+    },
+    {
+      "name": "core_cyan_hdr",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.15,
+          0.85,
+          0.98,
+          1.0
+        ],
+        "metallicFactor": 0.35,
+        "roughnessFactor": 0.22
+      },
+      "emissiveFactor": [
+        0.1,
+        0.72,
+        0.95
+      ],
+      "extensions": {
+        "KHR_materials_emissive_strength": {
+          "emissiveStrength": 3.4
+        }
+      }
+    },
+    {
+      "name": "sentry_amber",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.95,
+          0.65,
+          0.18,
+          1.0
+        ],
+        "metallicFactor": 0.5,
+        "roughnessFactor": 0.34
+      },
+      "emissiveFactor": [
+        0.6,
+        0.35,
+        0.05
+      ],
+      "extensions": {
+        "KHR_materials_emissive_strength": {
+          "emissiveStrength": 1.6
+        }
+      }
+    },
+    {
+      "name": "overdrive_emerald_hdr",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.16,
+          0.9,
+          0.58,
+          1.0
+        ],
+        "metallicFactor": 0.3,
+        "roughnessFactor": 0.26
+      },
+      "emissiveFactor": [
+        0.08,
+        0.82,
+        0.48
+      ],
+      "extensions": {
+        "KHR_materials_emissive_strength": {
+          "emissiveStrength": 2.6
+        }
+      }
+    },
+    {
+      "name": "spawn_gate_crimson",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.88,
+          0.2,
+          0.3,
+          1.0
+        ],
+        "metallicFactor": 0.25,
+        "roughnessFactor": 0.45
+      },
+      "emissiveFactor": [
+        0.75,
+        0.12,
+        0.2
+      ],
+      "extensions": {
+        "KHR_materials_emissive_strength": {
+          "emissiveStrength": 2.0
+        }
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "name": "box_mat_0",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "box_mat_1",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "box_mat_2",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 2
+        }
+      ]
+    },
+    {
+      "name": "box_mat_3",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 3
+        }
+      ]
+    },
+    {
+      "name": "box_mat_4",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 4
+        }
+      ]
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "data:application/octet-stream;base64,AAAAvwAAAL8AAAA/AAAAPwAAAL8AAAA/AAAAPwAAAD8AAAA/AAAAvwAAAD8AAAA/AAAAPwAAAL8AAAC/AAAAvwAAAL8AAAC/AAAAvwAAAD8AAAC/AAAAPwAAAD8AAAC/AAAAPwAAAL8AAAA/AAAAPwAAAL8AAAC/AAAAPwAAAD8AAAC/AAAAPwAAAD8AAAA/AAAAvwAAAL8AAAC/AAAAvwAAAL8AAAA/AAAAvwAAAD8AAAA/AAAAvwAAAD8AAAC/AAAAvwAAAD8AAAA/AAAAPwAAAD8AAAA/AAAAPwAAAD8AAAC/AAAAvwAAAD8AAAC/AAAAvwAAAL8AAAC/AAAAPwAAAL8AAAC/AAAAPwAAAL8AAAA/AAAAvwAAAL8AAAA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAABAAIAAAACAAMABAAFAAYABAAGAAcACAAJAAoACAAKAAsADAANAA4ADAAOAA8AEAARABIAEAASABMAFAAVABYAFAAWABcA",
+      "byteLength": 840
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 288,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 288,
+      "byteLength": 288,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 576,
+      "byteLength": 192,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 768,
+      "byteLength": 72,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC3",
+      "min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "max": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5123,
+      "count": 36,
+      "type": "SCALAR"
+    }
+  ]
+}

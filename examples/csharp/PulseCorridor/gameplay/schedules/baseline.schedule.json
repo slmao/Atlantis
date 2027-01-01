@@ -1,0 +1,21 @@
+{
+  "schema": "atlantis.rules.schedule/1",
+  "handlerRegistryVersion": 1,
+  "tickRateHz": 60,
+  "scheduleEndTick": 1620,
+  "tailObservationTicks": 180,
+  "maxItemsPerTick": 4,
+  "items": [
+    { "itemId": "p1_s01", "phaseId": "phase_1", "subGroupId": "p1_probe", "atTick": 90, "kind": "runner", "lane": 0, "maxHp": 42, "reward": 12, "maxDwellTicks": 180 },
+    { "itemId": "p1_s02", "phaseId": "phase_1", "subGroupId": "p1_probe", "atTick": 270, "kind": "runner", "lane": 1, "maxHp": 42, "reward": 12, "maxDwellTicks": 180 },
+    { "itemId": "p1_s03", "phaseId": "phase_1", "subGroupId": "p1_probe", "atTick": 400, "kind": "runner", "lane": 2, "maxHp": 42, "reward": 12, "maxDwellTicks": 180 },
+    { "itemId": "p2_s01", "phaseId": "phase_2", "subGroupId": "p2_surge_1", "atTick": 660, "kind": "charger", "lane": 0, "maxHp": 64, "reward": 20, "maxDwellTicks": 180 },
+    { "itemId": "p2_s02", "phaseId": "phase_2", "subGroupId": "p2_surge_1", "atTick": 660, "kind": "charger", "lane": 1, "maxHp": 64, "reward": 20, "maxDwellTicks": 180 },
+    { "itemId": "p2_s03", "phaseId": "phase_2", "subGroupId": "p2_surge_1", "atTick": 660, "kind": "charger", "lane": 2, "maxHp": 64, "reward": 20, "maxDwellTicks": 180 },
+    { "itemId": "p2_s04", "phaseId": "phase_2", "subGroupId": "p2_surge_1", "atTick": 720, "kind": "flanker", "lane": 0, "maxHp": 56, "reward": 18, "maxDwellTicks": 160 },
+    { "itemId": "p2_s05", "phaseId": "phase_2", "subGroupId": "p2_surge_2", "atTick": 1140, "kind": "charger", "lane": 0, "maxHp": 64, "reward": 25, "maxDwellTicks": 180 },
+    { "itemId": "p2_s06", "phaseId": "phase_2", "subGroupId": "p2_surge_2", "atTick": 1140, "kind": "charger", "lane": 1, "maxHp": 64, "reward": 25, "maxDwellTicks": 180 },
+    { "itemId": "p2_s07", "phaseId": "phase_2", "subGroupId": "p2_surge_2", "atTick": 1140, "kind": "charger", "lane": 2, "maxHp": 64, "reward": 25, "maxDwellTicks": 180 },
+    { "itemId": "p2_s08", "phaseId": "phase_2", "subGroupId": "p2_surge_2", "atTick": 1200, "kind": "flanker", "lane": 2, "maxHp": 56, "reward": 22, "maxDwellTicks": 160 }
+  ]
+}
