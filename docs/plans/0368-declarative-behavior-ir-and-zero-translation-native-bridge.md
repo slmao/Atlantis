@@ -60,7 +60,7 @@ Implement Path B per [Spec 0368](../specs/0368-declarative-behavior-ir-and-zero-
 - [x] Three.js prototype & glTF validation: `npm.cmd ci`, `tsc --noEmit`, `export-traces` in `PulseCorridor`, `verify-parity` (4/4 policies `0`-tick PASS on zero-edit native output), and Khronos `gltf-validator@2.0.0-dev.3.10` (`0` errors, `0` warnings on both `pulse_corridor.gltf` and WebExported `scene.gltf`) pass.
 - [x] Headless native execution & Vulkan Validation Layers: `examples/csharp/PulseCorridor/` builds cleanly via `atlantis_project build` (`12` cooked assets, validating `Atlantis.Engine.TriggerBox` components) and renders `1280×720` (`7` draw items) on `atlantis_runtime --headless` with `VVL = 0`.
 - [x] Performance gate: `atlantis_runtime --gate --applies` confirms `{"applies":false,"matched":[]}`.
-- [x] Governance & hygiene: `tests/csharp/check_csharp_rules.cmake` (`73` projects, `234` files), `cmake/check_editor_app_packages.cmake`, `git diff --check`, and Markdown relative link checks pass with 0 errors.
+- [x] Governance & hygiene: `tests/csharp/check_csharp_rules.cmake` (`73` project/props files post-restore, `55` tracked in clean tree; `234` files), `cmake/check_editor_app_packages.cmake`, `git diff --check`, and Markdown relative link checks pass with 0 errors.
 
 ## Rollback Plan
 

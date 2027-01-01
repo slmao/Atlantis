@@ -40,7 +40,7 @@ Path A (Spec 0367) automated asset (glTF 2.0), hierarchy/GUID, rules/protection,
     - `emitters`: list of periodic entity-anchored emitters (`entityGuid`, `intervalTicks`, `damage`, `preferredLanes`, optional `maxRange`).
     - `actions`: list of cooldown-gated input/policy actions (`id`, `entityGuid`, `radius`, `damage`, `cooldownTicks`, `initialDelayTicks`, `keyHint`, optional `incrementVar`).
     - `policies`: map of policy names to deterministic input drivers (`{ "mode": "none" }` | `{ "mode": "repeat", "action": "<id>" }` | `{ "mode": "alternate", "actions": ["<id>", ...] }`).
-    - `triggerZones`: optional list of spatial trigger boxes (`entityGuid`, `localCenter`, `localHalfExtents`, `layerMask`, `tagId`) persisted into `atlantis.scene_components/1` as `Atlantis.Engine.TriggerBox` entries.
+    - `triggerZones`: optional list of spatial trigger boxes (`entityGuid`, `localCenter`, `localHalfExtents`, `layerMask`, `tagId`) persisted into `atlantis.scene_components/1` as `Atlantis.Engine.TriggerBox` entries (v1 component-persistence only; breach settlement uses `actorSpawn.goalX`, with interactive trigger-event settlement deferred to `atlantis.behavior_ir/2` per [Spec 0372](0372-prototype-bridge-hardening-runtime-execution-and-parity-soundness.md)).
     - `observedEntities`: ordered list of `{ "entityGuid", "activeIfVarPositive"? }` defining `atlantis.parity_trace/1` checkpoint entity snapshots.
 
 - **R2 — Dual-Runtime Deterministic Executors (C# `Atlantis.Rules.Core` & Three.js TS):**

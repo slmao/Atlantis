@@ -1,12 +1,20 @@
-// Interactive Three.js browser renderer driving the pure-logic BeaconRelaySimulation (Spec 0367 R4).
+// Interactive Three.js browser renderer resolving resources from manifest with fixed-timestep accumulator (Spec 0367 / Spec 0372 M6 & m4).
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BeaconRelaySimulation, type ScenePositions, type ScheduleDoc } from "../sim/simulation.ts";
 
+interface ManifestLite {
+  tickRateHz: number;
+  totalTicks: number;
+  scene: { gltfPath: string };
+  rules: { schedulePath: string };
+}
+
 async function boot(): Promise<void> {
+  const manifest = await fetch("./prototype.manifest.json").then((r) => r.json() as Promise<ManifestLite>);
   const [sched, gltfResp] = await Promise.all([
-    fetch("./gameplay/schedules/baseline.schedule.json").then((r) => r.json() as Promise<ScheduleDoc>),
-    new GLTFLoader().loadAsync("./assets/beacon_relay.gltf"),
+    fetch(`./${manifest.rules.schedulePath}`).then((r) => r.json() as Promise<ScheduleDoc>),
+    new GLTFLoader().loadAsync(`./${manifest.scene.gltfPath}`),
   ]);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -45,21 +53,36 @@ async function boot(): Promise<void> {
   const droneGeo = new THREE.BoxGeometry(0.7, 0.7, 0.7);
   const droneMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0x7f1d1d });
   const droneMeshes = new Map<string, THREE.Mesh>();
-  let pendingChannel: "north" | "south" | undefined;
+  const channelQueue: Array<"north" | "south"> = [];
 
-  document.getElementById("btn-north")?.addEventListener("click", () => { pendingChannel = "north"; });
-  document.getElementById("btn-south")?.addEventListener("click", () => { pendingChannel = "south"; });
+  document.getElementById("btn-north")?.addEventListener("click", () => { channelQueue.push("north"); });
+  document.getElementById("btn-south")?.addEventListener("click", () => { channelQueue.push("south"); });
   window.addEventListener("keydown", (e) => {
-    if (e.key === "1") pendingChannel = "north";
-    if (e.key === "2") pendingChannel = "south";
+    if (e.key === "1") channelQueue.push("north");
+    if (e.key === "2") channelQueue.push("south");
   });
 
+  const fixedStepMs = 1000 / Math.max(1, manifest.tickRateHz);
+  const maxStepsPerFrame = 6;
+  let lastTs: number | null = null;
+  let accumMs = 0;
+
   const statsEl = document.getElementById("stats");
-  const animate = (): void => {
-    if (sim.tick < 1800) {
-      sim.stepTick(pendingChannel);
-      pendingChannel = undefined;
+  const animate = (nowMs: number): void => {
+    if (lastTs === null) lastTs = nowMs;
+    const frameDt = Math.min(100, Math.max(0, nowMs - lastTs));
+    lastTs = nowMs;
+    accumMs += frameDt;
+
+    let steps = 0;
+    while (accumMs >= fixedStepMs && steps < maxStepsPerFrame && sim.tick < manifest.totalTicks) {
+      const ch = channelQueue.length > 0 ? channelQueue.shift() : undefined;
+      sim.stepTick(ch);
+      accumMs -= fixedStepMs;
+      steps += 1;
     }
+    if (steps === maxStepsPerFrame && accumMs > fixedStepMs) accumMs = fixedStepMs;
+
     for (const d of sim.drones) {
       let mesh = droneMeshes.get(d.itemId);
       if (d.active && !mesh) {
@@ -73,7 +96,7 @@ async function boot(): Promise<void> {
       }
     }
     if (statsEl) {
-      statsEl.textContent = `tick=${sim.tick}/1800 cleared=${sim.cleared} breached=${sim.breached} score=${sim.score} core=${sim.coreIntegrity}`;
+      statsEl.textContent = `tick=${sim.tick}/${manifest.totalTicks} cleared=${sim.cleared} breached=${sim.breached} score=${sim.score} core=${sim.coreIntegrity}`;
     }
     renderer.render(scene, camera);
     requestAnimationFrame(animate);

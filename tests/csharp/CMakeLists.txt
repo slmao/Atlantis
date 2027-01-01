@@ -490,7 +490,27 @@ if(ATLANTIS_CSHARP_ENABLED)
             --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
   set_tests_properties("csharp: playtest-triage" PROPERTIES LABELS csharp TIMEOUT 180)
 
-  # Spec 0367 + Spec 0368 / ADR 0399 + ADR 0400 (Path A + Path B): GPU-free, Node-free Three.js prototype bridge & declarative Behavior IR suite (PB-01..PB-13).
+  # Spec 0367 + Spec 0368 + Spec 0372 / ADR 0399 + ADR 0400 + ADR 0402 (Path A + Path B): GPU-free, Node-free prototype bridge, Launcher & Behavior IR suite (PB-01..PB-21).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_beacon_relay_launcher
+    PROJECT "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay/src/Launcher/BeaconRelay.Launcher.csproj"
+    SOURCE_DIRS "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay/src/Launcher"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Rules.Core"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+    DEPENDS atlantis_csharp_rules_core atlantis_csharp_engine)
+
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_pulse_corridor_launcher
+    PROJECT "${CMAKE_SOURCE_DIR}/examples/csharp/PulseCorridor/src/Launcher/PulseCorridor.Launcher.csproj"
+    SOURCE_DIRS "${CMAKE_SOURCE_DIR}/examples/csharp/PulseCorridor/src/Launcher"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/PulseCorridor/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Rules.Core"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+    DEPENDS atlantis_csharp_rules_core atlantis_csharp_engine)
+
   atlantis_add_dotnet_project(
     NAME atlantis_csharp_prototype_bridge_tests
     PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.PrototypeBridge.Tests/Atlantis.PrototypeBridge.Tests.csproj"
@@ -502,7 +522,8 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/PulseCorridor/src/GameLogic"
-    DEPENDS atlantis_csharp_prototype_bridge atlantis_csharp_experiment_cli atlantis_csharp_engine)
+    DEPENDS atlantis_csharp_prototype_bridge atlantis_csharp_experiment_cli atlantis_csharp_engine
+            atlantis_csharp_beacon_relay_launcher atlantis_csharp_pulse_corridor_launcher)
 
   add_test(NAME "csharp: prototype-bridge"
     COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_prototype_bridge_tests_DLL}"
@@ -511,6 +532,8 @@ if(ATLANTIS_CSHARP_ENABLED)
             --native-dir "${CMAKE_SOURCE_DIR}/examples/csharp/BeaconRelay"
             --pulse-prototype-dir "${CMAKE_SOURCE_DIR}/examples/threejs_prototypes/PulseCorridor"
             --pulse-native-dir "${CMAKE_SOURCE_DIR}/examples/csharp/PulseCorridor"
+            --beacon-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/BeaconRelay.Launcher/BeaconRelay.dll"
+            --pulse-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/PulseCorridor.Launcher/PulseCorridor.dll"
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}")
   set_tests_properties("csharp: prototype-bridge" PROPERTIES LABELS csharp TIMEOUT 180)
 endif()

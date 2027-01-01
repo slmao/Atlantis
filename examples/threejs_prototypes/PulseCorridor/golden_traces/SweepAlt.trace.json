@@ -8,10 +8,12 @@
   "scheduleSha256": "9eee179ef7b242f474cd72d78b46ade9a23e410a064e818d0bcedc23a1effe1f",
   "protectionSha256": "58e3de0d9a9077f67f050dd8af5f72ea99ec7415914560af15e4e52a53c3f320",
   "sceneSha256": "5e36a0c9a2c4967558b729f0b345637ab9d6b2299130261d7c6e90095a78cc13",
+  "behaviorIrSha256": "6143e06edd73a7d2d4c3b89ca0ff94ec4790a086896e03f2e91c6a0be4365851",
   "checkpoints": [
     {
       "tick": 300,
-      "stateDigest": "cae2af3d2ac3b4850f873c481dc47699d6a7d6c147fa6f07a8e2f449cf1ee7d8",
+      "stateDigest": "c0975fc68b6c99cbbd7a426687e51b4b5a5563e2576fc177a9ce20aa39f06f9a",
+      "rollingDigest": "e43eb934bb4a8cc4caa1209c81d1dc414a4604e389cc12bb02c7f9f2bcf1f13e",
       "counters": {
         "breached": 0,
         "cleared": 1,
@@ -79,7 +81,8 @@
     },
     {
       "tick": 600,
-      "stateDigest": "0896a9361e731b835edb1ec78b951765d2095078c0a1775e305e323189eef6e7",
+      "stateDigest": "923c9c89780b1d2c20cf88b21b2fd982d9056198af243c5ea71db80167451777",
+      "rollingDigest": "5a70149582f38670ff799ca959050fc6f2b397f34cc7776a3884e4f5197fa17a",
       "counters": {
         "breached": 0,
         "cleared": 3,
@@ -147,7 +150,8 @@
     },
     {
       "tick": 900,
-      "stateDigest": "ec1dec5e4ef4363f614b11f53c5eaa775775ed3427fb5cce778dee0d5cefa672",
+      "stateDigest": "4c06963258b12145e4190129cd6a7f1da972351b1ed60226cd85e717b7a90e84",
+      "rollingDigest": "82f03a1700bf6dae87ffbd55f1362670a854c8d90f7ed268b071bc597fa13858",
       "counters": {
         "breached": 0,
         "cleared": 7,
@@ -215,7 +219,8 @@
     },
     {
       "tick": 1200,
-      "stateDigest": "51171664724183022b9a033a0db8197911ba2a3a96b349533e75dedd6906a521",
+      "stateDigest": "76b622ab877a2a426831fc0bd2beb42970f1e292f8626a00eb148e122ca12b01",
+      "rollingDigest": "2c826cc923b1c65d40e60a9ada17c7d5bfbd00f1e10cfc26cf21c62b4a97121d",
       "counters": {
         "breached": 0,
         "cleared": 7,
@@ -283,7 +288,8 @@
     },
     {
       "tick": 1500,
-      "stateDigest": "d739b2de3a5a0ab1fff0adf50ab7e4a2f10cdd9b54401d9ca0f9cfaf24fd4060",
+      "stateDigest": "41babc4cd80b53ccf5a29a5f82f433d0589815164060d6f7c87de0c334be185e",
+      "rollingDigest": "e61f9131524c5c385cd8b6335fd2390d4e7e0556b2aa0be9e0b309b3c33d03f8",
       "counters": {
         "breached": 0,
         "cleared": 11,
@@ -351,7 +357,8 @@
     },
     {
       "tick": 1800,
-      "stateDigest": "c5bb7d176c914bee80cebb1fec743be84aeb1ea2ab915408da63f1bb49c43f2d",
+      "stateDigest": "88a19610437d5a219c878540d6e20acc47190a8f64bb270983da887915df50be",
+      "rollingDigest": "15b2c9a31d1caf45fd0425da362e6dda4cb255e4bb1e7d5a66a88f9d01d86dbd",
       "counters": {
         "breached": 0,
         "cleared": 11,
@@ -418,5 +425,5 @@
       ]
     }
   ],
-  "finalDigest": "0c0fb57ddf0d5ac8e4c0ab2896c21c545c75177f3aa797d4f572a4a553fac3c5"
+  "finalDigest": "ce02731ad53f8149e49bb3a2e12586602729b132c84b359f27b99abb33f82a66"
 }

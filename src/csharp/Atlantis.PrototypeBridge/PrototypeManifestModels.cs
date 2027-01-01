@@ -3,12 +3,15 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Atlantis.Experiment.Authoring;
 using Atlantis.Gameplay;
+
+[assembly: InternalsVisibleTo("Atlantis.PrototypeBridge.Tests")]
 
 namespace Atlantis.PrototypeBridge;
 
@@ -41,7 +44,8 @@ public sealed record ParityCheckpoint(
     ulong Tick,
     string StateDigest,
     IReadOnlyDictionary<string, long> Counters,
-    IReadOnlyList<ParityEntitySnapshot> Entities);
+    IReadOnlyList<ParityEntitySnapshot> Entities,
+    string? RollingDigest = null);
 
 public sealed record ParityTraceDocument(
     string Schema,
@@ -54,7 +58,8 @@ public sealed record ParityTraceDocument(
     string ProtectionSha256,
     string SceneSha256,
     IReadOnlyList<ParityCheckpoint> Checkpoints,
-    string FinalDigest)
+    string FinalDigest,
+    string? BehaviorIrSha256 = null)
 {
     public const string SchemaId = "atlantis.parity_trace/1";
 }
@@ -111,7 +116,8 @@ public sealed record ParityVerificationReport(
     int PassedPolicyCount,
     int DivergentTicks,
     ParityFirstDivergence? FirstDivergence,
-    IReadOnlyList<ParityPolicyResult> Policies)
+    IReadOnlyList<ParityPolicyResult> Policies,
+    string ComparisonScope = "directory_existing_files")
 {
     public const string SchemaId = "atlantis.parity_verification_report/1";
 }
@@ -262,7 +268,7 @@ public static class PrototypeContractCodec
                 return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_JSON", "Parity trace root must be a JSON object.");
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            string? schema = null, protoName = null, policy = null, schedSha = null, protSha = null, sceneSha = null, finalDigest = null;
+            string? schema = null, protoName = null, policy = null, schedSha = null, protSha = null, sceneSha = null, irSha = null, finalDigest = null;
             int? tickRate = null;
             ulong? totalTicks = null, seed = null;
             List<ParityCheckpoint>? checkpoints = null;
@@ -286,6 +292,7 @@ public static class PrototypeContractCodec
                     case "scheduleSha256": schedSha = ReadSha256(ref reader, prop); break;
                     case "protectionSha256": protSha = ReadSha256(ref reader, prop); break;
                     case "sceneSha256": sceneSha = ReadSha256(ref reader, prop); break;
+                    case "behaviorIrSha256": irSha = reader.TokenType == JsonTokenType.Null ? null : ReadSha256(ref reader, prop); break;
                     case "checkpoints": checkpoints = ReadCheckpoints(ref reader); break;
                     case "finalDigest": finalDigest = ReadSha256(ref reader, prop); break;
                     default:
@@ -304,7 +311,7 @@ public static class PrototypeContractCodec
 
             return WorkspaceResult<ParityTraceDocument>.Success(new ParityTraceDocument(
                 schema, protoName, policy, tickRate.Value, totalTicks.Value, seed.Value,
-                schedSha, protSha, sceneSha, checkpoints, finalDigest));
+                schedSha, protSha, sceneSha, checkpoints, finalDigest, irSha));
         }
         catch (ContractException ex)
         {
@@ -319,9 +326,10 @@ public static class PrototypeContractCodec
     public static string ComputeCheckpointStateDigest(
         ulong tick,
         IReadOnlyDictionary<string, long> counters,
-        IReadOnlyList<ParityEntitySnapshot> entities)
+        IReadOnlyList<ParityEntitySnapshot> entities,
+        string? rollingDigest = null)
     {
-        var sb = new StringBuilder(256);
+        var sb = new StringBuilder(320);
         sb.Append("t=").Append(tick.ToString(CultureInfo.InvariantCulture));
         foreach (var kv in counters.OrderBy(static k => k.Key, StringComparer.Ordinal))
             sb.Append('|').Append(kv.Key).Append('=').Append(kv.Value.ToString(CultureInfo.InvariantCulture));
@@ -333,6 +341,8 @@ public static class PrototypeContractCodec
               .Append(FormatFixed4(e.Position[1])).Append(',')
               .Append(FormatFixed4(e.Position[2]));
         }
+        if (rollingDigest is not null)
+            sb.Append("|roll=").Append(rollingDigest);
         return Sha256Hex(Encoding.UTF8.GetBytes(sb.ToString()));
     }
 
@@ -354,6 +364,14 @@ public static class PrototypeContractCodec
     public static string Sha256Hex(ReadOnlySpan<byte> data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
     public static string Sha256File(string path) => Sha256Hex(File.ReadAllBytes(path));
+
+    // Strips UTF-8 BOM and normalizes CRLF->LF before hashing so provenance is cross-OS deterministic (M5 / m2).
+    public static string Sha256FileUtf8LfNoBom(string path)
+    {
+        string text = File.ReadAllText(path, Encoding.UTF8);
+        if (text.Length > 0 && text[0] == '\uFEFF') text = text[1..];
+        return Sha256Hex(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n")));
+    }
 
     public static string ResolveSafeChildPath(string baseDir, string relativePath, string fieldPath)
     {
@@ -484,7 +502,7 @@ public static class PrototypeContractCodec
                 throw new ContractException("PB_TRACE_JSON", "Checkpoint must be a JSON object.", $"checkpoints[{idx}]");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             ulong? tick = null;
-            string? digest = null;
+            string? digest = null, rolling = null;
             Dictionary<string, long>? counters = null;
             List<ParityEntitySnapshot>? entities = null;
             while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
@@ -496,6 +514,7 @@ public static class PrototypeContractCodec
                 {
                     case "tick": tick = ReadNonNegUlong(ref reader, $"checkpoints[{idx}].tick"); break;
                     case "stateDigest": digest = ReadSha256(ref reader, $"checkpoints[{idx}].stateDigest"); break;
+                    case "rollingDigest": rolling = reader.TokenType == JsonTokenType.Null ? null : ReadSha256(ref reader, $"checkpoints[{idx}].rollingDigest"); break;
                     case "counters": counters = ReadCounters(ref reader, $"checkpoints[{idx}].counters"); break;
                     case "entities": entities = ReadEntitySnapshots(ref reader, $"checkpoints[{idx}].entities"); break;
                     default: throw new ContractException("PB_TRACE_UNKNOWN", $"Unknown checkpoint field '{prop}'.", $"checkpoints[{idx}].{prop}");
@@ -506,7 +525,7 @@ public static class PrototypeContractCodec
             if (prevTick.HasValue && tick.Value <= prevTick.Value)
                 throw new ContractException("PB_TRACE_ORDER", $"Checkpoint tick {tick.Value} is not strictly greater than previous {prevTick.Value}.", $"checkpoints[{idx}].tick");
             prevTick = tick.Value;
-            list.Add(new ParityCheckpoint(tick.Value, digest, counters, entities));
+            list.Add(new ParityCheckpoint(tick.Value, digest, counters, entities, rolling));
             idx++;
         }
         return list;

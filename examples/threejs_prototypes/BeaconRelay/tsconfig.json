@@ -9,5 +9,5 @@
     "allowImportingTsExtensions": true,
     "lib": ["ES2022", "DOM"]
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "../shared/behavior_ir_runtime.ts"]
 }

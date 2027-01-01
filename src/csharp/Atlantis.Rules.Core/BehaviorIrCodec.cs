@@ -13,6 +13,9 @@ public static class BehaviorIrCodec
 {
     private static readonly Regex IdentifierPattern = new("^[A-Za-z][A-Za-z0-9_]{0,63}$", RegexOptions.Compiled);
     private const ulong MaxValidTick = 1_000_000_000UL;
+    // Shared JS Number.MAX_SAFE_INTEGER domain ensures exact cross-runtime integer parity (Spec 0372 R4 / M4).
+    public const long MaxSafeInteger = 9_007_199_254_740_991L;
+    public const long MinSafeInteger = -9_007_199_254_740_991L;
 
     public static BehaviorIrDocument Load(string path)
     {
@@ -171,9 +174,9 @@ public static class BehaviorIrCodec
                 if (!reader.Read()) throw new InvalidDataException($"[BIR_JSON] Unexpected end of variable '{name}'.");
                 switch (k)
                 {
-                    case "initial": initial = ReadInt64(ref reader, $"variables.{name}.initial"); break;
-                    case "min": min = reader.TokenType == JsonTokenType.Null ? null : ReadInt64(ref reader, $"variables.{name}.min"); break;
-                    case "max": max = reader.TokenType == JsonTokenType.Null ? null : ReadInt64(ref reader, $"variables.{name}.max"); break;
+                    case "initial": initial = ReadSafeInt64(ref reader, $"variables.{name}.initial"); break;
+                    case "min": min = reader.TokenType == JsonTokenType.Null ? null : ReadSafeInt64(ref reader, $"variables.{name}.min"); break;
+                    case "max": max = reader.TokenType == JsonTokenType.Null ? null : ReadSafeInt64(ref reader, $"variables.{name}.max"); break;
                     default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown variable field '{k}' in '{name}'.");
                 }
             }
@@ -535,16 +538,18 @@ public static class BehaviorIrCodec
         return v;
     }
 
-    private static long ReadInt64(ref Utf8JsonReader reader, string field)
+    private static long ReadSafeInt64(ref Utf8JsonReader reader, string field)
     {
         if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt64(out long v))
-            throw new InvalidDataException($"[BIR_RANGE] '{field}' must be a 64-bit integer.");
+            throw new InvalidDataException($"[BIR_RANGE] '{field}' must be an integer.");
+        if (v < MinSafeInteger || v > MaxSafeInteger)
+            throw new InvalidDataException($"[BIR_RANGE] '{field}' ({v}) exceeds safe integer range [{MinSafeInteger}, {MaxSafeInteger}].");
         return v;
     }
 
     private static long ReadNonNegInt64(ref Utf8JsonReader reader, string field)
     {
-        long v = ReadInt64(ref reader, field);
+        long v = ReadSafeInt64(ref reader, field);
         if (v < 0) throw new InvalidDataException($"[BIR_RANGE] '{field}' must be >= 0.");
         return v;
     }

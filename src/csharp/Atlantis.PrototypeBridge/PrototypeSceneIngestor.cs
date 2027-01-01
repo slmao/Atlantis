@@ -8,6 +8,8 @@ using System.Linq;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Atlantis.Experiment.Authoring;
 using Atlantis.WebExport.Authoring;
 
@@ -105,7 +107,7 @@ public static class PrototypeSceneIngestor
             }
         }
 
-        // Emit static meshes (v3) for each mesh primitive[0] and record primitive default material binding.
+        // Emit static meshes (v3); v1 fails closed on multi-primitive meshes so geometry/materials are never silently dropped (Spec 0372 R4 / M1).
         var meshGuids = new Dictionary<int, string>();
         var meshDefaultMaterials = new Dictionary<int, string?>();
         if (root.TryGetProperty("meshes", out JsonElement meshesEl) && meshesEl.ValueKind == JsonValueKind.Array)
@@ -117,6 +119,14 @@ public static class PrototypeSceneIngestor
                 {
                     meshIdx++;
                     continue;
+                }
+                if (primsEl.GetArrayLength() > 1)
+                {
+                    string meshName = meshEl.TryGetProperty("name", out JsonElement mn) && mn.ValueKind == JsonValueKind.String ? mn.GetString()! : $"mesh_{meshIdx}";
+                    return WorkspaceResult<IngestedSceneOutput>.Fail(
+                        "PB_UNSUPPORTED_MULTI_PRIMITIVE",
+                        $"glTF mesh[{meshIdx}] ('{meshName}') has {primsEl.GetArrayLength()} primitives; v1 requires 1 primitive per mesh.",
+                        $"meshes[{meshIdx}].primitives");
                 }
                 JsonElement prim = primsEl[0];
                 string meshGuid = GltfImportAssetCodec.DeriveAssetGuid(manifest.Scene.EntrySceneGuid, $"mesh/{meshIdx}/0");
@@ -241,11 +251,11 @@ public static class PrototypeSceneIngestor
 
         catalogEntries.Add((manifest.Scene.EntrySceneGuid, "scene", "assets", sceneCatalogRel));
 
-        // Optional native atlantis_gltf_importer verification/staging pass when caller provides --gltf-importer.
+        // Optional native atlantis_gltf_importer core-glTF compatibility verification pass (copies external buffer/image URIs; M2/M8).
         bool usedNativeImporter = false;
         if (!string.IsNullOrWhiteSpace(gltfImporterExe))
         {
-            var nativeCheck = RunNativeGltfImporterVerify(gltfFullPath, slug, gltfImporterExe, manifest.Scene.EntrySceneGuid);
+            var nativeCheck = RunNativeGltfImporterVerify(root, gltfDir, gltfFullPath, slug, gltfImporterExe, manifest.Scene.EntrySceneGuid);
             if (!nativeCheck.Ok) return WorkspaceResult<IngestedSceneOutput>.Fail(nativeCheck.Code, nativeCheck.Message);
             usedNativeImporter = true;
         }
@@ -262,8 +272,45 @@ public static class PrototypeSceneIngestor
             sceneRel, sceneSha, meshGuids.Count, materialGuids.Count, nodeLines.Count, usedNativeImporter, nodeNameToGuid));
     }
 
+    internal static WorkspaceResult<bool> StageExternalGltfDependencies(JsonElement root, string gltfDir, string destRoot)
+    {
+        foreach (string section in new[] { "buffers", "images" })
+        {
+            if (!root.TryGetProperty(section, out JsonElement arr) || arr.ValueKind != JsonValueKind.Array) continue;
+            int idx = 0;
+            foreach (JsonElement el in arr.EnumerateArray())
+            {
+                if (el.TryGetProperty("uri", out JsonElement uriEl) && uriEl.ValueKind == JsonValueKind.String)
+                {
+                    string uri = uriEl.GetString()!;
+                    if (!uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string srcFull;
+                        string normRel;
+                        try
+                        {
+                            normRel = PrototypeContractCodec.ValidateRelativePath(uri, $"{section}[{idx}].uri");
+                            srcFull = PrototypeContractCodec.ResolveSafeChildPath(gltfDir, normRel, $"{section}[{idx}].uri");
+                        }
+                        catch (ContractException ex)
+                        {
+                            return WorkspaceResult<bool>.Fail(ex.Code, ex.Message, ex.FieldPath);
+                        }
+                        if (!File.Exists(srcFull))
+                            return WorkspaceResult<bool>.Fail("PB_GLTF_BUFFER", $"External glTF resource '{uri}' not found.", $"{section}[{idx}].uri");
+                        string dstFull = PrototypeContractCodec.ResolveSafeChildPath(destRoot, normRel, $"{section}[{idx}].uri");
+                        Directory.CreateDirectory(Path.GetDirectoryName(dstFull)!);
+                        File.Copy(srcFull, dstFull, overwrite: true);
+                    }
+                }
+                idx++;
+            }
+        }
+        return WorkspaceResult<bool>.Success(true);
+    }
+
     private static WorkspaceResult<bool> RunNativeGltfImporterVerify(
-        string gltfFullPath, string slug, string gltfImporterExe, string entrySceneGuid)
+        JsonElement root, string gltfDir, string gltfFullPath, string slug, string gltfImporterExe, string entrySceneGuid)
     {
         if (!File.Exists(gltfImporterExe))
             return WorkspaceResult<bool>.Fail("PB_GLTF_IMPORTER_NOT_FOUND", $"Native atlantis_gltf_importer not found at '{gltfImporterExe}'.");
@@ -277,6 +324,8 @@ public static class PrototypeSceneIngestor
             Directory.CreateDirectory(outDir);
             string stagedGltf = Path.Combine(contentRoot, Path.GetFileName(gltfFullPath));
             File.Copy(gltfFullPath, stagedGltf, overwrite: true);
+            var stageRes = StageExternalGltfDependencies(root, gltfDir, contentRoot);
+            if (!stageRes.Ok) return stageRes;
 
             string importGuid = GltfImportAssetCodec.DeriveAssetGuid(entrySceneGuid, "native_gltf_import");
             string catalogPath = Path.Combine(tmpRoot, "asset_catalog.txt");
@@ -298,12 +347,29 @@ public static class PrototypeSceneIngestor
             psi.ArgumentList.Add("--catalog-source=" + catalogPath);
 
             using Process proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start atlantis_gltf_importer.");
-            string stderr = proc.StandardError.ReadToEnd();
-            string stdout = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(30_000);
-            if (!proc.HasExited) { proc.Kill(entireProcessTree: true); return WorkspaceResult<bool>.Fail("PB_GLTF_IMPORTER_TIMEOUT", "atlantis_gltf_importer timed out."); }
+            // Drain stdout/stderr concurrently under one shared 30 s deadline so hanging tools cannot block indefinitely (M8).
+            Task<string> outTask = proc.StandardOutput.ReadToEndAsync();
+            Task<string> errTask = proc.StandardError.ReadToEndAsync();
+            using var cts = new CancellationTokenSource(30_000);
+            try
+            {
+                proc.WaitForExitAsync(cts.Token).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                try { proc.WaitForExit(2_000); } catch { }
+                return WorkspaceResult<bool>.Fail("PB_GLTF_IMPORTER_TIMEOUT", "atlantis_gltf_importer timed out after 30 s.");
+            }
+            Task.WhenAll(outTask, errTask).Wait(2_000);
+            string stderr = errTask.IsCompletedSuccessfully ? errTask.Result : "";
+            string stdout = outTask.IsCompletedSuccessfully ? outTask.Result : "";
             if (proc.ExitCode != 0)
-                return WorkspaceResult<bool>.Fail("PB_GLTF_IMPORTER_FAILED", $"atlantis_gltf_importer exited {proc.ExitCode}: {(stderr + " " + stdout).Trim()}");
+            {
+                string diag = (stderr + " " + stdout).Trim();
+                if (diag.Length > 2048) diag = diag[..2048] + "...";
+                return WorkspaceResult<bool>.Fail("PB_GLTF_IMPORTER_FAILED", $"atlantis_gltf_importer exited {proc.ExitCode}: {diag}");
+            }
             return WorkspaceResult<bool>.Success(true);
         }
         finally
@@ -453,23 +519,37 @@ public static class PrototypeSceneIngestor
         return (pos, QuaternionToEulerYxz(q), scale);
     }
 
-    // Exact inverse of GltfTransformMath.ComposeLocalTrs (row-vector Rz * Rx * Ry == column-vector Ry * Rx * Rz).
+    // Exact double-precision inverse of GltfTransformMath.ComposeLocalTrs (row-vector Rz * Rx * Ry), preserving coupled yaw at +-90 deg gimbal lock (M3).
     public static float[] QuaternionToEulerYxz(Quaternion q)
     {
-        Matrix4x4 r = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(q));
-        float rx = MathF.Asin(Math.Clamp(-r.M32, -1f, 1f));
-        float ry, rz;
-        if (MathF.Abs(MathF.Cos(rx)) > 1e-6f)
+        double len = Math.Sqrt((double)q.X * q.X + (double)q.Y * q.Y + (double)q.Z * q.Z + (double)q.W * q.W);
+        double x = len > 0.0 ? q.X / len : 0.0;
+        double y = len > 0.0 ? q.Y / len : 0.0;
+        double z = len > 0.0 ? q.Z / len : 0.0;
+        double w = len > 0.0 ? q.W / len : 1.0;
+
+        double r11 = 1.0 - 2.0 * (y * y + z * z);
+        double r12 = 2.0 * (x * y + z * w);
+        double r13 = 2.0 * (x * z - y * w);
+        double r22 = 1.0 - 2.0 * (x * x + z * z);
+        double r31 = 2.0 * (x * z + y * w);
+        double r32 = 2.0 * (y * z - x * w);
+        double r33 = 1.0 - 2.0 * (x * x + y * y);
+
+        double cosX = double.Hypot(r31, r33);
+        double rx = Math.Atan2(-r32, cosX);
+        double ry, rz;
+        if (cosX > 1e-5)
         {
-            ry = MathF.Atan2(r.M31, r.M33);
-            rz = MathF.Atan2(r.M12, r.M22);
+            ry = Math.Atan2(r31, r33);
+            rz = Math.Atan2(r12, r22);
         }
         else
         {
-            rz = 0f;
-            ry = MathF.Atan2(-r.M13, r.M11);
+            rz = 0.0;
+            ry = Math.Atan2(-r13, r11);
         }
-        return new[] { CleanZero(rx), CleanZero(ry), CleanZero(rz) };
+        return new[] { CleanZero((float)rx), CleanZero((float)ry), CleanZero((float)rz) };
     }
 
     private static (float FovY, float NearZ, float FarZ) ReadCameraParams(JsonElement root, JsonElement nodeEl)
