@@ -252,7 +252,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
                         float zW = saturate(1.0 - zRel / maxZRel);
                         float nW = smoothstep(minNDot, min(minNDot + 0.25, 0.99), nDot);
                         float rW = saturate(1.0 - abs(nbNR.w - selfRough) / 0.18);
-                        float lW = exp(-abs(nbLum - selfLum) * invLumScale);
+                        // Spec 0366 R3: chroma-aware photometric edge stopping prevents equal-luma opposite-hue bleed.
+                        float photoDist = max(abs(nbLum - selfLum), 0.45 * length(nb.radiance - self.radiance));
+                        float lW = exp(-photoDist * invLumScale);
                         float w = spW * zW * nW * rW * lW * nb.confidence;
                         if (w <= 1e-5) continue;
 

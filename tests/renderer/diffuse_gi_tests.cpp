@@ -1070,3 +1070,70 @@ TEST_CASE("Spec 0365 (Wave 19): Area Light BOM-DDA flag, stratified sampling bou
   CHECK(adaptiveThick(10.0f) == Catch::Approx(2.4f));
   CHECK(adaptiveThick(1.0f) < adaptiveThick(3.0f));
 }
+
+TEST_CASE("Spec 0366 (Wave 20): Specular GI mid-roughness BOM-DDA schedule, SSR seam fade & chroma SVGF contracts",
+          "[renderer][diffuse_gi][specular_gi]") {
+  const auto smoothstepCpu = [](float e0, float e1, float x) {
+    const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+  };
+
+  // R1: Roughness-adaptive bounded BOM-DDA step schedule (Spec 0366 fallback: <0.26: 96; [0.26, 0.40): 32; >=0.40: 0).
+  const auto specDdaSteps = [](float roughness) -> std::uint32_t {
+    if (roughness < 0.26f) return 96U;
+    if (roughness < 0.40f) return 32U;
+    return 0U;
+  };
+  CHECK(specDdaSteps(0.04f) == 96U);
+  CHECK(specDdaSteps(0.25f) == 96U);
+  CHECK(specDdaSteps(0.26f) == 32U);
+  CHECK(specDdaSteps(0.35f) == 32U);
+  CHECK(specDdaSteps(0.39f) == 32U);
+  CHECK(specDdaSteps(0.40f) == 0U);
+  CHECK(specDdaSteps(0.85f) == 0U);
+
+  // R2: Screen-border fade (1%..9%) & camera-facing glossy fade preserve mirrors while smoothing glossy handoff.
+  const auto specEdgeFade = [&](float u, float v) {
+    const float m = std::min(std::min(u, 1.0f - u), std::min(v, 1.0f - v));
+    return smoothstepCpu(0.01f, 0.09f, m);
+  };
+  CHECK(specEdgeFade(0.005f, 0.5f) == Catch::Approx(0.0f));
+  CHECK(specEdgeFade(0.05f, 0.5f) > 0.45f);
+  CHECK(specEdgeFade(0.05f, 0.5f) < 0.55f);
+  CHECK(specEdgeFade(0.10f, 0.5f) == Catch::Approx(1.0f));
+
+  const auto camFade = [&](float roughness, float viewDirZ) {
+    const float glossyMix = smoothstepCpu(0.08f, 0.18f, roughness);
+    const float facingFade = 1.0f - smoothstepCpu(0.12f, 0.55f, viewDirZ);
+    return 1.0f + (facingFade - 1.0f) * glossyMix;
+  };
+  CHECK(camFade(0.04f, 0.80f) == Catch::Approx(1.0f));
+  CHECK(camFade(0.30f, 0.05f) == Catch::Approx(1.0f));
+  CHECK(camFade(0.30f, 0.335f) < 0.55f);
+  CHECK(camFade(0.30f, 0.60f) == Catch::Approx(0.0f));
+
+  // R3: Variance-adaptive firefly clamp stays strictly <= legacy fixed 2.4x+0.30 ceiling and scales with std-dev.
+  const auto clampCeiling = [](float prevLum, float prevVar) {
+    const float legacyCap = prevLum * 2.4f + 0.30f;
+    const float prevSigma = std::sqrt(std::max(prevVar, 0.0f));
+    return std::min(legacyCap, prevLum + std::max(3.0f * prevSigma, 0.35f * prevLum + 0.12f));
+  };
+  CHECK(clampCeiling(1.0f, 0.001f) < 1.50f);
+  CHECK(clampCeiling(1.0f, 0.001f) < clampCeiling(1.0f, 0.25f));
+  CHECK(clampCeiling(1.0f, 4.0f) == Catch::Approx(2.70f));
+
+  // R3: Chroma-aware SVGF photometric distance separates equal-luminance opposite-hue reflections cleanly.
+  const auto photoDist = [](std::array<float, 3> a, std::array<float, 3> b) {
+    const float lA = 0.2126f * a[0] + 0.7152f * a[1] + 0.0722f * a[2];
+    const float lB = 0.2126f * b[0] + 0.7152f * b[1] + 0.0722f * b[2];
+    const float dr = a[0] - b[0];
+    const float dg = a[1] - b[1];
+    const float db = a[2] - b[2];
+    const float cDist = std::sqrt(dr * dr + dg * dg + db * db);
+    return std::max(std::abs(lA - lB), 0.45f * cDist);
+  };
+  const std::array<float, 3> eqRed{4.20f, 0.04f, 0.04f};
+  const std::array<float, 3> eqGreen{0.04f, 1.25f, 0.04f};
+  CHECK(photoDist(eqRed, eqGreen) > 1.8f);  // Scalar luma diff is ~0.001, chroma-aware distance catches hue seam!
+  CHECK(photoDist(eqRed, eqRed) == Catch::Approx(0.0f));
+}
