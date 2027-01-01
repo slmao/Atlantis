@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -117,5 +118,14 @@ struct CornellScene {
 };
 
 [[nodiscard]] CornellScene makeCanonicalCornellScene(double thinPartitionThickness = 0.0);
+
+// Pulls primary bounce origins slightly back along the empty primary ray to prevent 1D/0D corner-seam leaks (Spec 0381).
+[[nodiscard]] inline Vec3 offsetPrimaryBounceOrigin(Vec3 point, Vec3 geomNormal, Vec3 incomingRayDir,
+                                                    double primaryT) noexcept {
+  const double maxCoord = std::max({1.0, std::abs(point.x), std::abs(point.y), std::abs(point.z)});
+  const double epsN = 1e-6 + 64.0 * std::numeric_limits<double>::epsilon() * maxCoord;
+  const double back = std::min(1e-4, 0.25 * std::max(primaryT, 0.0));
+  return point + geomNormal * epsN - incomingRayDir * back;
+}
 
 }  // namespace atlantis::diffuse_gi_oracle

@@ -113,7 +113,7 @@ bool runAnalyticCornellImpl(const ReferenceRunOptions& opts, ReferenceRunSummary
       std::mt19937 rng(opts.seed ^ static_cast<std::uint32_t>(idx * 2654435761U + 17U));
       auto rand01 = [&]() { return (static_cast<double>(rng()) + 0.5) / 4294967296.0; };
 
-      const Vec3 bounceOrigin = offsetRayOrigin(pos, n, 1.0);
+      const Vec3 bounceOrigin = atlantis::diffuse_gi_oracle::offsetPrimaryBounceOrigin(pos, n, rayDir, primary.t);
       Vec3 accumRadiance{};
       for (int s = 0; s < opts.spp; ++s) {
         const double r1 = rand01();

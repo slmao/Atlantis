@@ -4,6 +4,7 @@
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/static_mesh_asset_data.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "catalog_scene.h"
@@ -91,6 +93,36 @@ TEST_CASE("Spec 0370 B-05: mesh_room loads pbr_sphere on CPU and produces non-ze
   }
   CHECK(bafflePx > 20U);
   CHECK(spherePx > 20U);
+}
+
+TEST_CASE("Spec 0381 R4: mesh_room 80x60 exact diagonal-seam pixels do not drop luminance via floor leak",
+          "[gi_reference][catalog][unit]") {
+  const std::filesystem::path catalogPath(ATLANTIS_ASSET_CATALOG_PATH);
+  LoadedReferenceScene scene{};
+  std::string err;
+  REQUIRE(loadBuiltInReferenceScene("mesh_room", "", "front", 80, 60, 1.0, -1.0, catalogPath, scene, err));
+
+  TriangleBvh bvh;
+  REQUIRE(bvh.build(scene.triScene.triangles, err));
+  TriangleRenderBuffers bufs{};
+  REQUIRE(renderTriangleSingleBounceReference(bvh, scene.triScene, scene.camera, 80, 60, 128, 20261220U,
+                                              TriangleDirectMode::AreaMc, 4, bufs, err));
+
+  auto pixLum = [&](int x, int y) {
+    const std::size_t i = (static_cast<std::size_t>(y) * 80U + static_cast<std::size_t>(x)) * 3U;
+    return 0.2126 * bufs.giRgb[i] + 0.7152 * bufs.giRgb[i + 1U] + 0.0722 * bufs.giRgb[i + 2U];
+  };
+  REQUIRE(scene.triScene.regionIds.has_value());
+  for (const auto& [sx, sy] : std::array<std::pair<int, int>, 3>{{{64, 54}, {66, 56}, {69, 59}}}) {
+    const std::size_t sIdx = static_cast<std::size_t>(sy) * 80U + static_cast<std::size_t>(sx);
+    const std::size_t nIdx = static_cast<std::size_t>(sy) * 80U + static_cast<std::size_t>(sx + 1);
+    REQUIRE(bufs.surfaceIds[sIdx] == scene.triScene.regionIds->redWallId);
+    REQUIRE(bufs.surfaceIds[nIdx] == scene.triScene.regionIds->redWallId);
+    const double seamY = pixLum(sx, sy);
+    const double nbrY = pixLum(sx + 1, sy);
+    REQUIRE(nbrY > 0.008);
+    CHECK(seamY >= 0.70 * nbrY);
+  }
 }
 
 TEST_CASE("Spec 0370 B-05: pbr_material_demo catalog scene loads purely on CPU with 4 spheres and 2 pure-metal occluders",
