@@ -282,7 +282,7 @@ public static class OptimizationPipeline
         {
             errors.Add("Candidate N1 missing required 'gameplay/behavior/behavior_ir.json' (cannot skip semantic verification).");
         }
-        else
+        else if (closureOk && protOk)
         {
             try
             {
@@ -354,7 +354,8 @@ public static class OptimizationPipeline
                     IEnumerable<string> policiesToRun = isBaseline
                         ? sortedPolicies
                         : new[] { sortedPolicies.FirstOrDefault(static p => !string.Equals(p, "NoOp", StringComparison.Ordinal)) ?? sortedPolicies[0] };
-                    bool fullDigestMode = isBaseline || sc0.Items.Count <= 1200;
+                    // Full SHA-256 string digests on baseline/small schedules; zero-alloc exact 64-bit full-state hash on large stress schedules.
+                    bool fullDigestMode = isBaseline || sc0.Items.Count <= 200;
 
                     foreach (string policy in policiesToRun)
                     {
@@ -373,7 +374,7 @@ public static class OptimizationPipeline
                             {
                                 if (e0.LastTickDigest != e1.LastTickDigest) polDiv++;
                             }
-                            else if (a0 != a1)
+                            else if (a0 != a1 || e0.ComputeFastStateHash64() != e1.ComputeFastStateHash64())
                             {
                                 polDiv++;
                             }
@@ -386,16 +387,18 @@ public static class OptimizationPipeline
                         {
                             matrixOk = false;
                             errors.Add($"Schedule '{sRel}' policy '{policy}' diverged between N0 and N1 (divergentTicks={polDiv}, peakActive={peak0} vs {peak1}, varsMatch={varsMatch}).");
+                            break;
                         }
                         if (isBaseline) verifiedPolicies++;
                     }
+                    if (!matrixOk) break;
                     verifiedWorkloads++;
                 }
 
                 // Verify all N0-declared inputStreams on baseline schedule using each project's real kernel.
                 string baseSched0Path = Path.Combine(n0.ProjectDir, "gameplay", "schedules", "baseline.schedule.json");
                 string baseSched1Path = Path.Combine(n1.ProjectDir, "gameplay", "schedules", "baseline.schedule.json");
-                if (File.Exists(baseSched0Path) && File.Exists(baseSched1Path) && sortedPolicies.Length > 0)
+                if (matrixOk && File.Exists(baseSched0Path) && File.Exists(baseSched1Path) && sortedPolicies.Length > 0)
                 {
                     RuleScheduleDocument bsc0 = RuleDocumentCodec.LoadSchedule(baseSched0Path);
                     RuleScheduleDocument bsc1 = RuleDocumentCodec.LoadSchedule(baseSched1Path);
@@ -404,7 +407,7 @@ public static class OptimizationPipeline
                     {
                         string i0Path = Path.Combine(n0.ProjectDir, inRel.Replace('/', Path.DirectorySeparatorChar));
                         string i1Path = Path.Combine(n1.ProjectDir, inRel.Replace('/', Path.DirectorySeparatorChar));
-                        if (!File.Exists(i1Path)) { matrixOk = false; errors.Add($"Candidate N1 missing mandatory input stream '{inRel}'."); continue; }
+                        if (!File.Exists(i1Path)) { matrixOk = false; errors.Add($"Candidate N1 missing mandatory input stream '{inRel}'."); break; }
                         var ev0 = BehaviorIrEngine.LoadInputStream(i0Path);
                         var ev1 = BehaviorIrEngine.LoadInputStream(i1Path);
                         var e0 = new BehaviorIrEngine(ir0, bsc0, pos0, streamPolicy, false, mat0, useOptimizedKernel: n0UseO1, recordTickDigests: true);
@@ -423,13 +426,14 @@ public static class OptimizationPipeline
                         {
                             matrixOk = false;
                             errors.Add($"Input stream '{inRel}' diverged between N0 and N1 (divergentTicks={stDiv}).");
+                            break;
                         }
                         verifiedInputStreams++;
                     }
                 }
 
                 // Measure real packaged N0 vs N1 runtime (using each project's actual o1OptimizedKernel flag) in timing mode (B2).
-                if (timingSched0 is not null && timingSched1 is not null && sortedPolicies.Length > 0)
+                if (matrixOk && timingSched0 is not null && timingSched1 is not null && sortedPolicies.Length > 0)
                 {
                     string benchPolicy = sortedPolicies.FirstOrDefault(static p => !string.Equals(p, "NoOp", StringComparison.Ordinal)) ?? sortedPolicies[0];
                     var t0 = new BehaviorIrEngine(ir0, timingSched0, pos0, benchPolicy, false, mat0, useOptimizedKernel: n0UseO1, recordTickDigests: false);
@@ -461,7 +465,7 @@ public static class OptimizationPipeline
                     steadyAlloc = maxAlloc;
                 }
 
-                if (prototypeDir is not null)
+                if (matrixOk && prototypeDir is not null)
                 {
                     string tmpCand = Path.Combine(Path.GetTempPath(), "atl_opt_verify_" + Guid.NewGuid().ToString("N")[..8]);
                     try

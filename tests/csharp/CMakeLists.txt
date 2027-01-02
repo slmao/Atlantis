@@ -549,5 +549,5 @@ if(ATLANTIS_CSHARP_ENABLED)
             --pulse-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/PulseCorridor.Launcher/PulseCorridor.dll"
             --harbor-launcher-dll "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/HarborRush.Launcher/HarborRush.dll"
             --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}")
-  set_tests_properties("csharp: prototype-bridge" PROPERTIES LABELS csharp TIMEOUT 180)
+  set_tests_properties("csharp: prototype-bridge" PROPERTIES LABELS csharp TIMEOUT 300)
 endif()

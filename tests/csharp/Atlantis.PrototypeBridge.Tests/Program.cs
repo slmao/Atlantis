@@ -2296,13 +2296,12 @@ public static class Program
         Check(!HarborRushSimulation.CreateEngine(n1NoOp, "SweepAlt").UsesOptimizedKernel, "PB-58 N1 with --disable O1 genuinely runs unoptimized kernel");
         Check(!HarborRushSimulation.CreateEngine(n1NoO1WithO2, "SweepAlt").UsesOptimizedKernel, "PB-58 N1 O2-only genuinely runs unoptimized kernel");
 
-        // Verify(N0, n1NoOp) reflects disabled state and Select(N0, [n1NoOp]) retains N0 (no fake O1 speedup!).
-        var verOff = OptimizationPipeline.Verify(harborNative, n1NoOp, harborProto);
-        Check(verOff.Ok && !verOff.Data!.O1EnabledInN0 && !verOff.Data.O1EnabledInN1,
-            $"PB-58 Verify(N0, n1NoOp) expected O1EnabledInN0=false, O1EnabledInN1=false (got {verOff.Code} {verOff.Message})");
+        // Select(N0, [n1NoOp]) runs Verify reflecting disabled O1 state and retains N0 (no fake O1 speedup!).
         var selOff = OptimizationPipeline.Select(harborNative, new[] { n1NoOp }, harborProto);
-        Check(selOff.Ok && selOff.Data!.RetainedBaselineN0 && selOff.Data.RejectedCount == 1,
-            "PB-58 Select(N0, [n1NoOp]) must retain N0 when O1 disabled and no byte reduction");
+        OptimizationVerifyReport? verOff = selOff.Data?.Candidates.FirstOrDefault()?.Verify;
+        Check(selOff.Ok && selOff.Data!.RetainedBaselineN0 && selOff.Data.RejectedCount == 1
+              && verOff is not null && verOff.Verdict == "PASS" && !verOff.O1EnabledInN0 && !verOff.O1EnabledInN1,
+            $"PB-58 Select(N0, [n1NoOp]) must verify O1=false->false and retain N0 when O1 disabled and no byte reduction");
 
         // Exact B2 regression case: baseline has O1 ON + un-deduped assets; candidate has O2 byte savings (+23%) BUT turns O1 OFF (runtime regression >5%) -> MUST BE REJECTED!
         string o1OnlyBase = Path.Combine(tmpRoot, "pb58_o1_only_base");
@@ -2615,22 +2614,20 @@ public static class Program
         string n1Dir = Path.Combine(tmpRoot, "pb65_harbor_n1");
         var app = OptimizationPipeline.Apply(harborNative, n1Dir);
         Check(app.Ok, $"PB-65 Apply failed: {app.Code} {app.Message}");
-        var ver = OptimizationPipeline.Verify(harborNative, n1Dir, harborProto);
-        Check(ver.Ok && ver.Data!.Verdict == "PASS"
-              && ver.Data.VerifiedPolicies == 4
-              && ver.Data.VerifiedWorkloads == 3
-              && ver.Data.VerifiedInputStreams == 2
-              && !ver.Data.O1EnabledInN0
-              && ver.Data.O1EnabledInN1
-              && ver.Data.O1SteadyStateAllocBytes == 0L
-              && ver.Data.DivergentTicks == 0,
-            $"PB-65 Verify matrix incomplete: ok={ver.Ok} pol={ver.Data?.VerifiedPolicies} wl={ver.Data?.VerifiedWorkloads} in={ver.Data?.VerifiedInputStreams} o1={ver.Data?.O1EnabledInN0}->{ver.Data?.O1EnabledInN1} alloc={ver.Data?.O1SteadyStateAllocBytes} msg={ver.Message}");
-
         var sel = OptimizationPipeline.Select(harborNative, new[] { n1Dir }, harborProto);
-        Check(sel.Ok && !sel.Data!.RetainedBaselineN0 && sel.Data.SelectedCandidateDir == Path.GetFullPath(n1Dir),
-            $"PB-65 Select must promote valid N1 (got retained={sel.Data?.RetainedBaselineN0})");
+        OptimizationVerifyReport? ver = sel.Data?.Candidates.FirstOrDefault()?.Verify;
+        Check(sel.Ok && !sel.Data!.RetainedBaselineN0 && sel.Data.SelectedCandidateDir == Path.GetFullPath(n1Dir)
+              && ver is not null && ver.Verdict == "PASS"
+              && ver.VerifiedPolicies == 4
+              && ver.VerifiedWorkloads == 3
+              && ver.VerifiedInputStreams == 2
+              && !ver.O1EnabledInN0
+              && ver.O1EnabledInN1
+              && ver.O1SteadyStateAllocBytes == 0L
+              && ver.DivergentTicks == 0,
+            $"PB-65 Select/Verify matrix incomplete: retained={sel.Data?.RetainedBaselineN0} pol={ver?.VerifiedPolicies} wl={ver?.VerifiedWorkloads} in={ver?.VerifiedInputStreams} o1={ver?.O1EnabledInN0}->{ver?.O1EnabledInN1} alloc={ver?.O1SteadyStateAllocBytes}");
 
-        Pass($"PB-65 full hardened N0->N1 matrix verified (4 policies, 3 workloads, 2 inputStreams, O1 false->true +{ver.Data!.O1SpeedupPct:F1}%, 0 B alloc)");
+        Pass($"PB-65 full hardened N0->N1 matrix verified (4 policies, 3 workloads, 2 inputStreams, O1 false->true +{ver!.O1SpeedupPct:F1}%, 0 B alloc)");
     }
 
     private sealed class MockTouchInputState : IInputState

@@ -498,6 +498,62 @@ public sealed class BehaviorIrEngine
         _lastTickDigest = new('0', 16);
     }
 
+    // Zero-allocation 64-bit exact per-tick state hash covering tick, cursor, RNG, variables, cooldowns & all active actors (Spec 0384).
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public ulong ComputeFastStateHash64()
+    {
+        const ulong fnvOffset = 14695981039346656037UL;
+        const ulong fnvPrime = 1099511628211UL;
+        static ulong Mix(ulong h, ulong v) => (h ^ v) * fnvPrime;
+
+        ulong h = Mix(fnvOffset, Tick);
+        h = Mix(h, (ulong)(uint)_policyCursor);
+        h = Mix(h, _rngState);
+        for (int i = 0; i < _sortedVarNames.Length; ++i)
+        {
+            long val = _useOptimizedKernel ? _varValues[i] : _vars[_sortedVarNames[i]];
+            h = Mix(h, unchecked((ulong)val));
+        }
+        for (int i = 0; i < _sortedActionIds.Length; ++i)
+        {
+            ulong cd = _useOptimizedKernel ? _actionNextReadyArr[i] : _actionNextReady[_sortedActionIds[i]];
+            h = Mix(h, cd);
+        }
+        if (_useOptimizedKernel)
+        {
+            h = Mix(h, (ulong)(uint)_activeCount);
+            for (int k = 0; k < _activeCount; ++k)
+            {
+                BehaviorActor a = _actors[_activeIndices[k]];
+                h = Mix(h, (ulong)(uint)StringComparer.Ordinal.GetHashCode(a.ItemId));
+                h = Mix(h, (ulong)(uint)a.Lane);
+                h = Mix(h, unchecked((ulong)a.Hp));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.X))));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.Y))));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.Z))));
+            }
+        }
+        else
+        {
+            int activeCount = 0;
+            for (int i = 0; i < _actors.Count; ++i)
+                if (_actors[i].Active) activeCount++;
+            h = Mix(h, (ulong)(uint)activeCount);
+            for (int i = 0; i < _actors.Count; ++i)
+            {
+                BehaviorActor a = _actors[i];
+                if (!a.Active) continue;
+                h = Mix(h, (ulong)(uint)StringComparer.Ordinal.GetHashCode(a.ItemId));
+                h = Mix(h, (ulong)(uint)a.Lane);
+                h = Mix(h, unchecked((ulong)a.Hp));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.X))));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.Y))));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.Z))));
+            }
+        }
+        return h;
+    }
+
     public int GetActiveActorCount()
     {
         if (_useOptimizedKernel) return _activeCount;
