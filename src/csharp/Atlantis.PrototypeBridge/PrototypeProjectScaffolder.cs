@@ -153,6 +153,18 @@ public static class PrototypeProjectScaffolder
                     return WorkspaceResult<PrototypeImportReport>.Fail("PB_UNBOUND_BEHAVIOR_ENTITY",
                         $"Behavior IR references entityGuid '{refGuid}' not bound in manifest entityBindings.", "behaviorIr");
             }
+            if (behaviorIr.IsGridAction)
+            {
+                foreach (var kv in behaviorIr.Policies)
+                {
+                    if (string.Equals(kv.Value.Mode, "inputStream", StringComparison.Ordinal)
+                        && (string.IsNullOrWhiteSpace(kv.Value.InputStream) || !inputStreamSources.ContainsKey(kv.Value.InputStream!)))
+                    {
+                        return WorkspaceResult<PrototypeImportReport>.Fail("PB_INPUT_STREAM_NOT_FOUND",
+                            $"Behavior IR v3 policy '{kv.Key}' references undeclared inputStream '{kv.Value.InputStream}'.", "inputStreams");
+                    }
+                }
+            }
             // Reject scaled actor HP/reward values that overflow shared Int32 bounds at import time (Spec 0384 R3 / M8).
             try
             {
@@ -233,6 +245,23 @@ public static class PrototypeProjectScaffolder
                 extraRuntimeFiles.Add(rel);
             }
 
+            IReadOnlyDictionary<string, (string? VfxRel, string? AudioRel)>? v3FeedbackAssets = null;
+            if (behaviorIr is not null && behaviorIr.IsGridAction)
+            {
+                BehaviorIrV3Scaffolder.StagedFeedbackResult stagedFeedback;
+                try
+                {
+                    stagedFeedback = BehaviorIrV3Scaffolder.StageFeedbackAssets(protoDir, stagingDir, behaviorIr);
+                }
+                catch (ContractException ex)
+                {
+                    return WorkspaceResult<PrototypeImportReport>.Fail(ex.Code, ex.Message, ex.FieldPath);
+                }
+                v3FeedbackAssets = stagedFeedback.EventAssetMap;
+                foreach (string rel in stagedFeedback.StagedRelativePaths)
+                    extraRuntimeFiles.Add(rel);
+            }
+
             string dstGoldenDir = Path.Combine(stagingDir, "gameplay", "parity", "golden_traces");
             Directory.CreateDirectory(dstGoldenDir);
             foreach (var (policy, srcTrace) in goldenTraces)
@@ -244,7 +273,7 @@ public static class PrototypeProjectScaffolder
             string importRecordSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(importRecordPath);
             EmitSceneComponents(stagingDir, m, protection, behaviorIr);
             string projPath = EmitProjectJson(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr is not null, presentationPath is not null, inputMapPath is not null, extraRuntimeFiles);
-            EmitGameLogicScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr);
+            EmitGameLogicScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr, v3FeedbackAssets);
             EmitLauncherScaffold(stagingDir, m, sceneOut.EntrySceneRelativePath, behaviorIr, presentationPath is not null, inputMapPath is not null, extraRuntimeFiles);
 
             // Preserve Path A user-owned src/GameLogic/*.cs outside Generated/ on --overwrite unless --reset-custom-code (Spec 0373 R3 / R12).
@@ -340,6 +369,16 @@ public static class PrototypeProjectScaffolder
         foreach (BehaviorActionRule a in ir.Actions) yield return a.EntityGuid;
         foreach (BehaviorTriggerZone tz in ir.TriggerZones) yield return tz.EntityGuid;
         foreach (BehaviorObservedEntity o in ir.ObservedEntities) yield return o.EntityGuid;
+        if (ir.IsGridAction && ir.GridAction is not null)
+        {
+            GridLayoutDef g = ir.GridAction.Grid;
+            foreach (GridDestructibleWallDef w in g.DestructibleWalls)
+                if (!string.IsNullOrWhiteSpace(w.EntityGuid)) yield return w.EntityGuid!;
+            if (!string.IsNullOrWhiteSpace(g.Core.EntityGuid)) yield return g.Core.EntityGuid!;
+            if (!string.IsNullOrWhiteSpace(g.Core.BeaconEntityGuid)) yield return g.Core.BeaconEntityGuid!;
+            foreach (GridEntryDef en in g.Entries)
+                if (!string.IsNullOrWhiteSpace(en.WarningEntityGuid)) yield return en.WarningEntityGuid!;
+        }
     }
 
     private static void EmitEntityMap(string stagingDir, PrototypeManifest m)
@@ -519,7 +558,12 @@ public static class PrototypeProjectScaffolder
         return path;
     }
 
-    private static void EmitGameLogicScaffold(string stagingDir, PrototypeManifest m, string entrySceneRel, BehaviorIrDocument? behaviorIr)
+    private static void EmitGameLogicScaffold(
+        string stagingDir,
+        PrototypeManifest m,
+        string entrySceneRel,
+        BehaviorIrDocument? behaviorIr,
+        IReadOnlyDictionary<string, (string? VfxRel, string? AudioRel)>? v3FeedbackAssets = null)
     {
         string dir = Path.Combine(stagingDir, "src", "GameLogic");
         Directory.CreateDirectory(dir);
@@ -555,8 +599,14 @@ public static class PrototypeProjectScaffolder
 
         if (useBehaviorIr)
         {
-            PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Simulation.cs"), BuildBehaviorIrSimulationCs(m, entrySceneRel, behaviorIr!) + "\n");
-            PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Module.cs"), BuildBehaviorIrModuleCs(m, behaviorIr!) + "\n");
+            string simCs = behaviorIr!.IsGridAction
+                ? BehaviorIrV3Scaffolder.BuildSimulationCs(m, entrySceneRel)
+                : BuildBehaviorIrSimulationCs(m, entrySceneRel, behaviorIr!);
+            string modCs = behaviorIr!.IsGridAction
+                ? BehaviorIrV3Scaffolder.BuildModuleCs(m, behaviorIr!, v3FeedbackAssets ?? new Dictionary<string, (string?, string?)>(StringComparer.Ordinal))
+                : BuildBehaviorIrModuleCs(m, behaviorIr!);
+            PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Simulation.cs"), simCs + "\n");
+            PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, $"{m.Name}Module.cs"), modCs + "\n");
         }
         else
         {
@@ -642,7 +692,9 @@ public static class PrototypeProjectScaffolder
 
         string programCs = !useBehaviorIr
             ? BuildPathALauncherProgramCs(m, entrySceneRel)
-            : (behaviorIr!.Version >= 2 ? BuildBehaviorIrV2LauncherProgramCs(m, entrySceneRel) : BuildBehaviorIrLauncherProgramCs(m, entrySceneRel));
+            : (behaviorIr!.IsGridAction
+                ? BehaviorIrV3Scaffolder.BuildLauncherProgramCs(m, entrySceneRel)
+                : (behaviorIr!.Version >= 2 ? BuildBehaviorIrV2LauncherProgramCs(m, entrySceneRel) : BuildBehaviorIrLauncherProgramCs(m, entrySceneRel)));
         PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(dir, "Program.cs"), programCs + "\n");
     }
 
@@ -712,16 +764,7 @@ public static class {{m.Name}}Simulation
 """;
     }
 
-    private static string MapKeyHintToKeyCode(string? keyHint)
-    {
-        if (string.IsNullOrWhiteSpace(keyHint)) return "KeyCode.Space";
-        string k = keyHint.Trim();
-        if (k.Length == 1 && k[0] >= '0' && k[0] <= '9') return $"KeyCode.Num{k[0]}";
-        if (k.Length == 1 && ((k[0] >= 'A' && k[0] <= 'Z') || (k[0] >= 'a' && k[0] <= 'z'))) return $"KeyCode.{char.ToUpperInvariant(k[0])}";
-        if (string.Equals(k, "Space", StringComparison.OrdinalIgnoreCase)) return "KeyCode.Space";
-        if (string.Equals(k, "Enter", StringComparison.OrdinalIgnoreCase)) return "KeyCode.Enter";
-        return "KeyCode.Space";
-    }
+    private static string MapKeyHintToKeyCode(string? keyHint) => BehaviorIrV3Scaffolder.MapKeyHintToKeyCode(keyHint);
 
     private static string BuildBehaviorIrModuleCs(PrototypeManifest m, BehaviorIrDocument ir)
     {

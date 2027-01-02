@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using Atlantis.Experiment.Authoring;
+using Atlantis.Rules.Core;
 
 namespace Atlantis.PrototypeBridge;
 
@@ -12,7 +13,8 @@ internal sealed record LivePrototypeExpectations(
     string ScheduleSha256,
     string ProtectionSha256,
     string GltfSha256,
-    string? BehaviorIrSha256);
+    string? BehaviorIrSha256,
+    IReadOnlyDictionary<string, string>? PolicyInputStreamSha256 = null);
 
 // Deterministic multi-policy equivalence gate enforcing manifest policy sets, live provenance & rolling digests (Spec 0367 / Spec 0372).
 public static class ParityGateVerifier
@@ -60,12 +62,41 @@ public static class ParityGateVerifier
         if (irPath is not null && !File.Exists(irPath))
             return WorkspaceResult<ParityVerificationReport>.Fail("PB_BEHAVIOR_IR_NOT_FOUND", $"Behavior IR not found: '{m.BehaviorIrPath}'.", "behaviorIr");
 
+        Dictionary<string, string>? policyInputStreamSha = null;
+        if (irPath is not null && m.InputStreams is { Count: > 0 })
+        {
+            BehaviorIrDocument irDoc;
+            try
+            {
+                irDoc = BehaviorIrCodec.Load(irPath);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or FormatException)
+            {
+                return WorkspaceResult<ParityVerificationReport>.Fail("PB_INVALID_BEHAVIOR_IR", ex.Message, "behaviorIr");
+            }
+            policyInputStreamSha = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var kv in irDoc.Policies)
+            {
+                if (!string.Equals(kv.Value.Mode, "inputStream", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(kv.Value.InputStream))
+                    continue;
+                if (!m.InputStreams.TryGetValue(kv.Value.InputStream!, out string? relStream))
+                    return WorkspaceResult<ParityVerificationReport>.Fail("PB_INPUT_STREAM_NOT_FOUND", $"Policy '{kv.Key}' references undeclared inputStream '{kv.Value.InputStream}'.", "inputStreams");
+                string streamFull;
+                try { streamFull = PrototypeContractCodec.ResolveSafeChildPath(protoFull, relStream, $"inputStreams.{kv.Value.InputStream}"); }
+                catch (ContractException ex) { return WorkspaceResult<ParityVerificationReport>.Fail(ex.Code, ex.Message, ex.FieldPath); }
+                if (!File.Exists(streamFull))
+                    return WorkspaceResult<ParityVerificationReport>.Fail("PB_INPUT_STREAM_NOT_FOUND", $"Input stream '{kv.Value.InputStream}' not found: '{relStream}'.", $"inputStreams.{kv.Value.InputStream}");
+                policyInputStreamSha[kv.Key] = PrototypeContractCodec.Sha256FileUtf8LfNoBom(streamFull);
+            }
+        }
+
         var expectations = new LivePrototypeExpectations(
             m,
             PrototypeContractCodec.Sha256FileUtf8LfNoBom(schedPath),
             PrototypeContractCodec.Sha256FileUtf8LfNoBom(protPath),
             PrototypeContractCodec.Sha256FileUtf8LfNoBom(gltfPath),
-            irPath is not null ? PrototypeContractCodec.Sha256FileUtf8LfNoBom(irPath) : null);
+            irPath is not null ? PrototypeContractCodec.Sha256FileUtf8LfNoBom(irPath) : null,
+            policyInputStreamSha);
 
         return VerifyCore(goldenDir, candidateDir, verifyOpts, expectations);
     }
@@ -248,6 +279,13 @@ public static class ParityGateVerifier
                 if (!string.Equals(cand.BehaviorIrSha256, exp.BehaviorIrSha256, StringComparison.OrdinalIgnoreCase))
                     return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "behaviorIrSha256", exp.BehaviorIrSha256, cand.BehaviorIrSha256 ?? "<missing>"));
             }
+            if (exp.PolicyInputStreamSha256 is not null && exp.PolicyInputStreamSha256.TryGetValue(policy, out string? expectedStreamSha))
+            {
+                if (!string.Equals(golden.InputStreamSha256, expectedStreamSha, StringComparison.OrdinalIgnoreCase))
+                    return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "golden.inputStreamSha256", expectedStreamSha, golden.InputStreamSha256 ?? "<missing>"));
+                if (!string.Equals(cand.InputStreamSha256, expectedStreamSha, StringComparison.OrdinalIgnoreCase))
+                    return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "inputStreamSha256", expectedStreamSha, cand.InputStreamSha256 ?? "<missing>"));
+            }
         }
 
         if (!string.Equals(golden.PrototypeName, cand.PrototypeName, StringComparison.Ordinal))
@@ -265,6 +303,36 @@ public static class ParityGateVerifier
         if ((golden.BehaviorIrSha256 is not null || cand.BehaviorIrSha256 is not null)
             && !string.Equals(golden.BehaviorIrSha256, cand.BehaviorIrSha256, StringComparison.OrdinalIgnoreCase))
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "behaviorIrSha256", golden.BehaviorIrSha256 ?? "<missing>", cand.BehaviorIrSha256 ?? "<missing>"));
+        if ((golden.InputStreamSha256 is not null || cand.InputStreamSha256 is not null)
+            && !string.Equals(golden.InputStreamSha256, cand.InputStreamSha256, StringComparison.OrdinalIgnoreCase))
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "inputStreamSha256", golden.InputStreamSha256 ?? "<missing>", cand.InputStreamSha256 ?? "<missing>"));
+        if (golden.TerminalTick != cand.TerminalTick)
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, golden.TerminalTick ?? 0UL, "terminalTick", golden.TerminalTick?.ToString(CultureInfo.InvariantCulture) ?? "<missing>", cand.TerminalTick?.ToString(CultureInfo.InvariantCulture) ?? "<missing>"));
+        if (!string.Equals(golden.Outcome, cand.Outcome, StringComparison.Ordinal))
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, golden.TerminalTick ?? golden.TotalTicks, "outcome", golden.Outcome ?? "<missing>", cand.Outcome ?? "<missing>"));
+        if (!string.Equals(golden.DefeatReason, cand.DefeatReason, StringComparison.Ordinal))
+            return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, golden.TerminalTick ?? golden.TotalTicks, "defeatReason", golden.DefeatReason ?? "<missing>", cand.DefeatReason ?? "<missing>"));
+        if (golden.Assertions is not null || cand.Assertions is not null)
+        {
+            IReadOnlyList<ParityAssertionSnapshot> ga = golden.Assertions ?? Array.Empty<ParityAssertionSnapshot>();
+            IReadOnlyList<ParityAssertionSnapshot> ca = cand.Assertions ?? Array.Empty<ParityAssertionSnapshot>();
+            if (ga.Count != ca.Count)
+                return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, golden.TerminalTick ?? golden.TotalTicks, "assertions.count", ga.Count.ToString(CultureInfo.InvariantCulture), ca.Count.ToString(CultureInfo.InvariantCulture)));
+            for (int i = 0; i < ga.Count; ++i)
+            {
+                ParityAssertionSnapshot gItem = ga[i], cItem = ca[i];
+                if (!string.Equals(gItem.Name, cItem.Name, StringComparison.Ordinal) || gItem.Tick != cItem.Tick
+                    || gItem.Passed != cItem.Passed || !string.Equals(gItem.Metric, cItem.Metric, StringComparison.Ordinal)
+                    || gItem.Actual != cItem.Actual || !string.Equals(gItem.Op, cItem.Op, StringComparison.Ordinal)
+                    || gItem.Expected != cItem.Expected)
+                {
+                    return FailPolicy(policy, golden, cand, new ParityFirstDivergence(
+                        policy, gItem.Tick, $"assertions[{i}]",
+                        $"{gItem.Name}@{gItem.Tick}:{gItem.Passed}:{gItem.Metric}={gItem.Actual}{gItem.Op}{gItem.Expected}",
+                        $"{cItem.Name}@{cItem.Tick}:{cItem.Passed}:{cItem.Metric}={cItem.Actual}{cItem.Op}{cItem.Expected}"));
+                }
+            }
+        }
         if (golden.Checkpoints.Count != cand.Checkpoints.Count)
             return FailPolicy(policy, golden, cand, new ParityFirstDivergence(policy, 0, "checkpoints.count", golden.Checkpoints.Count.ToString(CultureInfo.InvariantCulture), cand.Checkpoints.Count.ToString(CultureInfo.InvariantCulture)));
 
