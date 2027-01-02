@@ -1009,7 +1009,7 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
       }
 
       if (captureSameStateDiags && f == diagFrame) {
-        // Spec 0384 R7 / ADR 0411: read ww, ws, and surfel_gi from the exact same converged frame state.
+        // Spec 0385 R7 / ADR 0412: read ww, ws, and surfel_gi from the exact same converged frame state.
         pw.readOnlyDebugFreeze = true;
         auto readFrozenDebug = [&](WorldProbeDebugMode mode, std::vector<std::array<float, 4>>& outRgba) -> bool {
           prep.probeWorldDebugMode = mode;

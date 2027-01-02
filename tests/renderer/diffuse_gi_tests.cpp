@@ -1196,7 +1196,7 @@ TEST_CASE("Spec 0366 (Wave 20): Specular GI mid-roughness BOM-DDA schedule, SSR 
   CHECK(photoDist(eqRed, eqRed) == Catch::Approx(0.0f));
 }
 
-TEST_CASE("Spec 0384 R1-R4/R7: Exact BOM-DDA seam & origin, AO denominator, 3n shadow, spawn 256/256 & frozen readback",
+TEST_CASE("Spec 0385 R1-R4/R7: Exact BOM-DDA seam & origin, AO denominator, 3n shadow, spawn 256/256 & frozen readback",
           "[renderer][diffuse_gi][surfel]") {
   // R1/R3: CPU mirror of traceBomDdaBounded verifying exact un-shifted origin, tMaxLimit early-out, & boundary-cell check.
   struct BomGrid {

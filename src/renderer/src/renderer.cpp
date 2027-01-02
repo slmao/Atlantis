@@ -2406,7 +2406,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                        "Deferred SSGI and ProbeWorld GI are mutually exclusive");
     const auto& pw = *activeProbeWorldGi;
     if (pw.readOnlyDebugFreeze) {
-      // Spec 0384 R7 / ADR 0411: expose converged probe & surfel buffers read-only without running compute update passes.
+      // Spec 0385 R7 / ADR 0412: expose converged probe & surfel buffers read-only without running compute update passes.
       const auto currProbeRes = builder.declareResource("probe_world_slots_curr");
       pwCurrProbeRes = currProbeRes;
       const auto& sf = pw.surfel;

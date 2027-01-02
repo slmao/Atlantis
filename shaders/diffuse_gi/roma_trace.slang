@@ -11,7 +11,7 @@ struct RomaTraceHit {
     float tWorld;
     float confidence;
     int3 cell;            // (colX, colY, hitZ) for ROMA, or (vx, vy, vz) for BOM-DDA
-    bool originOccupied;  // Spec 0384 R1: true only when exact un-shifted origin (tEnter==0) lies in an occupied voxel
+    bool originOccupied;  // Spec 0385 R1: true only when exact un-shifted origin (tEnter==0) lies in an occupied voxel
 };
 
 RomaTraceHit traceRomaAxis(StructuredBuffer<uint> romaWords, RomaAxisGpu axis, uint axisIndex,
@@ -66,7 +66,7 @@ RomaTraceHit traceRomaAxis(StructuredBuffer<uint> romaWords, RomaAxisGpu axis, u
     return res;
 }
 
-// Spec 0265/0280/0384 R1/R3: 3D Amanatides-Woo BOM-DDA with exact origin cell test, tMaxLimit early-out, and seam check.
+// Spec 0265/0280/0385 R1/R3: 3D Amanatides-Woo BOM-DDA with exact origin cell test, tMaxLimit early-out, and seam check.
 RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
                                 uint n, uint wpc, float3 origin, float3 dir, uint maxSteps,
                                 float tMaxLimit = 1e30) {
@@ -304,7 +304,7 @@ float4 evaluateSurfaceCacheHit(WorldProbeParams params, RomaAxisGpu axis, RomaTr
                                      surfaceStatic, surfaceLitRadiance, false);
 }
 
-// Spec 0365/0384 R3: Bounded BOM-DDA segment visibility for analytic Area Lights with tLimit early-out (0=occluded, 1=visible).
+// Spec 0365/0385 R3: Bounded BOM-DDA segment visibility for analytic Area Lights with tLimit early-out (0=occluded, 1=visible).
 float traceAreaLightBomShadow(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
                               uint n, uint wpc, float3 origin, float3 targetPt, float voxelH, uint maxSteps) {
     float3 toTarget = targetPt - origin;

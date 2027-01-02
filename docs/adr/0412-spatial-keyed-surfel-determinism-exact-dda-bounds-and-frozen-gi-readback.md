@@ -1,9 +1,9 @@
-# ADR 0411: Spatial-Keyed Surfel Determinism, Exact BOM-DDA Bounds, and Frozen-State GI Readback
+# ADR 0412: Spatial-Keyed Surfel Determinism, Exact BOM-DDA Bounds, and Frozen-State GI Readback
 
 - **Status:** Accepted
 - **Date:** 2027-01-02
 - **Deciders:** Atlantis Owner
-- **Related Spec:** [Spec 0384](../specs/0384-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md)
+- **Related Spec:** [Spec 0385](../specs/0385-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md)
 
 ## Context
 

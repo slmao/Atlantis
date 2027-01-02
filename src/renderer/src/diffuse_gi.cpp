@@ -2087,7 +2087,7 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
 }
 
 void ProbeWorldGiResources::advanceFrame() noexcept {
-  if (readOnlyDebugFreeze) return;  // Spec 0384 R7: keep converged ping-pong and frame state intact while frozen.
+  if (readOnlyDebugFreeze) return;  // Spec 0385 R7: keep converged ping-pong and frame state intact while frozen.
   pendingNearUpload = {};
   if (dirtyAxisMask != 0U) {
     romaInitialized = true;

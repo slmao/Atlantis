@@ -391,7 +391,7 @@ std::vector<RomaAxisGpu> generateBoxProjectedRomaAxes(std::uint32_t resolution, 
               [](const AxisDir& a, const AxisDir& b) { return a.az < b.az; });
   }
   if (seedTwist != 0.0) {
-    // Spec 0384 R6 / ADR 0411: rotate azimuth after band sorting so 8-ray checkerboard parities stay invariant across seeds.
+    // Spec 0385 R6 / ADR 0412: rotate azimuth after band sorting so 8-ray checkerboard parities stay invariant across seeds.
     const double ct = std::cos(seedTwist);
     const double st = std::sin(seedTwist);
     for (AxisDir& d : dirs) {

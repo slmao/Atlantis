@@ -1267,5 +1267,5 @@ TEST_CASE("Spec 0382 R4: Fibonacci 16-axis ROMA lattice full-set and 8-ray check
     checkIsotropy(parity1, 33.0, 45.0);
   };
   checkSet(axes);
-  checkSet(axesAlt);  // Spec 0384 R6: non-default seed preserves both 8-ray checkerboard parities identically.
+  checkSet(axesAlt);  // Spec 0385 R6: non-default seed preserves both 8-ray checkerboard parities identically.
 }

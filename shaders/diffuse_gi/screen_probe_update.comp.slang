@@ -558,7 +558,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 currIrr = ddaIrr;
                 coverage = ddaCov;
             } else {
-                // Spec 0384 R5 (P1-6): zero-support supplement keeps valid ROMA estimate instead of overwriting black.
+                // Spec 0385 R5 (P1-6): zero-support supplement keeps valid ROMA estimate instead of overwriting black.
                 stickyCooldown = highVar ? 7u : (prevCd > 0u ? (prevCd - 1u) : 0u);
             }
         }
@@ -573,7 +573,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
         if (hasValidHist) {
             if (sp.temporalAndFilter.w < 0.0 && gRayOriginAndConf.w <= 0.01) {
-                // Spec 0384 R5 (P1-6): buried/unsafe origin freezes history and defers to WorldProbe (finalConf = 0).
+                // Spec 0385 R5 (P1-6): buried/unsafe origin freezes history and defers to WorldProbe (finalConf = 0).
                 finalIrr = histIrr;
                 meanLum = histLum.x;
                 meanLumSq = histLum.y;

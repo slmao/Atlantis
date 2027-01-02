@@ -22,7 +22,7 @@ groupshared SurfelGpu gSurfel;
 groupshared float4 gRayRadAndWeight[16];
 groupshared float3 gAxisW[16];             // ROMA axis directions for kTraceMaxSteps directional continuation
 groupshared float gRayTotalWeight[16];
-groupshared float gRayAoWeight[16];        // Spec 0384 R2: dedicated AO denominator weights (independent of energy sW)
+groupshared float gRayAoWeight[16];        // Spec 0385 R2: dedicated AO denominator weights (independent of energy sW)
 groupshared float4 gRayBentAndVis[16];     // xyz = dir * w * vis, w = w * vis (Spec 0342 / ADR 0376 D1)
 groupshared float4 gRomaIrrAndSuppFlag;    // rgb = ROMA currIrr, w = 1 if run world-seeded cosine BOM-DDA
 groupshared float4 gRomaBentAndAo;         // xyz = ROMA bentN, w = ROMA bentAo
@@ -34,7 +34,7 @@ groupshared float3 gNeeUnoccIrr[16];       // Exact horizon-clipped Stokes unocc
 groupshared float2 gNeeVisSample[16];      // Per-thread (weightedVis, weight) for lockstep reduction
 groupshared float3 gNeeIrr;                // Shadowed Pure GI Card NEE irradiance for this surfel
 
-// World-space stable R2 stratified 4x4 cosine hemisphere sampler keyed by (stableKey, frameIdx) (Spec 0384 R7).
+// World-space stable R2 stratified 4x4 cosine hemisphere sampler keyed by (stableKey, frameIdx) (Spec 0385 R7).
 float3 sampleSurfelCosineDir(float3 n, uint stratumIdx, uint stableKey, uint frameIdx) {
     float3 up = abs(n.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     float3 t = normalize(cross(up, n));
@@ -459,7 +459,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         }
         gRayRadAndWeight[tid] = float4(sRad, sW);
         gRayTotalWeight[tid] = obsW;
-        // Spec 0384 R2: track AO weight independently of energy sW; unresolved pastBound hits count openness only if hit.tWorld >= contactR.
+        // Spec 0385 R2: track AO weight independently of energy sW; unresolved pastBound hits count openness only if hit.tWorld >= contactR.
         float aoW = pastBound ? ((hit.tWorld >= contactR || hit.status == kTraceEscape) ? 1.0 : sW) : obsW;
         gRayAoWeight[tid] = aoW;
         gRayBentAndVis[tid] = (aoW > 1e-6) ? float4(cDir * (cVis * aoW), cVis * aoW) : float4(0.0);
@@ -568,7 +568,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         float neeLum = dot(neeIrr, float3(0.2126, 0.7152, 0.0722));
                         ddaRawIrrLum = (kRomaPi * ddaRawLumSum / ddaSumW) + neeLum;
 
-                        // Spec 0384 R2: normalize AO over dedicated ddaAoWeightSum so partial-weight energy hits never inflate AO.
+                        // Spec 0385 R2: normalize AO over dedicated ddaAoWeightSum so partial-weight energy hits never inflate AO.
                         float ddaAo = (ddaAoWeightSum > 1e-6) ? saturate(ddaVisSum / ddaAoWeightSum) : gRomaBentAndAo.w;
                         float ddaBentLen2 = dot(ddaBentSum, ddaBentSum);
                         float3 ddaBentN = (ddaBentLen2 > 1e-8) ? (ddaBentSum * rsqrt(ddaBentLen2)) : anchorN;

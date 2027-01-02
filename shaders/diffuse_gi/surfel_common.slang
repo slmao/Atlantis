@@ -251,7 +251,7 @@ uint updateSurfelSafeOriginConf(uint packed, float safeOriginConf) {
     return (packed & 0x00FFFFFFu) | (sc << 24u);
 }
 
-// Spec 0384 R7 / ADR 0411: deterministic spatial+normal key decoupling surfel RNG and rotation from atomic slot IDs.
+// Spec 0385 R7 / ADR 0412: deterministic spatial+normal key decoupling surfel RNG and rotation from atomic slot IDs.
 uint surfelStableKey(float3 pos, uint packedNormal) {
     int3 q = int3(round(pos * 100.0));  // 1 cm quantized world grid
     uint h = (asuint(q.x) * 73856093u) ^ (asuint(q.y) * 19349663u) ^ (asuint(q.z) * 83492791u) ^

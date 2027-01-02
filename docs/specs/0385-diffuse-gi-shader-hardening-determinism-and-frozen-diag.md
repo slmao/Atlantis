@@ -3,9 +3,9 @@
 - **Status:** Approved
 - **Author:** AI Agent (Antigravity)
 - **Created:** 2027-01-02
-- **Approved:** 2027-01-02 (joint human sign-off on Spec 0384 + Plan 0384 + ADR 0411)
-- **Related Plan(s):** [Plan 0384](../plans/0384-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md)
-- **Related ADR(s):** [ADR 0411](../adr/0411-spatial-keyed-surfel-determinism-exact-dda-bounds-and-frozen-gi-readback.md) (amends [ADR 0407](../adr/0407-directional-roma-far-field-continuation-for-bounded-cosine-dda.md) and [ADR 0410](../adr/0410-deterministic-fibonacci-roma-axes-and-buried-origin-deferral.md))
+- **Approved:** 2027-01-02 (joint human sign-off on Spec 0385 + Plan 0385 + ADR 0412)
+- **Related Plan(s):** [Plan 0385](../plans/0385-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md)
+- **Related ADR(s):** [ADR 0412](../adr/0412-spatial-keyed-surfel-determinism-exact-dda-bounds-and-frozen-gi-readback.md) (amends [ADR 0407](../adr/0407-directional-roma-far-field-continuation-for-bounded-cosine-dda.md) and [ADR 0410](../adr/0410-deterministic-fibonacci-roma-axes-and-buried-origin-deferral.md))
 
 ## Summary
 
@@ -95,7 +95,7 @@ Independent audit (`579e0a9f`) and follow-up diagnostics verified eight concrete
 
 ## Architectural Impact
 
-Yes — updates the BOM-DDA trace boundary/origin contract, Surfel spatial-keyed determinism contract, `ProbeWorldGiResources` read-only frozen-debug contract, and sort-then-twist ROMA axis seed invariance (amending ADR 0407 and ADR 0410). Recorded in [ADR 0411](../adr/0411-spatial-keyed-surfel-determinism-exact-dda-bounds-and-frozen-gi-readback.md). No module boundary, C ABI, buffer layout, or third-party dependency changes.
+Yes — updates the BOM-DDA trace boundary/origin contract, Surfel spatial-keyed determinism contract, `ProbeWorldGiResources` read-only frozen-debug contract, and sort-then-twist ROMA axis seed invariance (amending ADR 0407 and ADR 0410). Recorded in [ADR 0412](../adr/0412-spatial-keyed-surfel-determinism-exact-dda-bounds-and-frozen-gi-readback.md). No module boundary, C ABI, buffer layout, or third-party dependency changes.
 
 ## Alternatives Considered
 

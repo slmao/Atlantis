@@ -1,13 +1,13 @@
 # Plan: Diffuse GI Shader Hardening, Spatial-Keyed Surfel Determinism, and Frozen-State Diagnostics
 
-- **Spec:** [Spec 0384](../specs/0384-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md)
+- **Spec:** [Spec 0385](../specs/0385-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md)
 - **Status:** Approved
 - **Author:** AI Agent (Antigravity)
 - **Joint Human Review:** Approved (2027-01-02)
 
 ## Objective
 
-Implement Spec 0384 / ADR 0411 to close all remaining Wave 22 audit production shader, ROMA axis, and S-ADAPT determinism/replay findings (`P0-4`, `P1-2`–`P1-6`, `P2-2`, `P2-6`, `P3-1`).
+Implement Spec 0385 / ADR 0412 to close all remaining Wave 22 audit production shader, ROMA axis, and S-ADAPT determinism/replay findings (`P0-4`, `P1-2`–`P1-6`, `P2-2`, `P2-6`, `P3-1`).
 
 ## Milestones / Task Breakdown
 
@@ -29,7 +29,7 @@ Implement Spec 0384 / ADR 0411 to close all remaining Wave 22 audit production s
    - Update `tests/runtime/gi_reference/capture_scene.cpp` to capture `gi`, `ww`, `ws`, and `surfel_gi` from the same converged `SceneRenderView` (`"diagnostics_replay": "same_state_frozen"`).
 6. **Tests & docs (`R7`):**
    - Add R1–R4 model/contract unit tests in `tests/renderer/diffuse_gi_tests.cpp`.
-   - Update `docs/architecture/gi_reference_known_limitations.md` (document `320×240` KL-1 expectation vs Spec 0377 `+25%` note and `80×60` P2-6 curvature note) and register Spec 0384 in `docs/specs/README.md`.
+   - Update `docs/architecture/gi_reference_known_limitations.md` (document `320×240` KL-1 expectation vs Spec 0377 `+25%` note and `80×60` P2-6 curvature note) and register Spec 0385 in `docs/specs/README.md`.
 7. **Build & full verification:**
    - Rebuild shaders + Release binaries; run unit tests, Fatal VVL + Sync GPU `[diffuse_gi]` (including 5× `[diffuse_gi][surfel]`), `run_gi_regression.py --mode headless`, `gi_reference/run.py --profile smoke` & `--profile full`, and 5-run multi-process repeatability check on `pbr_material_demo` (`80×60` and `320×240`).
 
@@ -50,9 +50,9 @@ Implement Spec 0384 / ADR 0411 to close all remaining Wave 22 audit production s
 - `tests/runtime/diffuse_gi_voxelizer_tests.cpp`
 - `tests/renderer/diffuse_gi_tests.cpp`
 - `docs/architecture/gi_reference_known_limitations.md`
-- `docs/specs/0384-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md`
-- `docs/plans/0384-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md`
-- `docs/adr/0411-spatial-keyed-surfel-determinism-exact-dda-bounds-and-frozen-gi-readback.md`
+- `docs/specs/0385-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md`
+- `docs/plans/0385-diffuse-gi-shader-hardening-determinism-and-frozen-diag.md`
+- `docs/adr/0412-spatial-keyed-surfel-determinism-exact-dda-bounds-and-frozen-gi-readback.md`
 - `docs/specs/README.md`
 
 ## Sequencing & Dependencies
