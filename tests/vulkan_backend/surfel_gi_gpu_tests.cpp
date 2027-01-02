@@ -4247,8 +4247,6 @@ TEST_CASE("Spec 0393 C23: Multi-area-light hardware GPU timing sweep", "[.c23_ti
   Pipeline* outPipePtr = outPipe.get();
   pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
 
-  constexpr Extent2D kExt{1920, 1080};
-  const double aspect = double(kExt.width) / double(kExt.height);
   auto whiteTex = uploadSolid2d(gpu, {255, 255, 255, 255});
   auto blackTex = uploadSolid2d(gpu, {0, 0, 0, 255});
   auto matSampler = gpu.createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
@@ -4279,14 +4277,9 @@ TEST_CASE("Spec 0393 C23: Multi-area-light hardware GPU timing sweep", "[.c23_ti
       {.mesh = &rightMesh, .material = &neutralMat, .objectToWorld = idMat},
   };
   auto camBuf = gpu.createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
-  auto offscreen = gpu.createOffscreenTarget({.extent = kExt, .format = Format::Rgba8Unorm});
-  REQUIRE((camBuf.isOk() && offscreen.isOk()));
+  REQUIRE(camBuf.isOk());
   const CornellCamera camFront{{0.0, 0.0, 3.6}, {0.0, -0.1, -2.0}, {0, 1, 0}, 1.04719755};
-  writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), camFront, aspect, LightSetup{});
   const auto viewM = camFront.viewMatrix();
-  const auto projM = camFront.projectionMatrix(aspect);
-  const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, camFront.eye),
-                                 {float(camFront.eye.x), float(camFront.eye.y), float(camFront.eye.z)}};
 
   const std::array<RoomBox, 6> cubicSlabs{{
       {.bmin = {-3.0f, -2.0f, -3.0f}, .bmax = {3.0f, -2.0f, 3.0f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
