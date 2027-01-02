@@ -135,12 +135,12 @@ def is_nonempty_str(v: Any) -> bool:
     return isinstance(v, str) and len(v.strip()) > 0
 
 
-# Approved committed baseline snapshots verified by canonical LF SHA-256 (Spec 0387/0389 R2).
+# Approved committed baseline snapshots verified by canonical LF SHA-256 (Spec 0387/0389 R2, refreshed Spec 0395).
 APPROVED_BASELINES: dict[str, dict[str, Any]] = {
     "amd-radeon-rx-7900-xt-win-x64-release.json": {
-        "sha256_lf": "8873777e7e019f326b5c64da6a3911c498ae342890c7c63a888a7829a3b242fe",
-        "bytes_lf": 208227,
-        "revision": "6a339126",
+        "sha256_lf": "b2fb90aacf5c9b707a713ce634154cdd4c26b049f189dee1dd92962420835e0a",
+        "bytes_lf": 208298,
+        "revision": "85391916",
         "gpu_name": "AMD Radeon RX 7900 XT",
         "driver_info": "2.0.424 (0x008001a8)",
         "platform": "win-x64",
