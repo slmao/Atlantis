@@ -444,6 +444,102 @@ def test_b4_infra_separation_and_m4_a1_blocked(tmp: pathlib.Path) -> None:
     print("[PASS] test_b4_infra_separation_and_m4_a1_blocked")
 
 
+def test_a1_apk_closure_and_raw_artifact_recompute(tmp: pathlib.Path) -> None:
+    """Verify Spec 0388 R3/R4: APK ZIP closure, A1 raw-artifact recompute, <30m INCONCLUSIVE, VVL-unconfirmed FAIL & holdout guard."""
+    import zipfile
+
+    cfg = run_p3_campaign.load_p3_config(REPO_ROOT / "benchmarks" / "prototype_bridge" / "p3_config.json")
+
+    # 1. APK ZIP closure check (pass vs forbidden entry vs missing runtimeData).
+    apk_ok = tmp / "n1_ok.apk"
+    req_entries = [
+        "lib/arm64-v8a/libatlantis_runtime_capi.so",
+        "assets/atlantis/package_manifest.json",
+        "assets/atlantis/gameplay/optimization/optimization_state.json",
+    ]
+    with zipfile.ZipFile(apk_ok, "w") as zf:
+        for e in req_entries:
+            zf.writestr(e, b"ok")
+    c_ok = run_p3_campaign.check_apk_closure(apk_ok, cfg["forbiddenPackageEntries"], req_entries)
+    assert c_ok["ok"] and c_ok["totalBytes"] > 0
+
+    apk_bad = tmp / "n1_bad.apk"
+    with zipfile.ZipFile(apk_bad, "w") as zf:
+        zf.writestr(req_entries[0], b"ok")
+        zf.writestr("assets/atlantis/Atlantis.PrototypeBridge.dll", b"forbidden")
+    c_bad = run_p3_campaign.check_apk_closure(apk_bad, cfg["forbiddenPackageEntries"], req_entries)
+    assert not c_bad["ok"] and len(c_bad["forbiddenHits"]) == 1 and len(c_bad["missing"]) == 2
+
+    # 2. A1-only run dir raw-artifact recompute (PASS at 30 min, INCOMPARABLE migration without browser JSON).
+    a1_run = tmp / "run_a1_only"
+    a1_base = a1_run / "a1"
+    for sub in ("packages", "parity", "visual/hr_play", "visual/hr_1k", "perf/hr_play", "perf/hr_1k", "perf/launch", "perf/soak"):
+        (a1_base / sub).mkdir(parents=True, exist_ok=True)
+    (a1_run / "optimizer").mkdir(parents=True, exist_ok=True)
+    (a1_run / "optimizer" / "verify.json").write_text(json.dumps({"ok": True, "data": {"o1EnabledInN1": True}}), encoding="utf-8")
+    (a1_run / "w1_probe.json").write_text(json.dumps({"blockedReason": "W1 skipped (--a1-only)."}), encoding="utf-8")
+    (a1_base / "packages" / "closure.json").write_text(json.dumps({"n0": {"ok": True, "totalBytes": 26_000_000}, "n1": {"ok": True, "totalBytes": 26_010_000}}), encoding="utf-8")
+    (a1_base / "parity" / "vvl_summary.json").write_text(json.dumps({"vvlErrors": 0, "vvlLoadedConfirmed": True, "goldenHrPlaySweepDigest": "abc"}), encoding="utf-8")
+    for fn in ("hr_play_n0.trace.json", "hr_play_n1.trace.json", "hr_1k_n0.trace.json", "hr_1k_n1.trace.json", "holdout_n0.trace.json", "holdout_n1.trace.json"):
+        (a1_base / "parity" / fn).write_text(json.dumps({"finalDigest": "abc", "tickDigests": ["t1", "t2"]}), encoding="utf-8")
+    (a1_base / "parity" / "hr_1k_n1.workload.json").write_text(
+        json.dumps({"schema": "atlantis.workload_telemetry/1", "gpuTelemetryAvailable": True, "windowTicksChecked": 600, "minLogicalActive301To900": 1000, "minSceneBound301To900": 1000, "minSubmittedActors301To900": 1000}),
+        encoding="utf-8",
+    )
+    vis_ok_doc = {"ok": True, "comparedFrames": 12, "frames": [{"tick": i, "ok": True} for i in range(12)]}
+    (a1_base / "visual" / "hr_play" / "visual_parity_report.json").write_text(json.dumps(vis_ok_doc), encoding="utf-8")
+    (a1_base / "visual" / "hr_1k" / "visual_parity_report.json").write_text(json.dumps(vis_ok_doc), encoding="utf-8")
+    groups_play = [{"arms": {"N0": {"frameP95Ms": 6.0, "frameP99Ms": 9.0, "peakWorkingSetBytes": 220_000_000, "gameplayStepP50Ms": 4.0, "useOptimizedKernel": False}, "N1": {"frameP95Ms": 5.8, "frameP99Ms": 8.8, "peakWorkingSetBytes": 220_000_000, "gameplayStepP50Ms": 2.4, "useOptimizedKernel": True}}} for _ in range(5)]
+    groups_1k = [{"arms": {"N0": {"frameP95Ms": 11.0, "frameP99Ms": 16.0, "peakWorkingSetBytes": 240_000_000, "gameplayStepP50Ms": 32.0, "useOptimizedKernel": False}, "N1": {"frameP95Ms": 10.5, "frameP99Ms": 15.5, "peakWorkingSetBytes": 241_000_000, "gameplayStepP50Ms": 18.0, "useOptimizedKernel": True}}} for _ in range(5)]
+    (a1_base / "perf" / "hr_play" / "summary.json").write_text(json.dumps({"n1GroupFrameP95Ms": [5.8] * 5, "n1GroupFrameP99Ms": [8.8] * 5, "groups": groups_play}), encoding="utf-8")
+    (a1_base / "perf" / "hr_1k" / "summary.json").write_text(json.dumps({"n1GroupFrameP95Ms": [10.5] * 5, "n1GroupFrameP99Ms": [15.5] * 5, "groups": groups_1k}), encoding="utf-8")
+    launch_doc = run_p3_campaign.evaluate_launch_drift([312.0] * 5, [316.0] * 5, [32.0] * 5, [32.0] * 5, 5.0, 5)
+    (a1_base / "perf" / "launch" / "launch_summary.json").write_text(json.dumps(launch_doc), encoding="utf-8")
+    soak_samples = [
+        {"cycle": i + 1, "elapsedSec": float((i + 1) * 300), "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 10.6, "frameP99Ms": 15.8, "peakWorkingSetBytes": 240_000_000}
+        for i in range(6)
+    ]
+    (a1_base / "perf" / "soak" / "resident_soak_raw.json").write_text(json.dumps({"durationSeconds": 1800.0, "samples": soak_samples}), encoding="utf-8")
+
+    # Compute expected saved verdicts and verify recompute matchesSaved == True.
+    w1_saved = run_p3_campaign.evaluate_device_verdicts("W1", cfg, {"blockedReason": "W1 skipped (--a1-only)."})
+    a1_rebuilt = run_p3_campaign._recompute_device_from_dir("A1", a1_base, cfg, {"ok": True, "data": {"o1EnabledInN1": True}})
+    assert a1_rebuilt["native_deliverable"]["status"] == "PASS", a1_rebuilt
+    assert a1_rebuilt["auto_opt_effective"]["status"] == "PASS", a1_rebuilt
+    assert a1_rebuilt["migration_gain_established"]["status"] == "INCOMPARABLE", a1_rebuilt
+    (a1_run / "verdict.json").write_text(json.dumps({"runId": "a1_test", "devices": {"W1": w1_saved, "A1": a1_rebuilt}}), encoding="utf-8")
+
+    rec = run_p3_campaign.recompute_verdicts_from_run_dir(a1_run, cfg)
+    assert rec["matchesSaved"] and rec["devices"]["W1"]["native_deliverable"]["status"] == "BLOCKED"
+    assert rec["devices"]["A1"]["apkBuildStatus"] == "Build PASS"
+    assert rec["devices"]["A1"]["native_deliverable"]["status"] == "PASS"
+
+    # 3. < 30 min soak MUST downgrade A1 native_deliverable to INCONCLUSIVE.
+    (a1_base / "perf" / "soak" / "resident_soak_raw.json").write_text(json.dumps({"durationSeconds": 120.0, "samples": soak_samples[:2]}), encoding="utf-8")
+    rec_short = run_p3_campaign.recompute_verdicts_from_run_dir(a1_run, cfg)
+    assert rec_short["devices"]["A1"]["native_deliverable"]["status"] == "INCONCLUSIVE"
+    assert not rec_short["matchesSaved"]
+
+    # 4. VVL unconfirmed MUST FAIL A1 native_deliverable.
+    (a1_base / "perf" / "soak" / "resident_soak_raw.json").write_text(json.dumps({"durationSeconds": 1800.0, "samples": soak_samples}), encoding="utf-8")
+    (a1_base / "parity" / "vvl_summary.json").write_text(json.dumps({"vvlErrors": 0, "vvlLoadedConfirmed": False, "goldenHrPlaySweepDigest": "abc"}), encoding="utf-8")
+    rec_vvl = run_p3_campaign.recompute_verdicts_from_run_dir(a1_run, cfg)
+    assert rec_vvl["devices"]["A1"]["native_deliverable"]["status"] == "FAIL"
+
+    # 5. Deleting raw holdout trace MUST fail closed on A1 recompute.
+    (a1_base / "parity" / "holdout_n1.trace.json").unlink()
+    threw = False
+    try:
+        run_p3_campaign.recompute_verdicts_from_run_dir(a1_run, cfg)
+    except FileNotFoundError:
+        threw = True
+    assert threw, "Deleting A1 holdout_n1.trace.json must fail closed"
+
+    # 6. Parse am start -W TotalTime helper check.
+    assert run_p3_campaign._parse_am_start_total_time_ms("Status: ok\nTotalTime: 318\nWaitTime: 325\n") == 318.0
+    print("[PASS] test_a1_apk_closure_and_raw_artifact_recompute")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="atl_p3_test_") as td:
         tmp = pathlib.Path(td)
@@ -451,6 +547,7 @@ def main() -> int:
         test_paired_launch_soak_and_closure(tmp)
         test_three_verdict_separation_and_recompute(tmp)
         test_b4_infra_separation_and_m4_a1_blocked(tmp)
+        test_a1_apk_closure_and_raw_artifact_recompute(tmp)
     print("[PASS] All BR-P3 harness self-tests succeeded.")
     return 0
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -134,6 +135,140 @@ public sealed class HarborRushModule : IGameModule
         map.BindAction("restart", KeyCode.R);
         map.BindTouchAction("restart", 0.93f, 0.0f, 1.0f, 0.12f);
         return map;
+    }
+
+    // Standard reflection factory consumed by AtlantisGameActivity for Intent-driven runs (Spec 0388 R2).
+    public static IGameModule CreateFromLaunchArgs(string dataRoot, IReadOnlyDictionary<string, string> args)
+    {
+        string policy = args.TryGetValue("policy", out string? p) && !string.IsNullOrWhiteSpace(p)
+            ? p
+            : (OperatingSystem.IsAndroid() ? "Interactive" : "BarrageNorth");
+        string? workload = args.TryGetValue("workload", out string? wl) && !string.IsNullOrWhiteSpace(wl) ? wl : null;
+        string? schedule = args.TryGetValue("schedule", out string? sc) && !string.IsNullOrWhiteSpace(sc) ? sc : null;
+        if (string.IsNullOrWhiteSpace(schedule) && !string.IsNullOrWhiteSpace(workload))
+        {
+            string candidate = Path.Combine(dataRoot, "gameplay", "schedules", $"{workload}.schedule.json");
+            if (!File.Exists(candidate))
+                throw new FileNotFoundException($"Workload schedule not found: '{candidate}'.", candidate);
+            schedule = candidate;
+        }
+        string? inputStream = args.TryGetValue("inputStream", out string? inp) && !string.IsNullOrWhiteSpace(inp) ? inp : null;
+        string? traceOut = args.TryGetValue("traceOut", out string? tr) && !string.IsNullOrWhiteSpace(tr) ? tr : null;
+        string? workloadReport = args.TryGetValue("workloadReport", out string? wr) && !string.IsNullOrWhiteSpace(wr) ? wr : null;
+        string? soakReport = args.TryGetValue("soakReport", out string? sr) && !string.IsNullOrWhiteSpace(sr) ? sr : null;
+        string execSource = args.TryGetValue("executionSource", out string? es) && !string.IsNullOrWhiteSpace(es)
+            ? es
+            : (OperatingSystem.IsAndroid() ? "android_activity" : "gamehost_windowed");
+        bool exitOnComplete = args.TryGetValue("exitOnComplete", out string? eoc) &&
+            (string.Equals(eoc, "true", StringComparison.OrdinalIgnoreCase) || string.Equals(eoc, "1", StringComparison.Ordinal));
+        int vpW = args.TryGetValue("viewportWidth", out string? vwStr) && int.TryParse(vwStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int vw) && vw > 0 ? vw : 1280;
+        int vpH = args.TryGetValue("viewportHeight", out string? vhStr) && int.TryParse(vhStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int vh) && vh > 0 ? vh : 720;
+        int soakCycles = args.TryGetValue("soakCycles", out string? scStr) && int.TryParse(scStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int scv) && scv > 0 ? scv : 0;
+        double soakSeconds = args.TryGetValue("soakSeconds", out string? ssStr) && double.TryParse(ssStr, NumberStyles.Float, CultureInfo.InvariantCulture, out double ssv) && double.IsFinite(ssv) && ssv > 0.0 ? ssv : 0.0;
+
+        Dictionary<ulong, string>? captures = null;
+        if (args.TryGetValue("captures", out string? capJson) && !string.IsNullOrWhiteSpace(capJson))
+        {
+            using JsonDocument doc = JsonDocument.Parse(capJson);
+            captures = new Dictionary<ulong, string>();
+            foreach (JsonProperty kv in doc.RootElement.EnumerateObject())
+            {
+                if (ulong.TryParse(kv.Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong tick) &&
+                    kv.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(kv.Value.GetString()))
+                {
+                    captures[tick] = kv.Value.GetString()!;
+                }
+            }
+        }
+
+        return new HarborRushModule(
+            dataRoot, policy, traceOut, HarborRushSimulation.DefaultSeed, execSource, exitOnComplete, captures,
+            schedule, inputStream, workloadReport, workload, vpW, vpH, soakCycles, soakSeconds, soakReport);
+    }
+
+    // Standard reflection utility hook running in-APK real-kernel ARM64 O1 timing against packaged optimization_state.json (Spec 0388 R2).
+    public static int RunLaunchUtility(string dataRoot, IReadOnlyDictionary<string, string> args)
+    {
+        string mode = args.TryGetValue("mode", out string? m) ? m : string.Empty;
+        if (!string.Equals(mode, "o1_bench", StringComparison.Ordinal))
+            throw new InvalidOperationException($"Unsupported launch utility mode '{mode}'.");
+        if (!args.TryGetValue("o1BenchOut", out string? outPath) || string.IsNullOrWhiteSpace(outPath))
+            throw new ArgumentException("Missing required 'o1BenchOut' path for o1_bench mode.");
+
+        string policy = args.TryGetValue("policy", out string? p) && !string.IsNullOrWhiteSpace(p) ? p : "SweepAlt";
+        string workload = args.TryGetValue("workload", out string? wl) && !string.IsNullOrWhiteSpace(wl) ? wl : "hr_1k";
+        string? schedule = args.TryGetValue("schedule", out string? sc) && !string.IsNullOrWhiteSpace(sc) ? sc : null;
+        if (string.IsNullOrWhiteSpace(schedule))
+        {
+            string candidate = Path.Combine(dataRoot, "gameplay", "schedules", $"{workload}.schedule.json");
+            if (!File.Exists(candidate))
+                throw new FileNotFoundException($"Workload schedule not found: '{candidate}'.", candidate);
+            schedule = candidate;
+        }
+        int warmup = args.TryGetValue("o1Warmup", out string? wStr) && int.TryParse(wStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int wv) && wv >= 0 ? wv : 3;
+        int runs = args.TryGetValue("o1Runs", out string? rStr) && int.TryParse(rStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rv) && rv > 0 ? rv : 9;
+
+        bool o1StateInProject = BehaviorIrEngine.ReadO1OptimizedKernelFromProject(dataRoot, defaultValue: false);
+        BehaviorIrEngine eng = HarborRushSimulation.CreateEngine(
+            dataRoot, policy, interactiveMode: false, scheduleOverridePath: schedule,
+            recordTickDigests: false, useOptimizedKernel: null);
+        ulong totalTicks = eng.Document.TotalTicks;
+
+        for (int w = 0; w < warmup; ++w)
+        {
+            eng.Reset();
+            for (ulong t = 1UL; t <= totalTicks; ++t) eng.StepTick();
+        }
+
+        double[] samples = new double[runs];
+        double sumMs = 0.0;
+        long allocMin = long.MaxValue, allocMax = 0L;
+        for (int r = 0; r < runs; ++r)
+        {
+            eng.Reset();
+            long a0 = GC.GetAllocatedBytesForCurrentThread();
+            long ts0 = Stopwatch.GetTimestamp();
+            for (ulong t = 1UL; t <= totalTicks; ++t) eng.StepTick();
+            long ts1 = Stopwatch.GetTimestamp();
+            long alloc = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - a0);
+            double ms = (ts1 - ts0) * 1000.0 / Stopwatch.Frequency;
+            samples[r] = Math.Round(ms, 4);
+            sumMs += ms;
+            if (alloc < allocMin) allocMin = alloc;
+            if (alloc > allocMax) allocMax = alloc;
+        }
+        double[] sorted = (double[])samples.Clone();
+        Array.Sort(sorted);
+        double p50 = sorted[sorted.Length / 2];
+        double p95 = sorted[(int)Math.Min(sorted.Length - 1, Math.Ceiling(sorted.Length * 0.95) - 1)];
+
+        var report = new
+        {
+            schema = "atlantis.o1_bench_report/1",
+            prototypeName = HarborRushSimulation.PrototypeName,
+            policy,
+            workload,
+            o1Enabled = eng.UsesOptimizedKernel,
+            o1StateInProject,
+            digestRecorded = false,
+            warmup,
+            runs,
+            totalTicks,
+            samplesMs = samples,
+            gameplayStepP50Ms = Math.Round(p50, 4),
+            gameplayStepP95Ms = Math.Round(p95, 4),
+            gameplayStepMeanMs = Math.Round(sumMs / runs, 4),
+            minAllocBytes = allocMin == long.MaxValue ? 0L : allocMin,
+            maxAllocBytes = allocMax,
+            score = eng.Variables.TryGetValue("score", out long scVal) ? scVal : 0L,
+            processId = Environment.ProcessId,
+        };
+        string full = Path.GetFullPath(outPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        string tmp = full + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+        File.Move(tmp, full, overwrite: true);
+        return GameHost.ExitOk;
     }
 
     public void EnqueueAction(string actionId)
@@ -407,6 +542,9 @@ public sealed class HarborRushModule : IGameModule
             peakWorkingSet = proc.PeakWorkingSet64;
         }
         catch { }
+        if (workingSet <= 0L) workingSet = ReadProcStatusBytes("VmRSS:");
+        if (peakWorkingSet <= 0L) peakWorkingSet = ReadProcStatusBytes("VmHWM:");
+        if (peakWorkingSet <= 0L) peakWorkingSet = workingSet;
         int gc0 = Math.Max(0, GC.CollectionCount(0) - _cycleGc0Start);
         int gc1 = Math.Max(0, GC.CollectionCount(1) - _cycleGc1Start);
         int gc2 = Math.Max(0, GC.CollectionCount(2) - _cycleGc2Start);
@@ -458,6 +596,26 @@ public sealed class HarborRushModule : IGameModule
         string full = Path.GetFullPath(_soakReportPath);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         File.WriteAllText(full, JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+    }
+
+    private static long ReadProcStatusBytes(string fieldPrefix)
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists("/proc/self/status")) return 0L;
+        try
+        {
+            foreach (string line in File.ReadLines("/proc/self/status"))
+            {
+                if (!line.StartsWith(fieldPrefix, StringComparison.Ordinal)) continue;
+                ReadOnlySpan<char> rest = line.AsSpan(fieldPrefix.Length).Trim();
+                int end = 0;
+                while (end < rest.Length && char.IsDigit(rest[end])) end++;
+                if (end > 0 && long.TryParse(rest.Slice(0, end), NumberStyles.Integer, CultureInfo.InvariantCulture, out long kib) && kib > 0L)
+                    return kib * 1024L;
+                break;
+            }
+        }
+        catch { }
+        return 0L;
     }
 
     private void ResetLiveRun(IGameContext? context)

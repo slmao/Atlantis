@@ -374,7 +374,7 @@ public static class GameHost
                     }
                 }
 
-                if (hostPaused || (!isSurfaceReady && replayReader is null))
+                if (hostPaused || (!isSurfaceReady && !options.Headless && replayReader is null))
                 {
                     try
                     {
@@ -533,14 +533,7 @@ public static class GameHost
         finally
         {
             double ticksToMs = 1000.0 / Stopwatch.Frequency;
-            long peakWorkingSetBytes = 0;
-            try
-            {
-                using Process proc = Process.GetCurrentProcess();
-                proc.Refresh();
-                peakWorkingSetBytes = proc.PeakWorkingSet64;
-            }
-            catch { }
+            long peakWorkingSetBytes = ReadPeakWorkingSetBytes();
             string activeModeLabel = lastRenderStats.ActivePresentMode switch
             {
                 PresentMode.Mailbox => "mailbox",
@@ -661,6 +654,45 @@ public static class GameHost
         }
 
         return exitCode;
+    }
+
+    // Reads PeakWorkingSet64 on Windows and falls back to /proc/self/status VmHWM/WorkingSet64 on Linux/Android (Spec 0388 R1).
+    internal static long ReadPeakWorkingSetBytes()
+    {
+        try
+        {
+            using Process proc = Process.GetCurrentProcess();
+            proc.Refresh();
+            if (proc.PeakWorkingSet64 > 0L)
+                return proc.PeakWorkingSet64;
+            long vmHwm = ReadProcSelfStatusBytes("VmHWM:");
+            if (vmHwm > 0L)
+                return vmHwm;
+            if (proc.WorkingSet64 > 0L)
+                return proc.WorkingSet64;
+            return ReadProcSelfStatusBytes("VmRSS:");
+        }
+        catch
+        {
+            return 0L;
+        }
+    }
+
+    private static long ReadProcSelfStatusBytes(string fieldPrefix)
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists("/proc/self/status"))
+            return 0L;
+        foreach (string line in File.ReadLines("/proc/self/status"))
+        {
+            if (!line.StartsWith(fieldPrefix, StringComparison.Ordinal)) continue;
+            ReadOnlySpan<char> rest = line.AsSpan(fieldPrefix.Length).Trim();
+            int end = 0;
+            while (end < rest.Length && char.IsDigit(rest[end])) end++;
+            if (end > 0 && long.TryParse(rest.Slice(0, end), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long kib) && kib > 0L)
+                return kib * 1024L;
+            break;
+        }
+        return 0L;
     }
 
     private static void RunFixedTickPhase(

@@ -21,7 +21,7 @@ using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free, Node-free verification suite PB-01..PB-65 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380 / 0384.
+// Deterministic GPU-free, Node-free verification suite PB-01..PB-68 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380 / 0384 / 0388.
 public static class Program
 {
     private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
@@ -124,7 +124,11 @@ public static class Program
             TestPb64Hr1kZeroHullOverlapGeometryAndHonestOfflineTelemetry(harborProtoDir, harborNativeDir);
             TestPb65HarborRushFullAuditHardeningEndToEnd(harborProtoDir, harborNativeDir, tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-65) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            TestPb66AndroidLaunchConfigParsingAndPathContainment(tmpRoot);
+            TestPb67V2ReflectionLaunchFactoryAndInApkO1Bench(harborNativeDir, tmpRoot);
+            TestPb68AndroidZeroExtraDefaultAndHeadlessHostOptions(tmpRoot);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-68) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -2628,6 +2632,207 @@ public static class Program
             $"PB-65 Select/Verify matrix incomplete: retained={sel.Data?.RetainedBaselineN0} pol={ver?.VerifiedPolicies} wl={ver?.VerifiedWorkloads} in={ver?.VerifiedInputStreams} o1={ver?.O1EnabledInN0}->{ver?.O1EnabledInN1} alloc={ver?.O1SteadyStateAllocBytes}");
 
         Pass($"PB-65 full hardened N0->N1 matrix verified (4 policies, 3 workloads, 2 inputStreams, O1 false->true +{ver!.O1SpeedupPct:F1}%, 0 B alloc)");
+    }
+
+    // PB-66 (Spec 0388 R1 / ADR 0414 D1): AndroidLaunchConfig JSON/extra parsing, override precedence & strict app-scoped path containment.
+    private static void TestPb66AndroidLaunchConfigParsingAndPathContainment(string tmpRoot)
+    {
+        string filesDir = Path.Combine(tmpRoot, "pb66_app", "files");
+        string extDir = Path.Combine(tmpRoot, "pb66_ext", "files");
+        string siblingEvil = Path.Combine(tmpRoot, "pb66_ext", "files_evil");
+        Directory.CreateDirectory(filesDir);
+        Directory.CreateDirectory(extDir);
+        Directory.CreateDirectory(siblingEvil);
+
+        string cfgJsonPath = Path.Combine(extDir, "p3_run", "launch.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(cfgJsonPath)!);
+        File.WriteAllText(cfgJsonPath, """
+{
+  "mode": "host",
+  "policy": "SweepAlt",
+  "workload": "hr_1k",
+  "headless": true,
+  "width": 1280,
+  "height": 720,
+  "exitOnComplete": true,
+  "traceOut": "p3_run/out.trace.json",
+  "workloadReport": "p3_run/wl.json",
+  "timingJson": "p3_run/timing.json",
+  "doneMarker": "p3_run/done.json",
+  "captures": {
+    "1": "p3_run/cap_0001.png",
+    "1800": "p3_run/cap_1800.png"
+  }
+}
+""", new UTF8Encoding(false));
+
+        var extras = new Dictionary<string, string?>
+        {
+            [AndroidLaunchConfig.ExtraConfigJson] = "p3_run/launch.json",
+            [AndroidLaunchConfig.ExtraPolicy] = "BarrageNorth", // individual extra overrides JSON
+            [AndroidLaunchConfig.ExtraCaptures] = "600=p3_run/cap_0600.png",
+        };
+        AndroidLaunchConfig cfg = AndroidLaunchConfig.Parse(extras, filesDir, extDir);
+        Check(cfg.IsAutomated && cfg.HasModuleOverrides && cfg.Mode == "host", "PB-66 parsed config must mark IsAutomated/HasModuleOverrides");
+        Check(cfg.Policy == "BarrageNorth" && cfg.Workload == "hr_1k" && cfg.Headless == true && cfg.Width == 1280u && cfg.Height == 720u,
+            $"PB-66 precedence mismatch: policy={cfg.Policy} wl={cfg.Workload} headless={cfg.Headless} size={cfg.Width}x{cfg.Height}");
+        Check(cfg.Captures.Count == 3 && cfg.Captures.ContainsKey(1UL) && cfg.Captures.ContainsKey(600UL) && cfg.Captures.ContainsKey(1800UL),
+            $"PB-66 expected 3 captures, got {cfg.Captures.Count}");
+        Check(cfg.TraceOutPath!.StartsWith(Path.GetFullPath(extDir), StringComparison.OrdinalIgnoreCase),
+            "PB-66 relative output must resolve inside externalFilesDir");
+
+        IReadOnlyDictionary<string, string> modArgs = cfg.BuildModuleArgs();
+        Check(modArgs["executionSource"] == "android_headless", $"PB-66 expected non-spoofable android_headless, got {modArgs["executionSource"]}");
+
+        // Negative containment checks: traversal, sibling-prefix bypass, external absolute path, NUL byte.
+        string[] badPaths =
+        {
+            "../outside.json",
+            "../../etc/passwd",
+            Path.Combine(siblingEvil, "escape.json"),
+            Path.Combine(tmpRoot, "escape_root.json"),
+            "p3_run/bad\0.json",
+        };
+        foreach (string bad in badPaths)
+        {
+            bool rejected = false;
+            try
+            {
+                AndroidLaunchConfig.Parse(new Dictionary<string, string?> { [AndroidLaunchConfig.ExtraTraceOut] = bad }, filesDir, extDir);
+            }
+            catch (UnauthorizedAccessException) { rejected = true; }
+            Check(rejected, $"PB-66 path containment failed to reject '{bad}'");
+        }
+
+        // Verify /sdcard/ alias normalization works ONLY when /storage/emulated/0/ is an allowed root.
+        string[] fakeAndroidRoots = { "/storage/emulated/0/Android/data/com.atlantis.harborrush/files/" };
+        if (!OperatingSystem.IsWindows())
+        {
+            string mapped = AndroidLaunchConfig.ResolveContainedPath(
+                "/sdcard/Android/data/com.atlantis.harborrush/files/p3/done.json",
+                fakeAndroidRoots[0], fakeAndroidRoots, "done");
+            Check(mapped.StartsWith(fakeAndroidRoots[0], StringComparison.Ordinal), "PB-66 /sdcard/ alias must normalize to /storage/emulated/0/");
+        }
+
+        Pass("PB-66 AndroidLaunchConfig parsing, extra override precedence & strict app-scoped path containment verified");
+    }
+
+    // PB-67 (Spec 0388 R2): Generic v2 CreateFromLaunchArgs & RunLaunchUtility("o1_bench") reflect cleanly and bind N0/N1 optimization_state.json.
+    private static void TestPb67V2ReflectionLaunchFactoryAndInApkO1Bench(string harborNative, string tmpRoot)
+    {
+        string n1Dir = Path.Combine(tmpRoot, "pb67_n1");
+        var app = OptimizationPipeline.Apply(harborNative, n1Dir);
+        Check(app.Ok, $"PB-67 Apply failed: {app.Code} {app.Message}");
+
+        // Exercise CreateFromLaunchArgs via reflection identically to AtlantisGameActivity.
+        Type modType = typeof(HarborRush.GameLogic.HarborRushModule);
+        System.Reflection.MethodInfo? factory = modType.GetMethod(
+            "CreateFromLaunchArgs",
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
+            null,
+            new[] { typeof(string), typeof(IReadOnlyDictionary<string, string>) },
+            null);
+        System.Reflection.MethodInfo? utility = modType.GetMethod(
+            "RunLaunchUtility",
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
+            null,
+            new[] { typeof(string), typeof(IReadOnlyDictionary<string, string>) },
+            null);
+        Check(factory is not null && utility is not null, "PB-67 HarborRushModule must expose static CreateFromLaunchArgs and RunLaunchUtility");
+
+        string tracePath = Path.Combine(tmpRoot, "pb67_trace.json");
+        string soakPath = Path.Combine(tmpRoot, "pb67_soak.json");
+        var hostCfg = AndroidLaunchConfig.Parse(new Dictionary<string, string?>
+        {
+            [AndroidLaunchConfig.ExtraPolicy] = "SweepAlt",
+            [AndroidLaunchConfig.ExtraWorkload] = "hr_1k",
+            [AndroidLaunchConfig.ExtraHeadless] = "true",
+            [AndroidLaunchConfig.ExtraExitOnComplete] = "true",
+            [AndroidLaunchConfig.ExtraTraceOut] = "pb67_trace.json",
+            [AndroidLaunchConfig.ExtraSoakCycles] = "2",
+            [AndroidLaunchConfig.ExtraSoakReport] = "pb67_soak.json",
+        }, harborNative, tmpRoot);
+        var created = factory!.Invoke(null, new object[] { harborNative, hostCfg.BuildModuleArgs() }) as HarborRush.GameLogic.HarborRushModule;
+        Check(created is not null, "PB-67 CreateFromLaunchArgs returned null");
+        created!.RunHeadlessToCompletion();
+        Check(created.SoakCyclesCompleted == 2 && File.Exists(soakPath), $"PB-67 expected 2 soak cycles & report (got {created.SoakCyclesCompleted})");
+        _ = tracePath;
+
+        // Exercise RunLaunchUtility("o1_bench") on N0 vs N1; verify O1 state binds strictly to each project's optimization_state.json.
+        string n0Bench = Path.Combine(tmpRoot, "pb67_o1_n0.json");
+        string n1Bench = Path.Combine(tmpRoot, "pb67_o1_n1.json");
+        var n0Cfg = AndroidLaunchConfig.Parse(new Dictionary<string, string?>
+        {
+            [AndroidLaunchConfig.ExtraMode] = "o1_bench",
+            [AndroidLaunchConfig.ExtraPolicy] = "SweepAlt",
+            [AndroidLaunchConfig.ExtraWorkload] = "hr_1k",
+            [AndroidLaunchConfig.ExtraO1Warmup] = "1",
+            [AndroidLaunchConfig.ExtraO1Runs] = "3",
+            [AndroidLaunchConfig.ExtraO1BenchOut] = "pb67_o1_n0.json",
+        }, harborNative, tmpRoot);
+        var n1Cfg = AndroidLaunchConfig.Parse(new Dictionary<string, string?>
+        {
+            [AndroidLaunchConfig.ExtraMode] = "o1_bench",
+            [AndroidLaunchConfig.ExtraPolicy] = "SweepAlt",
+            [AndroidLaunchConfig.ExtraWorkload] = "hr_1k",
+            [AndroidLaunchConfig.ExtraO1Warmup] = "1",
+            [AndroidLaunchConfig.ExtraO1Runs] = "3",
+            [AndroidLaunchConfig.ExtraO1BenchOut] = "pb67_o1_n1.json",
+        }, n1Dir, tmpRoot);
+
+        int rc0 = (int)utility!.Invoke(null, new object[] { harborNative, n0Cfg.BuildModuleArgs() })!;
+        int rc1 = (int)utility!.Invoke(null, new object[] { n1Dir, n1Cfg.BuildModuleArgs() })!;
+        Check(rc0 == 0 && rc1 == 0 && File.Exists(n0Bench) && File.Exists(n1Bench), $"PB-67 o1_bench failed (rc0={rc0}, rc1={rc1})");
+        using JsonDocument d0 = JsonDocument.Parse(File.ReadAllText(n0Bench));
+        using JsonDocument d1 = JsonDocument.Parse(File.ReadAllText(n1Bench));
+        Check(!d0.RootElement.GetProperty("o1Enabled").GetBoolean() && d1.RootElement.GetProperty("o1Enabled").GetBoolean(),
+            "PB-67 o1_bench must observe o1Enabled=false on N0 and o1Enabled=true on N1");
+        Check(d0.RootElement.GetProperty("score").GetInt64() == d1.RootElement.GetProperty("score").GetInt64() &&
+              d1.RootElement.GetProperty("minAllocBytes").GetInt64() == 0L &&
+              d1.RootElement.GetProperty("gameplayStepP50Ms").GetDouble() > 0.0,
+            "PB-67 o1_bench N0/N1 scores must match with 0 B steady-state alloc and positive timing");
+
+        Pass($"PB-67 reflection CreateFromLaunchArgs & in-APK o1_bench verified (N0={d0.RootElement.GetProperty("gameplayStepP50Ms").GetDouble():F2}ms -> N1={d1.RootElement.GetProperty("gameplayStepP50Ms").GetDouble():F2}ms, 0 B alloc)");
+    }
+
+    // PB-68 (Spec 0388 R1): Zero-extra default preserves unmodified Interactive host options; headless options map deterministically.
+    private static void TestPb68AndroidZeroExtraDefaultAndHeadlessHostOptions(string tmpRoot)
+    {
+        string filesDir = Path.Combine(tmpRoot, "pb68_files");
+        Directory.CreateDirectory(filesDir);
+
+        AndroidLaunchConfig empty = AndroidLaunchConfig.Parse(null, filesDir);
+        Check(!empty.IsAutomated && !empty.HasModuleOverrides && empty.Mode == "host", "PB-68 empty extras must not enable automation");
+
+        var defaultOpts = new GameHostOptions { ApplicationName = "HarborRush", EnableValidationLayers = false, Headless = false, HeadlessWidth = 0u, HeadlessHeight = 0u };
+        empty.ApplyToHostOptions(defaultOpts);
+        Check(!defaultOpts.Headless && !defaultOpts.EnableValidationLayers && defaultOpts.PlaybackReplayPath is null && defaultOpts.TimingReportPath is null,
+            "PB-68 empty launch config must leave default GameHostOptions untouched");
+
+        AndroidLaunchConfig auto = AndroidLaunchConfig.Parse(new Dictionary<string, string?>
+        {
+            [AndroidLaunchConfig.ExtraHeadless] = "true",
+            [AndroidLaunchConfig.ExtraWidth] = "1280",
+            [AndroidLaunchConfig.ExtraHeight] = "720",
+            [AndroidLaunchConfig.ExtraReplay] = "replay.json",
+            [AndroidLaunchConfig.ExtraTimingJson] = "timing.json",
+            [AndroidLaunchConfig.ExtraValidation] = "true",
+            [AndroidLaunchConfig.ExtraMaxFrames] = "1805",
+        }, filesDir);
+        auto.ApplyToHostOptions(defaultOpts);
+        Check(defaultOpts.Headless && defaultOpts.HeadlessWidth == 1280u && defaultOpts.HeadlessHeight == 720u &&
+              defaultOpts.EnableValidationLayers && defaultOpts.MaxFrames == 1805 &&
+              defaultOpts.PlaybackReplayPath == Path.Combine(filesDir, "replay.json") &&
+              defaultOpts.TimingReportPath == Path.Combine(filesDir, "timing.json"),
+            "PB-68 automated headless GameHostOptions mapping mismatch");
+
+        // Half-specified dimensions must fail closed.
+        bool dimFailed = false;
+        try { AndroidLaunchConfig.Parse(new Dictionary<string, string?> { [AndroidLaunchConfig.ExtraWidth] = "1280" }, filesDir); }
+        catch (InvalidDataException) { dimFailed = true; }
+        Check(dimFailed, "PB-68 width without height must fail closed");
+
+        Pass("PB-68 zero-extra default preservation & automated headless GameHostOptions mapping verified");
     }
 
     private sealed class MockTouchInputState : IInputState

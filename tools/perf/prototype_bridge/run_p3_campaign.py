@@ -9,11 +9,14 @@ import math
 import os
 import pathlib
 import platform
+import re
 import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
+import zipfile
 from datetime import datetime, timezone
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
@@ -265,6 +268,34 @@ def check_package_closure(
         "pkgDir": str(pkg_dir),
         "totalBytes": total_bytes,
         "fileCount": file_count,
+        "forbiddenHits": sorted(set(forbidden_hits)),
+        "missing": missing,
+    }
+
+
+def check_apk_closure(
+    apk_path: pathlib.Path,
+    forbidden_entries: list[str],
+    required_zip_paths: list[str],
+) -> dict:
+    """Verify Android APK contains required native/runtimeData entries and zero forbidden entries (Spec 0388 R3)."""
+    if not apk_path.is_file():
+        return {"ok": False, "apkPath": str(apk_path), "totalBytes": 0, "fileCount": 0, "forbiddenHits": [], "missing": ["<apk_missing>"]}
+    forbidden_hits: list[str] = []
+    with zipfile.ZipFile(apk_path, "r") as zf:
+        names = zf.namelist()
+    name_set = set(names)
+    for n in names:
+        base = n.rsplit("/", 1)[-1]
+        for fb in forbidden_entries:
+            if fb.lower() == base.lower() or fb.lower() in n.lower():
+                forbidden_hits.append(n)
+    missing = [req for req in required_zip_paths if req not in name_set]
+    return {
+        "ok": len(forbidden_hits) == 0 and len(missing) == 0,
+        "apkPath": str(apk_path),
+        "totalBytes": apk_path.stat().st_size,
+        "fileCount": len(names),
         "forbiddenHits": sorted(set(forbidden_hits)),
         "missing": missing,
     }
@@ -660,6 +691,803 @@ def _run_cli_json(cli_dll: pathlib.Path, args: list[str]) -> tuple[int, dict]:
     return proc.returncode, data
 
 
+ANDROID_PKG = "com.atlantis.harborrush"
+ANDROID_ACTIVITY = f"{ANDROID_PKG}/.MainActivity"
+ANDROID_EXT_FILES = f"/sdcard/Android/data/{ANDROID_PKG}/files"
+
+
+def _adb(adb: str, serial: str, adb_args: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
+    return _run_checked([adb, "-s", serial, *adb_args], timeout=timeout)
+
+
+def _list_online_adb_devices(adb: str) -> list[str]:
+    res = _run_checked([adb, "devices"], timeout=15)
+    devices: list[str] = []
+    if res.returncode == 0:
+        for line in res.stdout.splitlines()[1:]:
+            parts = line.strip().split()
+            if len(parts) >= 2 and parts[1] == "device":
+                devices.append(parts[0])
+    return devices
+
+
+def _query_android_device_info(adb: str, serial: str) -> dict:
+    def prop(name: str) -> str:
+        r = _adb(adb, serial, ["shell", "getprop", name], timeout=15)
+        return r.stdout.strip() if r.returncode == 0 else ""
+
+    wm = _adb(adb, serial, ["shell", "wm", "size"], timeout=15)
+    return {
+        "schema": "atlantis.android_device_info/1",
+        "serial": serial,
+        "model": prop("ro.product.model"),
+        "device": prop("ro.product.device"),
+        "manufacturer": prop("ro.product.manufacturer"),
+        "boardPlatform": prop("ro.board.platform"),
+        "androidRelease": prop("ro.build.version.release"),
+        "sdkInt": prop("ro.build.version.sdk"),
+        "abi": prop("ro.product.cpu.abi"),
+        "wmSize": wm.stdout.strip() if wm.returncode == 0 else "",
+    }
+
+
+def _set_android_vvl_layers(adb: str, serial: str, enabled: bool) -> None:
+    if enabled:
+        _adb(adb, serial, ["shell", "settings", "put", "global", "enable_gpu_debug_layers", "1"], timeout=15)
+        _adb(adb, serial, ["shell", "settings", "put", "global", "gpu_debug_app", ANDROID_PKG], timeout=15)
+        _adb(adb, serial, ["shell", "settings", "put", "global", "gpu_debug_layers", "VK_LAYER_KHRONOS_validation"], timeout=15)
+    else:
+        _adb(adb, serial, ["shell", "settings", "put", "global", "enable_gpu_debug_layers", "0"], timeout=15)
+        _adb(adb, serial, ["shell", "settings", "delete", "global", "gpu_debug_app"], timeout=15)
+        _adb(adb, serial, ["shell", "settings", "delete", "global", "gpu_debug_layers"], timeout=15)
+
+
+def _set_android_stayon(adb: str, serial: str, enabled: bool, restore_timeout: str | None = None) -> str | None:
+    """Keep screen awake & exempt benchmark package from Doze/App-Freezer during A1 runs; always restore in finally."""
+    if enabled:
+        old_to_r = _adb(adb, serial, ["shell", "settings", "get", "system", "screen_off_timeout"], timeout=15)
+        old_to = old_to_r.stdout.strip() if old_to_r.returncode == 0 and old_to_r.stdout.strip().isdigit() else None
+        _adb(adb, serial, ["shell", "svc", "power", "stayon", "usb"], timeout=15)
+        _adb(adb, serial, ["shell", "settings", "put", "system", "screen_off_timeout", "3600000"], timeout=15)
+        _adb(adb, serial, ["shell", "input", "keyevent", "KEYCODE_WAKEUP"], timeout=15)
+        _adb(adb, serial, ["shell", "wm", "dismiss-keyguard"], timeout=15)
+        return old_to
+    _adb(adb, serial, ["shell", "svc", "power", "stayon", "false"], timeout=15)
+    if restore_timeout and restore_timeout.isdigit():
+        _adb(adb, serial, ["shell", "settings", "put", "system", "screen_off_timeout", restore_timeout], timeout=15)
+    return None
+
+
+def _exempt_android_pkg_from_freezer(adb: str, serial: str, pkg: str = ANDROID_PKG) -> None:
+    _adb(adb, serial, ["shell", "cmd", "deviceidle", "whitelist", f"+{pkg}"], timeout=15)
+    _adb(adb, serial, ["shell", "appops", "set", pkg, "RUN_IN_BACKGROUND", "allow"], timeout=15)
+    _adb(adb, serial, ["shell", "appops", "set", pkg, "RUN_ANY_IN_BACKGROUND", "allow"], timeout=15)
+
+
+def _find_published_apk(out_dir: pathlib.Path) -> pathlib.Path:
+    apks = sorted(out_dir.rglob("*.apk"))
+    signed = [p for p in apks if "signed" in p.name.lower()]
+    if signed:
+        return signed[0]
+    if apks:
+        return apks[0]
+    raise FileNotFoundError(f"No published APK found under '{out_dir}'.")
+
+
+def _publish_android_apk(
+    proj_tool: pathlib.Path,
+    sdk_dir: pathlib.Path,
+    project_dir: pathlib.Path,
+    out_dir: pathlib.Path,
+    config: str,
+) -> pathlib.Path:
+    """Publish Android APK using a short staging directory on Windows to avoid 260-char MAX_PATH on shader reflection files."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    short_tmp: pathlib.Path | None = None
+    publish_dst = out_dir
+    if os.name == "nt" and len(str(out_dir)) > 48:
+        drive_root = pathlib.Path(out_dir.drive + "\\") if out_dir.drive else pathlib.Path("C:\\")
+        short_tmp = pathlib.Path(tempfile.mkdtemp(prefix="a1p_", dir=str(drive_root)))
+        publish_dst = short_tmp / "o"
+    try:
+        res = _run_checked(
+            [str(proj_tool), "publish", "--project", str(project_dir), "--out", str(publish_dst), "--target", "android", "--config", config, "--sdk", str(sdk_dir)],
+            timeout=420,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Android publish ({config}) failed for '{project_dir}': {res.stdout}\n{res.stderr}")
+        apk_src = _find_published_apk(publish_dst)
+        if short_tmp is not None:
+            apk_dst = out_dir / apk_src.name
+            shutil.copy2(apk_src, apk_dst)
+            return apk_dst
+        return apk_src
+    finally:
+        if short_tmp is not None:
+            shutil.rmtree(short_tmp, ignore_errors=True)
+
+
+def _resolve_android_activity(adb: str, serial: str, pkg: str = ANDROID_PKG) -> str:
+    """Resolve the installed launcher Activity component name (handles .NET Android crc64 activity names)."""
+    res = _adb(adb, serial, ["shell", "cmd", "package", "resolve-activity", "--brief", pkg], timeout=20)
+    if res.returncode == 0:
+        for line in reversed(res.stdout.splitlines()):
+            s = line.strip()
+            if "/" in s and not s.startswith("priority="):
+                return s
+    return ANDROID_ACTIVITY
+
+
+def _install_android_apk(adb: str, serial: str, apk_path: pathlib.Path) -> str:
+    res = _adb(adb, serial, ["install", "-r", "-d", str(apk_path)], timeout=180)
+    if res.returncode != 0:
+        # Retry cleanly after uninstall if Debug/Release signing keys differ.
+        _adb(adb, serial, ["uninstall", ANDROID_PKG], timeout=60)
+        res2 = _adb(adb, serial, ["install", str(apk_path)], timeout=180)
+        if res2.returncode != 0:
+            raise RuntimeError(f"adb install failed for '{apk_path}': {res2.stdout}\n{res2.stderr}")
+    _exempt_android_pkg_from_freezer(adb, serial, ANDROID_PKG)
+    return _resolve_android_activity(adb, serial, ANDROID_PKG)
+
+
+def _sample_android_telemetry(adb: str, serial: str) -> dict:
+    pid_r = _adb(adb, serial, ["shell", "pidof", ANDROID_PKG], timeout=15)
+    pid_txt = pid_r.stdout.strip().split()
+    pid = int(pid_txt[0]) if pid_txt and pid_txt[0].isdigit() else None
+
+    pss_kb: int | None = None
+    rss_kb: int | None = None
+    mem_r = _adb(adb, serial, ["shell", "dumpsys", "meminfo", ANDROID_PKG], timeout=20)
+    if mem_r.returncode == 0:
+        m = re.search(r"TOTAL PSS:\s+(\d+)\s+TOTAL RSS:\s+(\d+)", mem_r.stdout)
+        if m:
+            pss_kb = int(m.group(1))
+            rss_kb = int(m.group(2))
+
+    temp_c: float | None = None
+    batt_pct: int | None = None
+    bat_r = _adb(adb, serial, ["shell", "dumpsys", "battery"], timeout=15)
+    if bat_r.returncode == 0:
+        mt = re.search(r"temperature:\s*(\d+)", bat_r.stdout)
+        if mt:
+            temp_c = round(int(mt.group(1)) / 10.0, 1)
+        ml = re.search(r"level:\s*(\d+)", bat_r.stdout)
+        if ml:
+            batt_pct = int(ml.group(1))
+
+    return {
+        "pid": pid,
+        "pssMb": round(pss_kb / 1024.0, 2) if pss_kb is not None else None,
+        "rssMb": round(rss_kb / 1024.0, 2) if rss_kb is not None else None,
+        "batteryTempC": temp_c,
+        "batteryLevelPct": batt_pct,
+    }
+
+
+def _run_android_intent_job(
+    adb: str,
+    serial: str,
+    run_tag: str,
+    config_dict: dict,
+    push_files: list[tuple[pathlib.Path, str]],
+    pull_files: list[tuple[str, pathlib.Path]],
+    work_dir: pathlib.Path,
+    timeout: int = 300,
+    poll_interval: float = 1.0,
+    on_poll=None,
+    activity: str = ANDROID_ACTIVITY,
+) -> dict:
+    """Push JSON config & inputs into app-scoped external storage, run MainActivity via Intent, wait on atomic done marker, and pull outputs."""
+    remote_rel_dir = f"p3_run/{run_tag}"
+    remote_dir = f"{ANDROID_EXT_FILES}/{remote_rel_dir}"
+    done_rel = f"{remote_rel_dir}/done.json"
+    done_remote = f"{ANDROID_EXT_FILES}/{done_rel}"
+    cfg_rel = f"{remote_rel_dir}/launch.json"
+    cfg_remote = f"{ANDROID_EXT_FILES}/{cfg_rel}"
+
+    _adb(adb, serial, ["shell", "am", "force-stop", ANDROID_PKG], timeout=20)
+    _adb(adb, serial, ["shell", f"rm -rf '{remote_dir}' && mkdir -p '{remote_dir}'"], timeout=20)
+
+    for local_src, rel_dst in push_files:
+        remote_dst = f"{ANDROID_EXT_FILES}/{rel_dst}"
+        remote_parent = remote_dst.rsplit("/", 1)[0]
+        _adb(adb, serial, ["shell", f"mkdir -p '{remote_parent}'"], timeout=15)
+        pr = _adb(adb, serial, ["push", str(local_src), remote_dst], timeout=60)
+        if pr.returncode != 0:
+            raise RuntimeError(f"adb push '{local_src}' -> '{remote_dst}' failed: {pr.stderr or pr.stdout}")
+
+    full_cfg = dict(config_dict)
+    full_cfg["doneMarker"] = done_rel
+    local_cfg = work_dir / f"{run_tag}_launch.json"
+    local_cfg.parent.mkdir(parents=True, exist_ok=True)
+    local_cfg.write_text(json.dumps(full_cfg, indent=2) + "\n", encoding="utf-8")
+    pr_cfg = _adb(adb, serial, ["push", str(local_cfg), cfg_remote], timeout=30)
+    if pr_cfg.returncode != 0:
+        raise RuntimeError(f"adb push launch config failed: {pr_cfg.stderr or pr_cfg.stdout}")
+    # Android 17+ FUSE mounts create shell-pushed dirs as 0770 shell:ext_data_rw; grant app UID access to p3_run.
+    _adb(adb, serial, ["shell", f"chmod 0777 '{ANDROID_EXT_FILES}' '{ANDROID_EXT_FILES}/p3_run' 2>/dev/null; chmod -R 0777 '{remote_dir}'"], timeout=20)
+    _adb(adb, serial, ["shell", "input", "keyevent", "KEYCODE_WAKEUP"], timeout=15)
+
+    start_r = _adb(
+        adb,
+        serial,
+        ["shell", "am", "start", "-W", "-n", activity, "--es", "atlantis_config_json", cfg_rel],
+        timeout=60,
+    )
+    if start_r.returncode != 0 or "Error:" in start_r.stdout or "Error:" in start_r.stderr:
+        raise RuntimeError(f"am start failed ({run_tag}): {start_r.stdout}\n{start_r.stderr}")
+
+    t_start = time.monotonic()
+    dead_streak = 0
+    poll_err_streak = 0
+    done_ready = False
+    while time.monotonic() - t_start < timeout:
+        chk = _adb(adb, serial, ["shell", f"[ -f '{done_remote}' ] && echo READY || echo WAIT"], timeout=20)
+        if chk.returncode != 0:
+            poll_err_streak += 1
+            if poll_err_streak >= 3:
+                raise RuntimeError(f"adb poll failed 3 consecutive times on '{run_tag}': {chk.stderr}")
+            time.sleep(poll_interval)
+            continue
+        poll_err_streak = 0
+        if "READY" in chk.stdout:
+            done_ready = True
+            break
+        elapsed = time.monotonic() - t_start
+        if on_poll is not None:
+            on_poll(elapsed)
+        if elapsed > 4.0:
+            pid_r = _adb(adb, serial, ["shell", "pidof", ANDROID_PKG], timeout=15)
+            if pid_r.returncode == 0 and not pid_r.stdout.strip():
+                dead_streak += 1
+                if dead_streak >= 2:
+                    # One final check in case done marker landed right as process exited.
+                    chk2 = _adb(adb, serial, ["shell", f"[ -f '{done_remote}' ] && echo READY || echo WAIT"], timeout=15)
+                    if "READY" in chk2.stdout:
+                        done_ready = True
+                        break
+                    raise RuntimeError(f"Android process '{ANDROID_PKG}' exited without writing done marker on '{run_tag}'.")
+            else:
+                dead_streak = 0
+        time.sleep(poll_interval)
+
+    if not done_ready:
+        _adb(adb, serial, ["shell", "am", "force-stop", ANDROID_PKG], timeout=20)
+        raise TimeoutError(f"Timed out after {timeout}s waiting for Android job '{run_tag}'.")
+
+    local_done = work_dir / f"{run_tag}_done.json"
+    dl = _adb(adb, serial, ["pull", done_remote, str(local_done)], timeout=30)
+    if dl.returncode != 0 or not local_done.exists():
+        raise RuntimeError(f"Failed to pull done marker for '{run_tag}': {dl.stderr or dl.stdout}")
+    done_doc = json.loads(local_done.read_text(encoding="utf-8"))
+
+    for rel_src, local_dst in pull_files:
+        local_dst.parent.mkdir(parents=True, exist_ok=True)
+        remote_src = f"{ANDROID_EXT_FILES}/{rel_src}"
+        pl = _adb(adb, serial, ["pull", remote_src, str(local_dst)], timeout=120)
+        if pl.returncode != 0 or not local_dst.exists():
+            raise RuntimeError(f"Failed to pull '{remote_src}' for '{run_tag}': {pl.stderr or pl.stdout}")
+
+    _adb(adb, serial, ["shell", f"rm -rf '{remote_dir}'"], timeout=20)
+    if int(done_doc.get("exitCode", 1)) != 0:
+        raise RuntimeError(f"Android job '{run_tag}' exited {done_doc.get('exitCode')}: {done_doc.get('error')}")
+    return done_doc
+
+
+def _parse_am_start_total_time_ms(stdout: str) -> float:
+    m = re.search(r"TotalTime:\s*(\d+)", stdout)
+    if not m:
+        raise RuntimeError(f"Unable to parse TotalTime from am start -W output: {stdout!r}")
+    return float(int(m.group(1)))
+
+
+def _measure_android_windowed_launch(adb: str, serial: str, runs: int, activity: str = ANDROID_ACTIVITY) -> tuple[list[float], list[float]]:
+    """Measure real windowed cold & warm launch TotalTime (ms) using unmodified zero-extra MainActivity."""
+    cold: list[float] = []
+    warm: list[float] = []
+    for _ in range(runs):
+        _adb(adb, serial, ["shell", "am", "force-stop", ANDROID_PKG], timeout=20)
+        time.sleep(0.6)
+        r = _adb(adb, serial, ["shell", "am", "start", "-W", "-n", activity], timeout=60)
+        if r.returncode != 0 or "Error:" in r.stdout:
+            raise RuntimeError(f"Android cold launch failed: {r.stdout}\n{r.stderr}")
+        cold.append(_parse_am_start_total_time_ms(r.stdout))
+        time.sleep(0.8)
+
+    # Process is already resident from last cold launch; return to Home synchronously then measure HOT resume.
+    for _ in range(runs):
+        _adb(adb, serial, ["shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"], timeout=30)
+        time.sleep(1.2)
+        r = _adb(adb, serial, ["shell", "am", "start", "-W", "-n", activity], timeout=60)
+        if r.returncode != 0 or "Error:" in r.stdout:
+            raise RuntimeError(f"Android warm launch failed: {r.stdout}\n{r.stderr}")
+        warm.append(_parse_am_start_total_time_ms(r.stdout))
+        time.sleep(0.6)
+
+    _adb(adb, serial, ["shell", "am", "force-stop", ANDROID_PKG], timeout=20)
+    return cold, warm
+
+
+def run_android_a1_live(
+    cfg: dict,
+    sdk_dir: pathlib.Path,
+    proj_tool: pathlib.Path,
+    n0_proj: pathlib.Path,
+    n1_proj: pathlib.Path,
+    harbor_proto: pathlib.Path,
+    replay_path: pathlib.Path,
+    serial: str,
+    runs_per_group: int,
+    soak_minutes: float,
+    a1_dir: pathlib.Path,
+    opt_o1_enabled_in_n1: bool,
+    android_browser_timing_json: str = "",
+) -> dict:
+    """Execute full physical Android A1 delivery, VVL=0, visual SSIM/MAE, HR-1K, holdout, paired N0/N1, launch & resident soak (Spec 0388 R3)."""
+    adb = _detect_adb()
+    if not adb:
+        return {"blockedReason": "adb binary not found on PATH or Android SDK.", "apkBuildStatus": "Build BLOCKED"}
+    online = _list_online_adb_devices(adb)
+    if not serial:
+        if len(online) == 1:
+            serial = online[0]
+        elif not online:
+            return {"blockedReason": "No online physical Android A1 device attached via adb.", "apkBuildStatus": "Build BLOCKED", "onlineDevices": []}
+        else:
+            raise RuntimeError(f"Multiple adb devices attached ({online}); specify --android-serial explicitly.")
+    if serial not in online:
+        return {"blockedReason": f"Requested Android serial '{serial}' not online (found {online}).", "apkBuildStatus": "Build BLOCKED", "onlineDevices": online}
+
+    a1_dir.mkdir(parents=True, exist_ok=True)
+    scratch_dir = a1_dir / "scratch"
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+
+    dev_info = _query_android_device_info(adb, serial)
+    (a1_dir / "device_info.json").write_text(json.dumps(dev_info, indent=2) + "\n", encoding="utf-8")
+
+    # 1. Publish N0 Release, N1 Release, and N1 Debug APKs & check ZIP closure quarantine.
+    pkg_dir = a1_dir / "packages"
+    apk_n0 = _publish_android_apk(proj_tool, sdk_dir, n0_proj, pkg_dir / "apk_n0_release", "Release")
+    apk_n1 = _publish_android_apk(proj_tool, sdk_dir, n1_proj, pkg_dir / "apk_n1_release", "Release")
+    apk_n1_dbg = _publish_android_apk(proj_tool, sdk_dir, n1_proj, pkg_dir / "apk_n1_debug", "Debug")
+
+    req_apk_entries = [
+        "lib/arm64-v8a/libatlantis_runtime_capi.so",
+        "assets/atlantis/package_manifest.json",
+        "assets/atlantis/cooked/asset_catalog.txt",
+        "assets/atlantis/shaders/shader_manifest.json",
+        "assets/atlantis/gameplay/behavior/behavior_ir.json",
+        "assets/atlantis/gameplay/schedules/baseline.schedule.json",
+        "assets/atlantis/gameplay/schedules/hr_1k.schedule.json",
+    ]
+    clos_n0 = check_apk_closure(apk_n0, cfg["forbiddenPackageEntries"], req_apk_entries)
+    clos_n1 = check_apk_closure(apk_n1, cfg["forbiddenPackageEntries"], req_apk_entries + ["assets/atlantis/gameplay/optimization/optimization_state.json"])
+    clos_dbg = check_apk_closure(apk_n1_dbg, cfg["forbiddenPackageEntries"], req_apk_entries + ["assets/atlantis/gameplay/optimization/optimization_state.json", "lib/arm64-v8a/libVkLayer_khronos_validation.so"])
+    pkg_reg_pct = ((clos_n1["totalBytes"] - clos_n0["totalBytes"]) / clos_n0["totalBytes"] * 100.0) if clos_n0["totalBytes"] > 0 else 0.0
+    (pkg_dir / "closure.json").write_text(
+        json.dumps({"n0": clos_n0, "n1": clos_n1, "n1Debug": clos_dbg, "packageSizeRegressionPct": round(pkg_reg_pct, 4)}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    res_a1 = cfg["devices"]["A1"]["defaultResolution"]
+    a1_w, a1_h = (int(x) for x in res_a1.lower().split("x", 1))
+    ticks = [int(t) for t in cfg["captureTicks"]]
+    gold_doc = json.loads((harbor_proto / "golden_traces" / "SweepAlt.trace.json").read_text(encoding="utf-8"))
+
+    # Write unseen holdout schedule locally for pushing to device.
+    holdout_cfg = cfg["workloads"]["holdout"]
+    holdout_sched_local = scratch_dir / "unseen_holdout_pincer.schedule.json"
+    holdout_sched_local.write_text(json.dumps(holdout_cfg["scheduleDocument"], indent=2) + "\n", encoding="utf-8")
+    print(f"[A1] 1/6 APKs published & closure-checked (N0={clos_n0['totalBytes']/1e6:.2f}MB, N1={clos_n1['totalBytes']/1e6:.2f}MB, Debug={clos_dbg['totalBytes']/1e6:.2f}MB).", file=sys.stderr, flush=True)
+
+    # Guarantee device settings (gpu_debug_layers + stayon + screen_off_timeout) and scratch cleanup even on failure (ADR 0414 D2).
+    saved_screen_timeout = _set_android_stayon(adb, serial, True)
+    try:
+        # 2. Official VVL=0 verification via N1 Debug APK + Android gpu_debug_layers.
+        dbg_activity = _install_android_apk(adb, serial, apk_n1_dbg)
+        vvl_errors = 0
+        vvl_loaded = False
+        _set_android_vvl_layers(adb, serial, True)
+        try:
+            _adb(adb, serial, ["logcat", "-c"], timeout=15)
+            vvl_tag = "vvl_hr_play"
+            vvl_trace = a1_dir / "parity" / "vvl_hr_play.trace.json"
+            _run_android_intent_job(
+                adb, serial, vvl_tag,
+                {
+                    "mode": "host",
+                    "policy": "SweepAlt",
+                    "headless": True,
+                    "width": a1_w,
+                    "height": a1_h,
+                    "replay": f"p3_run/{vvl_tag}/replay.json",
+                    "exitOnComplete": True,
+                    "validation": True,
+                    "traceOut": f"p3_run/{vvl_tag}/trace.json",
+                },
+                push_files=[(replay_path, f"p3_run/{vvl_tag}/replay.json")],
+                pull_files=[(f"p3_run/{vvl_tag}/trace.json", vvl_trace)],
+                work_dir=scratch_dir,
+                timeout=360,
+                activity=dbg_activity,
+            )
+            lc = _adb(adb, serial, ["logcat", "-d", "-s", "vulkan:V", "Validation:V", "AtlantisAndroidHost:V", "AtlantisRuntime:V"], timeout=30)
+            vvl_log = lc.stdout
+            (a1_dir / "parity").mkdir(parents=True, exist_ok=True)
+            (a1_dir / "parity" / "vvl_logcat.txt").write_text(vvl_log, encoding="utf-8")
+            vvl_errors, _ = _count_vvl_issues(vvl_log)
+            vvl_loaded = "Loaded layer VK_LAYER_KHRONOS_validation" in vvl_log or "VK_LAYER_KHRONOS_validation" in vvl_log
+        finally:
+            _set_android_vvl_layers(adb, serial, False)
+        print(f"[A1] 2/6 VVL complete (vvlLoadedConfirmed={vvl_loaded}, vvlErrors={vvl_errors}).", file=sys.stderr, flush=True)
+
+        # 3. Visual SSIM/MAE (12 ticks), Semantic Parity, HR-1K 301..900 Live Telemetry & Unseen Holdout on N0 & N1 Release.
+        installed_arm: str | None = None
+        current_activity: str = ANDROID_ACTIVITY
+
+        def ensure_arm(arm: str) -> str:
+            nonlocal installed_arm, current_activity
+            if installed_arm == arm:
+                return current_activity
+            current_activity = _install_android_apk(adb, serial, apk_n0 if arm == "N0" else apk_n1)
+            installed_arm = arm
+            return current_activity
+
+        for arm in ("N0", "N1"):
+            act = ensure_arm(arm)
+            arm_l = arm.lower()
+            for wl_key, wl_arg in (("hr_play", None), ("hr_1k", "hr_1k")):
+                tag = f"vis_{wl_key}_{arm_l}"
+                cap_map = {str(t): f"p3_run/{tag}/tick_{t}.png" for t in ticks}
+                vis_arm_dir = a1_dir / "visual" / wl_key / arm_l
+                pulls = [(f"p3_run/{tag}/trace.json", a1_dir / "parity" / f"{wl_key}_{arm_l}.trace.json")]
+                pulls.extend((f"p3_run/{tag}/tick_{t}.png", vis_arm_dir / f"tick_{t}.png") for t in ticks)
+                jcfg: dict = {
+                    "mode": "host",
+                    "policy": "SweepAlt",
+                    "headless": True,
+                    "width": a1_w,
+                    "height": a1_h,
+                    "replay": f"p3_run/{tag}/replay.json",
+                    "exitOnComplete": True,
+                    "validation": False,
+                    "traceOut": f"p3_run/{tag}/trace.json",
+                    "captures": cap_map,
+                }
+                if wl_arg:
+                    jcfg["workload"] = wl_arg
+                if arm == "N1" and wl_key == "hr_1k":
+                    jcfg["workloadReport"] = f"p3_run/{tag}/workload.json"
+                    pulls.append((f"p3_run/{tag}/workload.json", a1_dir / "parity" / "hr_1k_n1.workload.json"))
+                _run_android_intent_job(
+                    adb, serial, tag, jcfg,
+                    push_files=[(replay_path, f"p3_run/{tag}/replay.json")],
+                    pull_files=pulls,
+                    work_dir=scratch_dir,
+                    timeout=360,
+                    activity=act,
+                )
+
+            # Unseen holdout pincer live ARM64 execution on both N0 and N1.
+            htag = f"holdout_{arm_l}"
+            _run_android_intent_job(
+                adb, serial, htag,
+                {
+                    "mode": "host",
+                    "policy": holdout_cfg["policy"],
+                    "schedule": f"p3_run/{htag}/holdout.schedule.json",
+                    "headless": True,
+                    "width": a1_w,
+                    "height": a1_h,
+                    "replay": f"p3_run/{htag}/replay.json",
+                    "exitOnComplete": True,
+                    "validation": False,
+                    "traceOut": f"p3_run/{htag}/holdout.trace.json",
+                },
+                push_files=[
+                    (replay_path, f"p3_run/{htag}/replay.json"),
+                    (holdout_sched_local, f"p3_run/{htag}/holdout.schedule.json"),
+                ],
+                pull_files=[(f"p3_run/{htag}/holdout.trace.json", a1_dir / "parity" / f"holdout_{arm_l}.trace.json")],
+                work_dir=scratch_dir,
+                timeout=300,
+                activity=act,
+            )
+
+        visual_reports: dict[str, dict] = {}
+        parity_ok = True
+        for wl_key in ("hr_play", "hr_1k"):
+            t0_doc = json.loads((a1_dir / "parity" / f"{wl_key}_n0.trace.json").read_text(encoding="utf-8"))
+            t1_doc = json.loads((a1_dir / "parity" / f"{wl_key}_n1.trace.json").read_text(encoding="utf-8"))
+            if t0_doc["finalDigest"] != t1_doc["finalDigest"] or t0_doc.get("tickDigests") != t1_doc.get("tickDigests"):
+                parity_ok = False
+            if wl_key == "hr_play":
+                if gold_doc["finalDigest"] != t1_doc["finalDigest"] or gold_doc.get("tickDigests") != t1_doc.get("tickDigests"):
+                    parity_ok = False
+            vis_dir = a1_dir / "visual" / wl_key
+            pairs = [(t, vis_dir / "n0" / f"tick_{t}.png", vis_dir / "n1" / f"tick_{t}.png") for t in ticks]
+            vrep = compare_frames.compare_frame_pairs(
+                pairs,
+                min_ssim=float(cfg["visualGate"]["n0VsN1MinSsim"]),
+                max_mae_255=float(cfg["visualGate"]["n0VsN1MaxChannelMae255"]),
+                min_ticks=int(cfg["visualGate"]["minCaptureTicks"]),
+                window_size=int(cfg["visualGate"]["ssimWindowSize"]),
+                diff_dir=vis_dir / "diff",
+                diff_gain=int(cfg["visualGate"]["diffAmplifyGain"]),
+                expected_ticks=ticks,
+            )
+            (vis_dir / "visual_parity_report.json").write_text(json.dumps(vrep, indent=2) + "\n", encoding="utf-8")
+            visual_reports[wl_key] = vrep
+
+        ho0 = json.loads((a1_dir / "parity" / "holdout_n0.trace.json").read_text(encoding="utf-8"))
+        ho1 = json.loads((a1_dir / "parity" / "holdout_n1.trace.json").read_text(encoding="utf-8"))
+        holdout_ok = (ho0.get("finalDigest") == ho1.get("finalDigest") and ho0.get("tickDigests") == ho1.get("tickDigests"))
+        parity_ok = parity_ok and holdout_ok
+
+        visual_ok = all(r["ok"] for r in visual_reports.values())
+        hr1k_wl_doc = json.loads((a1_dir / "parity" / "hr_1k_n1.workload.json").read_text(encoding="utf-8"))
+        hr1k_wl_ok, hr1k_wl_errs = evaluate_hr1k_workload_report(
+            hr1k_wl_doc, int(cfg["workloads"]["hr_1k"]["requiredConcurrentUnits"])
+        )
+        (a1_dir / "parity" / "vvl_summary.json").write_text(
+            json.dumps(
+                {
+                    "schema": "atlantis.p3_vvl_summary/1",
+                    "vvlErrors": vvl_errors,
+                    "vvlLoadedConfirmed": vvl_loaded,
+                    "hr1kWorkloadPassed": hr1k_wl_ok,
+                    "hr1kWorkloadErrors": hr1k_wl_errs,
+                    "goldenHrPlaySweepDigest": gold_doc["finalDigest"],
+                    "holdoutParityOk": holdout_ok,
+                    "holdoutDigest": ho1.get("finalDigest"),
+                },
+                indent=2,
+            ) + "\n",
+            encoding="utf-8",
+        )
+        print(f"[A1] 3/6 Visual/Parity/HR-1K/Holdout complete (parityOk={parity_ok}, visualOk={visual_ok}, hr1kOk={hr1k_wl_ok}).", file=sys.stderr, flush=True)
+
+        # 4. 5-group interleaved paired N0 vs N1 benchmark on real ARM64 hardware (live 1280x720 + in-APK o1_bench).
+        orders = cfg["pairedBenchmark"]["interleaveOrders"]
+        timing_workloads: dict[str, dict] = {}
+        o1_hr1k_groups: list[tuple[float, float]] = []
+        live_hr1k_p95_n0: list[float] = []
+        live_hr1k_p95_n1: list[float] = []
+        n0_peak_rss: list[int] = []
+        n1_peak_rss: list[int] = []
+        a1_o1_confirmed_n1 = True
+
+        for wl_key, wl_arg in (("hr_play", None), ("hr_1k", "hr_1k")):
+            wl_perf_dir = a1_dir / "perf" / wl_key
+            wl_perf_dir.mkdir(parents=True, exist_ok=True)
+            g_n0_p95, g_n1_p95, g_n0_p99, g_n1_p99 = [], [], [], []
+            o1_groups: list[tuple[float, float]] = []
+            raw_groups: list[dict] = []
+
+            for g_idx, order in enumerate(orders):
+                grp_rec: dict = {"group": g_idx + 1, "order": order, "arms": {}}
+                for arm in order:
+                    act = ensure_arm(arm)
+                    # Warmup live run.
+                    w_tag = f"warm_{wl_key}_g{g_idx+1}_{arm.lower()}"
+                    w_cfg: dict = {
+                        "mode": "host", "policy": "SweepAlt", "headless": True,
+                        "width": a1_w, "height": a1_h, "replay": f"p3_run/{w_tag}/replay.json",
+                        "exitOnComplete": True, "validation": False,
+                    }
+                    if wl_arg:
+                        w_cfg["workload"] = wl_arg
+                    _run_android_intent_job(adb, serial, w_tag, w_cfg, [(replay_path, f"p3_run/{w_tag}/replay.json")], [], scratch_dir, timeout=300, activity=act)
+
+                    # Measured live runs.
+                    run_timings: list[dict] = []
+                    for r_idx in range(runs_per_group):
+                        r_tag = f"t_{wl_key}_g{g_idx+1}_{arm.lower()}_r{r_idx+1}"
+                        tj_local = wl_perf_dir / f"g{g_idx+1}_{arm}_r{r_idx+1}.timing.json"
+                        r_cfg: dict = {
+                            "mode": "host", "policy": "SweepAlt", "headless": True,
+                            "width": a1_w, "height": a1_h, "replay": f"p3_run/{r_tag}/replay.json",
+                            "exitOnComplete": True, "validation": False,
+                            "timingJson": f"p3_run/{r_tag}/timing.json",
+                        }
+                        if wl_arg:
+                            r_cfg["workload"] = wl_arg
+                        _run_android_intent_job(
+                            adb, serial, r_tag, r_cfg,
+                            [(replay_path, f"p3_run/{r_tag}/replay.json")],
+                            [(f"p3_run/{r_tag}/timing.json", tj_local)],
+                            scratch_dir, timeout=300, activity=act,
+                        )
+                        run_timings.append(json.loads(tj_local.read_text(encoding="utf-8")))
+
+                    # In-APK ARM64 real-kernel O1 benchmark reading packaged optimization_state.json.
+                    o1_tag = f"o1_{wl_key}_g{g_idx+1}_{arm.lower()}"
+                    o1_local = wl_perf_dir / f"g{g_idx+1}_{arm}_o1.json"
+                    _run_android_intent_job(
+                        adb, serial, o1_tag,
+                        {
+                            "mode": "o1_bench",
+                            "policy": "SweepAlt",
+                            "workload": wl_arg or "baseline",
+                            "o1Warmup": 3,
+                            "o1Runs": 9,
+                            "o1BenchOut": f"p3_run/{o1_tag}/o1.json",
+                        },
+                        [],
+                        [(f"p3_run/{o1_tag}/o1.json", o1_local)],
+                        scratch_dir, timeout=180, activity=act,
+                    )
+                    o1_doc = json.loads(o1_local.read_text(encoding="utf-8"))
+                    expected_o1 = arm == "N1"
+                    if bool(o1_doc.get("o1Enabled")) != expected_o1:
+                        a1_o1_confirmed_n1 = False
+                        raise RuntimeError(f"Android APK O1 state mismatch on {arm}: expected o1Enabled={expected_o1}, got {o1_doc}")
+
+                    p95_med = statistics.median(float(x["frameP95Ms"]) for x in run_timings)
+                    p99_med = statistics.median(float(x["frameP99Ms"]) for x in run_timings)
+                    rss_med = int(statistics.median(int(x["peakWorkingSetBytes"]) for x in run_timings))
+                    grp_rec["arms"][arm] = {
+                        "frameP95Ms": round(p95_med, 4),
+                        "frameP99Ms": round(p99_med, 4),
+                        "peakWorkingSetBytes": rss_med,
+                        "gameplayStepP50Ms": round(float(o1_doc["gameplayStepP50Ms"]), 4),
+                        "useOptimizedKernel": bool(o1_doc["o1Enabled"]),
+                        "maxAllocBytes": int(o1_doc.get("maxAllocBytes", 0)),
+                        "runs": run_timings,
+                    }
+
+                g_n0_p95.append(grp_rec["arms"]["N0"]["frameP95Ms"])
+                g_n1_p95.append(grp_rec["arms"]["N1"]["frameP95Ms"])
+                g_n0_p99.append(grp_rec["arms"]["N0"]["frameP99Ms"])
+                g_n1_p99.append(grp_rec["arms"]["N1"]["frameP99Ms"])
+                o1_groups.append((grp_rec["arms"]["N0"]["gameplayStepP50Ms"], grp_rec["arms"]["N1"]["gameplayStepP50Ms"]))
+                if wl_key == "hr_1k":
+                    o1_hr1k_groups.append((grp_rec["arms"]["N0"]["gameplayStepP50Ms"], grp_rec["arms"]["N1"]["gameplayStepP50Ms"]))
+                    live_hr1k_p95_n0.append(grp_rec["arms"]["N0"]["frameP95Ms"])
+                    live_hr1k_p95_n1.append(grp_rec["arms"]["N1"]["frameP95Ms"])
+                    n0_peak_rss.append(grp_rec["arms"]["N0"]["peakWorkingSetBytes"])
+                    n1_peak_rss.append(grp_rec["arms"]["N1"]["peakWorkingSetBytes"])
+                raw_groups.append(grp_rec)
+                print(f"[A1] 4/6 {wl_key} g{g_idx+1}/{len(orders)} done (N0 P95={grp_rec['arms']['N0']['frameP95Ms']}ms, N1 P95={grp_rec['arms']['N1']['frameP95Ms']}ms, O1 {grp_rec['arms']['N0']['gameplayStepP50Ms']}->{grp_rec['arms']['N1']['gameplayStepP50Ms']}ms).", file=sys.stderr, flush=True)
+
+            wl_summary = {
+                "n0GroupFrameP95Ms": g_n0_p95,
+                "n1GroupFrameP95Ms": g_n1_p95,
+                "n0GroupFrameP99Ms": g_n0_p99,
+                "n1GroupFrameP99Ms": g_n1_p99,
+                "n0GroupPeakRssBytes": [g["arms"]["N0"]["peakWorkingSetBytes"] for g in raw_groups],
+                "n1GroupPeakRssBytes": [g["arms"]["N1"]["peakWorkingSetBytes"] for g in raw_groups],
+                "liveFrameP95Paired": compute_paired_gain(list(zip(g_n0_p95, g_n1_p95))),
+                "gameplayStepPaired": compute_paired_gain(o1_groups, min_improvement_pct=float(cfg["pairedBenchmark"]["autoOptMinImprovementPct"])),
+                "groups": raw_groups,
+            }
+            (wl_perf_dir / "summary.json").write_text(json.dumps(wl_summary, indent=2) + "\n", encoding="utf-8")
+            timing_workloads[wl_key] = wl_summary
+            print(f"[A1] 4/6 Paired {wl_key} complete (N1 P95={g_n1_p95}, O1 gain={wl_summary['gameplayStepPaired'].get('medianImprovementPct')}%).", file=sys.stderr, flush=True)
+
+        # 5. Windowed cold & warm launch (5x cold + 5x warm per arm via real MainActivity).
+        launch_runs = int(cfg["launchAndSoak"]["minColdLaunchRuns"])
+        launch_dir = a1_dir / "perf" / "launch"
+        launch_dir.mkdir(parents=True, exist_ok=True)
+        act_n0 = ensure_arm("N0")
+        cold_n0, warm_n0 = _measure_android_windowed_launch(adb, serial, launch_runs, activity=act_n0)
+        act_n1 = ensure_arm("N1")
+        cold_n1, warm_n1 = _measure_android_windowed_launch(adb, serial, launch_runs, activity=act_n1)
+        launch_eval = evaluate_launch_drift(cold_n0, cold_n1, warm_n0, warm_n1, float(cfg["launchAndSoak"]["maxLaunchRegressionPct"]), launch_runs)
+        (launch_dir / "launch_summary.json").write_text(json.dumps(launch_eval, indent=2) + "\n", encoding="utf-8")
+        print(f"[A1] 5/6 Launch complete (cold N0={statistics.median(cold_n0):.0f}ms N1={statistics.median(cold_n1):.0f}ms, warm N0={statistics.median(warm_n0):.0f}ms N1={statistics.median(warm_n1):.0f}ms).", file=sys.stderr, flush=True)
+
+        # 6. Single-process resident soak on N1 Release HR-1K with periodic host adb PID/PSS/RSS/battery monitoring.
+        soak_dir = a1_dir / "perf" / "soak"
+        soak_dir.mkdir(parents=True, exist_ok=True)
+        soak_target_sec = max(0.0, float(soak_minutes) * 60.0)
+        soak_replay = soak_dir / "harbor_resident_soak.replay.json"
+        _write_replay_file(soak_replay, json.loads((n0_proj / "atlantis.project.json").read_text(encoding="utf-8"))["entrySceneGuid"], 100_000_000)
+        soak_raw_path = soak_dir / "resident_soak_raw.json"
+        adb_samples: list[dict] = []
+        last_tel_ts = -999.0
+        last_log_ts = -999.0
+
+        def poll_soak_telemetry(elapsed_sec: float) -> None:
+            nonlocal last_tel_ts, last_log_ts
+            if elapsed_sec - last_tel_ts >= 30.0:
+                last_tel_ts = elapsed_sec
+                rec = _sample_android_telemetry(adb, serial)
+                rec["elapsedSec"] = round(elapsed_sec, 2)
+                adb_samples.append(rec)
+                if elapsed_sec - last_log_ts >= 300.0:
+                    last_log_ts = elapsed_sec
+                    print(f"[A1] 6/6 soak {elapsed_sec/60.0:.1f}/{soak_minutes:.1f} min (pid={rec['pid']}, pss={rec['pssMb']}MB, rss={rec['rssMb']}MB, temp={rec['batteryTempC']}C, batt={rec['batteryLevelPct']}%).", file=sys.stderr, flush=True)
+
+        act_soak = ensure_arm("N1")
+        soak_tag = "resident_soak_n1"
+        soak_done = _run_android_intent_job(
+            adb, serial, soak_tag,
+            {
+                "mode": "host",
+                "policy": "SweepAlt",
+                "workload": "hr_1k",
+                "headless": True,
+                "width": a1_w,
+                "height": a1_h,
+                "replay": f"p3_run/{soak_tag}/soak.replay.json",
+                "exitOnComplete": True,
+                "validation": False,
+                "soakCycles": 2,
+                "soakSeconds": soak_target_sec,
+                "soakReport": f"p3_run/{soak_tag}/resident_soak_raw.json",
+            },
+            push_files=[(soak_replay, f"p3_run/{soak_tag}/soak.replay.json")],
+            pull_files=[(f"p3_run/{soak_tag}/resident_soak_raw.json", soak_raw_path)],
+            work_dir=scratch_dir,
+            timeout=max(600, int(soak_target_sec) + 360),
+            poll_interval=2.0,
+            on_poll=poll_soak_telemetry,
+            activity=act_soak,
+        )
+        observed_pids = sorted({int(s["pid"]) for s in adb_samples if s.get("pid") is not None})
+        (soak_dir / "adb_telemetry.json").write_text(
+            json.dumps({"schema": "atlantis.android_soak_adb_telemetry/1", "doneMarkerPid": soak_done.get("pid"), "observedPids": observed_pids, "samples": adb_samples}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        soak_raw = json.loads(soak_raw_path.read_text(encoding="utf-8"))
+        soak_eval = evaluate_soak_drift(
+            soak_raw.get("samples", []),
+            duration_minutes=float(soak_raw.get("durationSeconds", 0.0)) / 60.0,
+            required_minutes=float(cfg["launchAndSoak"]["defaultSoakMinutes"]),
+            max_p95_drift_pct=float(cfg["launchAndSoak"]["maxSoakP95DriftPct"]),
+            max_rss_drift_pct=float(cfg["launchAndSoak"]["maxSoakRssDriftPct"]),
+            p95_budget_ms=1000.0 / float(cfg["devices"]["A1"]["targetFps"]),
+            p99_budget_ms=float(cfg["devices"]["A1"]["frameP99BudgetMs"]),
+            window_minutes=float(cfg["launchAndSoak"].get("soakWindowMinutes", 5.0)),
+            require_resident=True,
+        )
+        (soak_dir / "soak_summary.json").write_text(json.dumps(soak_eval, indent=2) + "\n", encoding="utf-8")
+        print(f"[A1] 6/6 Resident soak complete (dur={soak_eval.get('durationMinutes')}min, cycles={len(soak_raw.get('samples', []))}, pids={observed_pids}, driftOk={soak_eval.get('windowDriftOk')}).", file=sys.stderr, flush=True)
+
+        # 7. Optional comparable mobile browser timing JSON.
+        mig_paired = None
+        if android_browser_timing_json:
+            bp = pathlib.Path(android_browser_timing_json)
+            if bp.exists():
+                mig_paired = json.loads(bp.read_text(encoding="utf-8"))
+                (a1_dir / "perf" / "browser_migration.json").write_text(json.dumps(mig_paired, indent=2) + "\n", encoding="utf-8")
+
+        med_rss_n0 = statistics.median(n0_peak_rss) if n0_peak_rss else 1
+        med_rss_n1 = statistics.median(n1_peak_rss) if n1_peak_rss else 1
+        rss_reg_pct = ((med_rss_n1 - med_rss_n0) / med_rss_n0) * 100.0 if med_rss_n0 > 0 else 0.0
+        med_live_n0 = statistics.median(live_hr1k_p95_n0) if live_hr1k_p95_n0 else 1.0
+        med_live_n1 = statistics.median(live_hr1k_p95_n1) if live_hr1k_p95_n1 else 1.0
+        live_reg_pct = ((med_live_n1 - med_live_n0) / med_live_n0) * 100.0 if med_live_n0 > 0 else 0.0
+        opt_thresh = float(cfg["pairedBenchmark"]["autoOptMinImprovementPct"])
+
+        return {
+            "apkBuildStatus": "Build PASS",
+            "deviceInfo": dev_info,
+            "semanticParityPassed": parity_ok,
+            "packageClosurePassed": clos_n0["ok"] and clos_n1["ok"],
+            "vvlErrors": vvl_errors,
+            "vvlLoadedConfirmed": vvl_loaded,
+            "visualParityPassed": visual_ok,
+            "hr1kWorkloadPassed": hr1k_wl_ok,
+            "o1EnabledInN1": opt_o1_enabled_in_n1 and a1_o1_confirmed_n1,
+            "timingWorkloads": timing_workloads,
+            "autoOptPaired": compute_paired_gain(o1_hr1k_groups, min_improvement_pct=opt_thresh),
+            "packageSizeRegressionPct": round(pkg_reg_pct, 4),
+            "peakRssRegressionPct": round(rss_reg_pct, 4),
+            "liveFrameP95RegressionPct": round(live_reg_pct, 4),
+            "launch": launch_eval,
+            "soak": soak_eval,
+            "migrationPaired": mig_paired,
+        }
+    finally:
+        _set_android_vvl_layers(adb, serial, False)
+        _set_android_stayon(adb, serial, False, restore_timeout=saved_screen_timeout)
+        _adb(adb, serial, ["shell", "cmd", "deviceidle", "whitelist", f"-{ANDROID_PKG}"], timeout=15)
+        _adb(adb, serial, ["shell", "am", "force-stop", ANDROID_PKG], timeout=20)
+        _adb(adb, serial, ["shell", f"rm -rf '{ANDROID_EXT_FILES}/p3_run'"], timeout=20)
+
+
 def run_live_campaign(args: argparse.Namespace) -> int:
     cfg = load_p3_config(pathlib.Path(args.config))
     out_dir = pathlib.Path(args.out).resolve()
@@ -704,6 +1532,68 @@ def run_live_campaign(args: argparse.Namespace) -> int:
     (opt_dir / "apply.json").write_text(json.dumps(ap_data, indent=2) + "\n", encoding="utf-8")
     (opt_dir / "verify.json").write_text(json.dumps(ve_data, indent=2) + "\n", encoding="utf-8")
 
+    proj_meta = json.loads((n0_proj / "atlantis.project.json").read_text(encoding="utf-8"))
+    replay_path = out_dir / "perf" / "harbor_1805.replay.json"
+    _write_replay_file(replay_path, proj_meta["entrySceneGuid"], 1805)
+    res_w1 = args.resolution or cfg["devices"]["W1"]["defaultResolution"]
+
+    if getattr(args, "a1_only", False):
+        w1_probe = {"blockedReason": "W1 skipped (--a1-only)."}
+        (out_dir / "w1_probe.json").write_text(json.dumps(w1_probe, indent=2) + "\n", encoding="utf-8")
+        w1_verdicts = evaluate_device_verdicts("W1", cfg, w1_probe)
+        a1_evidence = run_android_a1_live(
+            cfg=cfg,
+            sdk_dir=sdk_dir,
+            proj_tool=proj_tool,
+            n0_proj=n0_proj,
+            n1_proj=n1_proj,
+            harbor_proto=harbor_proto,
+            replay_path=replay_path,
+            serial=getattr(args, "android_serial", ""),
+            runs_per_group=int(args.runs_per_group),
+            soak_minutes=float(getattr(args, "a1_soak_minutes", 30.0)),
+            a1_dir=out_dir / "a1",
+            opt_o1_enabled_in_n1=bool(ve_data.get("data", {}).get("o1EnabledInN1", False)),
+            android_browser_timing_json=getattr(args, "android_browser_timing_json", ""),
+        )
+        if a1_evidence.get("blockedReason"):
+            (out_dir / "a1_probe.json").write_text(json.dumps(a1_evidence, indent=2) + "\n", encoding="utf-8")
+        a1_verdicts = evaluate_device_verdicts("A1", cfg, a1_evidence)
+        verdict_doc = {
+            "schema": "atlantis.p3_campaign_verdict/1",
+            "runId": run_id,
+            "startedUtc": started_utc,
+            "elapsedSec": round(time.monotonic() - t0, 2),
+            "configSchema": cfg["schema"],
+            "devices": {"W1": w1_verdicts, "A1": a1_verdicts},
+            "closedLoopOk": True,
+            "w1Probe": w1_probe,
+            "a1Evidence": a1_evidence,
+        }
+        (out_dir / "verdict.json").write_text(json.dumps(verdict_doc, indent=2) + "\n", encoding="utf-8")
+        (out_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "schema": "atlantis.p3_run_manifest/1",
+                    "runId": run_id,
+                    "startedUtc": started_utc,
+                    "elapsedSec": verdict_doc["elapsedSec"],
+                    "a1Only": True,
+                    "a1SoakMinutesRequested": float(getattr(args, "a1_soak_minutes", 30.0)),
+                    "androidSerial": getattr(args, "android_serial", ""),
+                    "verdictPath": str(out_dir / "verdict.json"),
+                },
+                indent=2,
+            ) + "\n",
+            encoding="utf-8",
+        )
+        print(json.dumps({"runId": run_id, "devices": verdict_doc["devices"]}, indent=2))
+        any_fail = any(
+            a1_verdicts[k]["status"] == "FAIL"
+            for k in ("native_deliverable", "auto_opt_effective", "migration_gain_established")
+        )
+        return EXIT_FAIL if any_fail else EXIT_PASS
+
     # 2. Publish relocated Windows packages for N0 and N1 & enforce closure quarantine.
     pkg_n0 = out_dir / "packages" / "win_n0"
     pkg_n1 = out_dir / "packages" / "win_n1"
@@ -732,10 +1622,6 @@ def run_live_campaign(args: argparse.Namespace) -> int:
     exe_n0 = pkg_n0 / "HarborRush.exe"
     exe_n1 = pkg_n1 / "HarborRush.exe"
     rel_env = _clean_relocated_env()
-    proj_meta = json.loads((n0_proj / "atlantis.project.json").read_text(encoding="utf-8"))
-    replay_path = out_dir / "perf" / "harbor_1805.replay.json"
-    _write_replay_file(replay_path, proj_meta["entrySceneGuid"], 1805)
-    res_w1 = args.resolution or cfg["devices"]["W1"]["defaultResolution"]
     ticks = [int(t) for t in cfg["captureTicks"]]
 
     # 3. Validation build: VVL=0, live trace parity & 12-tick visual SSIM/MAE for HR-Play and HR-1K.
@@ -998,9 +1884,28 @@ def run_live_campaign(args: argparse.Namespace) -> int:
             migration_paired = json.loads(bp.read_text(encoding="utf-8"))
             (out_dir / "perf" / "browser_migration.json").write_text(json.dumps(migration_paired, indent=2) + "\n", encoding="utf-8")
 
-    # 9. Honest Android A1 probe persisted as raw artifact for independent recompute.
-    a1_probe = probe_android_a1(sdk_dir, n1_proj, out_dir)
-    (out_dir / "a1_probe.json").write_text(json.dumps(a1_probe, indent=2) + "\n", encoding="utf-8")
+    # 9. Android A1 live execution (--run-a1) or honest probe (BLOCKED by default, ADR 0414 D2).
+    if getattr(args, "run_a1", False):
+        a1_probe = run_android_a1_live(
+            cfg=cfg,
+            sdk_dir=sdk_dir,
+            proj_tool=proj_tool,
+            n0_proj=n0_proj,
+            n1_proj=n1_proj,
+            harbor_proto=harbor_proto,
+            replay_path=replay_path,
+            serial=getattr(args, "android_serial", ""),
+            runs_per_group=int(args.runs_per_group),
+            soak_minutes=float(getattr(args, "a1_soak_minutes", 30.0)),
+            a1_dir=out_dir / "a1",
+            opt_o1_enabled_in_n1=bool(ve_data.get("data", {}).get("o1EnabledInN1", False)),
+            android_browser_timing_json=getattr(args, "android_browser_timing_json", ""),
+        )
+        if a1_probe.get("blockedReason"):
+            (out_dir / "a1_probe.json").write_text(json.dumps(a1_probe, indent=2) + "\n", encoding="utf-8")
+    else:
+        a1_probe = probe_android_a1(sdk_dir, n1_proj, out_dir)
+        (out_dir / "a1_probe.json").write_text(json.dumps(a1_probe, indent=2) + "\n", encoding="utf-8")
 
     # 10. Compute strictly separated 3 verdicts per device.
     med_rss_n0 = statistics.median(n0_peak_rss) if n0_peak_rss else 1
@@ -1312,24 +2217,30 @@ def _require_json(path: pathlib.Path, label: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def recompute_verdicts_from_run_dir(run_dir: pathlib.Path, cfg: dict) -> dict:
-    """Independently reconstruct W1 & A1 verdicts strictly from raw disk artifacts (never trusting saved w1Evidence, Spec 0384 R2 / B5)."""
-    saved = _require_json(run_dir / "verdict.json", "verdict.json")
-    closure = _require_json(run_dir / "packages" / "closure.json", "packages/closure.json")
-    opt_ver = _require_json(run_dir / "optimizer" / "verify.json", "optimizer/verify.json")
-    vvl_sum = _require_json(run_dir / "parity" / "vvl_summary.json", "parity/vvl_summary.json")
-    tr_play_n0 = _require_json(run_dir / "parity" / "hr_play_n0.trace.json", "parity/hr_play_n0.trace.json")
-    tr_play_n1 = _require_json(run_dir / "parity" / "hr_play_n1.trace.json", "parity/hr_play_n1.trace.json")
-    tr_1k_n0 = _require_json(run_dir / "parity" / "hr_1k_n0.trace.json", "parity/hr_1k_n0.trace.json")
-    tr_1k_n1 = _require_json(run_dir / "parity" / "hr_1k_n1.trace.json", "parity/hr_1k_n1.trace.json")
-    wl_1k_n1 = _require_json(run_dir / "parity" / "hr_1k_n1.workload.json", "parity/hr_1k_n1.workload.json")
-    vis_play = _require_json(run_dir / "visual" / "hr_play" / "visual_parity_report.json", "visual/hr_play/visual_parity_report.json")
-    vis_1k = _require_json(run_dir / "visual" / "hr_1k" / "visual_parity_report.json", "visual/hr_1k/visual_parity_report.json")
-    perf_play = _require_json(run_dir / "perf" / "hr_play" / "summary.json", "perf/hr_play/summary.json")
-    perf_1k = _require_json(run_dir / "perf" / "hr_1k" / "summary.json", "perf/hr_1k/summary.json")
-    launch_raw = _require_json(run_dir / "perf" / "launch" / "launch_summary.json", "perf/launch/launch_summary.json")
-    soak_raw = _require_json(run_dir / "perf" / "soak" / "resident_soak_raw.json", "perf/soak/resident_soak_raw.json")
-    a1_probe = _require_json(run_dir / "a1_probe.json", "a1_probe.json")
+def _recompute_device_from_dir(device_id: str, base_dir: pathlib.Path, cfg: dict, opt_ver: dict) -> dict:
+    """Reconstruct one device's evidence & verdicts strictly from raw disk files under base_dir (Spec 0384 B5 / Spec 0388 R3)."""
+    prefix = f"{device_id.lower()}/" if device_id == "A1" else ""
+    closure = _require_json(base_dir / "packages" / "closure.json", f"{prefix}packages/closure.json")
+    vvl_sum = _require_json(base_dir / "parity" / "vvl_summary.json", f"{prefix}parity/vvl_summary.json")
+    tr_play_n0 = _require_json(base_dir / "parity" / "hr_play_n0.trace.json", f"{prefix}parity/hr_play_n0.trace.json")
+    tr_play_n1 = _require_json(base_dir / "parity" / "hr_play_n1.trace.json", f"{prefix}parity/hr_play_n1.trace.json")
+    tr_1k_n0 = _require_json(base_dir / "parity" / "hr_1k_n0.trace.json", f"{prefix}parity/hr_1k_n0.trace.json")
+    tr_1k_n1 = _require_json(base_dir / "parity" / "hr_1k_n1.trace.json", f"{prefix}parity/hr_1k_n1.trace.json")
+    wl_1k_n1 = _require_json(base_dir / "parity" / "hr_1k_n1.workload.json", f"{prefix}parity/hr_1k_n1.workload.json")
+    vis_play = _require_json(base_dir / "visual" / "hr_play" / "visual_parity_report.json", f"{prefix}visual/hr_play/visual_parity_report.json")
+    vis_1k = _require_json(base_dir / "visual" / "hr_1k" / "visual_parity_report.json", f"{prefix}visual/hr_1k/visual_parity_report.json")
+    perf_play = _require_json(base_dir / "perf" / "hr_play" / "summary.json", f"{prefix}perf/hr_play/summary.json")
+    perf_1k = _require_json(base_dir / "perf" / "hr_1k" / "summary.json", f"{prefix}perf/hr_1k/summary.json")
+    launch_raw = _require_json(base_dir / "perf" / "launch" / "launch_summary.json", f"{prefix}perf/launch/launch_summary.json")
+    soak_raw = _require_json(base_dir / "perf" / "soak" / "resident_soak_raw.json", f"{prefix}perf/soak/resident_soak_raw.json")
+
+    holdout_ok = True
+    ho0_p = base_dir / "parity" / "holdout_n0.trace.json"
+    ho1_p = base_dir / "parity" / "holdout_n1.trace.json"
+    if device_id == "A1" or ho0_p.exists() or ho1_p.exists():
+        ho0 = _require_json(ho0_p, f"{prefix}parity/holdout_n0.trace.json")
+        ho1 = _require_json(ho1_p, f"{prefix}parity/holdout_n1.trace.json")
+        holdout_ok = ho0.get("finalDigest") == ho1.get("finalDigest") and ho0.get("tickDigests") == ho1.get("tickDigests")
 
     sem_ok = (
         bool(opt_ver.get("ok"))
@@ -1337,6 +2248,7 @@ def recompute_verdicts_from_run_dir(run_dir: pathlib.Path, cfg: dict) -> dict:
         and tr_play_n0.get("tickDigests") == tr_play_n1.get("tickDigests")
         and tr_1k_n0.get("finalDigest") == tr_1k_n1.get("finalDigest")
         and tr_1k_n0.get("tickDigests") == tr_1k_n1.get("tickDigests")
+        and holdout_ok
         and (not vvl_sum.get("goldenHrPlaySweepDigest") or tr_play_n1.get("finalDigest") == vvl_sum["goldenHrPlaySweepDigest"])
     )
     min_cap = int(cfg["visualGate"]["minCaptureTicks"])
@@ -1354,17 +2266,17 @@ def recompute_verdicts_from_run_dir(run_dir: pathlib.Path, cfg: dict) -> dict:
     n1_bytes = float(closure.get("n1", {}).get("totalBytes", 0))
     pkg_reg = ((n1_bytes - n0_bytes) / n0_bytes * 100.0) if n0_bytes > 0.0 else 0.0
 
-    # Recompute paired O1 gain, live P95 regression, RSS regression, launch & resident soak from raw sample arrays.
     opt_thresh = float(cfg["pairedBenchmark"]["autoOptMinImprovementPct"])
-    raw_o1_pairs = [(float(g["arms"]["N0"]["gameplayStepP50Ms"]), float(g["arms"]["N1"]["gameplayStepP50Ms"])) for g in perf_1k.get("groups", [])]
+    groups_1k = perf_1k.get("groups", [])
+    raw_o1_pairs = [(float(g["arms"]["N0"]["gameplayStepP50Ms"]), float(g["arms"]["N1"]["gameplayStepP50Ms"])) for g in groups_1k]
     auto_opt_paired = compute_paired_gain(raw_o1_pairs, min_improvement_pct=opt_thresh)
 
-    n0_rss = [float(g["arms"]["N0"]["peakWorkingSetBytes"]) for g in perf_1k.get("groups", [])]
-    n1_rss = [float(g["arms"]["N1"]["peakWorkingSetBytes"]) for g in perf_1k.get("groups", [])]
+    n0_rss = [float(g["arms"]["N0"]["peakWorkingSetBytes"]) for g in groups_1k]
+    n1_rss = [float(g["arms"]["N1"]["peakWorkingSetBytes"]) for g in groups_1k]
     rss_reg = ((statistics.median(n1_rss) - statistics.median(n0_rss)) / statistics.median(n0_rss) * 100.0) if n0_rss and statistics.median(n0_rss) > 0 else None
 
-    n0_p95 = [float(g["arms"]["N0"]["frameP95Ms"]) for g in perf_1k.get("groups", [])]
-    n1_p95 = [float(g["arms"]["N1"]["frameP95Ms"]) for g in perf_1k.get("groups", [])]
+    n0_p95 = [float(g["arms"]["N0"]["frameP95Ms"]) for g in groups_1k]
+    n1_p95 = [float(g["arms"]["N1"]["frameP95Ms"]) for g in groups_1k]
     live_reg = ((statistics.median(n1_p95) - statistics.median(n0_p95)) / statistics.median(n0_p95) * 100.0) if n0_p95 and statistics.median(n0_p95) > 0 else None
 
     cold_d = launch_raw.get("cold") or {}
@@ -1383,23 +2295,31 @@ def recompute_verdicts_from_run_dir(run_dir: pathlib.Path, cfg: dict) -> dict:
         required_minutes=float(cfg["launchAndSoak"]["defaultSoakMinutes"]),
         max_p95_drift_pct=float(cfg["launchAndSoak"]["maxSoakP95DriftPct"]),
         max_rss_drift_pct=float(cfg["launchAndSoak"]["maxSoakRssDriftPct"]),
-        p95_budget_ms=1000.0 / float(cfg["devices"]["W1"]["targetFps"]),
-        p99_budget_ms=float(cfg["devices"]["W1"]["frameP99BudgetMs"]),
+        p95_budget_ms=1000.0 / float(cfg["devices"][device_id]["targetFps"]),
+        p99_budget_ms=float(cfg["devices"][device_id]["frameP99BudgetMs"]),
         window_minutes=float(cfg["launchAndSoak"].get("soakWindowMinutes", 5.0)),
         require_resident=True,
     )
 
-    mig_path = run_dir / "perf" / "browser_migration.json"
+    mig_path = base_dir / "perf" / "browser_migration.json"
     mig_paired = json.loads(mig_path.read_text(encoding="utf-8")) if mig_path.exists() else None
 
-    rebuilt_w1_ev = {
+    o1_enabled_n1 = bool(opt_ver.get("data", {}).get("o1EnabledInN1", False))
+    if device_id == "A1" and groups_1k:
+        o1_enabled_n1 = o1_enabled_n1 and all(
+            (g["arms"]["N0"].get("useOptimizedKernel") is False) and (g["arms"]["N1"].get("useOptimizedKernel") is True)
+            for g in groups_1k
+        )
+
+    rebuilt_ev = {
+        "apkBuildStatus": "Build PASS" if device_id == "A1" else None,
         "semanticParityPassed": sem_ok,
         "packageClosurePassed": clos_ok,
         "vvlErrors": int(vvl_sum.get("vvlErrors", 1)),
         "vvlLoadedConfirmed": bool(vvl_sum.get("vvlLoadedConfirmed", False)),
         "visualParityPassed": vis_ok,
         "hr1kWorkloadPassed": hr1k_wl_ok,
-        "o1EnabledInN1": bool(opt_ver.get("data", {}).get("o1EnabledInN1", False)),
+        "o1EnabledInN1": o1_enabled_n1,
         "timingWorkloads": {"hr_play": perf_play, "hr_1k": perf_1k},
         "autoOptPaired": auto_opt_paired,
         "packageSizeRegressionPct": round(pkg_reg, 4),
@@ -1409,8 +2329,25 @@ def recompute_verdicts_from_run_dir(run_dir: pathlib.Path, cfg: dict) -> dict:
         "soak": soak_eval,
         "migrationPaired": mig_paired,
     }
-    w1_v = evaluate_device_verdicts("W1", cfg, rebuilt_w1_ev)
-    a1_v = evaluate_device_verdicts("A1", cfg, a1_probe)
+    return evaluate_device_verdicts(device_id, cfg, rebuilt_ev)
+
+
+def recompute_verdicts_from_run_dir(run_dir: pathlib.Path, cfg: dict) -> dict:
+    """Independently reconstruct W1 & A1 verdicts strictly from raw disk artifacts (Spec 0384 B5 / Spec 0388 R3)."""
+    saved = _require_json(run_dir / "verdict.json", "verdict.json")
+    opt_ver = _require_json(run_dir / "optimizer" / "verify.json", "optimizer/verify.json")
+
+    if (run_dir / "w1_probe.json").exists() and not (run_dir / "packages" / "closure.json").exists():
+        w1_v = evaluate_device_verdicts("W1", cfg, _require_json(run_dir / "w1_probe.json", "w1_probe.json"))
+    else:
+        w1_v = _recompute_device_from_dir("W1", run_dir, cfg, opt_ver)
+
+    if (run_dir / "a1" / "packages" / "closure.json").exists():
+        a1_v = _recompute_device_from_dir("A1", run_dir / "a1", cfg, opt_ver)
+    else:
+        a1_probe = _require_json(run_dir / "a1_probe.json", "a1_probe.json")
+        a1_v = evaluate_device_verdicts("A1", cfg, a1_probe)
+
     return {
         "schema": "atlantis.p3_recomputed_verdict/1",
         "runId": saved.get("runId"),
@@ -1421,7 +2358,7 @@ def recompute_verdicts_from_run_dir(run_dir: pathlib.Path, cfg: dict) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Run Spec 0380 BR-P3 delivery, paired benchmark, soak & closed-loop campaign.")
+    ap = argparse.ArgumentParser(description="Run Spec 0380/0388 BR-P3 delivery, paired benchmark, soak & live Android A1 campaign.")
     ap.add_argument("--config", required=True, help="Path to frozen benchmarks/prototype_bridge/p3_config.json.")
     ap.add_argument("--recompute-dir", default="", help="Recompute verdicts from an existing run directory without rerunning.")
     ap.add_argument("--sdk", default="", help="Path to prebuilt Atlantis SDK directory.")
@@ -1431,9 +2368,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default="", help="Fresh output directory for this run.")
     ap.add_argument("--resolution", default="", help="Override W1 headless resolution (default from p3_config.json).")
     ap.add_argument("--runs-per-group", type=int, default=3, help="Measured live timing runs per arm per group.")
-    ap.add_argument("--soak-minutes", type=float, default=30.0, help="Soak window duration in minutes (default 30).")
-    ap.add_argument("--browser-timing-json", default="", help="Optional comparable paired T vs N1 timing JSON.")
+    ap.add_argument("--soak-minutes", type=float, default=30.0, help="W1 soak window duration in minutes (default 30).")
+    ap.add_argument("--browser-timing-json", default="", help="Optional comparable paired W1 T vs N1 timing JSON.")
+    ap.add_argument("--run-a1", action="store_true", help="Execute live physical Android A1 benchmark closure over adb.")
+    ap.add_argument("--a1-only", action="store_true", help="Run live Android A1 campaign only (marks W1 BLOCKED/skipped).")
+    ap.add_argument("--android-serial", default="", help="Explicit adb serial for Android A1 target device.")
+    ap.add_argument("--a1-soak-minutes", type=float, default=30.0, help="Android A1 resident soak duration in minutes (default 30).")
+    ap.add_argument("--android-browser-timing-json", default="", help="Optional comparable mobile browser A1 T vs N1 timing JSON.")
     args = ap.parse_args(argv)
+    if args.a1_only:
+        args.run_a1 = True
     try:
         if args.recompute_dir:
             cfg = load_p3_config(pathlib.Path(args.config))
