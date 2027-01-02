@@ -121,6 +121,10 @@ public sealed class GridActionEngine
 
     private readonly GridEnemyState[] _enemies;
     private readonly GridProjectileState[] _projectiles;
+    private readonly int[] _activeEnemySlots;
+    private readonly int[] _activeProjSlots;
+    private int _activeEnemySlotCount;
+    private int _activeProjSlotCount;
     private readonly SweepHit[] _sweepHits;
     private readonly GridPresentationEvent[] _events = new GridPresentationEvent[MaxEventsCapacity];
     private readonly GridPresentationEventKind[] _assertionEventKinds;
@@ -298,6 +302,8 @@ public sealed class GridActionEngine
         int enemyPoolCap = Math.Max(16, maxPossibleEnemies + 4);
         _enemies = new GridEnemyState[enemyPoolCap];
         _projectiles = new GridProjectileState[_cfg.Projectiles.MaxPool];
+        _activeEnemySlots = new int[enemyPoolCap];
+        _activeProjSlots = new int[_cfg.Projectiles.MaxPool];
         _sweepHits = new SweepHit[_cfg.Projectiles.MaxPool];
         _respawnBfsQueue = new int[cellCount];
         _respawnBfsVisited = new byte[cellCount];
@@ -414,8 +420,10 @@ public sealed class GridActionEngine
         Array.Clear(_enemies);
         Array.Clear(_projectiles);
         _activeEnemyCount = 0;
-        _activeEnemyProjCount = 0;
+        _activeEnemySlotCount = 0;
         _activePlayerProjCount = 0;
+        _activeEnemyProjCount = 0;
+        _activeProjSlotCount = 0;
         _eventCount = 0;
         _recordedAssertionCount = 0;
         _materializedAssertionCount = 0;
@@ -1068,6 +1076,7 @@ public sealed class GridActionEngine
                 Active = true,
             };
             _activeEnemyCount++;
+            _activeEnemySlots[_activeEnemySlotCount++] = i;
             EmitEvent(GridPresentationEventKind.EnemySpawned, x, y, facing, sid, typeIndex);
             return true;
         }
@@ -1076,7 +1085,14 @@ public sealed class GridActionEngine
 
     private void StepEnemies()
     {
-        // Process active enemies in deterministic StableId ascending order (zero-alloc scan).
+        if (_useOptimizedKernel)
+        {
+            // O1: _activeEnemySlots is strictly StableId ASC because StableId is monotonic on spawn.
+            for (int k = 0; k < _activeEnemySlotCount; ++k)
+                StepSingleEnemy(_activeEnemySlots[k]);
+            return;
+        }
+        // Baseline N0: scan full pool in deterministic StableId ascending order.
         int lastId = 0;
         for (int processed = 0; processed < _activeEnemyCount; ++processed)
         {
@@ -1310,6 +1326,18 @@ public sealed class GridActionEngine
         int py = CellCenter(cy);
         if (_playerAlive && AabbOverlaps(px, py, hw, _playerX, _playerY, _cfg.Player.HalfExtentUnits))
             return true;
+        if (_useOptimizedKernel)
+        {
+            for (int k = 0; k < _activeEnemySlotCount; ++k)
+            {
+                int i = _activeEnemySlots[k];
+                if (i == selfEnemyIdx) continue;
+                int ohw = _enemyTypes[_enemies[i].TypeIndex].HalfExtentUnits;
+                if (AabbOverlaps(px, py, hw, _enemies[i].X, _enemies[i].Y, ohw))
+                    return true;
+            }
+            return false;
+        }
         for (int i = 0; i < _enemies.Length; ++i)
         {
             if (i == selfEnemyIdx || !_enemies[i].Active) continue;
@@ -1342,6 +1370,7 @@ public sealed class GridActionEngine
             };
             if (isPlayer) _activePlayerProjCount++;
             else _activeEnemyProjCount++;
+            _activeProjSlots[_activeProjSlotCount++] = i;
             return true;
         }
         return false;
@@ -1351,28 +1380,40 @@ public sealed class GridActionEngine
     {
         int hitCount = 0;
         // Phase A: read-only cardinal swept-segment collection in StableId ASC order.
-        int totalActive = _activePlayerProjCount + _activeEnemyProjCount;
-        int lastId = 0;
-        for (int processed = 0; processed < totalActive; ++processed)
+        if (_useOptimizedKernel)
         {
-            int bestIdx = -1;
-            int bestId = int.MaxValue;
-            for (int i = 0; i < _projectiles.Length; ++i)
+            for (int k = 0; k < _activeProjSlotCount; ++k)
             {
-                if (!_projectiles[i].Active) continue;
-                int id = _projectiles[i].StableId;
-                if (id > lastId && id < bestId)
-                {
-                    bestId = id;
-                    bestIdx = i;
-                }
+                SweepHit h = SweepSingleProjectile(_activeProjSlots[k]);
+                if (h.Kind != SweepHitKind.None)
+                    _sweepHits[hitCount++] = h;
             }
-            if (bestIdx < 0) break;
-            lastId = bestId;
+        }
+        else
+        {
+            int totalActive = _activePlayerProjCount + _activeEnemyProjCount;
+            int lastId = 0;
+            for (int processed = 0; processed < totalActive; ++processed)
+            {
+                int bestIdx = -1;
+                int bestId = int.MaxValue;
+                for (int i = 0; i < _projectiles.Length; ++i)
+                {
+                    if (!_projectiles[i].Active) continue;
+                    int id = _projectiles[i].StableId;
+                    if (id > lastId && id < bestId)
+                    {
+                        bestId = id;
+                        bestIdx = i;
+                    }
+                }
+                if (bestIdx < 0) break;
+                lastId = bestId;
 
-            SweepHit h = SweepSingleProjectile(bestIdx);
-            if (h.Kind != SweepHitKind.None)
-                _sweepHits[hitCount++] = h;
+                SweepHit h = SweepSingleProjectile(bestIdx);
+                if (h.Kind != SweepHitKind.None)
+                    _sweepHits[hitCount++] = h;
+            }
         }
 
         // Phase B: unified settlement of hits, damage, destruction, and remaining motion.
@@ -1434,16 +1475,33 @@ public sealed class GridActionEngine
         }
 
         // Advance surviving projectiles that did not hit anything.
-        for (int i = 0; i < _projectiles.Length; ++i)
+        if (_useOptimizedKernel)
         {
-            if (!_projectiles[i].Active) continue;
-            ref GridProjectileState p = ref _projectiles[i];
-            int step = Math.Min(p.SpeedUnitsPerTick, p.MaxRangeUnits - p.TraveledUnits);
-            p.X += DirDx((int)p.Dir) * step;
-            p.Y += DirDy((int)p.Dir) * step;
-            p.TraveledUnits += step;
-            if (p.TraveledUnits >= p.MaxRangeUnits || p.X < 0 || p.X >= _arenaW || p.Y < 0 || p.Y >= _arenaH)
-                DeactivateProjectile(i);
+            for (int k = _activeProjSlotCount - 1; k >= 0; --k)
+            {
+                int i = _activeProjSlots[k];
+                ref GridProjectileState p = ref _projectiles[i];
+                int step = Math.Min(p.SpeedUnitsPerTick, p.MaxRangeUnits - p.TraveledUnits);
+                p.X += DirDx((int)p.Dir) * step;
+                p.Y += DirDy((int)p.Dir) * step;
+                p.TraveledUnits += step;
+                if (p.TraveledUnits >= p.MaxRangeUnits || p.X < 0 || p.X >= _arenaW || p.Y < 0 || p.Y >= _arenaH)
+                    DeactivateProjectile(i);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < _projectiles.Length; ++i)
+            {
+                if (!_projectiles[i].Active) continue;
+                ref GridProjectileState p = ref _projectiles[i];
+                int step = Math.Min(p.SpeedUnitsPerTick, p.MaxRangeUnits - p.TraveledUnits);
+                p.X += DirDx((int)p.Dir) * step;
+                p.Y += DirDy((int)p.Dir) * step;
+                p.TraveledUnits += step;
+                if (p.TraveledUnits >= p.MaxRangeUnits || p.X < 0 || p.X >= _arenaW || p.Y < 0 || p.Y >= _arenaH)
+                    DeactivateProjectile(i);
+            }
         }
 
         // Settle destructible walls (at most 1 destroy event per wall per tick; gap effective next tick).
@@ -1470,27 +1528,47 @@ public sealed class GridActionEngine
         }
 
         // Settle enemy deaths in deterministic StableId ASC order.
-        int lastDeadId = 0;
-        while (true)
+        if (_useOptimizedKernel)
         {
-            int deadIdx = -1;
-            int deadId = int.MaxValue;
-            for (int i = 0; i < _enemies.Length; ++i)
+            int k = 0;
+            while (k < _activeEnemySlotCount)
             {
-                if (_enemies[i].Active && _enemies[i].Hp <= 0 && _enemies[i].StableId > lastDeadId && _enemies[i].StableId < deadId)
-                {
-                    deadId = _enemies[i].StableId;
-                    deadIdx = i;
-                }
+                int deadIdx = _activeEnemySlots[k];
+                if (_enemies[deadIdx].Hp > 0) { k++; continue; }
+                GridEnemyState dead = _enemies[deadIdx];
+                _enemies[deadIdx].Active = false;
+                _activeEnemyCount--;
+                RemoveActiveSlot(_activeEnemySlots, ref _activeEnemySlotCount, k);
+                _kills++;
+                _score += _enemyTypes[dead.TypeIndex].Reward;
+                EmitEvent(GridPresentationEventKind.EnemyDestroyed, dead.X, dead.Y, dead.Dir, dead.StableId, dead.TypeIndex);
             }
-            if (deadIdx < 0) break;
-            lastDeadId = deadId;
-            GridEnemyState dead = _enemies[deadIdx];
-            _enemies[deadIdx].Active = false;
-            _activeEnemyCount--;
-            _kills++;
-            _score += _enemyTypes[dead.TypeIndex].Reward;
-            EmitEvent(GridPresentationEventKind.EnemyDestroyed, dead.X, dead.Y, dead.Dir, dead.StableId, dead.TypeIndex);
+        }
+        else
+        {
+            int lastDeadId = 0;
+            while (true)
+            {
+                int deadIdx = -1;
+                int deadId = int.MaxValue;
+                for (int i = 0; i < _enemies.Length; ++i)
+                {
+                    if (_enemies[i].Active && _enemies[i].Hp <= 0 && _enemies[i].StableId > lastDeadId && _enemies[i].StableId < deadId)
+                    {
+                        deadId = _enemies[i].StableId;
+                        deadIdx = i;
+                    }
+                }
+                if (deadIdx < 0) break;
+                lastDeadId = deadId;
+                GridEnemyState dead = _enemies[deadIdx];
+                _enemies[deadIdx].Active = false;
+                _activeEnemyCount--;
+                RemoveActiveSlotByValue(_activeEnemySlots, ref _activeEnemySlotCount, deadIdx);
+                _kills++;
+                _score += _enemyTypes[dead.TypeIndex].Reward;
+                EmitEvent(GridPresentationEventKind.EnemyDestroyed, dead.X, dead.Y, dead.Dir, dead.StableId, dead.TypeIndex);
+            }
         }
 
         // Settle player destruction.
@@ -1564,12 +1642,25 @@ public sealed class GridActionEngine
         // 2. Opposing-faction vehicles (exact cardinal ray vs AABB).
         if (p.IsPlayer)
         {
-            for (int i = 0; i < _enemies.Length; ++i)
+            if (_useOptimizedKernel)
             {
-                if (!_enemies[i].Active) continue;
-                int ehw = _enemyTypes[_enemies[i].TypeIndex].HalfExtentUnits;
-                if (TrySweepCardinalAabb(p.X, p.Y, dir, step, _enemies[i].X, _enemies[i].Y, ehw, out int dHit))
-                    Consider(dHit, SweepHitKind.Vehicle, _enemies[i].StableId, -1, -1, -1);
+                for (int k = 0; k < _activeEnemySlotCount; ++k)
+                {
+                    int i = _activeEnemySlots[k];
+                    int ehw = _enemyTypes[_enemies[i].TypeIndex].HalfExtentUnits;
+                    if (TrySweepCardinalAabb(p.X, p.Y, dir, step, _enemies[i].X, _enemies[i].Y, ehw, out int dHit))
+                        Consider(dHit, SweepHitKind.Vehicle, _enemies[i].StableId, -1, -1, -1);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < _enemies.Length; ++i)
+                {
+                    if (!_enemies[i].Active) continue;
+                    int ehw = _enemyTypes[_enemies[i].TypeIndex].HalfExtentUnits;
+                    if (TrySweepCardinalAabb(p.X, p.Y, dir, step, _enemies[i].X, _enemies[i].Y, ehw, out int dHit))
+                        Consider(dHit, SweepHitKind.Vehicle, _enemies[i].StableId, -1, -1, -1);
+                }
             }
         }
         else if (_playerAlive)
@@ -1619,6 +1710,28 @@ public sealed class GridActionEngine
         _projectiles[index].Active = false;
         if (isPlayer) _activePlayerProjCount--;
         else _activeEnemyProjCount--;
+        RemoveActiveSlotByValue(_activeProjSlots, ref _activeProjSlotCount, index);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RemoveActiveSlot(int[] slots, ref int count, int pos)
+    {
+        int last = count - 1;
+        for (int i = pos; i < last; ++i) slots[i] = slots[i + 1];
+        count = last;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RemoveActiveSlotByValue(int[] slots, ref int count, int slotIndex)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            if (slots[i] == slotIndex)
+            {
+                RemoveActiveSlot(slots, ref count, i);
+                return;
+            }
+        }
     }
 
     private void EvaluateOutcome()
@@ -1787,12 +1900,26 @@ public sealed class GridActionEngine
         // 3. Other living vehicles.
         if (selfEnemyIndex >= 0 && _playerAlive)
             allowed = Math.Min(allowed, ComputeVehicleGap(x, y, hw, _playerX, _playerY, _cfg.Player.HalfExtentUnits, dir, allowed));
-        for (int i = 0; i < _enemies.Length; ++i)
+        if (_useOptimizedKernel)
         {
-            if (i == selfEnemyIndex || !_enemies[i].Active) continue;
-            int ohw = _enemyTypes[_enemies[i].TypeIndex].HalfExtentUnits;
-            allowed = Math.Min(allowed, ComputeVehicleGap(x, y, hw, _enemies[i].X, _enemies[i].Y, ohw, dir, allowed));
-            if (allowed <= 0) return 0;
+            for (int k = 0; k < _activeEnemySlotCount; ++k)
+            {
+                int i = _activeEnemySlots[k];
+                if (i == selfEnemyIndex) continue;
+                int ohw = _enemyTypes[_enemies[i].TypeIndex].HalfExtentUnits;
+                allowed = Math.Min(allowed, ComputeVehicleGap(x, y, hw, _enemies[i].X, _enemies[i].Y, ohw, dir, allowed));
+                if (allowed <= 0) return 0;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < _enemies.Length; ++i)
+            {
+                if (i == selfEnemyIndex || !_enemies[i].Active) continue;
+                int ohw = _enemyTypes[_enemies[i].TypeIndex].HalfExtentUnits;
+                allowed = Math.Min(allowed, ComputeVehicleGap(x, y, hw, _enemies[i].X, _enemies[i].Y, ohw, dir, allowed));
+                if (allowed <= 0) return 0;
+            }
         }
         return Math.Max(0, allowed);
     }
@@ -1827,6 +1954,17 @@ public sealed class GridActionEngine
 
         if (checkPlayer && _playerAlive && AabbOverlaps(x, y, hw, _playerX, _playerY, _cfg.Player.HalfExtentUnits))
             return false;
+        if (_useOptimizedKernel)
+        {
+            for (int k = 0; k < _activeEnemySlotCount; ++k)
+            {
+                int i = _activeEnemySlots[k];
+                if (i == selfEnemyIndex) continue;
+                if (AabbOverlaps(x, y, hw, _enemies[i].X, _enemies[i].Y, _enemyTypes[_enemies[i].TypeIndex].HalfExtentUnits))
+                    return false;
+            }
+            return true;
+        }
         for (int i = 0; i < _enemies.Length; ++i)
         {
             if (i == selfEnemyIndex || !_enemies[i].Active) continue;

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Tidegate — Atlantis Three.js Prototype (v3 gridAction)</title>
+  <style>
+    body { margin: 0; background: #071222; color: #e2e8f0; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud { position: fixed; top: 12px; left: 12px; background: rgba(7,18,34,0.88); padding: 10px 14px; border: 1px solid #38bdf8; border-radius: 8px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+    #controls { display: flex; gap: 6px; flex-wrap: wrap; }
+    button { background: #0f2744; color: #e2e8f0; border: 1px solid #38bdf8; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 12px; }
+    button:hover { background: #1d4ed8; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./node_modules/three/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div><strong>Tidegate (21x13)</strong> <span id="stateBadge">PLAYING</span> — <span id="stats">loading...</span></div>
+    <div id="controls">
+      <span>WASD/Arrows: Move | Space: Fire | P: Pause | R: Restart</span>
+      <button id="btnPause">Pause (P)</button>
+      <button id="btnRestart">Restart (R)</button>
+    </div>
+  </div>
+  <script type="module" src="./dist/main.js"></script>
+</body>
+</html>

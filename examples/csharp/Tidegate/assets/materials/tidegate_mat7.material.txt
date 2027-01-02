@@ -1,0 +1,8 @@
+atlantis_material_source_version: 10
+kind: pbr_direct_lit
+texture: 67c9f3fb-c44a-8d3f-ba43-08bbdafbc7b2
+filter: linear
+address_mode: repeat
+base_color_factor: 0.0159959998 0.65140599 0.854992986 1.0
+metallic_factor: 0.379999995
+roughness_factor: 0.419999987

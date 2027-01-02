@@ -160,6 +160,16 @@ internal static class OptimizationAnalyzer
         {
             BehaviorIrDocument ir = BehaviorIrCodec.Load(irPath);
             foreach (BehaviorTriggerZone z in ir.TriggerZones) zoneGuids.Add(z.EntityGuid.ToLowerInvariant());
+            if (ir.IsGridAction && ir.GridAction is not null)
+            {
+                GridLayoutDef gLayout = ir.GridAction.Grid;
+                foreach (GridDestructibleWallDef w in gLayout.DestructibleWalls)
+                    if (!string.IsNullOrWhiteSpace(w.EntityGuid)) zoneGuids.Add(w.EntityGuid!.ToLowerInvariant());
+                if (!string.IsNullOrWhiteSpace(gLayout.Core.EntityGuid)) zoneGuids.Add(gLayout.Core.EntityGuid!.ToLowerInvariant());
+                if (!string.IsNullOrWhiteSpace(gLayout.Core.BeaconEntityGuid)) zoneGuids.Add(gLayout.Core.BeaconEntityGuid!.ToLowerInvariant());
+                foreach (GridEntryDef e in gLayout.Entries)
+                    if (!string.IsNullOrWhiteSpace(e.WarningEntityGuid)) zoneGuids.Add(e.WarningEntityGuid!.ToLowerInvariant());
+            }
         }
 
         var transparentMats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -241,12 +251,18 @@ internal static class OptimizationAnalyzer
             g.TriggerZoneGuids.Contains(n.Guid))).ToArray();
 
         var opportunities = new List<OptimizationOpportunity>();
-        if (File.Exists(Path.Combine(g.ProjectDir, "gameplay", "behavior", "behavior_ir.json")))
+        string irFilePath = Path.Combine(g.ProjectDir, "gameplay", "behavior", "behavior_ir.json");
+        if (File.Exists(irFilePath))
         {
+            bool isGridAction = false;
+            try { isGridAction = BehaviorIrCodec.Load(irFilePath).IsGridAction; } catch { }
+            string o1Desc = isGridAction
+                ? "Compact StableId-ordered active entity/projectile tables & preallocated BFS ring queue (0 B/tick steady-state)."
+                : "Pre-sorted schedule cursor, compact active table & integer slots (0 B/tick steady-state).";
             opportunities.Add(new OptimizationOpportunity(
                 "O1", "behavior_ir.engine", "enable_o1_zero_alloc_kernel",
                 opts.IsPassEnabled("O1") ? "applicable" : "skipped",
-                opts.IsPassEnabled("O1") ? "Pre-sorted schedule cursor, compact active table & integer slots (0 B/tick steady-state)." : "Disabled by caller option.",
+                opts.IsPassEnabled("O1") ? o1Desc : "Disabled by caller option.",
                 0, 0));
         }
 

@@ -1,0 +1,9 @@
+{
+  "schema": "atlantis.rules.schedule/1",
+  "handlerRegistryVersion": 1,
+  "tickRateHz": 60,
+  "scheduleEndTick": 900,
+  "tailObservationTicks": 0,
+  "maxItemsPerTick": 4,
+  "items": []
+}

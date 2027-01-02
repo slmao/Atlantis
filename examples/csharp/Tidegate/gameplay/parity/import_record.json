@@ -1,0 +1,18 @@
+{
+  "schema": "atlantis.prototype_import_record/1",
+  "prototypeName": "Tidegate",
+  "entrySceneGuid": "39410000-0000-4000-8000-000000000001",
+  "entryScene": "assets/scenes/tidegate_level.scene.txt",
+  "manifestSha256": "af7e25bdd28dcf0016d474a0504e38e7b5eb54f85a9e23796b305cab1f9b66af",
+  "sceneSha256": "b4b38046327e799d379ef00e54b6b2a648df3e4f25cf8ff6ba6a22248a699e2b",
+  "scheduleSha256": "4921cd478732afff041ba99fdc9141bdd5b8052af4e4744c5345ba836f1d0ae9",
+  "protectionSha256": "5422fb03551a57cffc49b035c8d86274f86d040c01b724493679604b823310ca",
+  "behaviorIrSha256": "dcf6a9c15979a4b65e492a0168f43b8a6305d8d6c7688a647a7c423afd04c983",
+  "policies": [
+    "center_breach",
+    "flank_no_breach"
+  ],
+  "importedMeshCount": 25,
+  "importedMaterialCount": 12,
+  "importedNodeCount": 27
+}

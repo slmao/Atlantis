@@ -1,0 +1,89 @@
+{
+  "schema": "atlantis.prototype_entity_map/1",
+  "prototypeName": "Tidegate",
+  "sceneGuid": "39410000-0000-4000-8000-000000000001",
+  "simulationEntry": null,
+  "behaviorIr": "gameplay/behavior/behavior_ir.json",
+  "bindings": [
+    {
+      "nodeName": "grid_core",
+      "entityGuid": "39410000-0000-4000-8000-000000000201",
+      "role": "protected"
+    },
+    {
+      "nodeName": "grid_core_beacon",
+      "entityGuid": "39410000-0000-4000-8000-000000000202",
+      "role": "marker"
+    },
+    {
+      "nodeName": "grid_entry_north_c",
+      "entityGuid": "39410000-0000-4000-8000-000000000212",
+      "role": "marker"
+    },
+    {
+      "nodeName": "grid_entry_north_e",
+      "entityGuid": "39410000-0000-4000-8000-000000000213",
+      "role": "marker"
+    },
+    {
+      "nodeName": "grid_entry_north_w",
+      "entityGuid": "39410000-0000-4000-8000-000000000211",
+      "role": "marker"
+    },
+    {
+      "nodeName": "grid_wall_center_inner",
+      "entityGuid": "39410000-0000-4000-8000-000000000102",
+      "role": "writable"
+    },
+    {
+      "nodeName": "grid_wall_center_outer",
+      "entityGuid": "39410000-0000-4000-8000-000000000101",
+      "role": "writable"
+    },
+    {
+      "nodeName": "grid_wall_east_sluice",
+      "entityGuid": "39410000-0000-4000-8000-000000000104",
+      "role": "writable"
+    },
+    {
+      "nodeName": "grid_wall_west_sluice",
+      "entityGuid": "39410000-0000-4000-8000-000000000103",
+      "role": "writable"
+    },
+    {
+      "nodeName": "main_camera",
+      "entityGuid": "39410000-0000-4000-8000-000000000002",
+      "role": "camera"
+    },
+    {
+      "nodeName": "sun_light",
+      "entityGuid": "39410000-0000-4000-8000-000000000003",
+      "role": "light"
+    },
+    {
+      "nodeName": "tpl_enemy_heavy",
+      "entityGuid": "39410000-0000-4000-8000-000000000303",
+      "role": "marker"
+    },
+    {
+      "nodeName": "tpl_enemy_scout",
+      "entityGuid": "39410000-0000-4000-8000-000000000302",
+      "role": "marker"
+    },
+    {
+      "nodeName": "tpl_enemy_shell",
+      "entityGuid": "39410000-0000-4000-8000-000000000305",
+      "role": "marker"
+    },
+    {
+      "nodeName": "tpl_player_shell",
+      "entityGuid": "39410000-0000-4000-8000-000000000304",
+      "role": "marker"
+    },
+    {
+      "nodeName": "tpl_player_tank",
+      "entityGuid": "39410000-0000-4000-8000-000000000301",
+      "role": "marker"
+    }
+  ]
+}

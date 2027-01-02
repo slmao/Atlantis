@@ -1,0 +1,68 @@
+{
+  "schema": "atlantis.prototype_input_map/1",
+  "bindings": [
+    {
+      "actionId": "moveN",
+      "keyHints": [
+        "W",
+        "UpArrow"
+      ],
+      "kind": "moveN"
+    },
+    {
+      "actionId": "moveE",
+      "keyHints": [
+        "D",
+        "RightArrow"
+      ],
+      "kind": "moveE"
+    },
+    {
+      "actionId": "moveS",
+      "keyHints": [
+        "S",
+        "DownArrow"
+      ],
+      "kind": "moveS"
+    },
+    {
+      "actionId": "moveW",
+      "keyHints": [
+        "A",
+        "LeftArrow"
+      ],
+      "kind": "moveW"
+    },
+    {
+      "actionId": "fire",
+      "keyHints": [
+        "Space"
+      ],
+      "touchZone": "right_fire",
+      "kind": "fire"
+    },
+    {
+      "actionId": "pause",
+      "keyHints": [
+        "P"
+      ],
+      "touchZone": "top_right_pause",
+      "kind": "pause"
+    },
+    {
+      "actionId": "restart",
+      "keyHints": [
+        "R"
+      ],
+      "touchZone": "top_right_restart",
+      "kind": "restart"
+    },
+    {
+      "actionId": "exit",
+      "keyHints": [
+        "Escape"
+      ],
+      "kind": "exit"
+    }
+  ]
+}

@@ -1,0 +1,447 @@
+{
+  "schema": "atlantis.behavior_ir/3",
+  "version": 3,
+  "mode": "gridAction",
+  "tickRateHz": 60,
+  "maxTicks": 900,
+  "checkpointIntervalTicks": 90,
+  "rng": {
+    "algorithm": "xorshift64star",
+    "seed": 20270394
+  },
+  "grid": {
+    "cols": 21,
+    "rows": 13,
+    "unitsPerCell": 240,
+    "cellSize": 1,
+    "originWorld": [
+      -10.5,
+      0,
+      -6.5
+    ],
+    "hardRects": [
+      {
+        "x": 4,
+        "y": 3,
+        "w": 2,
+        "h": 4
+      },
+      {
+        "x": 15,
+        "y": 3,
+        "w": 2,
+        "h": 4
+      },
+      {
+        "x": 8,
+        "y": 5,
+        "w": 2,
+        "h": 1
+      },
+      {
+        "x": 11,
+        "y": 5,
+        "w": 2,
+        "h": 1
+      },
+      {
+        "x": 3,
+        "y": 9,
+        "w": 2,
+        "h": 1
+      },
+      {
+        "x": 16,
+        "y": 9,
+        "w": 2,
+        "h": 1
+      }
+    ],
+    "destructibleWalls": [
+      {
+        "id": "center_outer",
+        "x": 10,
+        "y": 5,
+        "hp": 2,
+        "entityGuid": "39410000-0000-4000-8000-000000000101"
+      },
+      {
+        "id": "center_inner",
+        "x": 10,
+        "y": 6,
+        "hp": 2,
+        "entityGuid": "39410000-0000-4000-8000-000000000102"
+      },
+      {
+        "id": "west_sluice",
+        "x": 6,
+        "y": 5,
+        "hp": 1,
+        "entityGuid": "39410000-0000-4000-8000-000000000103"
+      },
+      {
+        "id": "east_sluice",
+        "x": 14,
+        "y": 5,
+        "hp": 1,
+        "entityGuid": "39410000-0000-4000-8000-000000000104"
+      }
+    ],
+    "lowBarriers": [
+      {
+        "x": 8,
+        "y": 10
+      },
+      {
+        "x": 9,
+        "y": 10
+      },
+      {
+        "x": 11,
+        "y": 10
+      },
+      {
+        "x": 12,
+        "y": 10
+      }
+    ],
+    "core": {
+      "x": 10,
+      "y": 11,
+      "hp": 4,
+      "halfExtentUnits": 100,
+      "entityGuid": "39410000-0000-4000-8000-000000000201",
+      "beaconEntityGuid": "39410000-0000-4000-8000-000000000202"
+    },
+    "playerSpawn": {
+      "x": 10,
+      "y": 8,
+      "facing": "N"
+    },
+    "entries": [
+      {
+        "id": "north_w",
+        "x": 2,
+        "y": 0,
+        "facing": "S",
+        "warningEntityGuid": "39410000-0000-4000-8000-000000000211"
+      },
+      {
+        "id": "north_c",
+        "x": 10,
+        "y": 0,
+        "facing": "S",
+        "warningEntityGuid": "39410000-0000-4000-8000-000000000212"
+      },
+      {
+        "id": "north_e",
+        "x": 18,
+        "y": 0,
+        "facing": "S",
+        "warningEntityGuid": "39410000-0000-4000-8000-000000000213"
+      }
+    ]
+  },
+  "player": {
+    "speedUnitsPerTick": 12,
+    "halfExtentUnits": 88,
+    "fireCooldownTicks": 10,
+    "turnBufferTicks": 6,
+    "centerSnapUnits": 28,
+    "dirTieOrder": [
+      "N",
+      "E",
+      "S",
+      "W"
+    ],
+    "reserveLives": 2,
+    "respawnDelayTicks": 60,
+    "respawnInvulnTicks": 90,
+    "maxActiveProjectiles": 4,
+    "recoilTicks": 6,
+    "presentationKey": "player_tank"
+  },
+  "projectiles": {
+    "maxPool": 64,
+    "player": {
+      "speedUnitsPerTick": 48,
+      "maxRangeUnits": 4800,
+      "damage": 1,
+      "canBreakWalls": true,
+      "presentationKey": "player_shell"
+    },
+    "enemy": {
+      "speedUnitsPerTick": 36,
+      "maxRangeUnits": 4800,
+      "damage": 1,
+      "canBreakWalls": false,
+      "presentationKey": "enemy_shell"
+    }
+  },
+  "enemyTypes": {
+    "scout": {
+      "hp": 1,
+      "speedUnitsPerTick": 10,
+      "halfExtentUnits": 88,
+      "aimTicks": 45,
+      "shootCooldownTicks": 120,
+      "maxRangeCells": 7,
+      "damage": 1,
+      "reward": 100,
+      "rerouteWaitTicks": 30,
+      "presentationKey": "enemy_scout"
+    },
+    "heavy": {
+      "hp": 3,
+      "speedUnitsPerTick": 6,
+      "halfExtentUnits": 96,
+      "aimTicks": 50,
+      "shootCooldownTicks": 135,
+      "maxRangeCells": 7,
+      "damage": 1,
+      "reward": 250,
+      "rerouteWaitTicks": 30,
+      "presentationKey": "enemy_heavy"
+    }
+  },
+  "waveDirector": {
+    "waves": [
+      {
+        "id": "wave_1",
+        "warningTicks": 30,
+        "gapTicks": 40,
+        "interWaveTicks": 45,
+        "firstEnemyHoldTicks": 15,
+        "spawns": [
+          {
+            "entryId": "north_c",
+            "enemyType": "scout",
+            "count": 2
+          },
+          {
+            "entryId": "north_w",
+            "enemyType": "scout",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "id": "wave_2",
+        "warningTicks": 30,
+        "gapTicks": 36,
+        "interWaveTicks": 50,
+        "firstEnemyHoldTicks": 0,
+        "spawns": [
+          {
+            "entryId": "north_e",
+            "enemyType": "scout",
+            "count": 2
+          },
+          {
+            "entryId": "north_c",
+            "enemyType": "heavy",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "id": "wave_3",
+        "warningTicks": 36,
+        "gapTicks": 32,
+        "interWaveTicks": 0,
+        "firstEnemyHoldTicks": 0,
+        "spawns": [
+          {
+            "entryId": "north_w",
+            "enemyType": "heavy",
+            "count": 1
+          },
+          {
+            "entryId": "north_c",
+            "enemyType": "scout",
+            "count": 2
+          },
+          {
+            "entryId": "north_e",
+            "enemyType": "heavy",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  "lifecycle": {
+    "restartPolicy": "postTerminalOnly",
+    "allowDebugRestart": true
+  },
+  "touchStick": {
+    "centerX": 0.16,
+    "centerY": 0.78,
+    "radius": 0.12,
+    "deadZone": 0.2
+  },
+  "ruleAssertions": [
+    {
+      "name": "core_not_negative",
+      "when": "onTerminal",
+      "metric": "coreHp",
+      "op": ">=",
+      "expected": 0
+    },
+    {
+      "name": "wave_progressed",
+      "when": "onTerminal",
+      "metric": "waveIndex",
+      "op": ">=",
+      "expected": 1
+    },
+    {
+      "name": "first_breach_logged",
+      "when": "onEvent",
+      "eventKind": "WallDestroyed",
+      "metric": "firstBreachTick",
+      "op": ">=",
+      "expected": 1
+    }
+  ],
+  "presentation": {
+    "actorMeshes": {
+      "player_tank": "39410000-0000-4000-8000-000000000301",
+      "enemy_scout": "39410000-0000-4000-8000-000000000302",
+      "enemy_heavy": "39410000-0000-4000-8000-000000000303",
+      "player_shell": "39410000-0000-4000-8000-000000000304",
+      "enemy_shell": "39410000-0000-4000-8000-000000000305"
+    },
+    "hud": {
+      "showWave": true,
+      "showEnemies": true,
+      "showCoreHp": true,
+      "showLives": true,
+      "showScore": true
+    },
+    "events": {
+      "PlayerFired": {
+        "vfxAsset": "preset:muzzle",
+        "audioAsset": "preset:shot"
+      },
+      "EnemyFired": {
+        "vfxAsset": "preset:muzzle_enemy",
+        "audioAsset": "preset:enemy_shot"
+      },
+      "ShotBlockedHardWall": {
+        "vfxAsset": "preset:spark",
+        "audioAsset": "preset:ricochet"
+      },
+      "ShotBlockedInvuln": {
+        "vfxAsset": "preset:spark_cyan",
+        "audioAsset": "preset:ricochet"
+      },
+      "WallDamaged": {
+        "vfxAsset": "preset:spark",
+        "audioAsset": "preset:wall_hit"
+      },
+      "WallDestroyed": {
+        "vfxAsset": "preset:debris",
+        "audioAsset": "preset:wall_break"
+      },
+      "EnemyDestroyed": {
+        "vfxAsset": "preset:explosion",
+        "audioAsset": "preset:explode"
+      },
+      "PlayerDestroyed": {
+        "vfxAsset": "preset:explosion",
+        "audioAsset": "preset:player_hit"
+      },
+      "PlayerRespawned": {
+        "vfxAsset": "preset:respawn",
+        "audioAsset": "preset:respawn"
+      },
+      "CoreDamaged": {
+        "vfxAsset": "preset:core_hit",
+        "audioAsset": "preset:core_hit"
+      },
+      "EntryWarning": {
+        "vfxAsset": "preset:warning",
+        "audioAsset": "preset:warning"
+      },
+      "OutcomeChanged": {
+        "audioAsset": "preset:outcome"
+      }
+    }
+  },
+  "inputBindings": [
+    {
+      "actionId": "moveN",
+      "keyHints": [
+        "W",
+        "UpArrow"
+      ],
+      "kind": "moveN"
+    },
+    {
+      "actionId": "moveE",
+      "keyHints": [
+        "D",
+        "RightArrow"
+      ],
+      "kind": "moveE"
+    },
+    {
+      "actionId": "moveS",
+      "keyHints": [
+        "S",
+        "DownArrow"
+      ],
+      "kind": "moveS"
+    },
+    {
+      "actionId": "moveW",
+      "keyHints": [
+        "A",
+        "LeftArrow"
+      ],
+      "kind": "moveW"
+    },
+    {
+      "actionId": "fire",
+      "keyHints": [
+        "Space"
+      ],
+      "touchZone": "right_fire",
+      "kind": "fire"
+    },
+    {
+      "actionId": "pause",
+      "keyHints": [
+        "P"
+      ],
+      "touchZone": "top_right_pause",
+      "kind": "pause"
+    },
+    {
+      "actionId": "restart",
+      "keyHints": [
+        "R"
+      ],
+      "touchZone": "top_right_restart",
+      "kind": "restart"
+    },
+    {
+      "actionId": "exit",
+      "keyHints": [
+        "Escape"
+      ],
+      "kind": "exit"
+    }
+  ],
+  "policies": {
+    "flank_no_breach": {
+      "mode": "inputStream",
+      "inputStream": "flank_no_breach"
+    },
+    "center_breach": {
+      "mode": "inputStream",
+      "inputStream": "center_breach"
+    }
+  }
+}
