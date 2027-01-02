@@ -379,7 +379,7 @@ std::vector<RomaAxisGpu> generateBoxProjectedRomaAxes(std::uint32_t resolution, 
   for (std::size_t k = 0; k < 16U; ++k) {
     const double cosTheta = (static_cast<double>(k) + 0.5) / 16.0;
     const double sinTheta = std::sqrt(std::max(0.0, 1.0 - cosTheta * cosTheta));
-    const double phi = (static_cast<double>(k) + 0.5) * kGoldenAngle + seedTwist;
+    const double phi = (static_cast<double>(k) + 0.5) * kGoldenAngle;
     const double wx = sinTheta * std::cos(phi);
     const double wy = cosTheta;
     const double wz = sinTheta * std::sin(phi);
@@ -389,6 +389,17 @@ std::vector<RomaAxisGpu> generateBoxProjectedRomaAxes(std::uint32_t resolution, 
     std::sort(dirs.begin() + static_cast<std::ptrdiff_t>(band * 4U),
               dirs.begin() + static_cast<std::ptrdiff_t>((band + 1U) * 4U),
               [](const AxisDir& a, const AxisDir& b) { return a.az < b.az; });
+  }
+  if (seedTwist != 0.0) {
+    // Spec 0384 R6 / ADR 0411: rotate azimuth after band sorting so 8-ray checkerboard parities stay invariant across seeds.
+    const double ct = std::cos(seedTwist);
+    const double st = std::sin(seedTwist);
+    for (AxisDir& d : dirs) {
+      const double rx = d.wx * ct - d.wz * st;
+      const double rz = d.wx * st + d.wz * ct;
+      d.wx = rx;
+      d.wz = rz;
+    }
   }
 
   std::vector<RomaAxisGpu> axes;

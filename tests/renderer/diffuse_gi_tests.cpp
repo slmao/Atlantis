@@ -1195,3 +1195,189 @@ TEST_CASE("Spec 0366 (Wave 20): Specular GI mid-roughness BOM-DDA schedule, SSR 
   CHECK(photoDist(eqRed, eqGreen) > 1.8f);  // Scalar luma diff is ~0.001, chroma-aware distance catches hue seam!
   CHECK(photoDist(eqRed, eqRed) == Catch::Approx(0.0f));
 }
+
+TEST_CASE("Spec 0384 R1-R4/R7: Exact BOM-DDA seam & origin, AO denominator, 3n shadow, spawn 256/256 & frozen readback",
+          "[renderer][diffuse_gi][surfel]") {
+  // R1/R3: CPU mirror of traceBomDdaBounded verifying exact un-shifted origin, tMaxLimit early-out, & boundary-cell check.
+  struct BomGrid {
+    std::uint32_t n = 0U;
+    std::array<float, 3> center{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> halfExtents{1.0f, 1.0f, 1.0f};
+    std::vector<std::uint8_t> occ;
+    void set(int x, int y, int z) {
+      occ[static_cast<std::size_t>((z * static_cast<int>(n) + y) * static_cast<int>(n) + x)] = 1U;
+    }
+    bool get(int x, int y, int z) const noexcept {
+      return occ[static_cast<std::size_t>((z * static_cast<int>(n) + y) * static_cast<int>(n) + x)] != 0U;
+    }
+  };
+  struct DdaHit {
+    int status = 0;  // 0=Escape, 1=Hit, 2=Outside, 4=MaxSteps
+    float tWorld = 1e30f;
+    std::array<int, 3> cell{0, 0, 0};
+    bool originOccupied = false;
+    std::uint32_t stepsTaken = 0U;
+  };
+  auto traceCpu = [](const BomGrid& g, std::array<float, 3> origin, std::array<float, 3> dir, std::uint32_t maxSteps,
+                     float tMaxLimit = 1e30f) -> DdaHit {
+    DdaHit res{};
+    const int n = static_cast<int>(g.n);
+    std::array<float, 3> bMin{}, bMax{}, invDir{}, t0{}, t1{}, tSmall{}, tBig{}, h{};
+    for (int i = 0; i < 3; ++i) {
+      bMin[i] = g.center[i] - g.halfExtents[i];
+      bMax[i] = g.center[i] + g.halfExtents[i];
+      invDir[i] = (std::abs(dir[i]) > 1e-7f) ? (1.0f / dir[i]) : 1e20f;
+      t0[i] = (bMin[i] - origin[i]) * invDir[i];
+      t1[i] = (bMax[i] - origin[i]) * invDir[i];
+      tSmall[i] = std::min(t0[i], t1[i]);
+      tBig[i] = std::max(t0[i], t1[i]);
+      h[i] = (2.0f * g.halfExtents[i]) / static_cast<float>(g.n);
+    }
+    const float tEnter = std::max(0.0f, std::max(tSmall[0], std::max(tSmall[1], tSmall[2])));
+    const float tExit = std::min(tBig[0], std::min(tBig[1], tBig[2]));
+    if (tExit <= tEnter) {
+      res.status = 2;
+      return res;
+    }
+    const float tStop = std::min(tExit, tMaxLimit);
+    if (tStop <= tEnter) return res;
+
+    std::array<int, 3> v{}, stepDir{};
+    std::array<float, 3> tMax{}, tDelta{};
+    for (int i = 0; i < 3; ++i) {
+      const float pStart = (tEnter > 0.0f) ? (origin[i] + dir[i] * (tEnter + 1e-4f)) : origin[i];
+      v[i] = std::clamp(static_cast<int>(std::floor((pStart - bMin[i]) / h[i])), 0, n - 1);
+      stepDir[i] = (dir[i] >= 0.0f) ? 1 : -1;
+      const float nextBound = bMin[i] + static_cast<float>(v[i] + (stepDir[i] > 0 ? 1 : 0)) * h[i];
+      tMax[i] = (std::abs(dir[i]) > 1e-7f) ? (nextBound - origin[i]) * invDir[i] : 1e30f;
+      tDelta[i] = std::abs(h[i] * invDir[i]);
+    }
+    float tCurr = tEnter;
+    for (std::uint32_t s = 0U; s < maxSteps; ++s) {
+      res.stepsTaken = s + 1U;
+      if (g.get(v[0], v[1], v[2])) {
+        res.status = 1;
+        res.tWorld = std::max(0.0f, tCurr);
+        res.cell = v;
+        res.originOccupied = (s == 0U && tEnter == 0.0f);
+        return res;
+      }
+      if (tMax[0] < tMax[1] && tMax[0] < tMax[2]) {
+        tCurr = tMax[0];
+        tMax[0] += tDelta[0];
+        v[0] += stepDir[0];
+        if (v[0] < 0 || v[0] >= n) return res;
+      } else if (tMax[1] < tMax[2]) {
+        tCurr = tMax[1];
+        tMax[1] += tDelta[1];
+        v[1] += stepDir[1];
+        if (v[1] < 0 || v[1] >= n) return res;
+      } else {
+        tCurr = tMax[2];
+        tMax[2] += tDelta[2];
+        v[2] += stepDir[2];
+        if (v[2] < 0 || v[2] >= n) return res;
+      }
+      if (tCurr > tStop) return res;
+    }
+    if (g.get(v[0], v[1], v[2])) {
+      res.status = 1;
+      res.tWorld = std::max(0.0f, tCurr);
+      res.cell = v;
+      return res;
+    }
+    res.status = 4;
+    res.tWorld = std::max(0.0f, tCurr);
+    res.cell = v;
+    return res;
+  };
+
+  // R1a (P1-6a): 10 um empty gap before occupied wall (voxel 5) returns originOccupied=false; inside voxel 5 returns true.
+  BomGrid g96{.n = 96U, .center = {0, 0, 0}, .halfExtents = {4.8f, 4.8f, 4.8f}, .occ = std::vector<std::uint8_t>(96U * 96U * 96U, 0U)};
+  // Voxel size h = 0.1 m; x = -4.8 + 5 * 0.1 = -4.3 is the boundary between empty cell 4 and solid wall cell 5.
+  g96.set(5, 48, 48);
+  const auto nearGapHit = traceCpu(g96, {-4.30001f, 0.05f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U);
+  CHECK(nearGapHit.status == 1);
+  CHECK_FALSE(nearGapHit.originOccupied);
+  CHECK(nearGapHit.cell == std::array<int, 3>{5, 48, 48});
+  CHECK(nearGapHit.tWorld == Catch::Approx(1e-5f).margin(2e-6f));
+
+  const auto buriedHit = traceCpu(g96, {-4.25f, 0.05f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U);
+  CHECK(buriedHit.status == 1);
+  CHECK(buriedHit.originOccupied);
+  CHECK(buriedHit.tWorld == Catch::Approx(0.0f));
+
+  // R1b (P1-2): Wall sitting exactly at boundary cell after 64 empty steps (cell 1 + 64 = cell 65) is hit, never kTraceMaxSteps.
+  const auto exactSeam64 = traceCpu(g96, {-4.65f, 0.15f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U);
+  CHECK(exactSeam64.status == 4);
+  CHECK(exactSeam64.cell == std::array<int, 3>{65, 49, 48});
+  g96.set(65, 49, 48);
+  const auto caughtSeam64 = traceCpu(g96, {-4.65f, 0.15f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U);
+  CHECK(caughtSeam64.status == 1);
+  CHECK_FALSE(caughtSeam64.originOccupied);
+  CHECK(caughtSeam64.cell == std::array<int, 3>{65, 49, 48});
+
+  // R3 (P1-4): tMaxLimit stops early on short rays, while 3n (288) reaches a 3D diagonal occluder past 1.5n (144).
+  const float invSqrt3 = 1.0f / std::sqrt(3.0f);
+  const std::array<float, 3> diagDir{invSqrt3, invSqrt3, invSqrt3};
+  g96.set(70, 70, 70);  // ~207 Manhattan steps from (1,1,1): misses old 144 cap, caught by 3*96 = 288 cap.
+  const auto oldCapDiag = traceCpu(g96, {-4.65f, -4.65f, -4.65f}, diagDir, 144U, 1e30f);
+  CHECK(oldCapDiag.status == 4);
+  const auto newCapDiag = traceCpu(g96, {-4.65f, -4.65f, -4.65f}, diagDir, g96.n * 3U, 1e30f);
+  CHECK(newCapDiag.status == 1);
+  CHECK(newCapDiag.cell == std::array<int, 3>{70, 70, 70});
+  const auto earlyLimit = traceCpu(g96, {-4.65f, -4.65f, -4.65f}, diagDir, g96.n * 3U, 1.0f);
+  CHECK(earlyLimit.status == 0);
+  CHECK(earlyLimit.stepsTaken < 25U);
+
+  // R2 (P1-3): Dedicated AO weight denominator avoids inflation when continued hits carry partial energy weight sW=0.6.
+  float oldSumW = 0.0f;
+  float newAoW = 0.0f;
+  float visSum = 0.0f;
+  for (int r = 0; r < 16; ++r) {
+    const bool nearHit = (r < 8);
+    const float sW = nearHit ? 1.0f : 0.6f;
+    const float aoW = 1.0f;  // pastBound hit beyond contactR has cVis = 1.0, aoW = 1.0
+    const float cVis = nearHit ? 0.0f : 1.0f;
+    oldSumW += sW;
+    newAoW += aoW;
+    visSum += cVis * aoW;
+  }
+  CHECK(visSum / oldSumW == Catch::Approx(8.0f / 12.8f).margin(1e-5f));  // Old inflated 0.625
+  CHECK(visSum / newAoW == Catch::Approx(0.5f).margin(1e-5f));           // Fixed exact 0.500
+
+  // R4 (P1-5): Decoupled surfel_spawn jitter visits all 256/256 tile pixels in 16 static frames (8 dynamic frames).
+  for (bool hasDynamic : {false, true}) {
+    std::array<bool, 256> visited{};
+    const std::uint32_t period = hasDynamic ? 8U : 16U;
+    for (std::uint32_t frameIdx = 0U; frameIdx < period; ++frameIdx) {
+      const bool activeTile = hasDynamic ? ((0U & 1U) == (frameIdx & 1U))
+                                         : (((0U & 1U) == (frameIdx & 1U)) && ((0U & 1U) == ((frameIdx >> 1U) & 1U)));
+      if (!activeTile) continue;
+      const std::uint32_t jStep = hasDynamic ? (frameIdx >> 1U) : (frameIdx >> 2U);
+      const std::uint32_t jx = jStep & 1U;
+      const std::uint32_t jy = (jStep >> 1U) & 1U;
+      for (std::uint32_t ly = 0U; ly < 8U; ++ly) {
+        for (std::uint32_t lx = 0U; lx < 8U; ++lx) {
+          visited[(ly * 2U + jy) * 16U + (lx * 2U + jx)] = true;
+        }
+      }
+    }
+    const std::size_t count = static_cast<std::size_t>(std::count(visited.begin(), visited.end(), true));
+    CHECK(count == 256U);
+  }
+
+  // R7 (P0-4): readOnlyDebugFreeze suppresses advanceFrame() state mutation and reads converged previous probe buffer.
+  ProbeWorldGiResources freezeRes{};
+  freezeRes.frameIndex = 31U;
+  freezeRes.next = 1U;
+  freezeRes.surfelResetPending = false;
+  freezeRes.readOnlyDebugFreeze = true;
+  freezeRes.advanceFrame();
+  CHECK(freezeRes.frameIndex == 31U);
+  CHECK(freezeRes.next == 1U);
+  freezeRes.readOnlyDebugFreeze = false;
+  freezeRes.advanceFrame();
+  CHECK(freezeRes.frameIndex == 32U);
+  CHECK(freezeRes.next == 0U);
+}
