@@ -57,9 +57,15 @@ float4 computeMaintainSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 g
     return float4(anchorPos + geoN * chosen, conf);
 }
 
+groupshared uint gRotateTaken;
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void computeMain(uint3 tid : SV_DispatchThreadID) {
+void computeMain(uint3 tid : SV_DispatchThreadID, uint3 localId : SV_GroupThreadID) {
+    // Spec 0386 R1 / ADR 0413: workgroup-uniform quota init before any early return prevents partial-group starvation.
+    if (localId.x == 0u) gRotateTaken = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
     SurfelParams sp = surfelParamsBuf[0];
     uint rawIdx = tid.x;
     uint maxSurfels = min(sp.poolAndBudget.x, kSurfelMaxCount);
@@ -390,14 +396,20 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         uint samples = decodeSurfelSampleAge(state);
         uint ageSinceLit = (frameIdx >= s.geomAndState.w) ? (frameIdx - s.geomAndState.w) : 0u;
 
+        uint activeEst = (maxSurfels > freeSnap) ? (maxSurfels - freeSnap) : 0u;
+        uint activeGroupsEst = max((activeEst + 63u) >> 6u, 1u);
+        uint groupQuota = max((rotateBudget + activeGroupsEst - 1u) / activeGroupsEst, 1u);
+        bool tightRotate = (rotateBudget < 128u);
+
         bool isUrgent = (!hasValidIrr) || needsUpdate || queueUrgent;
         bool isWarmup = samples < 4u;
-        bool isWarmOrSticky = (samples < 6u) ||
-                              (((samples < 20u && rotateBudget >= 128u) || nearDynamic) && (ageSinceLit >= 2u)) ||
-                              ((stickyCd > 0u) && (ageSinceLit >= 2u));
         bool dynamicLight = (flags & 8u) != 0u;
         uint rotateMask = dynamicLight ? 3u : 7u;
         uint rotateAge = dynamicLight ? 3u : 8u;
+        bool stickyAllowed = (stickyCd > 0u) && (ageSinceLit >= (tightRotate ? rotateAge : 2u));
+        bool isWarmOrSticky = (samples < 6u) ||
+                              (((samples < 20u && !tightRotate) || nearDynamic) && (ageSinceLit >= 2u)) ||
+                              stickyAllowed;
         if (anyDepthTile || !hasValidIrr) {
             bool queued = false;
             if ((isUrgent || isWarmup) && maintPrioBudget > 0u) {
@@ -409,12 +421,18 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 }
             }
             uint stableKey = surfelStableKey(s.posAndRadius.xyz, s.geomAndState.x);
+            bool modEligible = (((stableKey + frameIdx) & rotateMask) == 0u) &&
+                               (!tightRotate || ageSinceLit >= rotateAge);
             if (!queued && rotateBudget > 0u &&
-                (isUrgent || isWarmOrSticky || ((stableKey + frameIdx) & rotateMask) == 0u || ageSinceLit >= rotateAge)) {
-                uint rSlot;
-                InterlockedAdd(surfelMeta[kMetaUpdateRotateCount], 1u, rSlot);
-                if (rSlot < rotateBudget) {
-                    surfelMeta[kMetaUpdateQueueBase + priorityBudget + rSlot] = id;
+                (isUrgent || isWarmOrSticky || modEligible || ageSinceLit >= rotateAge)) {
+                uint localSlot;
+                InterlockedAdd(gRotateTaken, 1u, localSlot);
+                if (localSlot < groupQuota) {
+                    uint rSlot;
+                    InterlockedAdd(surfelMeta[kMetaUpdateRotateCount], 1u, rSlot);
+                    if (rSlot < rotateBudget) {
+                        surfelMeta[kMetaUpdateQueueBase + priorityBudget + rSlot] = id;
+                    }
                 }
             }
         }

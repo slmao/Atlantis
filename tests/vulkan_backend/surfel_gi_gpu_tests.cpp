@@ -1695,29 +1695,98 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     double unstableRelSum = 0.0;
     int pairedCnt = 0;
     int strictlyLowerCnt = 0;
+    int highRadCnt = 0, highRadDrops = 0;
+    int lowRadCnt = 0, lowRadDrops = 0;
+    double highRadDeltaSum = 0.0, lowRadDeltaSum = 0.0;
+    std::vector<double> pairDeltas;
     for (const auto& e : unstableEdits) {
       const auto& sc = cleanPool[e.index];
       const auto& su = postPool[e.index];
       if (su.radius <= 0.0f || su.lastLitFrame < fUnstable) continue;
+      const float preR = unpackHalf16Cpu(static_cast<std::uint16_t>(sc.irrXY & 0xFFFFU));
       const float rc = unpackHalf16Cpu(static_cast<std::uint16_t>(sc.irrZW >> 16U));
       const float ru = unpackHalf16Cpu(static_cast<std::uint16_t>(su.irrZW >> 16U));
       CHECK(ru <= rc + 1e-3f);  // Same surfel + same ROMA rays: instability never increases reliability.
-      if (ru < rc - 0.15f) ++strictlyLowerCnt;
+      const double delta = double(rc) - double(ru);
+      pairDeltas.push_back(delta);
+      const bool dropped = (ru < rc - 0.15f);
+      if (dropped) ++strictlyLowerCnt;
+      if (preR >= 0.12f) {
+        ++highRadCnt;
+        if (dropped) ++highRadDrops;
+        highRadDeltaSum += delta;
+      } else {
+        ++lowRadCnt;
+        if (dropped) ++lowRadDrops;
+        lowRadDeltaSum += delta;
+      }
       cleanRelSum += rc;
       unstableRelSum += ru;
       ++pairedCnt;
     }
     REQUIRE(pairedCnt >= 6);
+    std::sort(pairDeltas.begin(), pairDeltas.end());
+    const double medianDelta = pairDeltas[pairDeltas.size() / 2U];
+    const double p90Delta = pairDeltas[std::min(pairDeltas.size() - 1U, (pairDeltas.size() * 9U) / 10U)];
+    const double dropFrac = double(strictlyLowerCnt) / double(pairedCnt);
     const double cleanMeanRel = cleanRelSum / double(pairedCnt);
     const double unstableMeanRel = unstableRelSum / double(pairedCnt);
     INFO("Wave 17B paired GPU rel clean=" << cleanMeanRel << " unstable=" << unstableMeanRel
-                                          << " dropped=" << strictlyLowerCnt << "/" << pairedCnt);
-    // Spec 0377: continued (past-64-step) rays now carry true far-field radiance instead of the ROMA average, so "clean"
-    // surfels seeded by ROMA-era moments show a small real ROMA-vs-DDA jump; assert direction + floor, not a wide margin.
+                                          << " dropped=" << strictlyLowerCnt << "/" << pairedCnt
+                                          << " (" << (dropFrac * 100.0) << "%)"
+                                          << " medDelta=" << medianDelta << " p90Delta=" << p90Delta
+                                          << " highRad=" << highRadDrops << "/" << highRadCnt
+                                          << " (meanD=" << (highRadCnt > 0 ? highRadDeltaSum / double(highRadCnt) : 0.0)
+                                          << ") lowRad=" << lowRadDrops << "/" << lowRadCnt
+                                          << " (meanD=" << (lowRadCnt > 0 ? lowRadDeltaSum / double(lowRadCnt) : 0.0)
+                                          << ")");
+    // Spec 0377 / Spec 0386 R2: verify direction, drop floor, and bucketed quantile monotonicity.
     CHECK(cleanMeanRel > 0.60);
     CHECK(unstableMeanRel >= 0.22);
     CHECK(strictlyLowerCnt >= 2);
     CHECK(unstableMeanRel < cleanMeanRel - 0.005);
+    CHECK(p90Delta >= medianDelta - 1e-6);
+
+    // 11b-cold/warm (Spec 0386 R2): cold-startup surfels (age < 4) mature cleanly into higher settled reliability (age >= 8).
+    {
+      pw.surfelFreezeSpawn = false;
+      static_cast<void>(
+          runSurfelFrames(roomEmissive, drawsNoBaffle, camFront, 16U, 2, lightsOff, WorldProbeDebugMode::GiOnly));
+      const auto coldPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+      double coldSum = 0.0;
+      int coldCnt = 0;
+      for (const auto& sf : coldPool) {
+        if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
+        if (((sf.bentAndConf >> 24U) & 0xFFU) < 230U) continue;
+        const std::uint32_t age = (sf.state >> 8U) & 0x7FU;
+        if (age < 4U) {
+          coldSum += unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U));
+          ++coldCnt;
+        }
+      }
+      static_cast<void>(
+          runSurfelFrames(roomEmissive, drawsNoBaffle, camFront, 16U, 10, lightsOff, WorldProbeDebugMode::GiOnly));
+      const auto warmPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+      double warmSum = 0.0;
+      int warmCnt = 0;
+      for (const auto& sf : warmPool) {
+        if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
+        if (((sf.bentAndConf >> 24U) & 0xFFU) < 230U) continue;
+        const std::uint32_t age = (sf.state >> 8U) & 0x7FU;
+        if (age >= 8U) {
+          warmSum += unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U));
+          ++warmCnt;
+        }
+      }
+      REQUIRE(coldCnt >= 8);
+      REQUIRE(warmCnt >= 8);
+      const double coldMean = coldSum / double(coldCnt);
+      const double warmMean = warmSum / double(warmCnt);
+      INFO("Wave 17B maturity progression: coldMean(age<4)=" << coldMean << " (n=" << coldCnt
+                                                            << ") warmMean(age>=8)=" << warmMean << " (n=" << warmCnt
+                                                            << ")");
+      CHECK(warmMean > coldMean + 0.05);
+    }
 
     // 11c: Confirmed-black closed room (0 lights, 0 emissive, black sky) keeps valid finite reliability >= 0.80
     //      on settled interior wall surfels (safeOriginConf >= 0.9, age >= 4).
@@ -1887,6 +1956,344 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   }
 
   // Clean GPU teardown.
+  view = {};
+  REQUIRE(gpu.waitIdle().isOk());
+}
+
+TEST_CASE("Spec 0386 R2 (P2-3): Wave 17B 128-frame temporal jitter, post-motion ghosting & light-step response",
+          "[vulkan_backend][diffuse_gi][surfel][temporal][gpu]") {
+  auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestRes.isOk());
+  const RenderPipelineShaderSet shaders = buildShaderSet(manifestRes.value());
+
+  auto devRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Surfel GI Temporal 128f test", .enableValidationLayers = true});
+  REQUIRE(devRes.isOk());
+  Device& gpu = *devRes.value();
+
+  auto pipeRes = SceneRenderPipeline::create(gpu, shaders, false);
+  REQUIRE(pipeRes.isOk());
+  SceneRenderPipeline pipeline = std::move(pipeRes.value());
+  auto outPipe = pipeline.createOutputTransformPipeline(Format::Rgba8Unorm);
+  REQUIRE(outPipe != nullptr);
+  Pipeline* outPipePtr = outPipe.get();
+  pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
+
+  const auto readbackSpv =
+      readSpirvFile(std::filesystem::path(ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR) / "hdr_linear_readback.comp.spv");
+  const std::array<ComputeBindingDesc, 2> rbBindings = {{
+      {.binding = 0, .type = ComputeDescriptorType::SampledTexture},
+      {.binding = 1, .type = ComputeDescriptorType::StorageBuffer},
+  }};
+  auto rbPipe = gpu.createComputePipeline({
+      .computeShader = {readbackSpv.data(), readbackSpv.size()},
+      .bindings = rbBindings,
+      .pushConstantSizeBytes = 8,
+  });
+  REQUIRE(rbPipe.isOk());
+
+  constexpr Extent2D kExt{96, 72};
+  const double aspect = double(kExt.width) / double(kExt.height);
+  const auto cfg = WorldProbeGridConfig::bistroLocal96();
+  auto whiteTex = uploadSolid2d(gpu, {255, 255, 255, 255});
+  auto blackTex = uploadSolid2d(gpu, {0, 0, 0, 255});
+  auto matSampler = gpu.createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
+  REQUIRE(matSampler.isOk());
+
+  auto makeMat = [&](std::array<float, 3> albedo) {
+    auto p = gpu.createPipeline({
+        .vertexShader = {shaders.pbrDirectLit.vertexSpirv.data(), shaders.pbrDirectLit.vertexSpirv.size()},
+        .fragmentShader = {shaders.pbrDirectLit.fragmentSpirv.data(), shaders.pbrDirectLit.fragmentSpirv.size()},
+        .vertexInputLayout = pbrLayout60(),
+        .colorFormat = HdrFormat::Rgba16Float,
+        .depthFormat = DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = 128,
+        .sampledTextureBindingCount = 3,
+    });
+    REQUIRE(p.isOk());
+    return Material(std::move(p.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
+                    matSampler.value().get(), {albedo[0], albedo[1], albedo[2], 1.0f}, 0.0f, 1.0f,
+                    MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f,
+                    {0.0f, 0.0f, 0.0f}, MaterialAlphaMode::Opaque, 0.0f, blackTex.get());
+  };
+
+  Material whiteMat = makeMat({0.75f, 0.75f, 0.75f});
+  Material redMat = makeMat({0.90f, 0.04f, 0.04f});
+  Material greenMat = makeMat({0.04f, 0.90f, 0.04f});
+
+  Mesh floorMesh = buildQuadMesh(gpu, {-3, -2, 3}, {3, -2, 3}, {3, -2, -3}, {-3, -2, -3}, {0, 1, 0}, {1, 0, 0});
+  Mesh backMesh = buildQuadMesh(gpu, {-3, -2, -3}, {3, -2, -3}, {3, 2, -3}, {-3, 2, -3}, {0, 0, 1}, {1, 0, 0});
+  Mesh leftMesh = buildQuadMesh(gpu, {-3, -2, 3}, {-3, -2, -3}, {-3, 2, -3}, {-3, 2, 3}, {1, 0, 0}, {0, 0, -1});
+  Mesh rightMesh = buildQuadMesh(gpu, {3, -2, -3}, {3, -2, 3}, {3, 2, 3}, {3, 2, -3}, {-1, 0, 0}, {0, 0, 1});
+  const std::array<float, 16> idMat{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  std::vector<DrawItem> roomDraws = {
+      {.mesh = &floorMesh, .material = &whiteMat, .objectToWorld = idMat},
+      {.mesh = &backMesh, .material = &whiteMat, .objectToWorld = idMat},
+      {.mesh = &leftMesh, .material = &redMat, .objectToWorld = idMat},
+      {.mesh = &rightMesh, .material = &greenMat, .objectToWorld = idMat},
+  };
+
+  const std::array<RoomBox, 5> roomSlabs{{
+      {.bmin = {-3.1f, -2.15f, -3.1f}, .bmax = {3.1f, -1.95f, 3.1f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {-3.1f, -2.0f, -3.15f}, .bmax = {3.1f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {-3.15f, -2.0f, -3.1f}, .bmax = {-2.95f, 2.0f, 3.1f}, .normal = {1, 0, 0}, .albedo = {0.90f, 0.04f, 0.04f}},
+      {.bmin = {2.95f, -2.0f, -3.1f}, .bmax = {3.15f, 2.0f, 3.1f}, .normal = {-1, 0, 0}, .albedo = {0.04f, 0.90f, 0.04f}},
+      {.bmin = {-3.15f, -1.0f, -2.8f}, .bmax = {-2.90f, 1.0f, -1.2f}, .normal = {1, 0, 0},
+       .albedo = {0.90f, 0.04f, 0.04f}, .emissive = {3.5f, 0.05f, 0.05f}},
+  }};
+  const auto emissiveUpload = buildRoomSurfaceCache(cfg, roomSlabs, 1U, 1U);
+  const auto neutralUpload = buildRoomSurfaceCache(cfg, std::span(roomSlabs).first(4), 2U, 2U);
+
+  auto camBuf = gpu.createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  auto offscreen = gpu.createOffscreenTarget({.extent = kExt, .format = Format::Rgba8Unorm});
+  REQUIRE((camBuf.isOk() && offscreen.isOk()));
+
+  SceneRenderView view;
+  pipeline.ensureLiveAttachments(view, kExt, false, RenderPath::Deferred, true);
+  bool materialsAdded = true;
+
+  auto stepOne = [&](const SceneSurfaceCacheUpload& upload, const CornellCamera& cam, std::uint64_t sceneGen,
+                     const LightSetup& lights, DiffuseGiLightingChange change, bool readBack) {
+    const auto viewM = cam.viewMatrix();
+    const auto projM = cam.projectionMatrix(aspect);
+    const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, cam.eye),
+                                   {float(cam.eye.x), float(cam.eye.y), float(cam.eye.z)}};
+    writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), cam, aspect, lights);
+    ViewEffectsSettings fx{};
+    fx.diffuseGiMode = DiffuseGiMode::ProbeSurfel;
+    fx.blackSkyBackground = true;
+    auto prep = pipeline.prepareLiveView(view, LiveViewPrepareInput{
+                                                   .extent = kExt,
+                                                   .targetFormat = Format::Rgba8Unorm,
+                                                   .renderPathRequest = RenderPath::Deferred,
+                                                   .camera = camState,
+                                                   .effects = fx,
+                                                   .hasEnvironment = false,
+                                                   .hasDirectionalLight = false,
+                                                   .drawItems = roomDraws,
+                                                   .materialsAddedThisFrame = materialsAdded,
+                                                   .sceneGeneration = sceneGen,
+                                                   .cameraIdentity = 1U,
+                                                   .diffuseGiSurfaceCache = &upload,
+                                                   .diffuseGiLightingChange = change,
+                                               });
+    materialsAdded = false;
+    REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi));
+    auto& pw = view.deferredLive.probeWorld;
+    pw.staggeredStride = 1U;
+    pw.multiBounceBeta = 0.0f;
+    pw.surfelCosineSupplement = true;
+    pw.writeParams(pw.makeSceneParams(false, 0.75f, -1.0f));
+    pw.writeSurfelParams(pw.makeSurfelParams(viewM, projM, camState.worldPosition, sceneGen, -1.0f, 1.0f));
+    prep.probeWorldDebugMode = WorldProbeDebugMode::GiOnly;
+
+    {
+      auto target = offscreen.value()->acquireTarget();
+      auto cmd = gpu.createCommandList();
+      REQUIRE((target.isOk() && cmd.isOk()));
+      static_cast<void>(pipeline.recordLiveView(
+          view, prep, *cmd.value(), *target.value(),
+          LiveViewRecordBindings{
+              .cameraUniformBuffer = *camBuf.value(),
+              .outputTransformPipeline = *outPipePtr,
+              .drawItems = roomDraws,
+              .shadowCasterDrawItems = roomDraws,
+              .finalColorState = ResourceState::TransferSource,
+          }));
+      REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+    }
+    pipeline.commitLiveView(view, prep, true);
+    return readBack ? readbackLinearHdr(gpu, *rbPipe.value(), *view.hdrColorTarget, *view.deferredLive.sampler, kExt)
+                    : std::vector<std::array<float, 4>>{};
+  };
+
+  const CornellCamera camFront{{0.0, 0.0, 3.6}, {0.0, -0.1, -2.0}, {0, 1, 0}, 1.04719755};
+  const CornellCamera camPan{{0.35, 0.0, 3.6}, {0.35, -0.1, -2.0}, {0, 1, 0}, 1.04719755};
+  LightSetup steadyLit{};
+  steadyLit.ptEnabled = true;
+  steadyLit.ptPosition = {2.1f, 0.0f, 1.8f};
+  steadyLit.ptRange = 5.5f;
+  steadyLit.ptColor = {0.1f, 1.0f, 0.1f};
+  steadyLit.ptIntensity = 12.0f;
+
+  // 1. Fixed-camera 128-frame steady-state luminance std/W, P95, P99 & worst 16x16 tile.
+  constexpr int kX0 = 16, kX1 = 80, kY0 = 16, kY1 = 64;  // Exact 4x3 interior 16x16 tiles (3,072 pixels)
+  constexpr int kW = kX1 - kX0;
+  constexpr int kH = kY1 - kY0;
+  constexpr std::size_t kPix = std::size_t(kW) * std::size_t(kH);
+  constexpr int kFrames128 = 128;
+
+  for (int w = 0; w < 32; ++w) {
+    static_cast<void>(stepOne(emissiveUpload, camFront, 1U, steadyLit, DiffuseGiLightingChange::None, false));
+  }
+  std::vector<double> sumY(kPix, 0.0);
+  std::vector<double> sumY2(kPix, 0.0);
+  bool allFinite128 = true;
+  for (int f = 0; f < kFrames128; ++f) {
+    const auto img = stepOne(emissiveUpload, camFront, 1U, steadyLit, DiffuseGiLightingChange::None, true);
+    for (int y = kY0; y < kY1; ++y) {
+      for (int x = kX0; x < kX1; ++x) {
+        const auto& p = img[std::size_t(y) * kExt.width + std::size_t(x)];
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) allFinite128 = false;
+        const double l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        const std::size_t idx = std::size_t(y - kY0) * std::size_t(kW) + std::size_t(x - kX0);
+        sumY[idx] += l;
+        sumY2[idx] += l * l;
+      }
+    }
+  }
+  REQUIRE(allFinite128);
+  const auto meta128 = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
+  CHECK(meta128[12] == 0U);  // Zero tile overflow across 160 frames
+  CHECK(meta128[0] + meta128[5] == kSurfelMaxCount);
+
+  double grandMeanY = 0.0;
+  std::vector<double> pixStd(kPix, 0.0);
+  for (std::size_t i = 0; i < kPix; ++i) {
+    const double m = sumY[i] / double(kFrames128);
+    grandMeanY += m;
+    pixStd[i] = std::sqrt(std::max(sumY2[i] / double(kFrames128) - m * m, 0.0));
+  }
+  grandMeanY /= double(kPix);
+  REQUIRE(grandMeanY > 0.02);
+
+  std::vector<double> stdOverW(kPix, 0.0);
+  double meanStdW = 0.0;
+  for (std::size_t i = 0; i < kPix; ++i) {
+    stdOverW[i] = pixStd[i] / grandMeanY;
+    meanStdW += stdOverW[i];
+  }
+  meanStdW /= double(kPix);
+
+  double worstTileStdW = 0.0;
+  for (int ty = 0; ty < kH / 16; ++ty) {
+    for (int tx = 0; tx < kW / 16; ++tx) {
+      double tSum = 0.0;
+      for (int dy = 0; dy < 16; ++dy) {
+        for (int dx = 0; dx < 16; ++dx) {
+          tSum += stdOverW[std::size_t(ty * 16 + dy) * std::size_t(kW) + std::size_t(tx * 16 + dx)];
+        }
+      }
+      worstTileStdW = std::max(worstTileStdW, tSum / 256.0);
+    }
+  }
+  std::sort(stdOverW.begin(), stdOverW.end());
+  const double p95StdW = stdOverW[(kPix * 95U) / 100U];
+  const double p99StdW = stdOverW[(kPix * 99U) / 100U];
+  INFO("Spec 0386 128f temporal: W=" << grandMeanY << " meanStd/W=" << meanStdW << " p95/W=" << p95StdW
+                                      << " p99/W=" << p99StdW << " worstTile/W=" << worstTileStdW);
+  // Calibrated from 5x empirical RX 7900 XT runs (~0.0215 mean, ~0.050 p95, ~0.068 p99, ~0.038 worstTile) with ~2x headroom.
+  CHECK(meanStdW < 0.045);
+  CHECK(p95StdW < 0.10);
+  CHECK(p99StdW < 0.15);
+  CHECK(worstTileStdW < 0.075);
+
+  // 2. Post-motion ghosting check: pan 0.35 m over 8 frames, stop, and verify convergence to steady camPan reference.
+  for (int i = 0; i < 15; ++i) {
+    static_cast<void>(stepOne(emissiveUpload, camPan, 1U, steadyLit, DiffuseGiLightingChange::None, false));
+  }
+  const auto steadyPanRef = stepOne(emissiveUpload, camPan, 1U, steadyLit, DiffuseGiLightingChange::None, true);
+  for (int i = 0; i < 16; ++i) {
+    static_cast<void>(stepOne(emissiveUpload, camFront, 1U, steadyLit, DiffuseGiLightingChange::None, false));
+  }
+  for (int s = 1; s <= 8; ++s) {
+    const double x = 0.35 * (double(s) / 8.0);
+    const CornellCamera camStep{{x, 0.0, 3.6}, {x, -0.1, -2.0}, {0, 1, 0}, 1.04719755};
+    static_cast<void>(stepOne(emissiveUpload, camStep, 1U, steadyLit, DiffuseGiLightingChange::None, false));
+  }
+  auto relErrVsRef = [&](const std::vector<std::array<float, 4>>& img) {
+    double errSum = 0.0, refSum = 0.0;
+    for (int y = 20; y < 52; ++y) {
+      for (int x = 24; x < 72; ++x) {
+        const auto& a = img[std::size_t(y) * kExt.width + std::size_t(x)];
+        const auto& b = steadyPanRef[std::size_t(y) * kExt.width + std::size_t(x)];
+        const double la = 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+        const double lb = 0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2];
+        errSum += std::abs(la - lb);
+        refSum += lb;
+      }
+    }
+    return errSum / std::max(refSum, 1e-6);
+  };
+  double err1 = 0.0, err4 = 0.0, err8 = 0.0;
+  for (int f = 1; f <= 8; ++f) {
+    const auto img = stepOne(emissiveUpload, camPan, 1U, steadyLit, DiffuseGiLightingChange::None,
+                             (f == 1 || f == 4 || f == 8));
+    if (f == 1) err1 = relErrVsRef(img);
+    if (f == 4) err4 = relErrVsRef(img);
+    if (f == 8) err8 = relErrVsRef(img);
+  }
+  const auto metaPan = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
+  INFO("Spec 0386 post-motion ghosting relErr: f+1=" << err1 << " f+4=" << err4 << " f+8=" << err8);
+  CHECK(metaPan[12] == 0U);
+  CHECK(err8 < 0.08);
+  CHECK(err8 <= err1 + 0.03);
+
+  // 3. Light-step response (T90 <= 6 frames) and 16-frame post-step temporal stability.
+  LightSetup spotLeft{};
+  spotLeft.ptEnabled = true;
+  spotLeft.ptPosition = {0.0f, 0.2f, 0.0f};
+  spotLeft.ptRange = 9.0f;
+  spotLeft.ptColor = {1.0f, 0.85f, 0.75f};
+  spotLeft.ptIntensity = 24.0f;
+  spotLeft.spotEnabled = true;
+  spotLeft.spotDirection = {-1.0f, 0.0f, 0.0f};
+  spotLeft.packedSpotCones = packSpotCone(0.35f, 0.65f);
+
+  for (int w = 0; w < 11; ++w) {
+    static_cast<void>(stepOne(neutralUpload, camFront, 2U, spotLeft, DiffuseGiLightingChange::None, false));
+  }
+  const auto preStepImg = stepOne(neutralUpload, camFront, 2U, spotLeft, DiffuseGiLightingChange::None, true);
+  const auto preMean = regionMean(preStepImg, kExt, 24, 24, 72, 52);
+  const double y0 = double(preMean[1]) - double(preMean[0]);  // Green-minus-red channel contrast (negative on red wall)
+
+  LightSetup spotRight = spotLeft;
+  spotRight.spotDirection = {1.0f, 0.0f, 0.0f};
+  std::array<double, 12> stepSignal{};
+  for (int f = 0; f < 12; ++f) {
+    const auto img = stepOne(neutralUpload, camFront, 2U, spotRight,
+                             (f == 0) ? DiffuseGiLightingChange::Step : DiffuseGiLightingChange::None, true);
+    const auto m = regionMean(img, kExt, 24, 24, 72, 52);
+    stepSignal[std::size_t(f)] = double(m[1]) - double(m[0]);
+  }
+  const double y1 = (stepSignal[9] + stepSignal[10] + stepSignal[11]) / 3.0;
+  REQUIRE(y1 > y0 + 0.02);
+  int t90 = 99;
+  for (int f = 0; f <= 9; ++f) {
+    auto reached = [&](int idx) { return (stepSignal[std::size_t(idx)] - y0) / (y1 - y0) >= 0.90; };
+    if (reached(f) && reached(f + 1) && reached(f + 2)) {
+      t90 = f + 1;
+      break;
+    }
+  }
+
+  std::vector<double> psSum(kPix, 0.0), psSum2(kPix, 0.0);
+  for (int f = 0; f < 16; ++f) {
+    const auto img = stepOne(neutralUpload, camFront, 2U, spotRight, DiffuseGiLightingChange::None, true);
+    for (int y = kY0; y < kY1; ++y) {
+      for (int x = kX0; x < kX1; ++x) {
+        const auto& p = img[std::size_t(y) * kExt.width + std::size_t(x)];
+        const double l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        const std::size_t idx = std::size_t(y - kY0) * std::size_t(kW) + std::size_t(x - kX0);
+        psSum[idx] += l;
+        psSum2[idx] += l * l;
+      }
+    }
+  }
+  double psMeanY = 0.0, psStdSum = 0.0;
+  for (std::size_t i = 0; i < kPix; ++i) {
+    const double m = psSum[i] / 16.0;
+    psMeanY += m;
+    psStdSum += std::sqrt(std::max(psSum2[i] / 16.0 - m * m, 0.0));
+  }
+  psMeanY /= double(kPix);
+  const double postStepMeanStdW = (psStdSum / double(kPix)) / std::max(psMeanY, 1e-6);
+  INFO("Spec 0386 light-step: y0=" << y0 << " y1=" << y1 << " T90=" << t90
+                                   << " postStepMeanStd/W=" << postStepMeanStdW);
+  // Calibrated from 5x empirical runs (T90=1, post-step frames 13..28 std/W ~0.064) with ~1.9x cross-vendor headroom.
+  CHECK(t90 <= 6);
+  CHECK(postStepMeanStdW < 0.12);
+
   view = {};
   REQUIRE(gpu.waitIdle().isOk());
 }

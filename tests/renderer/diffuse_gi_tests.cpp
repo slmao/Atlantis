@@ -1381,3 +1381,73 @@ TEST_CASE("Spec 0385 R1-R4/R7: Exact BOM-DDA seam & origin, AO denominator, 3n s
   CHECK(freezeRes.frameIndex == 32U);
   CHECK(freezeRes.next == 0U);
 }
+
+TEST_CASE("Spec 0386 R1: surfel_maintain workgroup-quota fairness and tight-budget rotation eligibility",
+          "[renderer][diffuse_gi][surfel]") {
+  auto computeGroupQuota = [](std::uint32_t activeEst, std::uint32_t rotateBudget) noexcept -> std::uint32_t {
+    const std::uint32_t activeGroupsEst = std::max((activeEst + 63U) >> 6U, 1U);
+    return std::max((rotateBudget + activeGroupsEst - 1U) / activeGroupsEst, 1U);
+  };
+  auto isRotationEligible = [](std::uint32_t rotateBudget, std::uint32_t stickyCd, std::uint32_t samples,
+                               std::uint32_t ageSinceLit, std::uint32_t rotateAge, bool modHit) noexcept -> bool {
+    const bool tightRotate = (rotateBudget < 128U);
+    const bool stickyAllowed = (stickyCd > 0U) && (ageSinceLit >= (tightRotate ? rotateAge : 2U));
+    const bool isWarmOrSticky = (samples < 6U) || ((samples < 20U && !tightRotate) && (ageSinceLit >= 2U)) ||
+                                stickyAllowed;
+    const bool modEligible = modHit && (!tightRotate || ageSinceLit >= rotateAge);
+    return isWarmOrSticky || modEligible || (ageSinceLit >= rotateAge);
+  };
+
+  // Quota contracts across sparse, Step 7 tight-budget, and abundant steady-state regimes.
+  CHECK(computeGroupQuota(1U, 16U) == 16U);
+  CHECK(computeGroupQuota(30U, 16U) == 16U);
+  CHECK(computeGroupQuota(203U, 16U) == 4U);
+  CHECK(computeGroupQuota(211U, 16U) == 4U);
+  CHECK(computeGroupQuota(2000U, 64U) == 2U);
+  CHECK(computeGroupQuota(32000U, 16U) == 1U);
+  CHECK(computeGroupQuota(211U, 1536U) >= 64U);  // Pass-through when abundant
+
+  // Tight-budget sticky/modulo deferral vs abundant steady-state preservation.
+  CHECK_FALSE(isRotationEligible(16U, 7U, 12U, 2U, 8U, true));
+  CHECK(isRotationEligible(16U, 7U, 12U, 8U, 8U, false));
+  CHECK(isRotationEligible(1536U, 7U, 12U, 2U, 8U, false));
+
+  // Adversarial 96-CU simulation: partial tail group g3 (19 surfels) always wins execution order ahead of g0..g2 (64).
+  constexpr std::uint32_t kActive = 211U;
+  constexpr std::uint32_t kRotateBudget = 16U;
+  constexpr std::uint32_t kRotateStart = 20U;
+  std::array<std::uint32_t, kActive> lastLit{};
+  lastLit.fill(18U);
+  const std::uint32_t quota = computeGroupQuota(kActive, kRotateBudget);
+  const std::array<std::uint32_t, 4> advOrder{3U, 2U, 1U, 0U};  // Worst case: g3 first, g0 dead last every frame.
+  for (std::uint32_t f = kRotateStart; f < kRotateStart + 32U; ++f) {
+    std::uint32_t globalTaken = 0U;
+    for (std::uint32_t g : advOrder) {
+      std::uint32_t localTaken = 0U;
+      for (std::uint32_t lane = 0U; lane < 64U; ++lane) {
+        const std::uint32_t permLane = (lane + f * 17U + ((f >> 2U) << 4U)) & 63U;
+        const std::uint32_t id = (g << 6U) | permLane;
+        if (id >= kActive) continue;
+        const std::uint32_t age = f - lastLit[id];
+        if (!isRotationEligible(kRotateBudget, 5U, 12U, age, 8U, ((id + f) & 7U) == 0U)) continue;
+        if (localTaken < quota) {
+          ++localTaken;
+          if (globalTaken < kRotateBudget) {
+            ++globalTaken;
+            lastLit[id] = f;
+          }
+        }
+      }
+    }
+  }
+  std::uint32_t relitAll = 0U;
+  std::uint32_t relitG0 = 0U;
+  for (std::uint32_t i = 0U; i < kActive; ++i) {
+    if (lastLit[i] >= kRotateStart) {
+      ++relitAll;
+      if (i < 64U) ++relitG0;
+    }
+  }
+  CHECK(double(relitAll) / double(kActive) >= 0.90);
+  CHECK(double(relitG0) / 64.0 >= 0.85);
+}
