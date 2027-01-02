@@ -51,6 +51,16 @@ public sealed record ParityCheckpoint(
     IReadOnlyList<ParityEntitySnapshot> Entities,
     string? RollingDigest = null);
 
+public sealed record ParityAssertionSnapshot(
+    string Name,
+    ulong Tick,
+    bool Passed,
+    string Metric,
+    long Actual,
+    string Op,
+    long Expected,
+    string Detail);
+
 public sealed record ParityTraceDocument(
     string Schema,
     string PrototypeName,
@@ -66,7 +76,12 @@ public sealed record ParityTraceDocument(
     string? BehaviorIrSha256 = null,
     string? ExecutionSource = null,
     string? ImportRecordSha256 = null,
-    IReadOnlyList<string>? TickDigests = null)
+    IReadOnlyList<string>? TickDigests = null,
+    string? InputStreamSha256 = null,
+    ulong? TerminalTick = null,
+    string? Outcome = null,
+    string? DefeatReason = null,
+    IReadOnlyList<ParityAssertionSnapshot>? Assertions = null)
 {
     public const string SchemaId = "atlantis.parity_trace/1";
     public const string SchemaIdV2 = "atlantis.parity_trace/2";
@@ -232,7 +247,7 @@ public static class PrototypeContractCodec
                         else if (reader.TokenType == JsonTokenType.String)
                             behaviorIr = ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
                         else
-                            return WorkspaceResult<PrototypeManifest>.Fail("PB_UNSUPPORTED_BEHAVIOR_IR", "'behaviorIr' must be null (Path A) or a relative path string to an atlantis.behavior_ir/1 or /2 file (Path B).", prop);
+                            return WorkspaceResult<PrototypeManifest>.Fail("PB_UNSUPPORTED_BEHAVIOR_IR", "'behaviorIr' must be null (Path A) or a relative path string to an atlantis.behavior_ir/1, /2, or /3 file (Path B).", prop);
                         break;
                     case "presentation":
                         presentationPath = reader.TokenType == JsonTokenType.Null ? null : ValidateRelativePath(ReadRequiredString(ref reader, prop), prop);
@@ -299,11 +314,12 @@ public static class PrototypeContractCodec
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
             string? schema = null, protoName = null, policy = null, schedSha = null, protSha = null, sceneSha = null, irSha = null, finalDigest = null;
-            string? execSource = null, importRecSha = null;
+            string? execSource = null, importRecSha = null, inputStreamSha = null, outcome = null, defeatReason = null;
             int? tickRate = null;
-            ulong? totalTicks = null, seed = null;
+            ulong? totalTicks = null, seed = null, terminalTick = null;
             List<ParityCheckpoint>? checkpoints = null;
             List<string>? tickDigests = null;
+            List<ParityAssertionSnapshot>? assertions = null;
 
             while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
             {
@@ -320,15 +336,20 @@ public static class PrototypeContractCodec
                     case "policy": policy = ReadRequiredString(ref reader, prop); break;
                     case "tickRateHz": tickRate = ReadPositiveInt(ref reader, prop, 1, 1000); break;
                     case "totalTicks": totalTicks = ReadPositiveUlong(ref reader, prop, 1UL, MaxReasonableTicks); break;
+                    case "terminalTick": terminalTick = reader.TokenType == JsonTokenType.Null ? null : ReadPositiveUlong(ref reader, prop, 1UL, MaxReasonableTicks); break;
+                    case "outcome": outcome = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, prop); break;
+                    case "defeatReason": defeatReason = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, prop); break;
                     case "seed": seed = ReadNonNegUlong(ref reader, prop); break;
                     case "executionSource": execSource = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, prop); break;
                     case "importRecordSha256": importRecSha = reader.TokenType == JsonTokenType.Null ? null : ReadSha256(ref reader, prop); break;
+                    case "inputStreamSha256": inputStreamSha = reader.TokenType == JsonTokenType.Null ? null : ReadSha256(ref reader, prop); break;
                     case "scheduleSha256": schedSha = ReadSha256(ref reader, prop); break;
                     case "protectionSha256": protSha = ReadSha256(ref reader, prop); break;
                     case "sceneSha256": sceneSha = ReadSha256(ref reader, prop); break;
                     case "behaviorIrSha256": irSha = reader.TokenType == JsonTokenType.Null ? null : ReadSha256(ref reader, prop); break;
                     case "tickDigests": tickDigests = reader.TokenType == JsonTokenType.Null ? null : ReadTickDigests(ref reader, prop); break;
                     case "checkpoints": checkpoints = ReadCheckpoints(ref reader); break;
+                    case "assertions": assertions = reader.TokenType == JsonTokenType.Null ? null : ReadAssertions(ref reader, prop); break;
                     case "finalDigest": finalDigest = ReadSha256(ref reader, prop); break;
                     default:
                         return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_UNKNOWN", $"Unknown parity trace field '{prop}'.", prop);
@@ -343,21 +364,26 @@ public static class PrototypeContractCodec
                 return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_MISSING", "Parity trace is missing required fields.");
             if (checkpoints.Count == 0)
                 return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_EMPTY", "Parity trace must contain at least one checkpoint.", "checkpoints");
+            if (terminalTick.HasValue && terminalTick.Value > totalTicks.Value)
+                return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_TERMINAL_TICK", $"terminalTick ({terminalTick.Value}) exceeds totalTicks ({totalTicks.Value}).", "terminalTick");
+
+            ulong expectedDigestTicks = terminalTick ?? totalTicks.Value;
             if (schema == ParityTraceDocument.SchemaIdV2)
             {
                 if (string.IsNullOrWhiteSpace(execSource))
                     return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_MISSING", "Parity trace v2 requires non-empty 'executionSource'.", "executionSource");
-                if (tickDigests is null || (ulong)tickDigests.Count != totalTicks.Value)
-                    return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_TICK_DIGESTS", $"Parity trace v2 requires tickDigests.Length == totalTicks ({totalTicks.Value}), got {tickDigests?.Count ?? 0}.", "tickDigests");
+                if (tickDigests is null || (ulong)tickDigests.Count != expectedDigestTicks)
+                    return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_TICK_DIGESTS", $"Parity trace v2 requires tickDigests.Length == {expectedDigestTicks}, got {tickDigests?.Count ?? 0}.", "tickDigests");
             }
-            else if (tickDigests is not null && (ulong)tickDigests.Count != totalTicks.Value)
+            else if (tickDigests is not null && (ulong)tickDigests.Count != expectedDigestTicks)
             {
-                return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_TICK_DIGESTS", $"tickDigests.Length ({tickDigests.Count}) != totalTicks ({totalTicks.Value}).", "tickDigests");
+                return WorkspaceResult<ParityTraceDocument>.Fail("PB_TRACE_TICK_DIGESTS", $"tickDigests.Length ({tickDigests.Count}) != {expectedDigestTicks}.", "tickDigests");
             }
 
             return WorkspaceResult<ParityTraceDocument>.Success(new ParityTraceDocument(
                 schema, protoName, policy, tickRate.Value, totalTicks.Value, seed.Value,
-                schedSha, protSha, sceneSha, checkpoints, finalDigest, irSha, execSource, importRecSha, tickDigests));
+                schedSha, protSha, sceneSha, checkpoints, finalDigest, irSha, execSource, importRecSha, tickDigests,
+                inputStreamSha, terminalTick, outcome, defeatReason, assertions));
         }
         catch (ContractException ex)
         {
@@ -685,6 +711,59 @@ public static class PrototypeContractCodec
         if (!Hex64Pattern.IsMatch(s))
             throw new ContractException("PB_INVALID_SHA256", $"'{fp}' must be a 64-char hex SHA-256.", fp);
         return s;
+    }
+
+    private static List<ParityAssertionSnapshot> ReadAssertions(ref Utf8JsonReader reader, string fp)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new ContractException("PB_TRACE_JSON", $"'{fp}' must be a JSON array.", fp);
+        var list = new List<ParityAssertionSnapshot>();
+        int idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject)
+                throw new ContractException("PB_TRACE_JSON", "Assertion snapshot must be a JSON object.", $"{fp}[{idx}]");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            string? name = null, metric = null, op = null, detail = null;
+            ulong? tick = null;
+            bool? passed = null;
+            long? actual = null, expected = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string prop = reader.GetString()!;
+                if (!seen.Add(prop)) throw new ContractException("PB_TRACE_DUP", $"Duplicate assertion field '{prop}'.", $"{fp}[{idx}].{prop}");
+                if (!reader.Read()) throw new ContractException("PB_TRACE_JSON", "Unexpected end of assertion snapshot.", $"{fp}[{idx}]");
+                switch (prop)
+                {
+                    case "name": name = ReadRequiredString(ref reader, $"{fp}[{idx}].name"); break;
+                    case "tick": tick = ReadNonNegUlong(ref reader, $"{fp}[{idx}].tick"); break;
+                    case "passed":
+                        if (reader.TokenType is not (JsonTokenType.True or JsonTokenType.False))
+                            throw new ContractException("PB_TRACE_JSON", "Assertion 'passed' must be boolean.", $"{fp}[{idx}].passed");
+                        passed = reader.GetBoolean();
+                        break;
+                    case "metric": metric = ReadRequiredString(ref reader, $"{fp}[{idx}].metric"); break;
+                    case "actual":
+                        if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt64(out long av))
+                            throw new ContractException("PB_TRACE_JSON", "Assertion 'actual' must be integer.", $"{fp}[{idx}].actual");
+                        actual = av;
+                        break;
+                    case "op": op = ReadRequiredString(ref reader, $"{fp}[{idx}].op"); break;
+                    case "expected":
+                        if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt64(out long ev))
+                            throw new ContractException("PB_TRACE_JSON", "Assertion 'expected' must be integer.", $"{fp}[{idx}].expected");
+                        expected = ev;
+                        break;
+                    case "detail": detail = reader.TokenType == JsonTokenType.Null ? "" : (reader.TokenType == JsonTokenType.String ? (reader.GetString() ?? "") : throw new ContractException("PB_TRACE_JSON", "Assertion 'detail' must be string.", $"{fp}[{idx}].detail")); break;
+                    default: throw new ContractException("PB_TRACE_UNKNOWN", $"Unknown assertion field '{prop}'.", $"{fp}[{idx}].{prop}");
+                }
+            }
+            if (name is null || !tick.HasValue || !passed.HasValue || metric is null || !actual.HasValue || op is null || !expected.HasValue)
+                throw new ContractException("PB_TRACE_MISSING", "Assertion snapshot missing required fields.", $"{fp}[{idx}]");
+            list.Add(new ParityAssertionSnapshot(name, tick.Value, passed.Value, metric, actual.Value, op, expected.Value, detail ?? ""));
+            idx++;
+        }
+        return list;
     }
 
     private static List<string> ReadTickDigests(ref Utf8JsonReader reader, string fp)

@@ -38,7 +38,7 @@ Implement **Spec 0394 / ADR 0417** across three sequential PR milestones (`M1 �
 ## Verification Checklist
 
 - [x] **M1:** `Atlantis.Rules.Tests` (`RC-01..RC-16`) + `Atlantis.PrototypeBridge.Tests` (`PB-01..PB-68`) + `templates/threejs_prototype` `tsc` + Node TS↔C# `0-tick` multi-key parity pass 100%; all required edge cases verified.
-- [ ] **M2:** `PB-69..PB-74` pass (dynamic wall `SetActive`, `SetEntityEmissive`, `HeadlessVfx`/`HeadlessAudio` catch-up drain, declarative HUD, `--trace-json`/`--fail-on-assertion`, strict multi-key parity).
+- [x] **M2:** `PB-69..PB-74` pass (dynamic wall `SetActive`, `SetEntityEmissive`, `HeadlessVfx`/`HeadlessAudio` catch-up drain, declarative HUD, `--trace-json`/`--fail-on-assertion`, strict multi-key parity).
 - [ ] **M3:** `Tidegate` 21×13 dual-replay TS↔C# `0-tick` strict parity, `O1` `0 B/tick` steady-state, `optimize-verify` PASS, live headless Vulkan `VVL = 0`, 10× clean restarts.
 - [ ] **Governance:** `BROKEN_LINKS = 0`, `git diff --check` clean, zero C++/Shader/C ABI/`Atlantis.Engine`/`NuGet.config` edits, `Atlantis.Rules.Core` zero-NuGet/zero-`unsafe`/zero-P/Invoke.
 

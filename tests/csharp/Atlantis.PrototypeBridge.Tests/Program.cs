@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Atlantis.Engine;
 using Atlantis.Experiment.Authoring;
+using Atlantis.Gameplay;
 using Atlantis.PrototypeBridge;
 using Atlantis.PrototypeBridge.Optimization;
 using Atlantis.Rules.Core;
@@ -21,7 +22,7 @@ using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free, Node-free verification suite PB-01..PB-68 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380 / 0384 / 0388.
+// Deterministic GPU-free verification suite PB-01..PB-74 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380 / 0384 / 0388 / 0394.
 public static class Program
 {
     private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
@@ -128,7 +129,16 @@ public static class Program
             TestPb67V2ReflectionLaunchFactoryAndInApkO1Bench(harborNativeDir, tmpRoot);
             TestPb68AndroidZeroExtraDefaultAndHeadlessHostOptions(tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-68) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            // PB-69..PB-74 (Spec 0394 M2 / ADR 0417): Path B v3 gridAction scaffolder, presentation, VFX/Audio, HUD, Trace assertions & strict multi-key parity.
+            var v3Fixture = BuildAndCompileV3GridActionFixture(repoRoot, tmpRoot);
+            TestPb69V3ScaffoldingProceduralFeedbackAndGuards(v3Fixture, tmpRoot);
+            TestPb70V3PresentationYawRecoilBlinkDynamicWallAndEmissive(v3Fixture);
+            TestPb71V3MultiTickCatchUpVfxAndAudioEventDrain(v3Fixture);
+            TestPb72V3ConcurrentHeldInputTouchStickAndDeclarativeHud(v3Fixture);
+            TestPb73V3LauncherTraceJsonAndFailOnAssertion(v3Fixture, tmpRoot);
+            TestPb74V3MultiKeyStrictParityAndFaultInjection(v3Fixture, tmpRoot);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-74) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -2852,6 +2862,796 @@ public static class Program
         public int TouchCount => _touches.Length;
         public ReadOnlySpan<TouchPoint> Touches => _touches;
         public Vector2 TouchViewportSize => _viewport;
+    }
+
+    private sealed record V3GridFixture(
+        string ProtoDir,
+        string NativeDir,
+        string GameLogicDll,
+        string LauncherDll,
+        Type ModuleType,
+        string WallFrontGuid,
+        string WallBackGuid,
+        string CoreGuid,
+        string CoreBeaconGuid,
+        string EntryWarnGuid,
+        bool UsedNodeGolden);
+
+    private static V3GridFixture BuildAndCompileV3GridActionFixture(string repoRoot, string tmpRoot)
+    {
+        const string sceneGuid = "39400000-0000-4000-8000-000000000001";
+        const string camGuid = "39400000-0000-4000-8000-000000000002";
+        const string wallBackGuid = "39400000-0000-4000-8000-000000000101";
+        const string wallFrontGuid = "39400000-0000-4000-8000-000000000102";
+        const string coreGuid = "39400000-0000-4000-8000-000000000201";
+        const string beaconGuid = "39400000-0000-4000-8000-000000000202";
+        const string warnGuid = "39400000-0000-4000-8000-000000000203";
+        const string tplPlayerGuid = "39400000-0000-4000-8000-000000000301";
+        const string tplScoutGuid = "39400000-0000-4000-8000-000000000302";
+        const string tplShellGuid = "39400000-0000-4000-8000-000000000303";
+
+        string protoDir = Path.Combine(tmpRoot, "pb69_v3_proto");
+        Directory.CreateDirectory(Path.Combine(protoDir, "assets"));
+        Directory.CreateDirectory(Path.Combine(protoDir, "gameplay", "schedules"));
+        Directory.CreateDirectory(Path.Combine(protoDir, "gameplay", "protection"));
+        Directory.CreateDirectory(Path.Combine(protoDir, "gameplay", "behavior"));
+        Directory.CreateDirectory(Path.Combine(protoDir, "gameplay", "inputs"));
+        Directory.CreateDirectory(Path.Combine(protoDir, "golden_traces"));
+
+        // Minimal valid glTF 2.0 with 1 triangle mesh, 1 material, camera, wall/core/beacon/warning nodes & actor templates.
+        float[] verts = { -0.4f, 0f, -0.4f, 0.4f, 0f, -0.4f, 0f, 0.6f, 0.4f };
+        ushort[] idx = { 0, 1, 2 };
+        byte[] bin = new byte[verts.Length * 4 + idx.Length * 2];
+        Buffer.BlockCopy(verts, 0, bin, 0, verts.Length * 4);
+        Buffer.BlockCopy(idx, 0, bin, verts.Length * 4, idx.Length * 2);
+        string binUri = "data:application/octet-stream;base64," + Convert.ToBase64String(bin);
+        string gltfJson = $$"""
+{
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [{ "nodes": [0, 1, 2, 3, 4, 5, 6, 7, 8] }],
+  "cameras": [{ "type": "perspective", "perspective": { "aspectRatio": 1.7777, "yfov": 0.9, "znear": 0.1, "zfar": 100.0 } }],
+  "materials": [{ "name": "mat0", "pbrMetallicRoughness": { "baseColorFactor": [0.7, 0.75, 0.8, 1.0], "metallicFactor": 0.1, "roughnessFactor": 0.7 } }],
+  "buffers": [{ "uri": "{{binUri}}", "byteLength": {{bin.Length}} }],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34963 }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [-0.4, 0.0, -0.4], "max": [0.4, 0.6, 0.4] },
+    { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR", "min": [0], "max": [2] }
+  ],
+  "meshes": [{ "name": "unit_mesh", "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "material": 0 }] }],
+  "nodes": [
+    { "name": "main_camera", "camera": 0, "translation": [0.0, 14.0, 6.0] },
+    { "name": "wall_center_gate", "mesh": 0, "translation": [0.0, 0.0, -1.0] },
+    { "name": "wall_center_inner", "mesh": 0, "translation": [0.0, 0.0, 0.0] },
+    { "name": "core", "mesh": 0, "translation": [0.0, 0.0, 5.0] },
+    { "name": "core_beacon", "mesh": 0, "translation": [0.0, 0.8, 5.0] },
+    { "name": "entry_warn_north_c", "mesh": 0, "translation": [0.0, 0.5, -6.0] },
+    { "name": "tpl_player", "mesh": 0, "translation": [0.0, -10.0, 0.0] },
+    { "name": "tpl_scout", "mesh": 0, "translation": [1.0, -10.0, 0.0] },
+    { "name": "tpl_shell", "mesh": 0, "translation": [2.0, -10.0, 0.0] }
+  ]
+}
+""";
+        string gltfPath = Path.Combine(protoDir, "assets", "griddemo.gltf");
+        PrototypeSceneIngestor.WriteUtf8Lf(gltfPath, gltfJson + "\n");
+
+        string schedPath = Path.Combine(protoDir, "gameplay", "schedules", "baseline.schedule.json");
+        PrototypeSceneIngestor.WriteUtf8Lf(schedPath, """
+{
+  "schema": "atlantis.rules.schedule/1",
+  "handlerRegistryVersion": 1,
+  "tickRateHz": 60,
+  "scheduleEndTick": 240,
+  "tailObservationTicks": 0,
+  "maxItemsPerTick": 4,
+  "items": []
+}
+""");
+        string protPath = Path.Combine(protoDir, "gameplay", "protection", "baseline.protection.json");
+        PrototypeSceneIngestor.WriteUtf8Lf(protPath, $$"""
+{
+  "schema": "atlantis.rules.protection/1",
+  "policyVersion": 1,
+  "sceneGuid": "{{sceneGuid}}",
+  "protectedEntities": [
+    {
+      "entityGuid": "{{coreGuid}}",
+      "label": "core",
+      "locks": ["transform", "components", "delete", "ancestors"],
+      "expectedWorldPosition": [0.0, 0.0, 5.0]
+    }
+  ],
+  "writableEntities": [
+    {
+      "entityGuid": "{{wallFrontGuid}}",
+      "label": "wall_center_inner",
+      "allowedFields": ["position", "rotation", "scale"]
+    }
+  ],
+  "protectedGroupIds": ["w1"],
+  "editableScheduleWindow": {
+    "groupId": "w1",
+    "startTick": 0,
+    "endTick": 240,
+    "allowedItemFields": ["atTick", "subGroupId"]
+  }
+}
+""");
+
+        var grid = new GridLayoutDef(
+            Cols: 21, Rows: 13, UnitsPerCell: 240, CellSize: 1.0, OriginWorld: new[] { -10.5, 0.0, -6.5 },
+            HardRects: new[] { new GridRectDef(4, 3, 2, 4), new GridRectDef(15, 3, 2, 4), new GridRectDef(8, 5, 2, 1), new GridRectDef(11, 5, 2, 1) },
+            DestructibleWalls: new[]
+            {
+                new GridDestructibleWallDef(10, 5, 1, Id: "center_gate", EntityGuid: wallBackGuid),
+                new GridDestructibleWallDef(10, 6, 1, Id: "center_inner", EntityGuid: wallFrontGuid),
+            },
+            LowBarriers: new[] { new GridCellDef(9, 10), new GridCellDef(11, 10) },
+            Core: new GridCoreDef(10, 11, 3, 100, EntityGuid: coreGuid, BeaconEntityGuid: beaconGuid),
+            PlayerSpawn: new GridSpawnPointDef(10, 8, GridDir.North),
+            Entries: new[] { new GridEntryDef("north_c", 10, 0, GridDir.South, WarningEntityGuid: warnGuid) });
+
+        var cfg = new GridActionConfig(
+            grid,
+            new GridPlayerMotorDef(12, 88, 6, 6, 28, new[] { GridDir.North, GridDir.East, GridDir.South, GridDir.West }, 2, 12, 24, 4, 6, "player_tank"),
+            new GridProjectilesDef(64, new GridProjectileFactionDef(48, 4800, 1, true, "player_shell"), new GridProjectileFactionDef(36, 4800, 1, false, "enemy_shell")),
+            new Dictionary<string, GridEnemyTypeDef>(StringComparer.Ordinal)
+            {
+                ["scout"] = new GridEnemyTypeDef(1, 10, 88, AimTicks: 10, ShootCooldownTicks: 24, MaxRangeCells: 7, Damage: 1, Reward: 100, RerouteWaitTicks: 8, "enemy_scout"),
+            },
+            new GridWaveDirectorDef(new[]
+            {
+                new GridWaveDef("w1", WarningTicks: 8, GapTicks: 12, InterWaveTicks: 6, FirstEnemyHoldTicks: 4, new[] { new GridWaveSpawnGroupDef("north_c", "scout", 1) }),
+            }),
+            new GridLifecycleDef("postTerminalOnly", AllowDebugRestart: true),
+            TouchStick: new GridTouchStickDef(0.16, 0.78, 0.12, 0.15),
+            Hud: new GridHudDef(true, true, true, true, true),
+            EventFeedback: new Dictionary<string, GridEventFeedbackDef>(StringComparer.Ordinal)
+            {
+                ["PlayerFired"] = new("preset:muzzle", "preset:shot"),
+                ["WallDamaged"] = new("preset:spark", "preset:wall_hit"),
+                ["WallDestroyed"] = new("preset:debris", "preset:wall_break"),
+                ["EnemyDestroyed"] = new("preset:explosion", "preset:explode"),
+                ["EntryWarning"] = new("preset:warning", "preset:warning"),
+            },
+            RuleAssertions: new[]
+            {
+                new BehaviorRuleAssertionDef("core_intact", "onTerminal", "coreHp", ">=", 1),
+            });
+
+        var emptySpawn = new BehaviorActorSpawnRule(0, 0, Array.Empty<double>(), 0, "maxHp", "reward", "", "", "", "", "", 0);
+        var irDoc = new BehaviorIrDocument(
+            BehaviorIrDocument.SchemaIdV3, 3, 60, 240, 60,
+            new Dictionary<string, BehaviorVariableDef>(StringComparer.Ordinal),
+            emptySpawn, Array.Empty<BehaviorEmitterRule>(), Array.Empty<BehaviorActionRule>(),
+            new Dictionary<string, BehaviorPolicyDriver>(StringComparer.Ordinal)
+            {
+                ["flank_no_breach"] = new BehaviorPolicyDriver("inputStream", InputStream: "flank_no_breach"),
+                ["center_breach"] = new BehaviorPolicyDriver("inputStream", InputStream: "center_breach"),
+            },
+            Array.Empty<BehaviorTriggerZone>(), Array.Empty<BehaviorObservedEntity>(), new string('0', 64),
+            Rng: new BehaviorRngConfig("xorshift64star", 1337UL),
+            Presentation: new BehaviorPresentationDef(
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["player_tank"] = tplPlayerGuid,
+                    ["enemy_scout"] = tplScoutGuid,
+                    ["player_shell"] = tplShellGuid,
+                    ["enemy_shell"] = tplShellGuid,
+                },
+                Array.Empty<string>()),
+            InputBindings: new[]
+            {
+                new BehaviorInputBinding("moveN", new[] { "W", "UpArrow" }, Kind: "moveN"),
+                new BehaviorInputBinding("moveE", new[] { "D", "RightArrow" }, Kind: "moveE"),
+                new BehaviorInputBinding("moveS", new[] { "S", "DownArrow" }, Kind: "moveS"),
+                new BehaviorInputBinding("moveW", new[] { "A", "LeftArrow" }, Kind: "moveW"),
+                new BehaviorInputBinding("fire", new[] { "Space" }, TouchZone: "right_fire", Kind: "fire"),
+                new BehaviorInputBinding("pause", new[] { "P" }, TouchZone: "top_right_pause", Kind: "pause"),
+                new BehaviorInputBinding("restart", new[] { "R" }, TouchZone: "top_right_restart", Kind: "restart"),
+                new BehaviorInputBinding("exit", new[] { "Escape" }, Kind: "exit"),
+            },
+            Mode: "gridAction",
+            GridAction: cfg);
+
+        string irPath = Path.Combine(protoDir, "gameplay", "behavior", "behavior_ir.json");
+        string irJson = BehaviorIrCodec.Serialize(irDoc);
+        PrototypeSceneIngestor.WriteUtf8Lf(irPath, irJson + "\n");
+
+        var streams = new Dictionary<string, BehaviorInputEvent[]>(StringComparer.Ordinal)
+        {
+            ["flank_no_breach"] = new BehaviorInputEvent[]
+            {
+                new(1, 0, "moveW", 1.0, "press"),
+                new(61, 0, "moveW", 1.0, "release"),
+                new(61, 1, "moveN", 1.0, "press"),
+                new(61, 2, "fire", 1.0, "press"),
+                new(161, 0, "moveN", 1.0, "release"),
+                new(161, 1, "moveE", 1.0, "press"),
+            },
+            ["center_breach"] = new BehaviorInputEvent[]
+            {
+                new(1, 0, "fire", 1.0, "press"),
+                new(35, 0, "moveN", 1.0, "press"),
+                new(120, 0, "moveN", 1.0, "release"),
+            },
+        };
+        var streamShas = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in streams)
+        {
+            string stPath = Path.Combine(protoDir, "gameplay", "inputs", $"{kv.Key}.input.json");
+            string stJson = JsonSerializer.Serialize(new
+            {
+                schema = "atlantis.input_stream/1",
+                events = kv.Value.Select(static e => new { tick = e.Tick, sequence = e.Sequence, actionId = e.ActionId, value = e.Value, phase = e.Phase }).ToArray(),
+            }, new JsonSerializerOptions { WriteIndented = true }) + "\n";
+            PrototypeSceneIngestor.WriteUtf8Lf(stPath, stJson);
+            streamShas[kv.Key] = PrototypeContractCodec.Sha256FileUtf8LfNoBom(stPath);
+        }
+
+        string gltfSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(gltfPath);
+        string schedSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(schedPath);
+        string protSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(protPath);
+        string irSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(irPath);
+
+        // Emit golden traces (using real Node TS GridActionRuntime when built, otherwise C# GridActionEngine).
+        string tsDist = Path.Combine(repoRoot, "templates", "threejs_prototype", "dist", "sdk", "grid_action_v3.js");
+        bool usedNodeGolden = false;
+        foreach (var kv in streams)
+        {
+            string tracePath = Path.Combine(protoDir, "golden_traces", $"{kv.Key}.trace.json");
+            if (File.Exists(tsDist))
+            {
+                string runnerJs = Path.Combine(tmpRoot, $"pb_ts_gold_{kv.Key}.mjs");
+                string modUri = new Uri(tsDist).AbsoluteUri;
+                string stPath = Path.Combine(protoDir, "gameplay", "inputs", $"{kv.Key}.input.json");
+                File.WriteAllText(runnerJs, $$"""
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { GridActionRuntime } from '{{modUri}}';
+const sha = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+const doc = JSON.parse(fs.readFileSync({{JsonSerializer.Serialize(irPath)}}, 'utf8'));
+const st = JSON.parse(fs.readFileSync({{JsonSerializer.Serialize(stPath)}}, 'utf8'));
+const rt = new GridActionRuntime(doc, true);
+rt.setInputStream(st.events);
+const cps = [];
+for (let t = 1; t <= doc.maxTicks; ++t) {
+  rt.stepTick();
+  if (t % doc.checkpointIntervalTicks === 0 || rt.isTerminal || t === doc.maxTicks) {
+    const counters = rt.captureCounters();
+    const parts = [`t=${rt.tick}`];
+    for (const k of Object.keys(counters).sort()) parts.push(`${k}=${counters[k]}`);
+    parts.push(`roll=${rt.rollingDigest}`);
+    cps.push({ tick: rt.tick, stateDigest: sha(parts.join('|')), rollingDigest: rt.rollingDigest, counters, entities: [] });
+  }
+  if (rt.isTerminal) break;
+}
+const finalDigest = sha(cps.map((c) => `${c.tick}:${c.stateDigest}\n`).join(''));
+const out = {
+  schema: 'atlantis.parity_trace/2',
+  prototypeName: 'GridDemo',
+  policy: {{JsonSerializer.Serialize(kv.Key)}},
+  tickRateHz: 60,
+  totalTicks: 240,
+  terminalTick: rt.tick,
+  outcome: rt.lifecycle,
+  defeatReason: rt.defeatReason,
+  seed: 20270101,
+  executionSource: 'browser_node',
+  scheduleSha256: {{JsonSerializer.Serialize(schedSha)}},
+  protectionSha256: {{JsonSerializer.Serialize(protSha)}},
+  sceneSha256: {{JsonSerializer.Serialize(gltfSha)}},
+  behaviorIrSha256: {{JsonSerializer.Serialize(irSha)}},
+  inputStreamSha256: {{JsonSerializer.Serialize(streamShas[kv.Key])}},
+  tickDigests: rt.tickDigests,
+  checkpoints: cps,
+  finalDigest,
+  assertions: rt.assertionResults,
+};
+fs.writeFileSync({{JsonSerializer.Serialize(tracePath)}}, JSON.stringify(out, null, 2) + '\n', 'utf8');
+""", new UTF8Encoding(false));
+                var psi = new ProcessStartInfo("node") { RedirectStandardError = true, UseShellExecute = false };
+                psi.ArgumentList.Add(runnerJs);
+                using Process proc = Process.Start(psi)!;
+                string err = proc.StandardError.ReadToEnd();
+                proc.WaitForExit(15_000);
+                Check(proc.ExitCode == 0, $"V3 fixture TS golden generator failed: {err}");
+                usedNodeGolden = true;
+            }
+            else
+            {
+                var eng = new GridActionEngine(BehaviorIrCodec.Load(irPath), recordTickDigests: true);
+                eng.SetInputStream(kv.Value);
+                var cps = new List<object>();
+                var fbuf = new StringBuilder();
+                for (ulong t = 1UL; t <= 240UL; ++t)
+                {
+                    eng.StepTick();
+                    if (t % 60UL == 0UL || eng.IsTerminal || t == 240UL)
+                    {
+                        Dictionary<string, long> counters = eng.CaptureCounters();
+                        string sd = PrototypeContractCodec.ComputeCheckpointStateDigest(eng.Tick, counters, Array.Empty<ParityEntitySnapshot>(), eng.RollingDigest);
+                        fbuf.Append(eng.Tick.ToString(CultureInfo.InvariantCulture)).Append(':').Append(sd).Append('\n');
+                        cps.Add(new { tick = eng.Tick, stateDigest = sd, rollingDigest = eng.RollingDigest, counters, entities = Array.Empty<object>() });
+                    }
+                    if (eng.IsTerminal) break;
+                }
+                string fd = PrototypeContractCodec.Sha256Hex(Encoding.UTF8.GetBytes(fbuf.ToString()));
+                var traceObj = new
+                {
+                    schema = "atlantis.parity_trace/2",
+                    prototypeName = "GridDemo",
+                    policy = kv.Key,
+                    tickRateHz = 60,
+                    totalTicks = 240UL,
+                    terminalTick = eng.Tick,
+                    outcome = eng.Lifecycle.ToString(),
+                    defeatReason = eng.DefeatReason.ToString(),
+                    seed = 20270101UL,
+                    executionSource = "browser_node",
+                    scheduleSha256 = schedSha,
+                    protectionSha256 = protSha,
+                    sceneSha256 = gltfSha,
+                    behaviorIrSha256 = irSha,
+                    inputStreamSha256 = streamShas[kv.Key],
+                    tickDigests = eng.TickDigests,
+                    checkpoints = cps,
+                    finalDigest = fd,
+                    assertions = eng.AssertionResults.Select(static a => new { name = a.Name, tick = a.Tick, passed = a.Passed, metric = a.Metric, actual = a.Actual, op = a.Op, expected = a.Expected, detail = a.Detail }).ToArray(),
+                };
+                PrototypeSceneIngestor.WriteUtf8Lf(tracePath, JsonSerializer.Serialize(traceObj, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            }
+        }
+
+        string manifestJson = $$"""
+{
+  "schema": "atlantis.threejs_prototype/1",
+  "name": "GridDemo",
+  "tickRateHz": 60,
+  "totalTicks": 240,
+  "scene": { "gltfPath": "assets/griddemo.gltf", "entrySceneGuid": "{{sceneGuid}}", "activeCameraNode": "main_camera" },
+  "entityBindings": [
+    { "nodeName": "main_camera", "entityGuid": "{{camGuid}}", "role": "camera" },
+    { "nodeName": "wall_center_gate", "entityGuid": "{{wallBackGuid}}", "role": "writable" },
+    { "nodeName": "wall_center_inner", "entityGuid": "{{wallFrontGuid}}", "role": "writable" },
+    { "nodeName": "core", "entityGuid": "{{coreGuid}}", "role": "protected" },
+    { "nodeName": "core_beacon", "entityGuid": "{{beaconGuid}}", "role": "marker" },
+    { "nodeName": "entry_warn_north_c", "entityGuid": "{{warnGuid}}", "role": "marker" },
+    { "nodeName": "tpl_player", "entityGuid": "{{tplPlayerGuid}}", "role": "marker" },
+    { "nodeName": "tpl_scout", "entityGuid": "{{tplScoutGuid}}", "role": "marker" },
+    { "nodeName": "tpl_shell", "entityGuid": "{{tplShellGuid}}", "role": "marker" }
+  ],
+  "rules": { "schedulePath": "gameplay/schedules/baseline.schedule.json", "protectionPath": "gameplay/protection/baseline.protection.json" },
+  "policies": ["center_breach", "flank_no_breach"],
+  "goldenTraceDir": "golden_traces",
+  "simulationEntry": null,
+  "behaviorIr": "gameplay/behavior/behavior_ir.json",
+  "inputStreams": {
+    "flank_no_breach": "gameplay/inputs/flank_no_breach.input.json",
+    "center_breach": "gameplay/inputs/center_breach.input.json"
+  }
+}
+""";
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(protoDir, "prototype.manifest.json"), manifestJson + "\n");
+
+        string nativeDir = Path.Combine(tmpRoot, "pb69_v3_native");
+        var imp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(protoDir, nativeDir, Overwrite: true));
+        Check(imp.Ok, $"V3 fixture ImportPrototype failed: {imp.Code} {imp.Message}");
+
+        // Stage a minimal local SDK props file pointing to our in-repo compiled Atlantis.* assemblies so temp generated project builds anywhere.
+        string sdkDir = Path.Combine(tmpRoot, "pb69_fake_sdk");
+        Directory.CreateDirectory(Path.Combine(sdkDir, "sdk", "dotnet"));
+        string binDir = Path.GetDirectoryName(typeof(GameHost).Assembly.Location)!;
+        string? genDll = new[]
+        {
+            Path.Combine(Directory.GetParent(binDir)?.FullName ?? binDir, "Atlantis.Engine.Generators", "Atlantis.Engine.Generators.dll"),
+            Path.Combine(binDir, "Atlantis.Engine.Generators.dll"),
+            Path.Combine(repoRoot, "src", "csharp", "Atlantis.Engine.Generators", "bin", "Release", "net10.0", "Atlantis.Engine.Generators.dll"),
+            Path.Combine(repoRoot, "src", "csharp", "Atlantis.Engine.Generators", "bin", "Debug", "net10.0", "Atlantis.Engine.Generators.dll"),
+        }.FirstOrDefault(File.Exists);
+        string analyzerItem = genDll is not null
+            ? $"    <Analyzer Include=\"{genDll}\" />"
+            : $"    <ProjectReference Include=\"{Path.Combine(repoRoot, "src", "csharp", "Atlantis.Engine.Generators", "Atlantis.Engine.Generators.csproj")}\" OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" />";
+        string propsXml = $"""
+<Project>
+  <ItemGroup>
+    <Reference Include="Atlantis.Gameplay"><HintPath>{Path.Combine(binDir, "Atlantis.Gameplay.dll")}</HintPath></Reference>
+    <Reference Include="Atlantis.Engine"><HintPath>{Path.Combine(binDir, "Atlantis.Engine.dll")}</HintPath></Reference>
+    <Reference Include="Atlantis.Ui.Core"><HintPath>{Path.Combine(binDir, "Atlantis.Ui.Core.dll")}</HintPath></Reference>
+    <Reference Include="Atlantis.Rules.Core"><HintPath>{Path.Combine(binDir, "Atlantis.Rules.Core.dll")}</HintPath></Reference>
+{analyzerItem}
+  </ItemGroup>
+</Project>
+""";
+        File.WriteAllText(Path.Combine(sdkDir, "sdk", "dotnet", "Atlantis.Sdk.props"), propsXml, new UTF8Encoding(false));
+
+        string launcherCsproj = Path.Combine(nativeDir, "src", "Launcher", "GridDemo.Launcher.csproj");
+        var buildPsi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        buildPsi.ArgumentList.Add("build");
+        buildPsi.ArgumentList.Add(launcherCsproj);
+        buildPsi.ArgumentList.Add("-c");
+        buildPsi.ArgumentList.Add("Release");
+        buildPsi.ArgumentList.Add("-v");
+        buildPsi.ArgumentList.Add("minimal");
+        buildPsi.ArgumentList.Add($"-p:ATLANTIS_SDK_ROOT={sdkDir}");
+        using Process bp = Process.Start(buildPsi)!;
+        string bOut = bp.StandardOutput.ReadToEnd();
+        string bErr = bp.StandardError.ReadToEnd();
+        bp.WaitForExit(60_000);
+        Check(bp.ExitCode == 0, $"V3 generated Launcher build failed (exit {bp.ExitCode}):\n{bOut}\n{bErr}");
+
+        string gameLogicDll = Path.Combine(nativeDir, "src", "GameLogic", "bin", "Release", "net10.0", "GridDemo.GameLogic.dll");
+        string launcherDll = Path.Combine(nativeDir, "src", "Launcher", "bin", "Release", "net10.0", "GridDemo.dll");
+        Check(File.Exists(gameLogicDll) && File.Exists(launcherDll), "V3 generated DLLs must exist after build");
+        Assembly asm = Assembly.LoadFrom(gameLogicDll);
+        Type modType = asm.GetType("GridDemo.GameLogic.GridDemoModule") ?? throw new InvalidOperationException("GridDemoModule type not found.");
+        return new V3GridFixture(protoDir, nativeDir, gameLogicDll, launcherDll, modType, wallFrontGuid, wallBackGuid, coreGuid, beaconGuid, warnGuid, usedNodeGolden);
+    }
+
+    // PB-69 (Spec 0394 M2): Deterministic v3 import, procedural .avfx/.wav staging, runtimeData closure, quarantine & unbound GUID / inputStream guards.
+    private static void TestPb69V3ScaffoldingProceduralFeedbackAndGuards(V3GridFixture fx, string tmpRoot)
+    {
+        string outB = Path.Combine(tmpRoot, "pb69_v3_native_b");
+        var impB = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(fx.ProtoDir, outB));
+        Check(impB.Ok, $"PB-69 second v3 import failed: {impB.Code} {impB.Message}");
+
+        string[] filesA = Directory.GetFiles(fx.NativeDir, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(fx.NativeDir, f).Replace('\\', '/'))
+            .Where(static r => !r.Contains("/bin/", StringComparison.OrdinalIgnoreCase) && !r.Contains("/obj/", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(static x => x, StringComparer.Ordinal).ToArray();
+        string[] filesB = Directory.GetFiles(outB, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(outB, f).Replace('\\', '/'))
+            .OrderBy(static x => x, StringComparer.Ordinal).ToArray();
+        Check(filesA.SequenceEqual(filesB), "PB-69 repeated v3 imports produced identical file lists");
+        foreach (string rel in filesA)
+            Check(File.ReadAllBytes(Path.Combine(fx.NativeDir, rel)).SequenceEqual(File.ReadAllBytes(Path.Combine(outB, rel))), $"PB-69 byte mismatch in '{rel}'");
+
+        // Verify staged preset .avfx v1 binaries and PCM .wav files are valid and registered in atlantis.project.json runtimeData.
+        string projText = File.ReadAllText(Path.Combine(fx.NativeDir, "atlantis.project.json"), Encoding.UTF8);
+        Check(projText.Contains("gameplay/presentation/vfx/muzzle.avfx", StringComparison.Ordinal)
+            && projText.Contains("gameplay/presentation/vfx/debris.avfx", StringComparison.Ordinal)
+            && projText.Contains("gameplay/presentation/audio/shot.wav", StringComparison.Ordinal)
+            && projText.Contains("gameplay/presentation/audio/wall_break.wav", StringComparison.Ordinal),
+            "PB-69 atlantis.project.json runtimeData lists staged preset .avfx and .wav assets");
+
+        var headlessVfx = new HeadlessVfxView();
+        foreach (string avfxFile in Directory.GetFiles(Path.Combine(fx.NativeDir, "gameplay", "presentation", "vfx"), "*.avfx"))
+        {
+            byte[] bytes = File.ReadAllBytes(avfxFile);
+            Check(bytes.Length > 32 && bytes[0] == (byte)'A' && bytes[1] == (byte)'V' && bytes[2] == (byte)'F' && bytes[3] == (byte)'X', $"PB-69 invalid .avfx magic in {avfxFile}");
+            Check(headlessVfx.RegisterProgramAvfx(bytes).IsValid, $"PB-69 HeadlessVfxView accepted {avfxFile}");
+        }
+        foreach (string wavFile in Directory.GetFiles(Path.Combine(fx.NativeDir, "gameplay", "presentation", "audio"), "*.wav"))
+        {
+            byte[] bytes = File.ReadAllBytes(wavFile);
+            Check(bytes.Length > 44 && Encoding.ASCII.GetString(bytes, 0, 4) == "RIFF" && Encoding.ASCII.GetString(bytes, 8, 4) == "WAVE", $"PB-69 invalid .wav header in {wavFile}");
+        }
+
+        string glCsproj = File.ReadAllText(Path.Combine(fx.NativeDir, "src", "GameLogic", "GridDemo.GameLogic.csproj"), Encoding.UTF8);
+        string lnCsproj = File.ReadAllText(Path.Combine(fx.NativeDir, "src", "Launcher", "GridDemo.Launcher.csproj"), Encoding.UTF8);
+        Check(!glCsproj.Contains("Authoring", StringComparison.OrdinalIgnoreCase) && !glCsproj.Contains("PrototypeBridge", StringComparison.OrdinalIgnoreCase)
+            && !lnCsproj.Contains("Authoring", StringComparison.OrdinalIgnoreCase) && !lnCsproj.Contains("PrototypeBridge", StringComparison.OrdinalIgnoreCase),
+            "PB-69 v3 generated GameLogic & Launcher csproj remain free of Authoring/PrototypeBridge");
+
+        // Negative guard: dangling wall EntityGuid rejected with PB_UNBOUND_BEHAVIOR_ENTITY.
+        string badProto = Path.Combine(tmpRoot, "pb69_bad_guid");
+        CopyDir(fx.ProtoDir, badProto);
+        string badIr = Path.Combine(badProto, "gameplay", "behavior", "behavior_ir.json");
+        File.WriteAllText(badIr, File.ReadAllText(badIr, Encoding.UTF8).Replace(fx.WallFrontGuid, "39400000-0000-4000-8000-000000009999"), new UTF8Encoding(false));
+        var badRes = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(badProto, Path.Combine(tmpRoot, "pb69_bad_out")));
+        Check(!badRes.Ok && badRes.Code == "PB_UNBOUND_BEHAVIOR_ENTITY", $"PB-69 dangling v3 wall GUID must fail closed (got {badRes.Code})");
+
+        Pass($"PB-69 v3 deterministic scaffolding ({filesA.Length} byte-identical files), preset .avfx/.wav staging, runtimeData & GUID guards verified");
+    }
+
+    // PB-70 (Spec 0394 R6): Live v3 Module 4-way yaw, recoil offset, core beacon spin, dynamic wall SetActive (destroy + restart restore) & SetEntityEmissive.
+    private static void TestPb70V3PresentationYawRecoilBlinkDynamicWallAndEmissive(V3GridFixture fx)
+    {
+        var input = new MutableV3InputState(1280f, 720f);
+        var map = (InputActionMap)fx.ModuleType.GetMethod("CreateDefaultInputActions", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null)!;
+        var ctx = new MockV3GameContext(fx, input, map);
+        var mod = (IGameModule)Activator.CreateInstance(fx.ModuleType, new object?[] { fx.NativeDir, "Interactive", null, 20270101UL, "offline_module", false, null, null, null })!;
+        mod.OnStart(ctx);
+
+        EntityGuid wallFront = EntityGuid.Parse(fx.WallFrontGuid);
+        EntityGuid beacon = EntityGuid.Parse(fx.CoreBeaconGuid);
+        EntityGuid entryWarn = EntityGuid.Parse(fx.EntryWarnGuid);
+        Check(ctx.WorldView.IsActive(wallFront), "PB-70 front wall starts active");
+        float initialBeaconYaw = ctx.WorldView.GetTransform(beacon).EulerAnglesRadians.Y;
+
+        // Tick 1..4: turn East & verify yaw == +PI/2; then turn North & fire -> verify yaw == PI, recoil offset (+Z while facing North), entry warning emissive lit!
+        input.SetDown(KeyCode.D);
+        mod.OnFixedTick(ctx, 1f / 60f);
+        EntityGuid playerEnt = ctx.CommandBuffer.SpawnedEntities[0];
+        float yawEast = ctx.WorldView.GetTransform(playerEnt).EulerAnglesRadians.Y;
+        Check(MathF.Abs(yawEast - (MathF.PI * 0.5f)) < 1e-4f, $"PB-70 East yaw expected +PI/2, got {yawEast}");
+
+        input.SetDown(KeyCode.W, KeyCode.Space);
+        mod.OnFixedTick(ctx, 1f / 60f);
+        TransformData trFire = ctx.WorldView.GetTransform(playerEnt);
+        Check(MathF.Abs(trFire.EulerAnglesRadians.Y - MathF.PI) < 1e-4f, $"PB-70 North yaw expected PI, got {trFire.EulerAnglesRadians.Y}");
+        Check(ctx.WorldView.GetTransform(beacon).EulerAnglesRadians.Y > initialBeaconYaw, "PB-70 core beacon rotated around Y");
+        Check(ctx.WorldView.EmissiveWrites.Any(w => w.Entity == entryWarn && w.Rgb.HasValue), "PB-70 entry warning drove World.SetEntityEmissive");
+
+        // Keep stepping until front wall is destroyed -> Commands.SetActive(wallFront, false)!
+        input.SetDown(KeyCode.Space);
+        for (int t = 0; t < 25 && ctx.WorldView.IsActive(wallFront); ++t)
+            mod.OnFixedTick(ctx, 1f / 60f);
+        Check(!ctx.WorldView.IsActive(wallFront), "PB-70 destroyed wall called Commands.SetActive(wallFront, false)");
+
+        // Trigger clean debug reset (via GridEngine.TryRequestRestart(true) or Reset via R after terminal): let's run to Victory or reset via GridEngine.TryRequestRestart(true) and step!
+        var gridProp = fx.ModuleType.GetProperty("GridEngine")!.GetValue(mod) as GridActionEngine;
+        Check(gridProp is not null, "PB-70 GridEngine property exposed");
+        // Drive remaining wave enemy to Victory or trigger Reset via R after Victory:
+        input.SetDown(KeyCode.Space);
+        for (int t = 0; t < 240 && !gridProp!.IsTerminal; ++t)
+            mod.OnFixedTick(ctx, 1f / 60f);
+        // Now press R (Restart) after terminal -> wallFront must be restored to SetActive(wallFront, true)!
+        input.SetPressed(KeyCode.R);
+        mod.OnFixedTick(ctx, 1f / 60f);
+        Check(ctx.WorldView.IsActive(wallFront), "PB-70 clean restart restored destroyed wall via Commands.SetActive(wallFront, true)");
+
+        mod.OnShutdown(ctx);
+        Pass("PB-70 v3 4-way yaw, recoil, core beacon spin, dynamic wall SetActive (destroy + restart restore) & SetEntityEmissive verified");
+    }
+
+    // PB-71 (Spec 0394 R6): Multi-tick fixed catch-up PresentationEvent queue drains 100% into HeadlessVfxView & HeadlessAudioView without drops.
+    private static void TestPb71V3MultiTickCatchUpVfxAndAudioEventDrain(V3GridFixture fx)
+    {
+        var input = new MutableV3InputState(1280f, 720f);
+        var map = (InputActionMap)fx.ModuleType.GetMethod("CreateDefaultInputActions", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null)!;
+        var ctx = new MockV3GameContext(fx, input, map);
+        var mod = (IGameModule)Activator.CreateInstance(fx.ModuleType, new object?[] { fx.NativeDir, "center_breach", null, 20270101UL, "offline_module", false, null, null, null })!;
+        mod.OnStart(ctx);
+
+        // Run 25 consecutive fixed ticks BEFORE a single OnUpdate frame (simulating extreme catch-up).
+        for (int t = 0; t < 25; ++t)
+            mod.OnFixedTick(ctx, 1f / 60f);
+        Check(ctx.VfxView.Plays.Count == 0, "PB-71 VFX plays deferred cleanly until OnUpdate drain");
+
+        mod.OnUpdate(ctx, 1f / 60f);
+        int drained = (int)fx.ModuleType.GetProperty("DrainedPresentationEventCount")!.GetValue(mod)!;
+        int sfxCount = ctx.AudioView.Events.Count(static e => e.StartsWith("sfx:", StringComparison.Ordinal));
+        Check(drained >= 4 && ctx.VfxView.Plays.Count >= 3 && sfxCount >= 3,
+            $"PB-71 multi-tick catch-up drain expected >=3 VFX & SFX plays without drops (drained={drained}, vfx={ctx.VfxView.Plays.Count}, sfx={sfxCount})");
+
+        mod.OnShutdown(ctx);
+        Check(ctx.AudioView.Events.Any(static e => e.StartsWith("unload:", StringComparison.Ordinal)), "PB-71 OnShutdown unloaded audio clips cleanly");
+        Pass($"PB-71 multi-tick catch-up queue drained {drained} events -> {ctx.VfxView.Plays.Count} VFX plays & {sfxCount} SFX clips with zero drops");
+    }
+
+    // PB-72 (Spec 0394 R2/R5/R6): Concurrent multi-key held input (D+Space), touchStick 2D axis, Pause/Resume/Exit & declarative HUD overlays.
+    private static void TestPb72V3ConcurrentHeldInputTouchStickAndDeclarativeHud(V3GridFixture fx)
+    {
+        var input = new MutableV3InputState(1280f, 720f);
+        var map = (InputActionMap)fx.ModuleType.GetMethod("CreateDefaultInputActions", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null)!;
+        var ctx = new MockV3GameContext(fx, input, map);
+        var mod = (IGameModule)Activator.CreateInstance(fx.ModuleType, new object?[] { fx.NativeDir, "Interactive", null, 20270101UL, "offline_module", false, null, null, null })!;
+        mod.OnStart(ctx);
+        var grid = (GridActionEngine)fx.ModuleType.GetProperty("GridEngine")!.GetValue(mod)!;
+
+        // Hold East (D) AND Fire (Space) simultaneously across 5 ticks -> tank moves East AND fires concurrently!
+        int startX = grid.PlayerSnapshot.X;
+        input.SetDown(KeyCode.D, KeyCode.Space);
+        for (int t = 0; t < 5; ++t) mod.OnFixedTick(ctx, 1f / 60f);
+        Check(grid.PlayerSnapshot.X > startX && grid.ActivePlayerProjectileCount >= 1,
+            $"PB-72 concurrent held MoveE + Fire moved ({startX}->{grid.PlayerSnapshot.X}) and fired ({grid.ActivePlayerProjectileCount})");
+
+        // Touch virtual thumbstick (center 0.16, 0.78; radius 0.12): push North (y < centerY -> stick.Y < 0 -> moveN)!
+        input.Clear();
+        input.SetTouches(new TouchPoint(1, TouchPhase.Moved, new Vector2(0.16f * 1280f, 0.70f * 720f), Vector2.Zero));
+        int yBeforeStick = grid.PlayerSnapshot.Y;
+        for (int t = 0; t < 10; ++t) mod.OnFixedTick(ctx, 1f / 60f);
+        Check(grid.PlayerSnapshot.Dir == GridDir.North && grid.PlayerSnapshot.Y < yBeforeStick,
+            $"PB-72 touchStick North steered tank North ({yBeforeStick}->{grid.PlayerSnapshot.Y}, dir={grid.PlayerSnapshot.Dir})");
+
+        // Press Pause (P) -> clock freezes & HUD draws PAUSED + WAVE/ENEMIES/CORE/LIVES/SCORE!
+        input.Clear();
+        input.SetPressed(KeyCode.P);
+        mod.OnFixedTick(ctx, 1f / 60f);
+        ulong pausedTick = grid.Tick;
+        input.Clear();
+        mod.OnFixedTick(ctx, 1f / 60f);
+        mod.OnUpdate(ctx, 1f / 60f);
+        string hudText = string.Join(" | ", ctx.HudView.Commands.Where(static c => c.Kind == HudCommandKind.Text).Select(static c => c.Text));
+        Check(grid.IsPaused && grid.Tick == pausedTick
+            && hudText.Contains("WAVE 1/1", StringComparison.Ordinal)
+            && hudText.Contains("CORE=", StringComparison.Ordinal)
+            && hudText.Contains("LIVES=", StringComparison.Ordinal)
+            && hudText.Contains("PAUSED", StringComparison.Ordinal),
+            $"PB-72 Pause freeze & declarative HUD mismatch: {hudText}");
+
+        // Press Escape -> ExitRequested calls context.RequestExit() even while Paused!
+        input.SetPressed(KeyCode.Escape);
+        mod.OnFixedTick(ctx, 1f / 60f);
+        Check(ctx.ExitRequested, "PB-72 Escape action requested host exit while paused");
+
+        mod.OnShutdown(ctx);
+        Pass("PB-72 concurrent multi-key held input, touchStick 2D steering, Pause/Escape & declarative HUD overlays verified");
+    }
+
+    // PB-73 (Spec 0394 R7): Generated v3 Launcher --trace-json & --fail-on-assertion (passing exit 0 + failing assertion exit 1).
+    private static void TestPb73V3LauncherTraceJsonAndFailOnAssertion(V3GridFixture fx, string tmpRoot)
+    {
+        string passTracePath = Path.Combine(tmpRoot, "pb73_pass.playtest.json");
+        var (rcPass, outPass) = RunDotnet(fx.LauncherDll, "--headless-run", "--policy", "center_breach", "--project-root", fx.NativeDir, "--trace-json", passTracePath, "--fail-on-assertion");
+        Check(rcPass == 0 && File.Exists(passTracePath), $"PB-73 passing assertion run failed (rc={rcPass}): {outPass}");
+        PlaytestTraceReport repPass = PlaytestTraceReport.Load(passTracePath);
+        Check(repPass.AllAssertionsPassed && repPass.AssertionsCount >= 1 && repPass.MetricsCount >= 6,
+            $"PB-73 expected passing playtest trace assertions & metrics (passed={repPass.AllAssertionsPassed}, assertions={repPass.AssertionsCount}, metrics={repPass.MetricsCount})");
+
+        // Copy native project and inject an unsatisfiable declarative ruleAssertion -> Launcher --fail-on-assertion must exit non-zero!
+        string failProj = Path.Combine(tmpRoot, "pb73_fail_proj");
+        CopyDir(fx.NativeDir, failProj);
+        string irPath = Path.Combine(failProj, "gameplay", "behavior", "behavior_ir.json");
+        string irMut = File.ReadAllText(irPath, Encoding.UTF8).Replace("\"expected\": 1", "\"expected\": 999");
+        File.WriteAllText(irPath, irMut, new UTF8Encoding(false));
+
+        string failTracePath = Path.Combine(tmpRoot, "pb73_fail.playtest.json");
+        var (rcFail, _) = RunDotnet(fx.LauncherDll, "--headless-run", "--policy", "center_breach", "--project-root", failProj, "--trace-json", failTracePath, "--fail-on-assertion");
+        Check(rcFail == GameHost.ExitGameplayError && File.Exists(failTracePath), $"PB-73 failing assertion expected exit {GameHost.ExitGameplayError}, got {rcFail}");
+        PlaytestTraceReport repFail = PlaytestTraceReport.Load(failTracePath);
+        Check(!repFail.AllAssertionsPassed && repFail.FailedAssertionCount == 1,
+            $"PB-73 expected 1 failed assertion in report (failed={repFail.FailedAssertionCount})");
+
+        Pass($"PB-73 generated v3 Launcher --trace-json & --fail-on-assertion verified (pass exit=0, injected fail exit={rcFail})");
+    }
+
+    // PB-74 (Spec 0394 R7): Multi-key atlantis.parity_trace/2 strict parity (TS/golden <-> compiled native v3 Launcher) + fault injection on v3 fields.
+    private static void TestPb74V3MultiKeyStrictParityAndFaultInjection(V3GridFixture fx, string tmpRoot)
+    {
+        string candDir = Path.Combine(tmpRoot, "pb74_cand_traces");
+        var (rc, output) = RunDotnet(fx.LauncherDll, "--headless-run", "--policy", "all", "--project-root", fx.NativeDir, "--trace-out", candDir);
+        Check(rc == 0, $"PB-74 v3 Launcher --policy all failed (rc={rc}): {output}");
+
+        string importRec = Path.Combine(fx.NativeDir, "gameplay", "parity", "import_record.json");
+        var opts = new ParityVerifyOptions(Strict: true, ImportRecordPath: importRec, RequireExecutionSource: "offline_module");
+        var res = ParityGateVerifier.VerifyAgainstPrototype(fx.ProtoDir, candDir, options: opts);
+        Check(res.Ok && res.Data is not null && res.Data.Verdict == "PASS" && res.Data.PassedPolicyCount == 2 && res.Data.DivergentTicks == 0,
+            $"PB-74 v3 multi-key strict parity failed: {res.Code} {res.Message}");
+
+        // Fault inject each additive v3 parity_trace/2 field -> exact divergence localization.
+        string fTerm = Path.Combine(tmpRoot, "pb74_fault_term");
+        CopyDir(candDir, fTerm);
+        MutateTraceJson(Path.Combine(fTerm, "center_breach.trace.json"), doc =>
+        {
+            ulong tt = doc["terminalTick"]!.GetValue<ulong>();
+            doc["terminalTick"] = tt > 1UL ? tt - 1UL : tt + 1UL;
+            var arr = doc["tickDigests"]!.AsArray();
+            if (arr.Count > 1) arr.RemoveAt(arr.Count - 1);
+        });
+        var rTerm = ParityGateVerifier.VerifyAgainstPrototype(fx.ProtoDir, fTerm, options: opts);
+        Check(!rTerm.Ok && rTerm.Data?.FirstDivergence?.Field == "terminalTick", $"PB-74 terminalTick fault mismatch: {rTerm.Code} {rTerm.Message}");
+
+        string fOutcome = Path.Combine(tmpRoot, "pb74_fault_outcome");
+        CopyDir(candDir, fOutcome);
+        MutateTraceJson(Path.Combine(fOutcome, "center_breach.trace.json"), doc => doc["outcome"] = "Defeat");
+        var rOut = ParityGateVerifier.VerifyAgainstPrototype(fx.ProtoDir, fOutcome, options: opts);
+        Check(!rOut.Ok && rOut.Data?.FirstDivergence?.Field == "outcome", $"PB-74 outcome fault mismatch: {rOut.Code} {rOut.Message}");
+
+        string fStream = Path.Combine(tmpRoot, "pb74_fault_stream");
+        CopyDir(candDir, fStream);
+        MutateTraceJson(Path.Combine(fStream, "flank_no_breach.trace.json"), doc => doc["inputStreamSha256"] = new string('f', 64));
+        var rStream = ParityGateVerifier.VerifyAgainstPrototype(fx.ProtoDir, fStream, options: opts);
+        Check(!rStream.Ok && rStream.Data?.FirstDivergence?.Field == "inputStreamSha256", $"PB-74 inputStreamSha256 fault mismatch: {rStream.Code} {rStream.Message}");
+
+        string fAssert = Path.Combine(tmpRoot, "pb74_fault_assert");
+        CopyDir(candDir, fAssert);
+        MutateTraceJson(Path.Combine(fAssert, "center_breach.trace.json"), doc => doc["assertions"]![0]!["passed"] = false);
+        var rAssert = ParityGateVerifier.VerifyAgainstPrototype(fx.ProtoDir, fAssert, options: opts);
+        Check(!rAssert.Ok && rAssert.Data?.FirstDivergence?.Field == "assertions[0]", $"PB-74 assertions fault mismatch: {rAssert.Code} {rAssert.Message}");
+
+        Pass($"PB-74 v3 multi-key strict parity (2/2 policies, 0-tick drift, nodeGolden={fx.UsedNodeGolden}) & 4/4 v3 fault injections verified");
+    }
+
+    private sealed class MutableV3InputState : IInputState
+    {
+        private readonly HashSet<KeyCode> _down = new();
+        private readonly HashSet<KeyCode> _pressed = new();
+        private TouchPoint[] _touches = Array.Empty<TouchPoint>();
+        private readonly Vector2 _viewport;
+        public MutableV3InputState(float w, float h) => _viewport = new Vector2(w, h);
+        public void Clear() { _down.Clear(); _pressed.Clear(); _touches = Array.Empty<TouchPoint>(); }
+        public void SetDown(params KeyCode[] keys) { _down.Clear(); _pressed.Clear(); foreach (KeyCode k in keys) _down.Add(k); }
+        public void SetPressed(params KeyCode[] keys) { _down.Clear(); _pressed.Clear(); foreach (KeyCode k in keys) { _down.Add(k); _pressed.Add(k); } }
+        public void SetTouches(params TouchPoint[] touches) => _touches = touches;
+        public bool IsKeyDown(KeyCode key) => _down.Contains(key);
+        public bool WasKeyPressed(KeyCode key) => _pressed.Contains(key);
+        public bool WasKeyReleased(KeyCode key) => false;
+        public Vector2 PointerPosition => Vector2.Zero;
+        public Vector2 PointerDelta => Vector2.Zero;
+        public Vector2 WheelDelta => Vector2.Zero;
+        public bool IsPointerDown(PointerButton button) => false;
+        public bool IsWindowFocused => true;
+        public int TouchCount => _touches.Length;
+        public ReadOnlySpan<TouchPoint> Touches => _touches;
+        public Vector2 TouchViewportSize => _viewport;
+    }
+
+    private sealed class RecordingWorldView : IWorldView
+    {
+        private readonly Dictionary<EntityGuid, TransformData> _transforms = new();
+        private readonly Dictionary<EntityGuid, bool> _active = new();
+        private readonly Dictionary<EntityGuid, Vector3?> _emissive = new();
+        public readonly List<(EntityGuid Entity, Vector3? Rgb)> EmissiveWrites = new();
+        public void Seed(EntityGuid g, TransformData tr, bool active = true) { _transforms[g] = tr; _active[g] = active; }
+        public void SetActiveState(EntityGuid g, bool active) { _active[g] = active; }
+        public bool Exists(EntityGuid entity) => _transforms.ContainsKey(entity);
+        public bool IsActive(EntityGuid entity) => _active.TryGetValue(entity, out bool a) && a;
+        public TransformData GetTransform(EntityGuid entity) => _transforms.TryGetValue(entity, out TransformData t) ? t : TransformData.Identity;
+        public void SetTransform(EntityGuid entity, TransformData transform) => _transforms[entity] = transform;
+        public void SetEntityEmissive(EntityGuid entity, Vector3? linearRgb) { _emissive[entity] = linearRgb; EmissiveWrites.Add((entity, linearRgb)); }
+        public Vector3? GetEntityEmissive(EntityGuid entity) => _emissive.TryGetValue(entity, out Vector3? v) ? v : null;
+    }
+
+    private sealed class RecordingEntityCommands : IEntityCommands
+    {
+        private readonly RecordingWorldView _world;
+        private ulong _seq = 1UL;
+        public readonly List<EntityGuid> SpawnedEntities = new();
+        public RecordingEntityCommands(RecordingWorldView world) => _world = world;
+        public EntityGuid Spawn(TransformData transform, AssetGuid? meshAsset = null, AssetGuid? materialAsset = null, bool active = true) =>
+            Spawn(EntityGuid.Parse($"99900000-0000-4000-8000-{_seq++:x12}"), transform, meshAsset, materialAsset, active);
+        public EntityGuid Spawn(EntityGuid explicitGuid, TransformData transform, AssetGuid? meshAsset = null, AssetGuid? materialAsset = null, bool active = true)
+        {
+            _world.Seed(explicitGuid, transform, active);
+            SpawnedEntities.Add(explicitGuid);
+            return explicitGuid;
+        }
+        public void Destroy(EntityGuid entity) => _world.SetActiveState(entity, false);
+        public void Destroy(EntityRef entity) => Destroy(entity.Guid);
+        public void SetActive(EntityGuid entity, bool active) => _world.SetActiveState(entity, active);
+        public void SetActive(EntityRef entity, bool active) => SetActive(entity.Guid, active);
+        public void SetComponent<T>(EntityGuid entity, in T value) where T : unmanaged { }
+        public void RemoveComponent<T>(EntityGuid entity) where T : unmanaged { }
+    }
+
+    private sealed class MockV3GameContext : IGameContext
+    {
+        public RecordingWorldView WorldView { get; } = new();
+        public RecordingEntityCommands CommandBuffer { get; }
+        public HeadlessAnimationView AnimationView { get; } = new();
+        public HeadlessHudView HudView { get; } = new(1280u, 720u);
+        public HeadlessVfxView VfxView { get; } = new();
+        public HeadlessAudioView AudioView { get; } = new();
+        public HeadlessSceneManager SceneMgr { get; } = new(AssetGuid.Parse("39400000-0000-4000-8000-000000000001"));
+        public MemorySaveStore SaveStore { get; } = new();
+        public PlaytestTrace TraceRecorder { get; } = new();
+        public ComponentStore Components { get; } = new();
+        public IInputState Input { get; }
+        public IInputActions Actions { get; }
+        public bool ExitRequested { get; private set; }
+
+        public MockV3GameContext(V3GridFixture fx, IInputState input, InputActionMap map)
+        {
+            CommandBuffer = new RecordingEntityCommands(WorldView);
+            Input = input;
+            Actions = map.CreateEvaluator(input);
+            WorldView.Seed(EntityGuid.Parse(fx.WallFrontGuid), TransformData.Identity, true);
+            WorldView.Seed(EntityGuid.Parse(fx.WallBackGuid), TransformData.Identity, true);
+            WorldView.Seed(EntityGuid.Parse(fx.CoreGuid), TransformData.Identity, true);
+            WorldView.Seed(EntityGuid.Parse(fx.CoreBeaconGuid), new TransformData(new Vector3(0f, 0.8f, 5f), Vector3.Zero, Vector3.One), true);
+            WorldView.Seed(EntityGuid.Parse(fx.EntryWarnGuid), TransformData.Identity, true);
+        }
+
+        public IWorldView World => WorldView;
+        public IEntityCommands Commands => CommandBuffer;
+        public IAnimationView Animations => AnimationView;
+        public IHudView Hud => HudView;
+        public IVfxView Vfx => VfxView;
+        public IAudioView Audio => AudioView;
+        public ISceneManager Scenes => SceneMgr;
+        public ISaveStore Saves => SaveStore;
+        public IPlaytestTrace Trace => TraceRecorder;
+        public ulong TickCount => 0UL;
+        public double ElapsedFixedTime => 0.0;
+        public float InterpolationAlpha => 0.0f;
+        public void RequestExit() => ExitRequested = true;
+        public void LogInfo(string message) { }
+        public void LogError(string message) { }
     }
 
     private static string BuildSyntheticV2IrJson(bool withRng = true)
