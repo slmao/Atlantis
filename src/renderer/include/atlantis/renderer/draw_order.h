@@ -45,14 +45,17 @@ struct DrawSortInput {
 [[nodiscard]] std::vector<std::uint32_t> computeDrawOrder(
     std::span<const DrawSortInput> items, const std::optional<std::array<float, 3>>& cameraWorldPosition);
 
-// Spec 0198 / ADR 0239 D2: plain-data view of one directional shadow caster.
+// Spec 0198 / ADR 0239 D2, extended by Spec 0390 / ADR 0415 D2: plain-data view
+// of one directional shadow caster. Legacy callers leaving pipelineRank=0 keep
+// exact meshRank-only ordering.
 struct ShadowCasterSortInput {
   bool visible = true;
   std::uint32_t meshRank = 0;
+  std::uint32_t pipelineRank = 0;
 };
 
-// Returns every visible index of `items` stably sorted by meshRank, preserving
-// caller order within ties. Pure; not thread-affine.
+// Returns every visible index of `items` stably sorted by (pipelineRank, meshRank),
+// preserving caller order within ties. Pure; not thread-affine.
 [[nodiscard]] std::vector<std::uint32_t> computeShadowCasterOrder(std::span<const ShadowCasterSortInput> items);
 
 }  // namespace atlantis::renderer

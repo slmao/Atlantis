@@ -106,11 +106,87 @@ bool canIntersectFace(const MeshLocalBounds& bounds, const ShadowMatrix& clip) {
   return isTransparentAlphaMode(item.material->alphaMode());
 }
 
-template <class Map, class Key>
-[[nodiscard]] std::uint32_t firstSeenRank(Map& ranks, const Key& key) {
-  const auto [it, inserted] = ranks.try_emplace(key, static_cast<std::uint32_t>(ranks.size()));
-  return it->second;
+// Contiguous open-addressing rank/count map eliminating per-frame unordered_map heap nodes (Spec 0390 R3).
+template <class Key, class Hash = std::hash<Key>>
+class FlatRankTable {
+ public:
+  explicit FlatRankTable(std::size_t expectedUnique = 16U) {
+    std::size_t cap = 32U;
+    while (cap < expectedUnique * 2U) cap <<= 1U;
+    slots_.resize(cap);
+  }
+
+  [[nodiscard]] std::uint32_t firstSeenRank(const Key& key) {
+    if ((size_ + 1U) * 10U >= slots_.size() * 7U) rehash(slots_.size() << 1U);
+    const std::size_t mask = slots_.size() - 1U;
+    std::size_t idx = Hash{}(key) & mask;
+    while (slots_[idx].occupied) {
+      if (slots_[idx].key == key) return slots_[idx].value;
+      idx = (idx + 1U) & mask;
+    }
+    const auto rank = static_cast<std::uint32_t>(size_++);
+    slots_[idx] = Slot{key, rank, true};
+    return rank;
+  }
+
+  std::uint32_t increment(const Key& key) {
+    if ((size_ + 1U) * 10U >= slots_.size() * 7U) rehash(slots_.size() << 1U);
+    const std::size_t mask = slots_.size() - 1U;
+    std::size_t idx = Hash{}(key) & mask;
+    while (slots_[idx].occupied) {
+      if (slots_[idx].key == key) return ++slots_[idx].value;
+      idx = (idx + 1U) & mask;
+    }
+    ++size_;
+    slots_[idx] = Slot{key, 1U, true};
+    return 1U;
+  }
+
+  [[nodiscard]] std::uint32_t countOf(const Key& key) const noexcept {
+    const std::size_t mask = slots_.size() - 1U;
+    std::size_t idx = Hash{}(key) & mask;
+    while (slots_[idx].occupied) {
+      if (slots_[idx].key == key) return slots_[idx].value;
+      idx = (idx + 1U) & mask;
+    }
+    return 0U;
+  }
+
+ private:
+  struct Slot {
+    Key key{};
+    std::uint32_t value = 0U;
+    bool occupied = false;
+  };
+
+  void rehash(std::size_t newCap) {
+    std::vector<Slot> next(newCap);
+    const std::size_t mask = newCap - 1U;
+    for (const auto& s : slots_) {
+      if (!s.occupied) continue;
+      std::size_t idx = Hash{}(s.key) & mask;
+      while (next[idx].occupied) idx = (idx + 1U) & mask;
+      next[idx] = s;
+    }
+    slots_ = std::move(next);
+  }
+
+  std::vector<Slot> slots_;
+  std::size_t size_ = 0U;
+};
+
+[[nodiscard]] std::uint32_t floatBits(float v) noexcept {
+  std::uint32_t bits = 0U;
+  std::memcpy(&bits, &v, sizeof(bits));
+  return bits;
 }
+
+[[nodiscard]] std::size_t hashCombine(std::size_t seed, std::size_t v) noexcept {
+  return seed ^ (v + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2));
+}
+
+constexpr std::uint32_t kMinInstancedBatchSize = 2;
+constexpr std::size_t kInstanceMatrixBytes = sizeof(float) * 16;
 
 struct MaskShadowPushConstants {
   std::array<float, 16> objectToClip{};
@@ -166,16 +242,71 @@ struct MeshSkinKeyHash {
   }
 };
 
+struct CascadeOpaqueRunKey {
+  const Mesh* mesh = nullptr;
+  std::uint32_t windAmp = 0U;
+  std::uint32_t windAnchor = 0U;
+  std::uint32_t windFreq = 0U;
+  friend bool operator==(const CascadeOpaqueRunKey&, const CascadeOpaqueRunKey&) = default;
+};
+
+struct CascadeOpaqueRunKeyHash {
+  std::size_t operator()(const CascadeOpaqueRunKey& k) const noexcept {
+    std::size_t h = std::hash<const void*>{}(k.mesh);
+    h = hashCombine(h, k.windAmp);
+    h = hashCombine(h, k.windAnchor);
+    return hashCombine(h, k.windFreq);
+  }
+};
+
+struct CascadeMaskRunKey {
+  const rhi::Pipeline* pipeline = nullptr;
+  const Mesh* mesh = nullptr;
+  std::uint32_t cutoff = 0U;
+  std::uint32_t baseAlpha = 0U;
+  std::uint32_t windAmp = 0U;
+  std::uint32_t windAnchor = 0U;
+  std::uint32_t windFreq = 0U;
+  friend bool operator==(const CascadeMaskRunKey&, const CascadeMaskRunKey&) = default;
+};
+
+struct CascadeMaskRunKeyHash {
+  std::size_t operator()(const CascadeMaskRunKey& k) const noexcept {
+    std::size_t h = std::hash<const void*>{}(k.pipeline);
+    h = hashCombine(h, std::hash<const void*>{}(k.mesh));
+    h = hashCombine(h, k.cutoff);
+    h = hashCombine(h, k.baseAlpha);
+    h = hashCombine(h, k.windAmp);
+    h = hashCombine(h, k.windAnchor);
+    return hashCombine(h, k.windFreq);
+  }
+};
+
 [[nodiscard]] std::array<CascadeCasterBatch, 4> buildDirectionalCascadeBatches(
     const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items,
-    std::span<const std::uint8_t> lodCulledMask, FrameDrawStats& stats) {
+    std::span<const std::uint8_t> lodCulledMask, const InstancingInput* instancing, const SkinningInput* skinning,
+    bool windActive, FrameDrawStats& stats) {
   std::array<CascadeCasterBatch, 4> batches{};
+  const bool canInstOpaque = instancing && instancing->cascadeOpaquePipeline && instancing->instanceBuffer &&
+                             instancing->instanceBuffer->mappedData();
+  const bool canInstMask = instancing && !instancing->cascadeMaskPipelinesByDrawItem.empty() &&
+                           instancing->instanceBuffer && instancing->instanceBuffer->mappedData();
+  const bool canSkinOpaque = skinning && skinning->cascadeOpaquePipeline && skinning->jointPaletteBuffer &&
+                             skinning->instanceBuffer && skinning->instanceBuffer->mappedData();
+  const bool canSkinMask = skinning && !skinning->cascadeMaskPipelinesByDrawItem.empty() &&
+                           skinning->jointPaletteBuffer && skinning->instanceBuffer &&
+                           skinning->instanceBuffer->mappedData();
+
   for (std::uint32_t c = 0; c < 4; ++c) {
     auto& batch = batches[c];
     const auto& clip = cascades.cascadeViewProjections[c];
     std::vector<ShadowCasterSortInput> opaqueSort(items.size());
-    std::unordered_map<MeshSkinKey, std::uint32_t, MeshSkinKeyHash> opaqueMeshRanks;
+    std::vector<std::uint32_t> opaqueIndices;
+    opaqueIndices.reserve(items.size());
     std::vector<std::uint32_t> maskIndices;
+    FlatRankTable<CascadeOpaqueRunKey, CascadeOpaqueRunKeyHash> opaqueInstCounts(16U);
+    FlatRankTable<CascadeMaskRunKey, CascadeMaskRunKeyHash> maskInstCounts(8U);
+
     for (std::size_t i = 0; i < items.size(); ++i) {
       const DrawItem& item = items[i];
       if (isBlended(item)) {
@@ -198,31 +329,86 @@ struct MeshSkinKeyHash {
             item.material->sampledTexture() != nullptr && item.material->sampler() != nullptr) {
           ++stats.shadowCasterDrawn;
           maskIndices.push_back(static_cast<std::uint32_t>(i));
+          if (canInstMask && item.skinBuffer == nullptr && i < instancing->cascadeMaskPipelinesByDrawItem.size() &&
+              instancing->cascadeMaskPipelinesByDrawItem[i] != nullptr) {
+            maskInstCounts.increment(CascadeMaskRunKey{
+                instancing->cascadeMaskPipelinesByDrawItem[i], item.mesh, floatBits(item.material->alphaCutoff()),
+                floatBits(item.material->baseColorFactor()[3]), floatBits(item.windAmplitude),
+                floatBits(item.windHeightAnchor), floatBits(item.windFrequency)});
+          }
         } else if (item.material->baseColorFactor()[3] >= item.material->alphaCutoff()) {
           opaqueSort[i].visible = true;
           ++stats.shadowCasterDrawn;
-          opaqueSort[i].meshRank = firstSeenRank(opaqueMeshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
+          opaqueIndices.push_back(static_cast<std::uint32_t>(i));
+          if (canInstOpaque && item.skinBuffer == nullptr) {
+            opaqueInstCounts.increment(CascadeOpaqueRunKey{item.mesh, floatBits(item.windAmplitude),
+                                                           floatBits(item.windHeightAnchor),
+                                                           floatBits(item.windFrequency)});
+          }
         }
         continue;
       }
       ++stats.shadowCasterDrawn;
-      opaqueSort[i].meshRank = firstSeenRank(opaqueMeshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
+      opaqueIndices.push_back(static_cast<std::uint32_t>(i));
+      if (canInstOpaque && item.skinBuffer == nullptr) {
+        opaqueInstCounts.increment(CascadeOpaqueRunKey{item.mesh, floatBits(item.windAmplitude),
+                                                       floatBits(item.windHeightAnchor),
+                                                       floatBits(item.windFrequency)});
+      }
+    }
+
+    // Group opaque cascade casters by actual bound shadow pipeline before mesh (Spec 0390 R2 / ADR 0415 D2).
+    FlatRankTable<const rhi::Pipeline*> opaquePipelineRanks(4U);
+    FlatRankTable<MeshSkinKey, MeshSkinKeyHash> opaqueMeshRanks(16U);
+    for (const std::uint32_t i : opaqueIndices) {
+      const DrawItem& item = items[i];
+      const rhi::Pipeline* effectivePipe = &cascades.opaquePipeline;
+      if (canSkinOpaque && item.skinBuffer != nullptr) {
+        effectivePipe = skinning->cascadeOpaquePipeline;
+      } else if (canInstOpaque && item.skinBuffer == nullptr) {
+        const std::uint32_t minBatch = (windActive && item.windAmplitude > 0.0f) ? 1U : kMinInstancedBatchSize;
+        const std::uint32_t cnt = opaqueInstCounts.countOf(CascadeOpaqueRunKey{
+            item.mesh, floatBits(item.windAmplitude), floatBits(item.windHeightAnchor), floatBits(item.windFrequency)});
+        if (cnt >= minBatch) effectivePipe = instancing->cascadeOpaquePipeline;
+      }
+      opaqueSort[i].pipelineRank = opaquePipelineRanks.firstSeenRank(effectivePipe);
+      opaqueSort[i].meshRank = opaqueMeshRanks.firstSeenRank(MeshSkinKey{item.mesh, item.skinBuffer});
     }
     batch.opaqueOrder = computeShadowCasterOrder(opaqueSort);
-    std::stable_sort(maskIndices.begin(), maskIndices.end(), [&](std::uint32_t a, std::uint32_t b) {
-      const auto* pa = cascades.maskPipelinesByDrawItem[a];
-      const auto* pb = cascades.maskPipelinesByDrawItem[b];
-      if (pa != pb) return pa < pb;
-      if (items[a].mesh != items[b].mesh) return items[a].mesh < items[b].mesh;
-      return items[a].skinBuffer < items[b].skinBuffer;
-    });
+
+    if (maskIndices.size() > 1U) {
+      // Deterministic first-seen effective mask pipeline + mesh sort (ASLR-independent, Spec 0390 R2).
+      FlatRankTable<const rhi::Pipeline*> maskPipeRanks(8U);
+      FlatRankTable<MeshSkinKey, MeshSkinKeyHash> maskMeshRanks(8U);
+      std::vector<std::uint32_t> maskPipeRankBySlot(items.size(), 0U);
+      std::vector<std::uint32_t> maskMeshRankBySlot(items.size(), 0U);
+      for (const std::uint32_t i : maskIndices) {
+        const DrawItem& item = items[i];
+        const rhi::Pipeline* effectivePipe = cascades.maskPipelinesByDrawItem[i];
+        if (canSkinMask && item.skinBuffer != nullptr && i < skinning->cascadeMaskPipelinesByDrawItem.size() &&
+            skinning->cascadeMaskPipelinesByDrawItem[i] != nullptr) {
+          effectivePipe = skinning->cascadeMaskPipelinesByDrawItem[i];
+        } else if (canInstMask && item.skinBuffer == nullptr && i < instancing->cascadeMaskPipelinesByDrawItem.size() &&
+                   instancing->cascadeMaskPipelinesByDrawItem[i] != nullptr) {
+          const std::uint32_t minBatch = (windActive && item.windAmplitude > 0.0f) ? 1U : kMinInstancedBatchSize;
+          const std::uint32_t cnt = maskInstCounts.countOf(CascadeMaskRunKey{
+              instancing->cascadeMaskPipelinesByDrawItem[i], item.mesh, floatBits(item.material->alphaCutoff()),
+              floatBits(item.material->baseColorFactor()[3]), floatBits(item.windAmplitude),
+              floatBits(item.windHeightAnchor), floatBits(item.windFrequency)});
+          if (cnt >= minBatch) effectivePipe = instancing->cascadeMaskPipelinesByDrawItem[i];
+        }
+        maskPipeRankBySlot[i] = maskPipeRanks.firstSeenRank(effectivePipe);
+        maskMeshRankBySlot[i] = maskMeshRanks.firstSeenRank(MeshSkinKey{item.mesh, item.skinBuffer});
+      }
+      std::stable_sort(maskIndices.begin(), maskIndices.end(), [&](std::uint32_t a, std::uint32_t b) {
+        return std::tie(maskPipeRankBySlot[a], maskMeshRankBySlot[a]) <
+               std::tie(maskPipeRankBySlot[b], maskMeshRankBySlot[b]);
+      });
+    }
     batch.maskOrder = std::move(maskIndices);
   }
   return batches;
 }
-
-constexpr std::uint32_t kMinInstancedBatchSize = 2;
-constexpr std::size_t kInstanceMatrixBytes = sizeof(float) * 16;
 
 [[nodiscard]] std::optional<std::uint32_t> writeInstanceMatrices(const InstancingInput* instancing,
                                                                  std::uint32_t& instanceCursor,
@@ -597,21 +783,120 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
   return pipeline;
 }
 
-// Plan 0042 Milestone 3 (Plan 0042 P3), extended by Spec 0198 / ADR 0239 D1-D2:
-// conservative primary-view frustum culling and deterministic first-seen ordinal
-// state sorting of non-blended draws, preserving original drawItems indices and
-// back-to-front Blend order.
+struct MainInstRunKey {
+  std::uint8_t modeBucket = 0U;  // 0=Opaque, 1=Mask, 2=Additive
+  std::uint8_t deferredAoExcluded = 0U;
+  std::uint32_t aoBinding = 0U;
+  const rhi::Pipeline* instPipeline = nullptr;
+  const Material* material = nullptr;
+  const Mesh* mesh = nullptr;
+  const rhi::Pipeline* localShadowPipeline = nullptr;
+  const rhi::Pipeline* aoPipeline = nullptr;
+  std::uint32_t windAmp = 0U;
+  std::uint32_t windAnchor = 0U;
+  std::uint32_t windFreq = 0U;
+  friend bool operator==(const MainInstRunKey&, const MainInstRunKey&) = default;
+};
+
+struct MainInstRunKeyHash {
+  std::size_t operator()(const MainInstRunKey& k) const noexcept {
+    std::size_t h = std::hash<const void*>{}(k.instPipeline);
+    h = hashCombine(h, std::hash<const void*>{}(k.material));
+    h = hashCombine(h, std::hash<const void*>{}(k.mesh));
+    h = hashCombine(h, std::hash<const void*>{}(k.localShadowPipeline));
+    h = hashCombine(h, std::hash<const void*>{}(k.aoPipeline));
+    h = hashCombine(h, (static_cast<std::size_t>(k.modeBucket) << 16) |
+                           (static_cast<std::size_t>(k.deferredAoExcluded) << 8) | k.aoBinding);
+    h = hashCombine(h, k.windAmp);
+    h = hashCombine(h, k.windAnchor);
+    return hashCombine(h, k.windFreq);
+  }
+};
+
+// Plan 0042 Milestone 3 (Plan 0042 P3), extended by Spec 0198 / ADR 0239 D1-D2
+// and Spec 0390 / ADR 0415 D1: conservative primary-view frustum culling and
+// deterministic first-seen effective-pipeline state sorting of non-blended draws,
+// preserving original drawItems indices and back-to-front Blend order.
 [[nodiscard]] std::vector<std::uint32_t> drawOrderFor(
     std::span<const DrawItem> drawItems, const std::optional<std::array<float, 3>>& cameraWorldPosition,
     const std::optional<std::array<float, 16>>& primaryFrustumClip, const LocalShadowInput* localShadow,
     const PlanarReflectionInput* planar, const AmbientOcclusionInput* ambientOcclusion,
     const ScreenSpaceDiffuseGiInput* diffuseGi, const DeferredFrameInput* opaqueProbe,
+    const InstancingInput* instancing, const SkinningInput* skinning,
+    const DeferredProbeWorldGiInput* activeProbeWorldGi, std::span<rhi::Pipeline* const> activeProbeGiPipelines,
     std::span<const std::uint8_t> lodCulledMask, std::span<const std::uint8_t> selectedLodLevels,
     FrameDrawStats& stats) {
   std::vector<DrawSortInput> sortInputs(drawItems.size());
-  std::unordered_map<const rhi::Pipeline*, std::uint32_t> pipelineRanks;
-  std::unordered_map<const Material*, std::uint32_t> materialRanks;
-  std::unordered_map<MeshSkinKey, std::uint32_t, MeshSkinKeyHash> meshRanks;
+  std::vector<std::uint32_t> nonBlendIndices;
+  nonBlendIndices.reserve(drawItems.size());
+
+  const bool instActive = instancing && !instancing->mainPipelinesByDrawItem.empty() && instancing->instanceBuffer &&
+                          instancing->instanceBuffer->mappedData();
+  const bool skinActive = skinning && !skinning->mainPipelinesByDrawItem.empty() && skinning->jointPaletteBuffer &&
+                          skinning->instanceBuffer && skinning->instanceBuffer->mappedData();
+  const bool withGi = diffuseGi != nullptr;
+
+  const auto eligibleSkinPipeline = [&](std::size_t i, const DrawItem& item) noexcept -> const rhi::Pipeline* {
+    if (!skinActive || item.skinBuffer == nullptr || i >= skinning->mainPipelinesByDrawItem.size()) return nullptr;
+    if (opaqueProbe != nullptr) {
+      const auto layout = item.material->pushConstantLayout();
+      if (layout == MaterialPushConstantLayout::PbrTerrainSplat ||
+          layout == MaterialPushConstantLayout::PbrTerrainSplatArray) {
+        return nullptr;
+      }
+      return skinning->mainPipelinesByDrawItem[i];
+    }
+    const bool receivesPlanar = planar != nullptr && planar->receiverPipeline != nullptr && item.planarReceiver;
+    if (receivesPlanar || withGi) return nullptr;
+    return skinning->mainPipelinesByDrawItem[i];
+  };
+
+  const auto eligibleInstPipeline = [&](std::size_t i, const DrawItem& item) noexcept -> const rhi::Pipeline* {
+    if (!instActive || item.skinBuffer != nullptr || item.hasEmissiveOverride ||
+        i >= instancing->mainPipelinesByDrawItem.size()) {
+      return nullptr;
+    }
+    if (opaqueProbe != nullptr) {
+      const auto layout = item.material->pushConstantLayout();
+      if (layout == MaterialPushConstantLayout::PbrTerrainSplat ||
+          layout == MaterialPushConstantLayout::PbrTerrainSplatArray) {
+        return nullptr;
+      }
+      return instancing->mainPipelinesByDrawItem[i];
+    }
+    const bool receivesPlanar = planar != nullptr && planar->receiverPipeline != nullptr && item.planarReceiver;
+    if (receivesPlanar || withGi) return nullptr;
+    if (item.material->alphaMode() != MaterialAlphaMode::Additive && ambientOcclusion == nullptr &&
+        activeProbeWorldGi != nullptr && i < activeProbeGiPipelines.size() && activeProbeGiPipelines[i] != nullptr) {
+      return nullptr;
+    }
+    return instancing->mainPipelinesByDrawItem[i];
+  };
+
+  const auto makeMainInstKey = [&](std::size_t i, const DrawItem& item, const rhi::Pipeline* instPipe) noexcept {
+    const auto mode = item.material->alphaMode();
+    const std::uint8_t bucket = mode == MaterialAlphaMode::Additive ? 2U : (mode == MaterialAlphaMode::Mask ? 1U : 0U);
+    const std::uint8_t defExcl = (opaqueProbe != nullptr && !opaqueProbe->aoReceivers.empty() &&
+                                  i < opaqueProbe->aoReceivers.size() && !opaqueProbe->aoReceivers[i])
+                                     ? 1U
+                                     : 0U;
+    const rhi::Pipeline* lsPipe = (localShadow != nullptr && opaqueProbe == nullptr) ? item.localShadowPipeline : nullptr;
+    const rhi::Pipeline* aoPipe =
+        (ambientOcclusion != nullptr && opaqueProbe == nullptr && mode != MaterialAlphaMode::Additive &&
+         i < ambientOcclusion->receivers.size())
+            ? ambientOcclusion->receivers[i].pipeline
+            : nullptr;
+    const std::uint32_t aoBind =
+        (ambientOcclusion != nullptr && opaqueProbe == nullptr && mode != MaterialAlphaMode::Additive &&
+         i < ambientOcclusion->receivers.size())
+            ? ambientOcclusion->receivers[i].binding
+            : 0U;
+    return MainInstRunKey{bucket, defExcl, aoBind, instPipe, item.material, item.mesh, lsPipe, aoPipe,
+                          floatBits(item.windAmplitude), floatBits(item.windHeightAnchor),
+                          floatBits(item.windFrequency)};
+  };
+
+  FlatRankTable<MainInstRunKey, MainInstRunKeyHash> instCounts(16U);
   for (std::size_t i = 0; i < drawItems.size(); ++i) {
     const DrawItem& item = drawItems[i];
     if (primaryFrustumClip.has_value() && !overlapsViewFrustum(*primaryFrustumClip, item)) {
@@ -634,33 +919,58 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
       sortInputs[i].worldSortPoint = transformPoint(item.objectToWorld, item.mesh->localBoundsCentre());
       continue;
     }
-    if (item.material->alphaMode() == MaterialAlphaMode::Additive) {
-      sortInputs[i].additive = true;
-      const rhi::Pipeline* pipeline =
-          (localShadow != nullptr && item.localShadowPipeline != nullptr) ? item.localShadowPipeline
-                                                                          : &item.material->pipeline();
-      sortInputs[i].pipelineRank = firstSeenRank(pipelineRanks, pipeline);
-      sortInputs[i].materialRank = firstSeenRank(materialRanks, item.material);
-      sortInputs[i].meshRank = firstSeenRank(meshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
-      continue;
+    nonBlendIndices.push_back(static_cast<std::uint32_t>(i));
+    if (const rhi::Pipeline* instPipe = eligibleInstPipeline(i, item)) {
+      instCounts.increment(makeMainInstKey(i, item, instPipe));
     }
-    sortInputs[i].alphaMasked = item.material->alphaMode() == MaterialAlphaMode::Mask;
-    const rhi::Pipeline* pipeline =
-        effectivePrimaryPipeline(i, item, localShadow, planar, ambientOcclusion, diffuseGi, opaqueProbe);
-    sortInputs[i].pipelineRank = firstSeenRank(pipelineRanks, pipeline);
-    sortInputs[i].materialRank = firstSeenRank(materialRanks, item.material);
-    sortInputs[i].meshRank = firstSeenRank(meshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
+  }
+
+  FlatRankTable<const rhi::Pipeline*> pipelineRanks(8U);
+  FlatRankTable<const Material*> materialRanks(16U);
+  FlatRankTable<MeshSkinKey, MeshSkinKeyHash> meshRanks(16U);
+  for (const std::uint32_t i : nonBlendIndices) {
+    const DrawItem& item = drawItems[i];
+    const bool isAdditive = item.material->alphaMode() == MaterialAlphaMode::Additive;
+    const rhi::Pipeline* pipeline = nullptr;
+    if (const rhi::Pipeline* skinPipe = eligibleSkinPipeline(i, item)) {
+      pipeline = skinPipe;
+    } else if (const rhi::Pipeline* instPipe = eligibleInstPipeline(i, item);
+               instPipe != nullptr && instCounts.countOf(makeMainInstKey(i, item, instPipe)) >= kMinInstancedBatchSize) {
+      pipeline = instPipe;
+    } else if (isAdditive) {
+      pipeline = (localShadow != nullptr && item.localShadowPipeline != nullptr) ? item.localShadowPipeline
+                                                                                 : &item.material->pipeline();
+    } else {
+      pipeline = effectivePrimaryPipeline(i, item, localShadow, planar, ambientOcclusion, diffuseGi, opaqueProbe);
+    }
+
+    if (isAdditive) {
+      sortInputs[i].additive = true;
+    } else {
+      sortInputs[i].alphaMasked = item.material->alphaMode() == MaterialAlphaMode::Mask;
+    }
+    sortInputs[i].pipelineRank = pipelineRanks.firstSeenRank(pipeline);
+    sortInputs[i].materialRank = materialRanks.firstSeenRank(item.material);
+    sortInputs[i].meshRank = meshRanks.firstSeenRank(MeshSkinKey{item.mesh, item.skinBuffer});
   }
   return computeDrawOrder(sortInputs, cameraWorldPosition);
 }
 
-// Spec 0198 / ADR 0239 D1-D2: independent directional shadow-caster culling
-// (never culled against the primary camera frustum) and first-seen mesh grouping.
+// Spec 0198 / ADR 0239 D1-D2, extended by Spec 0390 / ADR 0415 D2: independent
+// directional shadow-caster culling and pipeline-aware first-seen mesh grouping.
 [[nodiscard]] std::vector<std::uint32_t> shadowCasterOrderFor(
     std::span<const DrawItem> shadowCasterDrawItems, const std::optional<std::array<float, 16>>& shadowFrustumClip,
-    std::span<const std::uint8_t> lodCulledMask, FrameDrawStats& stats) {
+    std::span<const std::uint8_t> lodCulledMask, const rhi::Pipeline& baseShadowPipeline,
+    const InstancingInput* instancing, const SkinningInput* skinning, FrameDrawStats& stats) {
   std::vector<ShadowCasterSortInput> sortInputs(shadowCasterDrawItems.size());
-  std::unordered_map<MeshSkinKey, std::uint32_t, MeshSkinKeyHash> meshRanks;
+  std::vector<std::uint32_t> visibleIndices;
+  visibleIndices.reserve(shadowCasterDrawItems.size());
+  const bool canInst = instancing && instancing->shadowCastPipeline && instancing->instanceBuffer &&
+                       instancing->instanceBuffer->mappedData();
+  const bool canSkin = skinning && skinning->shadowCastPipeline && skinning->jointPaletteBuffer &&
+                       skinning->instanceBuffer && skinning->instanceBuffer->mappedData();
+  FlatRankTable<const Mesh*> meshCounts(16U);
+
   for (std::size_t i = 0; i < shadowCasterDrawItems.size(); ++i) {
     const DrawItem& item = shadowCasterDrawItems[i];
     // Plan 0042 Milestone 3 (Spec 0042 R8): a blended surface casts no shadow.
@@ -679,7 +989,22 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
       continue;
     }
     ++stats.shadowCasterDrawn;
-    sortInputs[i].meshRank = firstSeenRank(meshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
+    visibleIndices.push_back(static_cast<std::uint32_t>(i));
+    if (canInst && item.skinBuffer == nullptr) meshCounts.increment(item.mesh);
+  }
+
+  FlatRankTable<const rhi::Pipeline*> pipelineRanks(4U);
+  FlatRankTable<MeshSkinKey, MeshSkinKeyHash> meshRanks(16U);
+  for (const std::uint32_t i : visibleIndices) {
+    const DrawItem& item = shadowCasterDrawItems[i];
+    const rhi::Pipeline* effectivePipe = &baseShadowPipeline;
+    if (canSkin && item.skinBuffer != nullptr) {
+      effectivePipe = skinning->shadowCastPipeline;
+    } else if (canInst && item.skinBuffer == nullptr && meshCounts.countOf(item.mesh) >= kMinInstancedBatchSize) {
+      effectivePipe = instancing->shadowCastPipeline;
+    }
+    sortInputs[i].pipelineRank = pipelineRanks.firstSeenRank(effectivePipe);
+    sortInputs[i].meshRank = meshRanks.firstSeenRank(MeshSkinKey{item.mesh, item.skinBuffer});
   }
   return computeShadowCasterOrder(sortInputs);
 }
@@ -1322,16 +1647,22 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     }
   }
 
+  const bool windActive = params.wind.has_value() && params.wind->active();
+  const auto* probeGiInput = (!opaqueProbe ? params.forwardProbeWorldGi : nullptr);
+  const std::span<rhi::Pipeline* const> probeGiPipes =
+      (!opaqueProbe ? params.forwardProbeGiPipelines : std::span<rhi::Pipeline* const>{});
   std::vector<std::uint32_t> drawOrder =
       drawOrderFor(drawItems, cameraWorldPosition, params.primaryFrustumClip, localShadow, meshPlanar, ambientOcclusion,
-                   diffuseGi, opaqueProbe, primaryLodCulledMask, primarySelectedLod, drawStats);
+                   diffuseGi, opaqueProbe, instancing, skinning, probeGiInput, probeGiPipes, primaryLodCulledMask,
+                   primarySelectedLod, drawStats);
   std::vector<std::uint32_t> shadowOrder;
   std::array<CascadeCasterBatch, 4> cascadeBatches{};
   if (directionalCascades) {
-    cascadeBatches =
-        buildDirectionalCascadeBatches(*directionalCascades, shadowCasterDrawItems, shadowLodCulledMask, drawStats);
+    cascadeBatches = buildDirectionalCascadeBatches(*directionalCascades, shadowCasterDrawItems, shadowLodCulledMask,
+                                                    instancing, skinning, windActive, drawStats);
   } else {
-    shadowOrder = shadowCasterOrderFor(shadowCasterDrawItems, params.shadowFrustumClip, shadowLodCulledMask, drawStats);
+    shadowOrder = shadowCasterOrderFor(shadowCasterDrawItems, params.shadowFrustumClip, shadowLodCulledMask,
+                                       shadowCastPipeline, instancing, skinning, drawStats);
   }
 
   atlantis::render_graph::RenderGraphBuilder builder;

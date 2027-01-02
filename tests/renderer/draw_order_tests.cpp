@@ -919,3 +919,129 @@ TEST_CASE("drawFrame(): transparent hardware instancing coalesces Blend runs and
     CHECK(cmd.instancedDraws[2].instanceCount == 2U);
   }
 }
+
+TEST_CASE("computeShadowCasterOrder(): groups by (pipelineRank, meshRank) stably while preserving pipelineRank=0 default",
+          "[renderer][draw_order][shadows]") {
+  using atlantis::renderer::computeShadowCasterOrder;
+  using atlantis::renderer::ShadowCasterSortInput;
+  using Order = std::vector<std::uint32_t>;
+
+  // Interleaved standard (0), instanced (1), and skinned (2) shadow casters with unsorted meshRanks.
+  const std::vector<ShadowCasterSortInput> casters{
+      {.visible = true, .meshRank = 2, .pipelineRank = 0},
+      {.visible = true, .meshRank = 1, .pipelineRank = 1},
+      {.visible = true, .meshRank = 0, .pipelineRank = 0},
+      {.visible = true, .meshRank = 0, .pipelineRank = 2},
+      {.visible = true, .meshRank = 1, .pipelineRank = 1},
+      {.visible = false, .meshRank = 0, .pipelineRank = 0},
+      {.visible = true, .meshRank = 2, .pipelineRank = 0},
+  };
+  CHECK(computeShadowCasterOrder(casters) == Order{2, 0, 6, 1, 4, 3});
+}
+
+TEST_CASE("drawFrame(): pipeline-aware sorting eliminates interleaved instanced/non-instanced switches in main pass and 4-cascade CSM (Spec 0390)",
+          "[renderer][draw_order][instancing][shadows]") {
+  // Models HarborRush N1 after O2 static dedup: alternating single meshes and count=2 pairs sharing one PBR pipeline.
+  const Mesh mSingle0 = fakeMesh();
+  const Mesh mPairA = fakeMesh();
+  const Mesh mSingle1 = fakeMesh();
+  const Mesh mPairB = fakeMesh();
+  const Mesh mSingle2 = fakeMesh();
+  const Mesh mPairC = fakeMesh();
+  const Mesh mFallbackSingle = fakeMesh();
+  const Material opaqueMat = fakePbrMaterial(MaterialAlphaMode::Opaque);
+  const Material blendMat = fakePbrMaterial(MaterialAlphaMode::Blend);
+
+  FakePipeline instMain;
+  FakePipeline csmOpaque;
+  FakePipeline instCsmOpaque;
+  FakeBuffer instanceBuffer(atlantis::rhi::BufferPurpose::Vertex, 64U * 128U);
+
+  const std::vector<DrawItem> drawItems{
+      {.mesh = &mSingle0, .material = &opaqueMat, .objectToWorld = translation(0, 0, -5)},
+      {.mesh = &mPairA, .material = &opaqueMat, .objectToWorld = translation(1, 0, -5)},
+      {.mesh = &mPairA, .material = &opaqueMat, .objectToWorld = translation(2, 0, -5)},
+      {.mesh = &mSingle1, .material = &opaqueMat, .objectToWorld = translation(3, 0, -5)},
+      {.mesh = &mPairB, .material = &opaqueMat, .objectToWorld = translation(4, 0, -5)},
+      {.mesh = &mPairB, .material = &opaqueMat, .objectToWorld = translation(5, 0, -5)},
+      {.mesh = &mSingle2, .material = &opaqueMat, .objectToWorld = translation(6, 0, -5)},
+      {.mesh = &mPairC, .material = &opaqueMat, .objectToWorld = translation(7, 0, -5)},
+      {.mesh = &mPairC, .material = &opaqueMat, .objectToWorld = translation(8, 0, -5)},
+      // count==1 with non-null instanced pipeline: must fall back and stay grouped with standard opaque draws.
+      {.mesh = &mFallbackSingle, .material = &opaqueMat, .objectToWorld = translation(9, 0, -5)},
+      {.mesh = &mSingle0, .material = &blendMat, .objectToWorld = translation(10, 0, -4)},
+      {.mesh = &mSingle0, .material = &blendMat, .objectToWorld = translation(11, 0, -9)},
+  };
+  const std::vector<atlantis::rhi::Pipeline*> instMainPipelines{
+      nullptr, &instMain, &instMain, nullptr, &instMain, &instMain, nullptr, &instMain, &instMain, &instMain,
+      nullptr, nullptr};
+
+  FakeShadowMap atlas("csm");
+  const std::array<float, 16> ortho{0.05f, 0, 0, 0, 0, 0.05f, 0, 0, 0, 0, 0.05f, 0, 0, 0, 0.5f, 1.0f};
+  const atlantis::renderer::DirectionalShadowCascadeInput csm{
+      .atlas = atlas,
+      .opaquePipeline = csmOpaque,
+      .cascadeViewProjections = {ortho, ortho, ortho, ortho},
+      .tileSize = 512,
+  };
+  const atlantis::renderer::InstancingInput instancing{
+      .instanceBuffer = &instanceBuffer,
+      .maxInstances = 128,
+      .mainPipelinesByDrawItem = instMainPipelines,
+      .cascadeOpaquePipeline = &instCsmOpaque,
+  };
+
+  FakeCommandList cmd;
+  FrameResources resources;
+  Renderer renderer;
+  const auto end = renderer.drawFrame(cmd, atlantis::renderer::FrameRenderParams{
+      .colorTarget = resources.colorTarget,
+      .depthTarget = resources.depthTarget,
+      .cameraUniformBuffer = resources.cameraBuffer,
+      .drawItems = drawItems,
+      .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+      .hdrColorTarget = resources.hdrColorTarget,
+      .fullscreenTriangleVertexBuffer = resources.fullscreenVertexBuffer,
+      .fullscreenTriangleIndexBuffer = resources.fullscreenIndexBuffer,
+      .outputTransformPipeline = resources.outputTransformPipeline,
+      .outputTransformSampler = resources.outputTransformSampler,
+      .shadowMap = resources.shadowMap,
+      .shadowMapSampler = resources.shadowMapSampler,
+      .shadowCastPipeline = resources.shadowCastPipeline,
+      .shadowLightSpaceBuffer = resources.shadowLightSpaceBuffer,
+      .shadowCasterDrawItems = drawItems,
+      .cameraWorldPosition = kCameraAtOrigin,
+      .directionalCascades = &csm,
+      .instancing = &instancing,
+  });
+
+  // Shadow: 4 cascades x (4 single + 3 instanced pairs = 7 draws) = 28 draws for 40 casters.
+  CHECK(end.stats.shadowCasterDrawn == 40U);
+  CHECK(end.stats.shadowPassDrawCalls == 28U);
+  // Main: 4 single opaque + 3 instanced opaque pairs + 2 Blend draws = 9 draws for 12 items.
+  CHECK(end.stats.primaryDrawn == 12U);
+  CHECK(end.stats.mainPassDrawCalls == 9U);
+
+  // Count distinct contiguous pipeline runs across shadow & main opaque passes (before Spec 0390: 24 shadow + 6 main).
+  std::uint32_t csmShadowBinds = 0U;
+  std::uint32_t mainOpaqueTransitions = 0U;
+  const atlantis::rhi::Pipeline* prevMain = nullptr;
+  for (const atlantis::rhi::Pipeline* p : cmd.boundPipelines) {
+    if (p == &csmOpaque || p == &instCsmOpaque) {
+      ++csmShadowBinds;
+    } else if (p == &opaqueMat.pipeline() || p == &instMain) {
+      if (p != prevMain) {
+        ++mainOpaqueTransitions;
+        prevMain = p;
+      }
+    }
+  }
+  CHECK(csmShadowBinds == 8U);         // Exactly 2 per cascade (1 non-instanced + 1 instanced), zero ping-pong.
+  CHECK(mainOpaqueTransitions == 2U);  // Exactly 1 non-instanced run (incl. count==1 fallback) + 1 instanced run.
+
+  // Verify Blend back-to-front ordering (-9 before -4) stayed intact.
+  const auto mainTranslations = recordedTranslations(cmd, kPbrPayloadBytes);
+  REQUIRE(mainTranslations.size() >= 6U);
+  CHECK(mainTranslations[mainTranslations.size() - 2U][1] == -9.0f);
+  CHECK(mainTranslations[mainTranslations.size() - 1U][1] == -4.0f);
+}
