@@ -42,7 +42,8 @@ public sealed record BehaviorActionRule(
 public sealed record BehaviorPolicyDriver(
     string Mode,
     string? Action = null,
-    IReadOnlyList<string>? Actions = null);
+    IReadOnlyList<string>? Actions = null,
+    string? InputStream = null);
 
 public sealed record BehaviorTriggerZone(
     string EntityGuid,
@@ -82,14 +83,16 @@ public sealed record BehaviorInputBinding(
     string ActionId,
     IReadOnlyList<string> KeyHints,
     string? TouchZone = null,
-    string? PointerButton = null);
+    string? PointerButton = null,
+    string? Kind = null);
 
-// Canonical discrete input event shared across Browser, Node, Windows, and Android (Spec 0375 R2).
+// Canonical discrete input event shared across Browser, Node, Windows, and Android (Specs 0375 / 0394).
 public sealed record BehaviorInputEvent(
     ulong Tick,
     int Sequence,
     string ActionId,
-    double Value = 1.0);
+    double Value = 1.0,
+    string Phase = "pulse");
 
 public sealed record BehaviorIrDocument(
     string Schema,
@@ -109,8 +112,12 @@ public sealed record BehaviorIrDocument(
     BehaviorRngConfig? Rng = null,
     IReadOnlyDictionary<string, BehaviorActorTypeDef>? ActorTypes = null,
     BehaviorPresentationDef? Presentation = null,
-    IReadOnlyList<BehaviorInputBinding>? InputBindings = null)
+    IReadOnlyList<BehaviorInputBinding>? InputBindings = null,
+    string Mode = "laneDefense",
+    GridActionConfig? GridAction = null)
 {
     public const string SchemaId = "atlantis.behavior_ir/1";
     public const string SchemaIdV2 = "atlantis.behavior_ir/2";
+    public const string SchemaIdV3 = "atlantis.behavior_ir/3";
+    public bool IsGridAction => Version == 3 && Mode == "gridAction" && GridAction is not null;
 }

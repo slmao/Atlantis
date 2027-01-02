@@ -36,7 +36,7 @@ public static class BehaviorIrCodec
             throw new InvalidDataException("[BIR_JSON] Behavior IR root must be a JSON object.");
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        string? schema = null, breachMode = null;
+        string? schema = null, breachMode = null, mode = null;
         int? version = null, tickRateHz = null;
         ulong? totalTicks = null, cpInterval = null;
         Dictionary<string, BehaviorVariableDef>? variables = null;
@@ -50,7 +50,18 @@ public static class BehaviorIrCodec
         Dictionary<string, BehaviorActorTypeDef>? actorTypes = null;
         BehaviorPresentationDef? presentation = null;
         List<BehaviorInputBinding>? inputBindings = null;
+        GridLayoutDef? grid = null;
+        GridPlayerMotorDef? player = null;
+        GridProjectilesDef? projectiles = null;
+        Dictionary<string, GridEnemyTypeDef>? enemyTypes = null;
+        GridWaveDirectorDef? waveDirector = null;
+        GridLifecycleDef? lifecycle = null;
+        GridTouchStickDef? touchStick = null;
+        GridHudDef? gridHud = null;
+        Dictionary<string, GridEventFeedbackDef>? gridEventFeedback = null;
+        List<BehaviorRuleAssertionDef>? ruleAssertions = null;
         bool hasV2Fields = false;
+        bool hasV3Fields = false;
 
         while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
         {
@@ -63,9 +74,17 @@ public static class BehaviorIrCodec
             switch (prop)
             {
                 case "schema": schema = ReadRequiredString(ref reader, prop); break;
-                case "version": version = ReadInt32Range(ref reader, prop, 1, 2); break;
+                case "version": version = ReadInt32Range(ref reader, prop, 1, 3); break;
+                case "mode":
+                    hasV3Fields = true;
+                    mode = ReadRequiredString(ref reader, prop);
+                    break;
                 case "tickRateHz": tickRateHz = ReadInt32Range(ref reader, prop, 1, 1000); break;
                 case "totalTicks": totalTicks = ReadUlongRange(ref reader, prop, 1UL, MaxValidTick); break;
+                case "maxTicks":
+                    hasV3Fields = true;
+                    totalTicks = ReadUlongRange(ref reader, prop, 1UL, MaxValidTick);
+                    break;
                 case "checkpointIntervalTicks": cpInterval = ReadUlongRange(ref reader, prop, 1UL, MaxValidTick); break;
                 case "variables": variables = ReadVariables(ref reader); break;
                 case "actorSpawn": actorSpawn = ReadActorSpawn(ref reader); break;
@@ -90,11 +109,46 @@ public static class BehaviorIrCodec
                     break;
                 case "presentation":
                     hasV2Fields = true;
-                    presentation = reader.TokenType == JsonTokenType.Null ? null : ReadPresentation(ref reader);
+                    if (reader.TokenType == JsonTokenType.Null)
+                        presentation = null;
+                    else
+                        (presentation, gridHud, gridEventFeedback) = ReadPresentationEx(ref reader, ref hasV3Fields);
                     break;
                 case "inputBindings":
                     hasV2Fields = true;
-                    inputBindings = reader.TokenType == JsonTokenType.Null ? null : ReadInputBindings(ref reader);
+                    inputBindings = reader.TokenType == JsonTokenType.Null ? null : ReadInputBindings(ref reader, ref hasV3Fields);
+                    break;
+                case "grid":
+                    hasV3Fields = true;
+                    grid = ReadGridLayout(ref reader);
+                    break;
+                case "player":
+                    hasV3Fields = true;
+                    player = ReadGridPlayer(ref reader);
+                    break;
+                case "projectiles":
+                    hasV3Fields = true;
+                    projectiles = ReadGridProjectiles(ref reader);
+                    break;
+                case "enemyTypes":
+                    hasV3Fields = true;
+                    enemyTypes = ReadGridEnemyTypes(ref reader);
+                    break;
+                case "waveDirector":
+                    hasV3Fields = true;
+                    waveDirector = ReadGridWaveDirector(ref reader);
+                    break;
+                case "lifecycle":
+                    hasV3Fields = true;
+                    lifecycle = reader.TokenType == JsonTokenType.Null ? null : ReadGridLifecycle(ref reader);
+                    break;
+                case "touchStick":
+                    hasV3Fields = true;
+                    touchStick = reader.TokenType == JsonTokenType.Null ? null : ReadGridTouchStick(ref reader);
+                    break;
+                case "ruleAssertions":
+                    hasV3Fields = true;
+                    ruleAssertions = reader.TokenType == JsonTokenType.Null ? null : ReadRuleAssertions(ref reader);
                     break;
                 default:
                     throw new InvalidDataException($"[BIR_UNKNOWN] Unknown Behavior IR root field '{prop}'.");
@@ -104,15 +158,57 @@ public static class BehaviorIrCodec
         EnsureNoTrailingTokens(ref reader);
         bool isV1 = schema == BehaviorIrDocument.SchemaId && version == 1;
         bool isV2 = schema == BehaviorIrDocument.SchemaIdV2 && version == 2;
-        if (!isV1 && !isV2)
-            throw new InvalidDataException($"[BIR_SCHEMA] Expected '{BehaviorIrDocument.SchemaId}' v1 or '{BehaviorIrDocument.SchemaIdV2}' v2, got '{schema}' v{version}.");
-        if (isV1 && hasV2Fields)
-            throw new InvalidDataException("[BIR_SCHEMA] Behavior IR v1 documents must not contain v2-only fields.");
+        bool isV3 = schema == BehaviorIrDocument.SchemaIdV3 && version == 3;
+        if (!isV1 && !isV2 && !isV3)
+            throw new InvalidDataException($"[BIR_SCHEMA] Expected '{BehaviorIrDocument.SchemaId}' v1, '{BehaviorIrDocument.SchemaIdV2}' v2, or '{BehaviorIrDocument.SchemaIdV3}' v3, got '{schema}' v{version}.");
+        if (isV1 && (hasV2Fields || hasV3Fields))
+            throw new InvalidDataException("[BIR_SCHEMA] Behavior IR v1 documents must not contain v2/v3-only fields.");
+        if (isV2 && hasV3Fields)
+            throw new InvalidDataException("[BIR_SCHEMA] Behavior IR v2 documents must not contain v3-only fields.");
+
+        if (isV3)
+        {
+            if (mode != "gridAction")
+                throw new InvalidDataException($"[BIR_V3_INVALID_MODE] Behavior IR v3 requires mode='gridAction', got '{mode}'.");
+            if (!tickRateHz.HasValue || !totalTicks.HasValue || !cpInterval.HasValue
+                || grid is null || player is null || projectiles is null || enemyTypes is null || waveDirector is null || policies is null)
+                throw new InvalidDataException("[BIR_MISSING] Behavior IR v3 (gridAction) is missing one or more required root fields.");
+            if (cpInterval.Value > totalTicks.Value)
+                throw new InvalidDataException($"[BIR_RANGE] checkpointIntervalTicks ({cpInterval.Value}) exceeds maxTicks ({totalTicks.Value}).");
+
+            var gridAction = new GridActionConfig(
+                grid, player, projectiles, enemyTypes, waveDirector,
+                lifecycle ?? new GridLifecycleDef(),
+                touchStick, gridHud, gridEventFeedback, ruleAssertions);
+            GridActionValidator.Validate(gridAction);
+
+            var emptySpawn = new BehaviorActorSpawnRule(0, 0, Array.Empty<double>(), 0, "maxHp", "reward", "", "", "", "", "", 0);
+            return new BehaviorIrDocument(
+                schema!, 3, tickRateHz.Value, totalTicks.Value, cpInterval.Value,
+                variables ?? new Dictionary<string, BehaviorVariableDef>(StringComparer.Ordinal),
+                emptySpawn,
+                Array.Empty<BehaviorEmitterRule>(),
+                Array.Empty<BehaviorActionRule>(),
+                policies,
+                Array.Empty<BehaviorTriggerZone>(),
+                observed ?? new List<BehaviorObservedEntity>(),
+                sha,
+                "goalX",
+                rng,
+                null,
+                presentation,
+                inputBindings,
+                "gridAction",
+                gridAction);
+        }
+
         if (!tickRateHz.HasValue || !totalTicks.HasValue || !cpInterval.HasValue
             || variables is null || actorSpawn is null || emitters is null || actions is null || policies is null || observed is null)
             throw new InvalidDataException("[BIR_MISSING] Behavior IR is missing one or more required root fields.");
         if (cpInterval.Value > totalTicks.Value)
             throw new InvalidDataException($"[BIR_RANGE] checkpointIntervalTicks ({cpInterval.Value}) exceeds totalTicks ({totalTicks.Value}).");
+        if (policies.Values.Any(static p => p.Mode == "inputStream"))
+            throw new InvalidDataException("[BIR_SCHEMA] Policy mode 'inputStream' requires atlantis.behavior_ir/3.");
 
         triggerZones ??= new List<BehaviorTriggerZone>();
         if (isV1 && triggerZones.Any(static z => z.ZoneId is not null || z.TriggerKind != "passive" || z.Priority != 0 || z.OneShot || z.OnEnterIncrementVar is not null || z.OnEnterAddVar is not null || z.OnEnterDelta != 0L))
@@ -150,6 +246,7 @@ public static class BehaviorIrCodec
 
     public static string Serialize(BehaviorIrDocument doc)
     {
+        if (doc.IsGridAction) return SerializeGridAction(doc);
         using var ms = new MemoryStream();
         using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
         {
@@ -620,7 +717,7 @@ public static class BehaviorIrCodec
                 throw new InvalidDataException($"[BIR_JSON] Policy '{name}' must be an object.");
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            string? mode = null, action = null;
+            string? mode = null, action = null, inputStream = null;
             List<string>? actions = null;
             while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
             {
@@ -632,27 +729,32 @@ public static class BehaviorIrCodec
                     case "mode": mode = ReadRequiredString(ref reader, $"policies.{name}.mode"); break;
                     case "action": action = ReadRequiredString(ref reader, $"policies.{name}.action"); break;
                     case "actions": actions = ReadStringArray(ref reader, $"policies.{name}.actions"); break;
+                    case "inputStream": inputStream = ReadRequiredString(ref reader, $"policies.{name}.inputStream"); break;
                     default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown policy field '{k}' in '{name}'.");
                 }
             }
             switch (mode)
             {
                 case "none":
-                    if (action is not null || actions is not null)
-                        throw new InvalidDataException($"[BIR_JSON] Policy '{name}' with mode 'none' must not specify action(s).");
+                    if (action is not null || actions is not null || inputStream is not null)
+                        throw new InvalidDataException($"[BIR_JSON] Policy '{name}' with mode 'none' must not specify action(s) or inputStream.");
                     break;
                 case "repeat":
-                    if (action is null || actions is not null)
+                    if (action is null || actions is not null || inputStream is not null)
                         throw new InvalidDataException($"[BIR_MISSING] Policy '{name}' with mode 'repeat' requires 'action' only.");
                     break;
                 case "alternate":
-                    if (actions is null || actions.Count == 0 || action is not null)
+                    if (actions is null || actions.Count == 0 || action is not null || inputStream is not null)
                         throw new InvalidDataException($"[BIR_MISSING] Policy '{name}' with mode 'alternate' requires non-empty 'actions' only.");
                     break;
+                case "inputStream":
+                    if (inputStream is null || action is not null || actions is not null)
+                        throw new InvalidDataException($"[BIR_MISSING] Policy '{name}' with mode 'inputStream' requires 'inputStream' only.");
+                    break;
                 default:
-                    throw new InvalidDataException($"[BIR_RANGE] Policy '{name}' mode must be 'none', 'repeat', or 'alternate', got '{mode}'.");
+                    throw new InvalidDataException($"[BIR_RANGE] Policy '{name}' mode must be 'none', 'repeat', 'alternate', or 'inputStream', got '{mode}'.");
             }
-            map[name] = new BehaviorPolicyDriver(mode, action, actions);
+            map[name] = new BehaviorPolicyDriver(mode, action, actions, inputStream);
         }
         if (map.Count == 0)
             throw new InvalidDataException("[BIR_MISSING] 'policies' must declare at least one policy.");
@@ -791,7 +893,7 @@ public static class BehaviorIrCodec
         return map;
     }
 
-    private static BehaviorPresentationDef ReadPresentation(ref Utf8JsonReader reader)
+    private static (BehaviorPresentationDef Pres, GridHudDef? Hud, Dictionary<string, GridEventFeedbackDef>? Events) ReadPresentationEx(ref Utf8JsonReader reader, ref bool hasV3Fields)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
             throw new InvalidDataException("[BIR_JSON] 'presentation' must be an object.");
@@ -799,6 +901,8 @@ public static class BehaviorIrCodec
         Dictionary<string, string>? meshes = null;
         List<string>? hudCounters = null;
         string? hitVfx = null, hitAudio = null;
+        GridHudDef? hud = null;
+        Dictionary<string, GridEventFeedbackDef>? events = null;
         while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
         {
             string k = reader.GetString()!;
@@ -810,13 +914,15 @@ public static class BehaviorIrCodec
                 case "hudCounters": hudCounters = ReadStringArray(ref reader, "presentation.hudCounters"); break;
                 case "hitVfxId": hitVfx = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, "presentation.hitVfxId"); break;
                 case "hitAudioId": hitAudio = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, "presentation.hitAudioId"); break;
+                case "hud": hasV3Fields = true; hud = reader.TokenType == JsonTokenType.Null ? null : ReadGridHud(ref reader); break;
+                case "events": hasV3Fields = true; events = reader.TokenType == JsonTokenType.Null ? null : ReadGridEventFeedbackMap(ref reader); break;
                 default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown presentation field '{k}'.");
             }
         }
-        return new BehaviorPresentationDef(meshes ?? new Dictionary<string, string>(StringComparer.Ordinal), hudCounters ?? new List<string>(), hitVfx, hitAudio);
+        return (new BehaviorPresentationDef(meshes ?? new Dictionary<string, string>(StringComparer.Ordinal), hudCounters ?? new List<string>(), hitVfx, hitAudio), hud, events);
     }
 
-    private static List<BehaviorInputBinding> ReadInputBindings(ref Utf8JsonReader reader)
+    private static List<BehaviorInputBinding> ReadInputBindings(ref Utf8JsonReader reader, ref bool hasV3Fields)
     {
         if (reader.TokenType != JsonTokenType.StartArray)
             throw new InvalidDataException("[BIR_JSON] 'inputBindings' must be an array.");
@@ -827,7 +933,7 @@ public static class BehaviorIrCodec
             if (reader.TokenType != JsonTokenType.StartObject)
                 throw new InvalidDataException($"[BIR_JSON] inputBindings[{idx}] must be an object.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            string? actionId = null, touchZone = null, pointerBtn = null;
+            string? actionId = null, touchZone = null, pointerBtn = null, kind = null;
             List<string>? keyHints = null;
             while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
             {
@@ -840,15 +946,814 @@ public static class BehaviorIrCodec
                     case "keyHints": keyHints = ReadStringArray(ref reader, $"inputBindings[{idx}].keyHints"); break;
                     case "touchZone": touchZone = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"inputBindings[{idx}].touchZone"); break;
                     case "pointerButton": pointerBtn = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"inputBindings[{idx}].pointerButton"); break;
+                    case "kind": hasV3Fields = true; kind = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"inputBindings[{idx}].kind"); break;
                     default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown field '{k}' in inputBindings[{idx}].");
                 }
             }
             if (actionId is null || keyHints is null || keyHints.Count == 0)
                 throw new InvalidDataException($"[BIR_MISSING] inputBindings[{idx}] requires actionId and non-empty keyHints.");
-            list.Add(new BehaviorInputBinding(actionId, keyHints, touchZone, pointerBtn));
+            list.Add(new BehaviorInputBinding(actionId, keyHints, touchZone, pointerBtn, kind));
             idx++;
         }
         return list;
+    }
+
+    private static GridDir ParseGridDir(string raw, string field) => raw switch
+    {
+        "N" or "North" => GridDir.North,
+        "E" or "East" => GridDir.East,
+        "S" or "South" => GridDir.South,
+        "W" or "West" => GridDir.West,
+        _ => throw new InvalidDataException($"[BIR_RANGE] '{field}' must be N/E/S/W, got '{raw}'."),
+    };
+
+    private static string FormatGridDir(GridDir d) => d switch
+    {
+        GridDir.North => "N",
+        GridDir.East => "E",
+        GridDir.South => "S",
+        GridDir.West => "W",
+        _ => "N",
+    };
+
+    private static GridLayoutDef ReadGridLayout(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new InvalidDataException("[BIR_JSON] 'grid' must be an object.");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        int? cols = null, rows = null, unitsPerCell = null;
+        double? cellSize = null;
+        double[]? originWorld = null;
+        var hardRects = new List<GridRectDef>();
+        var walls = new List<GridDestructibleWallDef>();
+        var lowBarriers = new List<GridCellDef>();
+        GridCoreDef? core = null;
+        GridSpawnPointDef? spawn = null;
+        var entries = new List<GridEntryDef>();
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!seen.Add(k)) throw new InvalidDataException($"[BIR_DUP] Duplicate key '{k}' in grid.");
+            if (!reader.Read()) throw new InvalidDataException($"[BIR_JSON] Unexpected end of grid at '{k}'.");
+            switch (k)
+            {
+                case "cols": cols = ReadInt32Range(ref reader, "grid.cols", 1, 1024); break;
+                case "rows": rows = ReadInt32Range(ref reader, "grid.rows", 1, 1024); break;
+                case "unitsPerCell": unitsPerCell = ReadInt32Range(ref reader, "grid.unitsPerCell", 1, 100000); break;
+                case "cellSize": cellSize = ReadPositiveFiniteDouble(ref reader, "grid.cellSize"); break;
+                case "originWorld": originWorld = ReadVec3(ref reader, "grid.originWorld"); break;
+                case "hardRects": hardRects = ReadGridRects(ref reader); break;
+                case "destructibleWalls": walls = ReadDestructibleWalls(ref reader); break;
+                case "lowBarriers": lowBarriers = ReadLowBarriers(ref reader); break;
+                case "core": core = ReadGridCore(ref reader); break;
+                case "playerSpawn": spawn = ReadGridSpawnPoint(ref reader); break;
+                case "entries": entries = ReadGridEntries(ref reader); break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown grid field '{k}'.");
+            }
+        }
+        if (!cols.HasValue || !rows.HasValue || !unitsPerCell.HasValue || !cellSize.HasValue || originWorld is null || core is null || spawn is null)
+            throw new InvalidDataException("[BIR_MISSING] 'grid' is missing required fields.");
+        return new GridLayoutDef(cols.Value, rows.Value, unitsPerCell.Value, cellSize.Value, originWorld, hardRects, walls, lowBarriers, core, spawn, entries);
+    }
+
+    private static List<GridRectDef> ReadGridRects(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) throw new InvalidDataException("[BIR_JSON] 'grid.hardRects' must be an array.");
+        var list = new List<GridRectDef>();
+        int idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] grid.hardRects[{idx}] must be an object.");
+            int? x = null, y = null, w = null, h = null;
+            string? meshKey = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of hardRect.");
+                switch (k)
+                {
+                    case "x": x = ReadInt32Range(ref reader, $"hardRects[{idx}].x", -1024, 1024); break;
+                    case "y": y = ReadInt32Range(ref reader, $"hardRects[{idx}].y", -1024, 1024); break;
+                    case "w": w = ReadInt32Range(ref reader, $"hardRects[{idx}].w", 1, 1024); break;
+                    case "h": h = ReadInt32Range(ref reader, $"hardRects[{idx}].h", 1, 1024); break;
+                    case "meshKey": meshKey = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"hardRects[{idx}].meshKey"); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown hardRect field '{k}'.");
+                }
+            }
+            if (!x.HasValue || !y.HasValue || !w.HasValue || !h.HasValue) throw new InvalidDataException($"[BIR_MISSING] hardRects[{idx}] requires x, y, w, h.");
+            list.Add(new GridRectDef(x.Value, y.Value, w.Value, h.Value, meshKey));
+            idx++;
+        }
+        return list;
+    }
+
+    private static List<GridDestructibleWallDef> ReadDestructibleWalls(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) throw new InvalidDataException("[BIR_JSON] 'grid.destructibleWalls' must be an array.");
+        var list = new List<GridDestructibleWallDef>();
+        int idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] destructibleWalls[{idx}] must be an object.");
+            int? x = null, y = null, hp = null;
+            string? id = null, guid = null, meshKey = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of destructibleWall.");
+                switch (k)
+                {
+                    case "id": id = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"destructibleWalls[{idx}].id"); break;
+                    case "x": x = ReadInt32Range(ref reader, $"destructibleWalls[{idx}].x", -1024, 1024); break;
+                    case "y": y = ReadInt32Range(ref reader, $"destructibleWalls[{idx}].y", -1024, 1024); break;
+                    case "hp": hp = ReadInt32Range(ref reader, $"destructibleWalls[{idx}].hp", 0, 100000); break;
+                    case "entityGuid": guid = reader.TokenType == JsonTokenType.Null ? null : ParseLowerGuid(ReadRequiredString(ref reader, $"destructibleWalls[{idx}].entityGuid"), $"destructibleWalls[{idx}].entityGuid"); break;
+                    case "meshKey": meshKey = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"destructibleWalls[{idx}].meshKey"); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown destructibleWall field '{k}'.");
+                }
+            }
+            if (!x.HasValue || !y.HasValue || !hp.HasValue) throw new InvalidDataException($"[BIR_MISSING] destructibleWalls[{idx}] requires x, y, hp.");
+            list.Add(new GridDestructibleWallDef(x.Value, y.Value, hp.Value, id, guid, meshKey));
+            idx++;
+        }
+        return list;
+    }
+
+    private static List<GridCellDef> ReadLowBarriers(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) throw new InvalidDataException("[BIR_JSON] 'grid.lowBarriers' must be an array.");
+        var list = new List<GridCellDef>();
+        int idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] lowBarriers[{idx}] must be an object.");
+            int? x = null, y = null;
+            string? meshKey = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of lowBarrier.");
+                switch (k)
+                {
+                    case "x": x = ReadInt32Range(ref reader, $"lowBarriers[{idx}].x", -1024, 1024); break;
+                    case "y": y = ReadInt32Range(ref reader, $"lowBarriers[{idx}].y", -1024, 1024); break;
+                    case "meshKey": meshKey = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"lowBarriers[{idx}].meshKey"); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown lowBarrier field '{k}'.");
+                }
+            }
+            if (!x.HasValue || !y.HasValue) throw new InvalidDataException($"[BIR_MISSING] lowBarriers[{idx}] requires x, y.");
+            list.Add(new GridCellDef(x.Value, y.Value, meshKey));
+            idx++;
+        }
+        return list;
+    }
+
+    private static GridCoreDef ReadGridCore(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'grid.core' must be an object.");
+        int? x = null, y = null, hp = null, hw = null;
+        string? guid = null, beacon = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of grid.core.");
+            switch (k)
+            {
+                case "x": x = ReadInt32Range(ref reader, "grid.core.x", -1024, 1024); break;
+                case "y": y = ReadInt32Range(ref reader, "grid.core.y", -1024, 1024); break;
+                case "hp": hp = ReadInt32Range(ref reader, "grid.core.hp", 0, 100000); break;
+                case "halfExtentUnits": hw = ReadInt32Range(ref reader, "grid.core.halfExtentUnits", 1, 10000); break;
+                case "entityGuid": guid = reader.TokenType == JsonTokenType.Null ? null : ParseLowerGuid(ReadRequiredString(ref reader, "grid.core.entityGuid"), "grid.core.entityGuid"); break;
+                case "beaconEntityGuid": beacon = reader.TokenType == JsonTokenType.Null ? null : ParseLowerGuid(ReadRequiredString(ref reader, "grid.core.beaconEntityGuid"), "grid.core.beaconEntityGuid"); break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown grid.core field '{k}'.");
+            }
+        }
+        if (!x.HasValue || !y.HasValue || !hp.HasValue || !hw.HasValue) throw new InvalidDataException("[BIR_MISSING] grid.core requires x, y, hp, halfExtentUnits.");
+        return new GridCoreDef(x.Value, y.Value, hp.Value, hw.Value, guid, beacon);
+    }
+
+    private static GridSpawnPointDef ReadGridSpawnPoint(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'grid.playerSpawn' must be an object.");
+        int? x = null, y = null;
+        GridDir? facing = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of grid.playerSpawn.");
+            switch (k)
+            {
+                case "x": x = ReadInt32Range(ref reader, "grid.playerSpawn.x", -1024, 1024); break;
+                case "y": y = ReadInt32Range(ref reader, "grid.playerSpawn.y", -1024, 1024); break;
+                case "facing": facing = ParseGridDir(ReadRequiredString(ref reader, "grid.playerSpawn.facing"), "grid.playerSpawn.facing"); break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown grid.playerSpawn field '{k}'.");
+            }
+        }
+        if (!x.HasValue || !y.HasValue || !facing.HasValue) throw new InvalidDataException("[BIR_MISSING] grid.playerSpawn requires x, y, facing.");
+        return new GridSpawnPointDef(x.Value, y.Value, facing.Value);
+    }
+
+    private static List<GridEntryDef> ReadGridEntries(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) throw new InvalidDataException("[BIR_JSON] 'grid.entries' must be an array.");
+        var list = new List<GridEntryDef>();
+        int idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] grid.entries[{idx}] must be an object.");
+            string? id = null, warnGuid = null;
+            int? x = null, y = null;
+            GridDir? facing = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of grid.entry.");
+                switch (k)
+                {
+                    case "id": id = ReadRequiredString(ref reader, $"grid.entries[{idx}].id"); break;
+                    case "x": x = ReadInt32Range(ref reader, $"grid.entries[{idx}].x", -1024, 1024); break;
+                    case "y": y = ReadInt32Range(ref reader, $"grid.entries[{idx}].y", -1024, 1024); break;
+                    case "facing": facing = ParseGridDir(ReadRequiredString(ref reader, $"grid.entries[{idx}].facing"), $"grid.entries[{idx}].facing"); break;
+                    case "warningEntityGuid": warnGuid = reader.TokenType == JsonTokenType.Null ? null : ParseLowerGuid(ReadRequiredString(ref reader, $"grid.entries[{idx}].warningEntityGuid"), $"grid.entries[{idx}].warningEntityGuid"); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown grid.entry field '{k}'.");
+                }
+            }
+            if (id is null || !x.HasValue || !y.HasValue || !facing.HasValue) throw new InvalidDataException($"[BIR_MISSING] grid.entries[{idx}] requires id, x, y, facing.");
+            list.Add(new GridEntryDef(id, x.Value, y.Value, facing.Value, warnGuid));
+            idx++;
+        }
+        return list;
+    }
+
+    private static GridPlayerMotorDef ReadGridPlayer(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'player' must be an object.");
+        int? speed = null, hw = null, fcd = null, tbuf = null, snap = null, lives = null, rdelay = null, rinv = null, maxProj = null;
+        int recoil = 6;
+        string presKey = "player_tank";
+        List<GridDir>? tieOrder = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of player.");
+            switch (k)
+            {
+                case "speedUnitsPerTick": speed = ReadInt32Range(ref reader, "player.speedUnitsPerTick", 1, 10000); break;
+                case "halfExtentUnits": hw = ReadInt32Range(ref reader, "player.halfExtentUnits", 1, 10000); break;
+                case "fireCooldownTicks": fcd = ReadInt32Range(ref reader, "player.fireCooldownTicks", 1, 10000); break;
+                case "turnBufferTicks": tbuf = ReadInt32Range(ref reader, "player.turnBufferTicks", 0, 1000); break;
+                case "centerSnapUnits": snap = ReadInt32Range(ref reader, "player.centerSnapUnits", 0, 10000); break;
+                case "dirTieOrder":
+                    tieOrder = ReadStringArray(ref reader, "player.dirTieOrder").Select(s => ParseGridDir(s, "player.dirTieOrder")).ToList();
+                    break;
+                case "reserveLives": lives = ReadInt32Range(ref reader, "player.reserveLives", 0, 1000); break;
+                case "respawnDelayTicks": rdelay = ReadInt32Range(ref reader, "player.respawnDelayTicks", 0, 100000); break;
+                case "respawnInvulnTicks": rinv = ReadInt32Range(ref reader, "player.respawnInvulnTicks", 0, 100000); break;
+                case "maxActiveProjectiles": maxProj = ReadInt32Range(ref reader, "player.maxActiveProjectiles", 1, 256); break;
+                case "recoilTicks": recoil = ReadInt32Range(ref reader, "player.recoilTicks", 0, 120); break;
+                case "presentationKey": presKey = ReadRequiredString(ref reader, "player.presentationKey"); break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown player field '{k}'.");
+            }
+        }
+        if (!speed.HasValue || !hw.HasValue || !fcd.HasValue || !tbuf.HasValue || !snap.HasValue || !lives.HasValue || !rdelay.HasValue || !rinv.HasValue || !maxProj.HasValue)
+            throw new InvalidDataException("[BIR_MISSING] 'player' is missing required fields.");
+        tieOrder ??= new List<GridDir> { GridDir.North, GridDir.East, GridDir.South, GridDir.West };
+        return new GridPlayerMotorDef(speed.Value, hw.Value, fcd.Value, tbuf.Value, snap.Value, tieOrder, lives.Value, rdelay.Value, rinv.Value, maxProj.Value, recoil, presKey);
+    }
+
+    private static GridProjectilesDef ReadGridProjectiles(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'projectiles' must be an object.");
+        int? maxPool = null;
+        GridProjectileFactionDef? pl = null, en = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of projectiles.");
+            switch (k)
+            {
+                case "maxPool": maxPool = ReadInt32Range(ref reader, "projectiles.maxPool", 1, 4096); break;
+                case "player": pl = ReadGridProjectileFaction(ref reader, "projectiles.player"); break;
+                case "enemy": en = ReadGridProjectileFaction(ref reader, "projectiles.enemy"); break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown projectiles field '{k}'.");
+            }
+        }
+        if (!maxPool.HasValue || pl is null || en is null) throw new InvalidDataException("[BIR_MISSING] 'projectiles' requires maxPool, player, enemy.");
+        return new GridProjectilesDef(maxPool.Value, pl, en);
+    }
+
+    private static GridProjectileFactionDef ReadGridProjectileFaction(ref Utf8JsonReader reader, string label)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] '{label}' must be an object.");
+        int? speed = null, range = null, dmg = null;
+        bool? canBreak = null;
+        string? presKey = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read()) throw new InvalidDataException($"[BIR_JSON] Unexpected end of {label}.");
+            switch (k)
+            {
+                case "speedUnitsPerTick": speed = ReadInt32Range(ref reader, $"{label}.speedUnitsPerTick", 1, 100000); break;
+                case "maxRangeUnits": range = ReadInt32Range(ref reader, $"{label}.maxRangeUnits", 1, 1000000); break;
+                case "damage": dmg = ReadInt32Range(ref reader, $"{label}.damage", 1, 100000); break;
+                case "canBreakWalls":
+                    if (reader.TokenType is not (JsonTokenType.True or JsonTokenType.False)) throw new InvalidDataException($"[BIR_JSON] '{label}.canBreakWalls' must be boolean.");
+                    canBreak = reader.GetBoolean();
+                    break;
+                case "presentationKey": presKey = ReadRequiredString(ref reader, $"{label}.presentationKey"); break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown {label} field '{k}'.");
+            }
+        }
+        if (!speed.HasValue || !range.HasValue || !dmg.HasValue || !canBreak.HasValue || presKey is null)
+            throw new InvalidDataException($"[BIR_MISSING] '{label}' missing required fields.");
+        return new GridProjectileFactionDef(speed.Value, range.Value, dmg.Value, canBreak.Value, presKey);
+    }
+
+    private static Dictionary<string, GridEnemyTypeDef> ReadGridEnemyTypes(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'enemyTypes' must be an object.");
+        var map = new Dictionary<string, GridEnemyTypeDef>(StringComparer.Ordinal);
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string id = reader.GetString()!;
+            ValidateIdentifier(id, "enemyTypes");
+            if (map.ContainsKey(id)) throw new InvalidDataException($"[BIR_DUP] Duplicate enemyType '{id}'.");
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] enemyTypes.{id} must be an object.");
+            int? hp = null, speed = null, hw = null, aim = null, scd = null, range = null, dmg = null, rew = null, reroute = null;
+            string? presKey = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException($"[BIR_JSON] Unexpected end of enemyTypes.{id}.");
+                switch (k)
+                {
+                    case "hp": hp = ReadInt32Range(ref reader, $"enemyTypes.{id}.hp", 1, 100000); break;
+                    case "speedUnitsPerTick": speed = ReadInt32Range(ref reader, $"enemyTypes.{id}.speedUnitsPerTick", 1, 10000); break;
+                    case "halfExtentUnits": hw = ReadInt32Range(ref reader, $"enemyTypes.{id}.halfExtentUnits", 1, 10000); break;
+                    case "aimTicks": aim = ReadInt32Range(ref reader, $"enemyTypes.{id}.aimTicks", 0, 10000); break;
+                    case "shootCooldownTicks": scd = ReadInt32Range(ref reader, $"enemyTypes.{id}.shootCooldownTicks", 1, 100000); break;
+                    case "maxRangeCells": range = ReadInt32Range(ref reader, $"enemyTypes.{id}.maxRangeCells", 1, 256); break;
+                    case "damage": dmg = ReadInt32Range(ref reader, $"enemyTypes.{id}.damage", 1, 100000); break;
+                    case "reward": rew = ReadInt32Range(ref reader, $"enemyTypes.{id}.reward", 0, 1000000); break;
+                    case "rerouteWaitTicks": reroute = ReadInt32Range(ref reader, $"enemyTypes.{id}.rerouteWaitTicks", 0, 10000); break;
+                    case "presentationKey": presKey = ReadRequiredString(ref reader, $"enemyTypes.{id}.presentationKey"); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown enemyTypes.{id} field '{k}'.");
+                }
+            }
+            if (!hp.HasValue || !speed.HasValue || !hw.HasValue || !aim.HasValue || !scd.HasValue || !range.HasValue || !dmg.HasValue || !rew.HasValue || !reroute.HasValue || presKey is null)
+                throw new InvalidDataException($"[BIR_MISSING] enemyTypes.{id} missing required fields.");
+            map[id] = new GridEnemyTypeDef(hp.Value, speed.Value, hw.Value, aim.Value, scd.Value, range.Value, dmg.Value, rew.Value, reroute.Value, presKey);
+        }
+        return map;
+    }
+
+    private static GridWaveDirectorDef ReadGridWaveDirector(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'waveDirector' must be an object.");
+        List<GridWaveDef>? waves = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of waveDirector.");
+            if (k == "waves") waves = ReadGridWaves(ref reader);
+            else throw new InvalidDataException($"[BIR_UNKNOWN] Unknown waveDirector field '{k}'.");
+        }
+        if (waves is null) throw new InvalidDataException("[BIR_MISSING] waveDirector requires 'waves'.");
+        return new GridWaveDirectorDef(waves);
+    }
+
+    private static List<GridWaveDef> ReadGridWaves(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) throw new InvalidDataException("[BIR_JSON] 'waveDirector.waves' must be an array.");
+        var list = new List<GridWaveDef>();
+        int idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] waves[{idx}] must be an object.");
+            string? id = null;
+            int? warn = null, gap = null, inter = null;
+            int firstHold = 0;
+            List<GridWaveSpawnGroupDef>? spawns = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of wave.");
+                switch (k)
+                {
+                    case "id": id = ReadRequiredString(ref reader, $"waves[{idx}].id"); break;
+                    case "warningTicks": warn = ReadInt32Range(ref reader, $"waves[{idx}].warningTicks", 0, 100000); break;
+                    case "gapTicks": gap = ReadInt32Range(ref reader, $"waves[{idx}].gapTicks", 0, 100000); break;
+                    case "interWaveTicks": inter = ReadInt32Range(ref reader, $"waves[{idx}].interWaveTicks", 0, 100000); break;
+                    case "firstEnemyHoldTicks": firstHold = ReadInt32Range(ref reader, $"waves[{idx}].firstEnemyHoldTicks", 0, 100000); break;
+                    case "spawns": spawns = ReadGridWaveSpawns(ref reader); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown wave field '{k}'.");
+                }
+            }
+            if (id is null || !warn.HasValue || !gap.HasValue || !inter.HasValue || spawns is null)
+                throw new InvalidDataException($"[BIR_MISSING] waves[{idx}] missing required fields.");
+            list.Add(new GridWaveDef(id, warn.Value, gap.Value, inter.Value, firstHold, spawns));
+            idx++;
+        }
+        return list;
+    }
+
+    private static List<GridWaveSpawnGroupDef> ReadGridWaveSpawns(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) throw new InvalidDataException("[BIR_JSON] wave.spawns must be an array.");
+        var list = new List<GridWaveSpawnGroupDef>();
+        int idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] spawns[{idx}] must be an object.");
+            string? entryId = null, enemyType = null;
+            int? count = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of spawn group.");
+                switch (k)
+                {
+                    case "entryId": entryId = ReadRequiredString(ref reader, $"spawns[{idx}].entryId"); break;
+                    case "enemyType": enemyType = ReadRequiredString(ref reader, $"spawns[{idx}].enemyType"); break;
+                    case "count": count = ReadInt32Range(ref reader, $"spawns[{idx}].count", 1, 10000); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown spawn group field '{k}'.");
+                }
+            }
+            if (entryId is null || enemyType is null || !count.HasValue) throw new InvalidDataException($"[BIR_MISSING] spawns[{idx}] requires entryId, enemyType, count.");
+            list.Add(new GridWaveSpawnGroupDef(entryId, enemyType, count.Value));
+            idx++;
+        }
+        return list;
+    }
+
+    private static GridLifecycleDef ReadGridLifecycle(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'lifecycle' must be an object.");
+        string restartPolicy = "postTerminalOnly";
+        bool allowDebug = true;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of lifecycle.");
+            switch (k)
+            {
+                case "restartPolicy": restartPolicy = ReadRequiredString(ref reader, "lifecycle.restartPolicy"); break;
+                case "allowDebugRestart":
+                    if (reader.TokenType is not (JsonTokenType.True or JsonTokenType.False)) throw new InvalidDataException("[BIR_JSON] lifecycle.allowDebugRestart must be boolean.");
+                    allowDebug = reader.GetBoolean();
+                    break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown lifecycle field '{k}'.");
+            }
+        }
+        return new GridLifecycleDef(restartPolicy, allowDebug);
+    }
+
+    private static GridTouchStickDef ReadGridTouchStick(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'touchStick' must be an object.");
+        double cx = 0.16, cy = 0.78, rad = 0.12, dz = 0.2;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of touchStick.");
+            switch (k)
+            {
+                case "centerX": cx = ReadFiniteDouble(ref reader, "touchStick.centerX"); break;
+                case "centerY": cy = ReadFiniteDouble(ref reader, "touchStick.centerY"); break;
+                case "radius": rad = ReadPositiveFiniteDouble(ref reader, "touchStick.radius"); break;
+                case "deadZone": dz = ReadFiniteDouble(ref reader, "touchStick.deadZone"); break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown touchStick field '{k}'.");
+            }
+        }
+        return new GridTouchStickDef(cx, cy, rad, dz);
+    }
+
+    private static GridHudDef ReadGridHud(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'presentation.hud' must be an object.");
+        bool showWave = true, showEnemies = true, showCore = true, showLives = true, showScore = true;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string k = reader.GetString()!;
+            if (!reader.Read() || reader.TokenType is not (JsonTokenType.True or JsonTokenType.False))
+                throw new InvalidDataException($"[BIR_JSON] presentation.hud.{k} must be boolean.");
+            bool v = reader.GetBoolean();
+            switch (k)
+            {
+                case "showWave": showWave = v; break;
+                case "showEnemies": showEnemies = v; break;
+                case "showCoreHp": showCore = v; break;
+                case "showLives": showLives = v; break;
+                case "showScore": showScore = v; break;
+                default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown presentation.hud field '{k}'.");
+            }
+        }
+        return new GridHudDef(showWave, showEnemies, showCore, showLives, showScore);
+    }
+
+    private static Dictionary<string, GridEventFeedbackDef> ReadGridEventFeedbackMap(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("[BIR_JSON] 'presentation.events' must be an object.");
+        var map = new Dictionary<string, GridEventFeedbackDef>(StringComparer.Ordinal);
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            string evKey = reader.GetString()!;
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] presentation.events.{evKey} must be an object.");
+            string? vfx = null, audio = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of event feedback.");
+                switch (k)
+                {
+                    case "vfxAsset": vfx = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"presentation.events.{evKey}.vfxAsset"); break;
+                    case "audioAsset": audio = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"presentation.events.{evKey}.audioAsset"); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown presentation.events.{evKey} field '{k}'.");
+                }
+            }
+            map[evKey] = new GridEventFeedbackDef(vfx, audio);
+        }
+        return map;
+    }
+
+    private static List<BehaviorRuleAssertionDef> ReadRuleAssertions(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) throw new InvalidDataException("[BIR_JSON] 'ruleAssertions' must be an array.");
+        var list = new List<BehaviorRuleAssertionDef>();
+        int idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException($"[BIR_JSON] ruleAssertions[{idx}] must be an object.");
+            string? name = null, when = null, metric = null, op = null, eventKind = null;
+            long? expected = null;
+            ulong? atTick = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string k = reader.GetString()!;
+                if (!reader.Read()) throw new InvalidDataException("[BIR_JSON] Unexpected end of ruleAssertion.");
+                switch (k)
+                {
+                    case "name": name = ReadRequiredString(ref reader, $"ruleAssertions[{idx}].name"); break;
+                    case "when": when = ReadRequiredString(ref reader, $"ruleAssertions[{idx}].when"); break;
+                    case "metric": metric = ReadRequiredString(ref reader, $"ruleAssertions[{idx}].metric"); break;
+                    case "op": op = ReadRequiredString(ref reader, $"ruleAssertions[{idx}].op"); break;
+                    case "expected": expected = ReadSafeInt64(ref reader, $"ruleAssertions[{idx}].expected"); break;
+                    case "atTick": atTick = reader.TokenType == JsonTokenType.Null ? null : ReadUlongRange(ref reader, $"ruleAssertions[{idx}].atTick", 1UL, MaxValidTick); break;
+                    case "eventKind": eventKind = reader.TokenType == JsonTokenType.Null ? null : ReadRequiredString(ref reader, $"ruleAssertions[{idx}].eventKind"); break;
+                    default: throw new InvalidDataException($"[BIR_UNKNOWN] Unknown ruleAssertions[{idx}] field '{k}'.");
+                }
+            }
+            if (name is null || when is null || metric is null || op is null || !expected.HasValue)
+                throw new InvalidDataException($"[BIR_MISSING] ruleAssertions[{idx}] requires name, when, metric, op, expected.");
+            list.Add(new BehaviorRuleAssertionDef(name, when, metric, op, expected.Value, atTick, eventKind));
+            idx++;
+        }
+        return list;
+    }
+
+    private static string SerializeGridAction(BehaviorIrDocument doc)
+    {
+        GridActionConfig ga = doc.GridAction!;
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+        {
+            w.WriteStartObject();
+            w.WriteString("schema", BehaviorIrDocument.SchemaIdV3);
+            w.WriteNumber("version", 3);
+            w.WriteString("mode", "gridAction");
+            w.WriteNumber("tickRateHz", doc.TickRateHz);
+            w.WriteNumber("maxTicks", doc.TotalTicks);
+            w.WriteNumber("checkpointIntervalTicks", doc.CheckpointIntervalTicks);
+            if (doc.Rng is not null)
+            {
+                w.WriteStartObject("rng");
+                w.WriteString("algorithm", doc.Rng.Algorithm);
+                w.WriteNumber("seed", doc.Rng.Seed);
+                w.WriteEndObject();
+            }
+            w.WriteStartObject("grid");
+            w.WriteNumber("cols", ga.Grid.Cols);
+            w.WriteNumber("rows", ga.Grid.Rows);
+            w.WriteNumber("unitsPerCell", ga.Grid.UnitsPerCell);
+            w.WriteNumber("cellSize", ga.Grid.CellSize);
+            w.WriteStartArray("originWorld");
+            foreach (double v in ga.Grid.OriginWorld) w.WriteNumberValue(v);
+            w.WriteEndArray();
+            w.WriteStartArray("hardRects");
+            foreach (GridRectDef r in ga.Grid.HardRects)
+            {
+                w.WriteStartObject();
+                w.WriteNumber("x", r.X); w.WriteNumber("y", r.Y); w.WriteNumber("w", r.W); w.WriteNumber("h", r.H);
+                if (r.MeshKey is not null) w.WriteString("meshKey", r.MeshKey);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteStartArray("destructibleWalls");
+            foreach (GridDestructibleWallDef dw in ga.Grid.DestructibleWalls)
+            {
+                w.WriteStartObject();
+                if (dw.Id is not null) w.WriteString("id", dw.Id);
+                w.WriteNumber("x", dw.X); w.WriteNumber("y", dw.Y); w.WriteNumber("hp", dw.Hp);
+                if (dw.EntityGuid is not null) w.WriteString("entityGuid", dw.EntityGuid);
+                if (dw.MeshKey is not null) w.WriteString("meshKey", dw.MeshKey);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteStartArray("lowBarriers");
+            foreach (GridCellDef lb in ga.Grid.LowBarriers)
+            {
+                w.WriteStartObject();
+                w.WriteNumber("x", lb.X); w.WriteNumber("y", lb.Y);
+                if (lb.MeshKey is not null) w.WriteString("meshKey", lb.MeshKey);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteStartObject("core");
+            w.WriteNumber("x", ga.Grid.Core.X); w.WriteNumber("y", ga.Grid.Core.Y);
+            w.WriteNumber("hp", ga.Grid.Core.Hp); w.WriteNumber("halfExtentUnits", ga.Grid.Core.HalfExtentUnits);
+            if (ga.Grid.Core.EntityGuid is not null) w.WriteString("entityGuid", ga.Grid.Core.EntityGuid);
+            if (ga.Grid.Core.BeaconEntityGuid is not null) w.WriteString("beaconEntityGuid", ga.Grid.Core.BeaconEntityGuid);
+            w.WriteEndObject();
+            w.WriteStartObject("playerSpawn");
+            w.WriteNumber("x", ga.Grid.PlayerSpawn.X); w.WriteNumber("y", ga.Grid.PlayerSpawn.Y);
+            w.WriteString("facing", FormatGridDir(ga.Grid.PlayerSpawn.Facing));
+            w.WriteEndObject();
+            w.WriteStartArray("entries");
+            foreach (GridEntryDef e in ga.Grid.Entries)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", e.Id); w.WriteNumber("x", e.X); w.WriteNumber("y", e.Y);
+                w.WriteString("facing", FormatGridDir(e.Facing));
+                if (e.WarningEntityGuid is not null) w.WriteString("warningEntityGuid", e.WarningEntityGuid);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteEndObject();
+
+            w.WriteStartObject("player");
+            w.WriteNumber("speedUnitsPerTick", ga.Player.SpeedUnitsPerTick);
+            w.WriteNumber("halfExtentUnits", ga.Player.HalfExtentUnits);
+            w.WriteNumber("fireCooldownTicks", ga.Player.FireCooldownTicks);
+            w.WriteNumber("turnBufferTicks", ga.Player.TurnBufferTicks);
+            w.WriteNumber("centerSnapUnits", ga.Player.CenterSnapUnits);
+            w.WriteStartArray("dirTieOrder");
+            foreach (GridDir d in ga.Player.DirTieOrder) w.WriteStringValue(FormatGridDir(d));
+            w.WriteEndArray();
+            w.WriteNumber("reserveLives", ga.Player.ReserveLives);
+            w.WriteNumber("respawnDelayTicks", ga.Player.RespawnDelayTicks);
+            w.WriteNumber("respawnInvulnTicks", ga.Player.RespawnInvulnTicks);
+            w.WriteNumber("maxActiveProjectiles", ga.Player.MaxActiveProjectiles);
+            w.WriteNumber("recoilTicks", ga.Player.RecoilTicks);
+            w.WriteString("presentationKey", ga.Player.PresentationKey);
+            w.WriteEndObject();
+
+            w.WriteStartObject("projectiles");
+            w.WriteNumber("maxPool", ga.Projectiles.MaxPool);
+            void WriteProj(string key, GridProjectileFactionDef pf)
+            {
+                w.WriteStartObject(key);
+                w.WriteNumber("speedUnitsPerTick", pf.SpeedUnitsPerTick);
+                w.WriteNumber("maxRangeUnits", pf.MaxRangeUnits);
+                w.WriteNumber("damage", pf.Damage);
+                w.WriteBoolean("canBreakWalls", pf.CanBreakWalls);
+                w.WriteString("presentationKey", pf.PresentationKey);
+                w.WriteEndObject();
+            }
+            WriteProj("player", ga.Projectiles.Player);
+            WriteProj("enemy", ga.Projectiles.Enemy);
+            w.WriteEndObject();
+
+            w.WriteStartObject("enemyTypes");
+            foreach (var kv in ga.EnemyTypes.OrderBy(static x => x.Key, StringComparer.Ordinal))
+            {
+                GridEnemyTypeDef et = kv.Value;
+                w.WriteStartObject(kv.Key);
+                w.WriteNumber("hp", et.Hp); w.WriteNumber("speedUnitsPerTick", et.SpeedUnitsPerTick);
+                w.WriteNumber("halfExtentUnits", et.HalfExtentUnits); w.WriteNumber("aimTicks", et.AimTicks);
+                w.WriteNumber("shootCooldownTicks", et.ShootCooldownTicks); w.WriteNumber("maxRangeCells", et.MaxRangeCells);
+                w.WriteNumber("damage", et.Damage); w.WriteNumber("reward", et.Reward);
+                w.WriteNumber("rerouteWaitTicks", et.RerouteWaitTicks); w.WriteString("presentationKey", et.PresentationKey);
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+
+            w.WriteStartObject("waveDirector");
+            w.WriteStartArray("waves");
+            foreach (GridWaveDef wv in ga.WaveDirector.Waves)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", wv.Id);
+                w.WriteNumber("warningTicks", wv.WarningTicks);
+                w.WriteNumber("gapTicks", wv.GapTicks);
+                w.WriteNumber("interWaveTicks", wv.InterWaveTicks);
+                if (wv.FirstEnemyHoldTicks > 0) w.WriteNumber("firstEnemyHoldTicks", wv.FirstEnemyHoldTicks);
+                w.WriteStartArray("spawns");
+                foreach (GridWaveSpawnGroupDef sp in wv.Spawns)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("entryId", sp.EntryId); w.WriteString("enemyType", sp.EnemyType); w.WriteNumber("count", sp.Count);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteEndObject();
+
+            w.WriteStartObject("lifecycle");
+            w.WriteString("restartPolicy", ga.Lifecycle.RestartPolicy);
+            w.WriteBoolean("allowDebugRestart", ga.Lifecycle.AllowDebugRestart);
+            w.WriteEndObject();
+
+            if (ga.TouchStick is not null)
+            {
+                w.WriteStartObject("touchStick");
+                w.WriteNumber("centerX", ga.TouchStick.CenterX); w.WriteNumber("centerY", ga.TouchStick.CenterY);
+                w.WriteNumber("radius", ga.TouchStick.Radius); w.WriteNumber("deadZone", ga.TouchStick.DeadZone);
+                w.WriteEndObject();
+            }
+
+            w.WriteStartObject("policies");
+            foreach (var kv in doc.Policies.OrderBy(static x => x.Key, StringComparer.Ordinal))
+            {
+                w.WriteStartObject(kv.Key);
+                w.WriteString("mode", kv.Value.Mode);
+                if (kv.Value.InputStream is not null) w.WriteString("inputStream", kv.Value.InputStream);
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+
+            if (doc.Presentation is not null || ga.Hud is not null || ga.EventFeedback is not null)
+            {
+                w.WriteStartObject("presentation");
+                if (doc.Presentation is not null)
+                {
+                    w.WriteStartObject("actorMeshes");
+                    foreach (var kv in doc.Presentation.ActorMeshes.OrderBy(static x => x.Key, StringComparer.Ordinal))
+                        w.WriteString(kv.Key, kv.Value);
+                    w.WriteEndObject();
+                }
+                if (ga.Hud is not null)
+                {
+                    w.WriteStartObject("hud");
+                    w.WriteBoolean("showWave", ga.Hud.ShowWave); w.WriteBoolean("showEnemies", ga.Hud.ShowEnemies);
+                    w.WriteBoolean("showCoreHp", ga.Hud.ShowCoreHp); w.WriteBoolean("showLives", ga.Hud.ShowLives);
+                    w.WriteBoolean("showScore", ga.Hud.ShowScore);
+                    w.WriteEndObject();
+                }
+                if (ga.EventFeedback is not null)
+                {
+                    w.WriteStartObject("events");
+                    foreach (var kv in ga.EventFeedback.OrderBy(static x => x.Key, StringComparer.Ordinal))
+                    {
+                        w.WriteStartObject(kv.Key);
+                        if (kv.Value.VfxAsset is not null) w.WriteString("vfxAsset", kv.Value.VfxAsset);
+                        if (kv.Value.AudioAsset is not null) w.WriteString("audioAsset", kv.Value.AudioAsset);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndObject();
+                }
+                w.WriteEndObject();
+            }
+
+            if (doc.InputBindings is not null)
+            {
+                w.WriteStartArray("inputBindings");
+                foreach (BehaviorInputBinding ib in doc.InputBindings)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("actionId", ib.ActionId);
+                    if (ib.Kind is not null) w.WriteString("kind", ib.Kind);
+                    w.WriteStartArray("keyHints");
+                    foreach (string kh in ib.KeyHints) w.WriteStringValue(kh);
+                    w.WriteEndArray();
+                    if (ib.TouchZone is not null) w.WriteString("touchZone", ib.TouchZone);
+                    if (ib.PointerButton is not null) w.WriteString("pointerButton", ib.PointerButton);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            }
+
+            if (ga.RuleAssertions is not null)
+            {
+                w.WriteStartArray("ruleAssertions");
+                foreach (BehaviorRuleAssertionDef ra in ga.RuleAssertions)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("name", ra.Name); w.WriteString("when", ra.When);
+                    w.WriteString("metric", ra.Metric); w.WriteString("op", ra.Op); w.WriteNumber("expected", ra.Expected);
+                    if (ra.AtTick.HasValue) w.WriteNumber("atTick", ra.AtTick.Value);
+                    if (ra.EventKind is not null) w.WriteString("eventKind", ra.EventKind);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            }
+
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(ms.ToArray()).Replace("\r\n", "\n") + "\n";
     }
 
     private static double ReadPositiveFiniteDouble(ref Utf8JsonReader reader, string field)
