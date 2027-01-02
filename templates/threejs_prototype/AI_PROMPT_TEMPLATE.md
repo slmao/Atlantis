@@ -1,5 +1,7 @@
 # AI Prototype Authoring Prompt Template (`atlantis.behavior_ir/2`)
 
+> For AI coding agents running inside the Atlantis repository, prefer the full workflow skill at [`.agents/skills/atlantis-threejs-prototype/SKILL.md`](../../.agents/skills/atlantis-threejs-prototype/SKILL.md) (adds pre-coding Path B/A triage, `O1–O5` optimization, native publishing, and error-code remediation). This file remains standalone-copyable for external LLM sessions.
+
 ## Allowed APIs
 - `definePrototype({ name, tickRateHz, totalTicks, activeCameraNode, entrySceneGuid })` from `./sdk/define_prototype.js`.
 - `.bind(nodeName, object3D, { entityGuid, role })` (`role`: `"protected" | "writable" | "marker" | "camera" | "light"`).
