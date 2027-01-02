@@ -119,15 +119,25 @@ struct CornellScene {
 
 [[nodiscard]] CornellScene makeCanonicalCornellScene(double thinPartitionThickness = 0.0);
 
-// Pulls primary bounce origins back inside the unclipped primary segment (primaryTMin, primaryT) to prevent seam leaks (Spec 0381/0383).
+// Spec 0381/0383/0391 (P2-2): Bound total bounce-origin displacement <= 0.25 * openDist and restrict
+// cosine-weighted seam pullback strictly to geometric boundaries/creases (never flat interior hits).
 [[nodiscard]] inline Vec3 offsetPrimaryBounceOrigin(Vec3 point, Vec3 geomNormal, Vec3 incomingRayDir,
-                                                    double primaryT, double primaryTMin = 0.0) noexcept {
+                                                    double primaryT, double primaryTMin = 0.0,
+                                                    bool nearSeam = false) noexcept {
   const double maxCoord = std::max({1.0, std::abs(point.x), std::abs(point.y), std::abs(point.z)});
   const double epsN = 1e-6 + 64.0 * std::numeric_limits<double>::epsilon() * maxCoord;
   const double openDist = std::max(primaryT - std::max(primaryTMin, 0.0), 0.0);
   const double cosInc = std::clamp(-incomingRayDir.dot(geomNormal), 0.0, 1.0);
-  const double back = std::min(1e-4 * cosInc, 0.25 * openDist);
-  return point + geomNormal * epsN - incomingRayDir * back;
+  const double back = nearSeam ? std::min(1e-4 * cosInc, 0.25 * openDist) : 0.0;
+  Vec3 delta = geomNormal * epsN - incomingRayDir * back;
+  if (openDist > 0.0) {
+    const double maxDisp = 0.25 * openDist;
+    const double dLen = delta.length();
+    if (dLen > maxDisp) {
+      delta = delta * (maxDisp / dLen);
+    }
+  }
+  return point + delta;
 }
 
 }  // namespace atlantis::diffuse_gi_oracle

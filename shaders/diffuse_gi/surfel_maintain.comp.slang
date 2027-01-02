@@ -57,15 +57,9 @@ float4 computeMaintainSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 g
     return float4(anchorPos + geoN * chosen, conf);
 }
 
-groupshared uint gRotateTaken;
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void computeMain(uint3 tid : SV_DispatchThreadID, uint3 localId : SV_GroupThreadID) {
-    // Spec 0386 R1 / ADR 0413: workgroup-uniform quota init before any early return prevents partial-group starvation.
-    if (localId.x == 0u) gRotateTaken = 0u;
-    GroupMemoryBarrierWithGroupSync();
-
+void computeMain(uint3 tid : SV_DispatchThreadID) {
     SurfelParams sp = surfelParamsBuf[0];
     uint rawIdx = tid.x;
     uint maxSurfels = min(sp.poolAndBudget.x, kSurfelMaxCount);
@@ -90,6 +84,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 localId : SV_GroupThread
             surfelMeta[kMetaFreeSnapshot] = maxSurfels;
             surfelMeta[kMetaLastNearRev] = nearRev;
             surfelMeta[kMetaLastSceneGen] = sceneGenLow8;
+            surfelMeta[kMetaRotateCursor] = 0u;
         }
         return;
     }
@@ -396,9 +391,6 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 localId : SV_GroupThread
         uint samples = decodeSurfelSampleAge(state);
         uint ageSinceLit = (frameIdx >= s.geomAndState.w) ? (frameIdx - s.geomAndState.w) : 0u;
 
-        uint activeEst = (maxSurfels > freeSnap) ? (maxSurfels - freeSnap) : 0u;
-        uint activeGroupsEst = max((activeEst + 63u) >> 6u, 1u);
-        uint groupQuota = max((rotateBudget + activeGroupsEst - 1u) / activeGroupsEst, 1u);
         bool tightRotate = (rotateBudget < 128u);
 
         bool isUrgent = (!hasValidIrr) || needsUpdate || queueUrgent;
@@ -423,17 +415,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 localId : SV_GroupThread
             uint stableKey = surfelStableKey(s.posAndRadius.xyz, s.geomAndState.x);
             bool modEligible = (((stableKey + frameIdx) & rotateMask) == 0u) &&
                                (!tightRotate || ageSinceLit >= rotateAge);
+            // Spec 0391 / ADR 0416: mark eligible rotation candidates in 1024-uint bitmap for deterministic cursor selection.
             if (!queued && rotateBudget > 0u &&
                 (isUrgent || isWarmOrSticky || modEligible || ageSinceLit >= rotateAge)) {
-                uint localSlot;
-                InterlockedAdd(gRotateTaken, 1u, localSlot);
-                if (localSlot < groupQuota) {
-                    uint rSlot;
-                    InterlockedAdd(surfelMeta[kMetaUpdateRotateCount], 1u, rSlot);
-                    if (rSlot < rotateBudget) {
-                        surfelMeta[kMetaUpdateQueueBase + priorityBudget + rSlot] = id;
-                    }
-                }
+                uint dummyBits;
+                InterlockedOr(surfelMeta[kMetaRotateBitmapBase + (id >> 5u)], 1u << (id & 31u), dummyBits);
             }
         }
     } else {

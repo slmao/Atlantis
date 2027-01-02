@@ -261,8 +261,19 @@ atlantis_add_slang_compute_shader(
   COMPUTE_BINDINGS "0:sampler,1:rw_ssbo"
   COMPUTE_PUSH_BYTES 8
 )
+atlantis_add_slang_compute_shader(
+  NAME roma_trace_test SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/roma_trace_test.comp.slang
+  COMPUTE_ENTRY computeMain
+  OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/compute_fixture
+  COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
+  COMPUTE_PUSH_BYTES 16
+  SOURCE_DEPENDENCY
+    ${CMAKE_SOURCE_DIR}/shaders/diffuse_gi/roma_common.slang
+    ${CMAKE_SOURCE_DIR}/shaders/diffuse_gi/surfel_common.slang
+    ${CMAKE_SOURCE_DIR}/shaders/diffuse_gi/roma_trace.slang
+)
 add_dependencies(atlantis_vulkan_backend_gpu_tests compute_frag_ssbo_read_shaders compute_sample_images_shaders
-  hdr_linear_readback_shaders diffuse_gi_roma_rotate_shaders diffuse_gi_light_surfaces_shaders
+  hdr_linear_readback_shaders roma_trace_test_shaders diffuse_gi_roma_rotate_shaders diffuse_gi_light_surfaces_shaders
   diffuse_gi_world_probe_update_shaders diffuse_gi_world_probe_update_scene_shaders
   diffuse_gi_screen_probe_update_shaders diffuse_gi_screen_probe_update_scene_shaders
   diffuse_gi_screen_probe_filter_shaders

@@ -49,8 +49,11 @@ static const uint kMetaUpdatePriorityCount = 9u;
 static const uint kMetaUpdateRotateCount = 10u;
 static const uint kMetaTotalTileEntries = 11u;
 static const uint kMetaTileOverflowCount = 12u;
+static const uint kMetaRotateCursor = 13u;  // Spec 0391 / ADR 0416: persistent cyclic rotation cursor.
 static const uint kMetaFreeStackBase = 16u;
 static const uint kMetaUpdateQueueBase = 16u + kSurfelMaxCount;
+static const uint kMetaRotateBitmapUints = kSurfelMaxCount / 32u;  // 1024 uints (32768 bits)
+static const uint kMetaRotateBitmapBase = kMetaUpdateQueueBase + (kSurfelMaxUpdates - kMetaRotateBitmapUints);
 
 // SurfelGpu::geomAndState.y flag bits:
 // [0..4]=flags (bit4=keepProbing), [5..7]=sticky, [8..14]=raw sample/phase (0..63 immature, 64..67 mature phase 0..3),
@@ -251,13 +254,22 @@ uint updateSurfelSafeOriginConf(uint packed, float safeOriginConf) {
     return (packed & 0x00FFFFFFu) | (sc << 24u);
 }
 
-// Spec 0385 R7 / ADR 0412: deterministic spatial+normal key decoupling surfel RNG and rotation from atomic slot IDs.
+uint surfelStableKeyMix(uint h, uint v) {
+    h ^= v + 0x9E3779B9u + (h << 6u) + (h >> 2u);
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    h *= 0x846CA68Bu;
+    return h ^ (h >> 16u);
+}
+
+// Spec 0391 / ADR 0416 D3: sequential multiply-xorshift spatial+normal key (zero slot-ID dependence, no XOR symmetry).
 uint surfelStableKey(float3 pos, uint packedNormal) {
     int3 q = int3(round(pos * 100.0));  // 1 cm quantized world grid
-    uint h = (asuint(q.x) * 73856093u) ^ (asuint(q.y) * 19349663u) ^ (asuint(q.z) * 83492791u) ^
-             (packedNormal * 2654435761u);
-    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
-    return (h >> 22u) ^ h;
+    uint h = surfelStableKeyMix(0xA511E9B3u, asuint(q.x));
+    h = surfelStableKeyMix(h, asuint(q.y));
+    h = surfelStableKeyMix(h, asuint(q.z));
+    return surfelStableKeyMix(h, packedNormal);
 }
 
 float3 unpackSurfelBentNormal(uint packed) {

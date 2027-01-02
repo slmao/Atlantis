@@ -2737,7 +2737,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                        "Deferred SSGI and ProbeWorld GI are mutually exclusive");
     const auto& pw = *activeProbeWorldGi;
     if (pw.readOnlyDebugFreeze) {
-      // Spec 0385 R7 / ADR 0412: expose converged probe & surfel buffers read-only without running compute update passes.
+      // Spec 0385 R7 / Spec 0391 D4 / ADR 0416: converged Deferred ProbeWorld/ProbeSurfel read-only debug replay only.
+      ATLANTIS_CHECK_MSG(deferredResolvePass.has_value(),
+                         "readOnlyDebugFreeze requires Deferred resolve pass");
+      ATLANTIS_CHECK_MSG(pw.screenProbeUpdatePipeline == nullptr && pw.currScreenProbeBuffer == nullptr,
+                         "readOnlyDebugFreeze does not support ProbeHybrid screen-probe buffers");
       const auto currProbeRes = builder.declareResource("probe_world_slots_curr");
       pwCurrProbeRes = currProbeRes;
       const auto& sf = pw.surfel;
@@ -3154,6 +3158,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           cmd.dispatch(groups, 1U, 1U);
         };
         dispatchStage(0U, prefixBlocks);
+        cmd.transitionResource(*s.metaBuffer, rhi::ResourceState::ComputeShaderWrite,
+                               rhi::ResourceState::ComputeShaderWrite);
         cmd.transitionResource(*s.tileScratchBuffer, rhi::ResourceState::ComputeShaderWrite,
                                rhi::ResourceState::ComputeShaderWrite);
         dispatchStage(1U, 1U);

@@ -994,6 +994,9 @@ struct ProbeWorldGiResources {
             screenProbeBuffers[0] && screenProbeBuffers[1] && filteredScreenProbeBuffer);
   }
 
+  // Spec 0391 / ADR 0416 D4 (P2-1): readOnlyDebugFreeze is scoped strictly to converged Deferred ProbeWorld/ProbeSurfel.
+  [[nodiscard]] bool canEnterReadOnlyDebugFreeze() const noexcept;
+
   void retire() { *this = {}; }
 
   [[nodiscard]] std::uint32_t farFieldSlotOffset() const noexcept {
@@ -1070,6 +1073,32 @@ struct ProbeWorldGiResources {
 
   [[nodiscard]] DeferredProbeWorldGiInput makeFrameInput(
       WorldProbeDebugMode debugMode = WorldProbeDebugMode::Final) noexcept;
+
+  // Spec 0391 / ADR 0416 D4 (P2-1): RAII scope guard for converged Deferred ProbeWorld/ProbeSurfel frozen debug reads.
+  class ScopedReadOnlyDebugFreeze {
+   public:
+    explicit ScopedReadOnlyDebugFreeze(ProbeWorldGiResources& resources) noexcept : resources_(&resources) {
+      if (resources_->canEnterReadOnlyDebugFreeze()) {
+        prev_ = resources_->readOnlyDebugFreeze;
+        resources_->readOnlyDebugFreeze = true;
+        active_ = true;
+      }
+    }
+    ScopedReadOnlyDebugFreeze(const ScopedReadOnlyDebugFreeze&) = delete;
+    ScopedReadOnlyDebugFreeze& operator=(const ScopedReadOnlyDebugFreeze&) = delete;
+    ~ScopedReadOnlyDebugFreeze() noexcept {
+      if (active_ && resources_ != nullptr) {
+        resources_->readOnlyDebugFreeze = prev_;
+      }
+    }
+    [[nodiscard]] bool active() const noexcept { return active_; }
+    explicit operator bool() const noexcept { return active_; }
+
+   private:
+    ProbeWorldGiResources* resources_ = nullptr;
+    bool prev_ = false;
+    bool active_ = false;
+  };
 
   void advanceFrame() noexcept;
 };

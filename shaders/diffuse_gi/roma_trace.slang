@@ -66,7 +66,13 @@ RomaTraceHit traceRomaAxis(StructuredBuffer<uint> romaWords, RomaAxisGpu axis, u
     return res;
 }
 
-// Spec 0265/0280/0385 R1/R3: 3D Amanatides-Woo BOM-DDA with exact origin cell test, tMaxLimit early-out, and seam check.
+// Spec 0265/0280/0385/0391 / ADR 0416: Slab-clipped 3D Amanatides-Woo BOM-DDA with parallel-axis handling,
+// exact tEnter entry, simultaneous tie-crossing, positive-interval tMaxLimit check, and interior-only originOccupied.
+bool bomVoxelBitOccupied(StructuredBuffer<uint> bomWords, int3 v, uint n, uint wpc) {
+    uint base = (uint(v.x) + n * uint(v.y)) * wpc;
+    return (((bomWords[base + (uint(v.z) >> 5u)] >> (uint(v.z) & 31u)) & 1u) != 0u);
+}
+
 RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
                                 uint n, uint wpc, float3 origin, float3 dir, uint maxSteps,
                                 float tMaxLimit = 1e30) {
@@ -77,17 +83,54 @@ RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, 
     res.cell = int3(0, 0, 0);
     res.originOccupied = false;
 
+    if (n == 0u || wpc == 0u || !all(isfinite(center)) || !all(isfinite(halfExtents)) ||
+        any(halfExtents <= float3(0.0)) || !all(isfinite(origin)) || !all(isfinite(dir)) || !isfinite(tMaxLimit)) {
+        res.status = kTraceOutside;
+        return res;
+    }
+    float dirLen2 = dot(dir, dir);
+    if (!isfinite(dirLen2) || dirLen2 <= 1e-24) {
+        res.status = kTraceOutside;
+        return res;
+    }
+    float3 d = dir * rsqrt(dirLen2);
     float3 bMin = center - halfExtents;
     float3 bMax = center + halfExtents;
-    float3 invDir = float3(abs(dir.x) > 1e-7 ? 1.0 / dir.x : 1e20,
-                           abs(dir.y) > 1e-7 ? 1.0 / dir.y : 1e20,
-                           abs(dir.z) > 1e-7 ? 1.0 / dir.z : 1e20);
-    float3 t0 = (bMin - origin) * invDir;
-    float3 t1 = (bMax - origin) * invDir;
-    float3 tSmall = min(t0, t1);
-    float3 tBig = max(t0, t1);
-    float tEnter = max(0.0, max(tSmall.x, max(tSmall.y, tSmall.z)));
-    float tExit = min(tBig.x, min(tBig.y, tBig.z));
+
+    static const float kParEps = 1e-12;
+    float tEnter = 0.0;
+    float tExit = 1e30;
+    bool parX = abs(d.x) <= kParEps;
+    bool parY = abs(d.y) <= kParEps;
+    bool parZ = abs(d.z) <= kParEps;
+    if ((parX && (origin.x <= bMin.x || origin.x >= bMax.x)) ||
+        (parY && (origin.y <= bMin.y || origin.y >= bMax.y)) ||
+        (parZ && (origin.z <= bMin.z || origin.z >= bMax.z))) {
+        res.status = kTraceOutside;
+        return res;
+    }
+
+    float3 invDir = float3(parX ? 0.0 : (1.0 / d.x),
+                           parY ? 0.0 : (1.0 / d.y),
+                           parZ ? 0.0 : (1.0 / d.z));
+    if (!parX) {
+        float tx0 = (bMin.x - origin.x) * invDir.x;
+        float tx1 = (bMax.x - origin.x) * invDir.x;
+        tEnter = max(tEnter, min(tx0, tx1));
+        tExit = min(tExit, max(tx0, tx1));
+    }
+    if (!parY) {
+        float ty0 = (bMin.y - origin.y) * invDir.y;
+        float ty1 = (bMax.y - origin.y) * invDir.y;
+        tEnter = max(tEnter, min(ty0, ty1));
+        tExit = min(tExit, max(ty0, ty1));
+    }
+    if (!parZ) {
+        float tz0 = (bMin.z - origin.z) * invDir.z;
+        float tz1 = (bMax.z - origin.z) * invDir.z;
+        tEnter = max(tEnter, min(tz0, tz1));
+        tExit = min(tExit, max(tz0, tz1));
+    }
     if (tExit <= tEnter) {
         res.status = kTraceOutside;
         return res;
@@ -98,50 +141,99 @@ RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, 
     }
 
     float3 h = (2.0 * halfExtents) / float(n);
-    // Exact un-shifted origin when inside the volume prevents skipping 1..99um empty gaps before adjacent walls.
-    float3 pStart = (tEnter > 0.0) ? (origin + dir * (tEnter + 1e-4)) : origin;
-    int3 v = clamp(int3(floor((pStart - bMin) / h)), int3(0), int3(int(n) - 1));
-    int3 stepDir = int3(dir.x >= 0.0 ? 1 : -1, dir.y >= 0.0 ? 1 : -1, dir.z >= 0.0 ? 1 : -1);
-    float3 nextBound = bMin + float3(v + int3(stepDir.x > 0 ? 1 : 0, stepDir.y > 0 ? 1 : 0, stepDir.z > 0 ? 1 : 0)) * h;
-    float3 tMax = float3(abs(dir.x) > 1e-7 ? (nextBound.x - origin.x) * invDir.x : 1e30,
-                         abs(dir.y) > 1e-7 ? (nextBound.y - origin.y) * invDir.y : 1e30,
-                         abs(dir.z) > 1e-7 ? (nextBound.z - origin.z) * invDir.z : 1e30);
-    float3 tDelta = abs(h * invDir);
-    float tCurr = tEnter;
+    float3 pEnter = (tEnter > 0.0) ? (origin + d * tEnter) : origin;
+    float3 u = (pEnter - bMin) / h;
+    int3 v = clamp(int3(floor(u)), int3(0), int3(int(n) - 1));
+    int3 stepDir = int3(parX ? 0 : (d.x > 0.0 ? 1 : -1),
+                        parY ? 0 : (d.y > 0.0 ? 1 : -1),
+                        parZ ? 0 : (d.z > 0.0 ? 1 : -1));
+    int3 boundOff = int3(stepDir.x > 0 ? 1 : 0, stepDir.y > 0 ? 1 : 0, stepDir.z > 0 ? 1 : 0);
+    float3 nextBound = bMin + float3(v + boundOff) * h;
+    float3 tMax = float3(parX ? 1e30 : ((nextBound.x - origin.x) * invDir.x),
+                         parY ? 1e30 : ((nextBound.y - origin.y) * invDir.y),
+                         parZ ? 1e30 : ((nextBound.z - origin.z) * invDir.z));
 
-    for (uint s = 0u; s < maxSteps; ++s) {
-        uint base = (uint(v.x) + n * uint(v.y)) * wpc;
-        if (((bomWords[base + (uint(v.z) >> 5u)] >> (uint(v.z) & 31u)) & 1u) != 0u) {
-            res.status = kTraceHit;
-            res.tWorld = max(0.0, tCurr);
-            res.cell = v;
-            res.originOccupied = (s == 0u && tEnter == 0.0);
-            return res;
+    bool onBoundary = (tEnter > 0.0);
+    float entryEps = (tEnter > 0.0) ? (4e-7 * max(1.0, abs(tEnter))) : 0.0;
+    // Align exact face-boundary entries (and 1-ULP rounding at slab entry) with the voxel the ray actually enters.
+    if (stepDir.x != 0 && tMax.x <= tEnter + entryEps) {
+        onBoundary = true;
+        v.x += stepDir.x;
+        if (v.x < 0 || v.x >= int(n)) return res;
+        tMax.x = (bMin.x + float(v.x + boundOff.x) * h.x - origin.x) * invDir.x;
+    }
+    if (stepDir.y != 0 && tMax.y <= tEnter + entryEps) {
+        onBoundary = true;
+        v.y += stepDir.y;
+        if (v.y < 0 || v.y >= int(n)) return res;
+        tMax.y = (bMin.y + float(v.y + boundOff.y) * h.y - origin.y) * invDir.y;
+    }
+    if (stepDir.z != 0 && tMax.z <= tEnter + entryEps) {
+        onBoundary = true;
+        v.z += stepDir.z;
+        if (v.z < 0 || v.z >= int(n)) return res;
+        tMax.z = (bMin.z + float(v.z + boundOff.z) * h.z - origin.z) * invDir.z;
+    }
+    if (!onBoundary) {
+        // An origin lying strictly on a voxel face entering an occupied cell reports tWorld=0 with originOccupied=false.
+        float3 cellMin = bMin + float3(v) * h;
+        float3 cellMax = cellMin + h;
+        float3 faceEps = float3(1.2e-7) * max(float3(1.0), abs(origin));
+        if (any(abs(origin - cellMin) <= faceEps) || any(abs(origin - cellMax) <= faceEps)) {
+            onBoundary = true;
         }
-        if (tMax.x < tMax.y && tMax.x < tMax.z) {
-            tCurr = tMax.x;
-            tMax.x += tDelta.x;
+    }
+
+    float tCurr = tEnter;
+    for (uint s = 0u; s < maxSteps; ++s) {
+        float tNext = min(tMax.x, min(tMax.y, tMax.z));
+        if (max(tCurr, tEnter) < min(tNext, tStop)) {
+            if (bomVoxelBitOccupied(bomWords, v, n, wpc)) {
+                res.status = kTraceHit;
+                res.tWorld = max(0.0, tCurr);
+                res.cell = v;
+                res.originOccupied = (s == 0u && tEnter == 0.0 && !onBoundary);
+                return res;
+            }
+        }
+        // Advance all axes tied within FP32 ULP tolerance so diagonal corner grazes never false-hit adjacent cells.
+        float tieEps = 4e-7 * max(1.0, abs(tNext));
+        bool advX = !parX && (tMax.x <= tNext + tieEps);
+        bool advY = !parY && (tMax.y <= tNext + tieEps);
+        bool advZ = !parZ && (tMax.z <= tNext + tieEps);
+        if (!advX && !advY && !advZ) {
+            if (tMax.x <= tMax.y && tMax.x <= tMax.z) advX = true;
+            else if (tMax.y <= tMax.z) advY = true;
+            else advZ = true;
+        }
+        tCurr = tNext;
+        if (advX) {
             v.x += stepDir.x;
             if (v.x < 0 || v.x >= int(n)) return res;
-        } else if (tMax.y < tMax.z) {
-            tCurr = tMax.y;
-            tMax.y += tDelta.y;
+            tMax.x = (bMin.x + float(v.x + boundOff.x) * h.x - origin.x) * invDir.x;
+        }
+        if (advY) {
             v.y += stepDir.y;
             if (v.y < 0 || v.y >= int(n)) return res;
-        } else {
-            tCurr = tMax.z;
-            tMax.z += tDelta.z;
+            tMax.y = (bMin.y + float(v.y + boundOff.y) * h.y - origin.y) * invDir.y;
+        }
+        if (advZ) {
             v.z += stepDir.z;
             if (v.z < 0 || v.z >= int(n)) return res;
+            tMax.z = (bMin.z + float(v.z + boundOff.z) * h.z - origin.z) * invDir.z;
         }
-        if (tCurr > tStop) return res;
+        if (tCurr >= tStop) return res;
     }
-    // Check the exit boundary cell v once before returning kTraceMaxSteps so a solid wall on the seam never escapes.
-    uint baseCap = (uint(v.x) + n * uint(v.y)) * wpc;
-    if (((bomWords[baseCap + (uint(v.z) >> 5u)] >> (uint(v.z) & 31u)) & 1u) != 0u) {
+    // Check the exit boundary cell v once using the exact same positive-interval and tStop rule.
+    float tNextCap = min(tMax.x, min(tMax.y, tMax.z));
+    if (max(tCurr, tEnter) < min(tNextCap, tStop) && bomVoxelBitOccupied(bomWords, v, n, wpc)) {
         res.status = kTraceHit;
         res.tWorld = max(0.0, tCurr);
         res.cell = v;
+        res.originOccupied = (maxSteps == 0u && tEnter == 0.0 && !onBoundary);
+        return res;
+    }
+    if (tNextCap >= tStop) {
         return res;
     }
     res.status = kTraceMaxSteps;

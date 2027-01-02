@@ -565,9 +565,78 @@ TEST_CASE("Spec 0374 D-03: BVH slab endpoints, total-order ties, near-light occl
       const Vec3d eye = dir * -1.0;
       const TriangleHit prim = bvhGraze.closestHit(eye, dir, 0.01, 100.0);
       REQUIRE(prim.surfaceId == 1);
-      const Vec3d orig = offsetPrimaryBounceOrigin(eye + dir * prim.t, prim.geomNormal, dir, prim.t, 0.01);
+      const Vec3d orig = offsetPrimaryBounceOrigin(eye + dir * prim.t, prim.geomNormal, dir, prim.t, 0.01, false);
       CHECK(std::abs(orig.x) < 1e-5);
       CHECK_FALSE(bvhGraze.closestHit(orig, prim.geomNormal, 1e-6, 100.0).hit());
+    }
+    {
+      // Spec 0391 B61 (P2-2): 45-deg oblique flat interior hit must NOT pull back tangentially into thin occluder at z=0.01, x=-50um.
+      TriangleBvh bvhOblique;
+      const std::vector<TrianglePrimitive> tris{makeZSheet(1, 0.0, 0.0, 1.0), makeZSheet(4, -5e-5, 0.01, 2e-5)};
+      REQUIRE(bvhOblique.build(tris, err));
+      const Vec3d dir = Vec3d{1.0, 0.0, -1.0}.normalized();
+      const Vec3d eye = dir * -1.0;
+      const TriangleHit prim = bvhOblique.closestHit(eye, dir, 0.01, 100.0);
+      REQUIRE(prim.surfaceId == 1);
+      const Vec3d hitPos = eye + dir * prim.t;
+      const Vec3d orig = offsetPrimaryBounceOrigin(hitPos, prim.geomNormal, dir, prim.t, 0.01, false);
+      CHECK(std::abs(orig.x) < 1e-9);
+      CHECK_FALSE(bvhOblique.closestHit(orig, prim.geomNormal, 1e-6, 100.0).hit());
+
+      // Tight openDist = 1.2 um must bound TOTAL displacement (including epsN) <= 0.25 * openDist (0.3 um), both flat & seam.
+      for (bool seam : {false, true}) {
+        const Vec3d tightOrig = offsetPrimaryBounceOrigin({0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, -1.0},
+                                                          0.0100012, 0.01, seam);
+        const double totalDisp = tightOrig.length();
+        CHECK(totalDisp <= 0.25 * 1.2e-6 + 1e-12);
+        CHECK(totalDisp < 1.2e-6);
+      }
+    }
+    {
+      // Spec 0391 B62 (P2-2): coplanar 2-triangle quad interior diagonal stays non-seam (zero false occlusion at center).
+      TriangleSceneData flatScene{};
+      flatScene.materials.push_back(TriangleMaterial{.linearAlbedo = {0.8, 0.8, 0.8}, .doubleSided = true});
+      // Area light at z=0.8 facing +Z illuminates the -Z face of the lit wall at z=1.5 (visible from z=0).
+      flatScene.areaLights.push_back(TriangleAreaLight{.center = {0.0, 0.0, 0.8},
+                                                       .u = {1.0, 0.0, 0.0},
+                                                       .v = {0.0, 1.0, 0.0},
+                                                       .normal = {0.0, 0.0, 1.0},
+                                                       .halfU = 1.0,
+                                                       .halfV = 1.0,
+                                                       .radiance = {10.0, 10.0, 10.0}});
+      // Two coplanar triangles meeting on diagonal y = x through (0, 0, 0), plus a lit wall at z = 1.5
+      // and a micro-occluder at x = -50 um, z = 0.01 m blocking only if tangential pullback fired on the diagonal.
+      auto mkTri = [](Vec3d a, Vec3d b, Vec3d c, int sid, std::uint32_t pid) {
+        TrianglePrimitive t{};
+        t.p0 = a;
+        t.p1 = b;
+        t.p2 = c;
+        t.geomNormal = (b - a).cross(c - a).normalized();
+        t.surfaceId = sid;
+        t.primitiveId = pid;
+        t.materialIndex = 0U;
+        t.doubleSided = true;
+        return t;
+      };
+      flatScene.triangles = {
+          mkTri({-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, 1, 0U),
+          mkTri({-1, -1, 0}, {1, 1, 0}, {-1, 1, 0}, 1, 1U),
+          mkTri({-5e-5 - 1.5e-5, -0.5, 0.01}, {-5e-5 + 1.5e-5, -0.5, 0.01}, {-5e-5, 0.5, 0.01}, 2, 2U),
+          mkTri({-2, -2, 1.5}, {2, 2, 1.5}, {2, -2, 1.5}, 3, 3U),
+          mkTri({-2, -2, 1.5}, {-2, 2, 1.5}, {2, 2, 1.5}, 3, 4U),
+      };
+      TriangleBvh bvhDiag;
+      REQUIRE(bvhDiag.build(flatScene.triangles, err));
+      CornellCamera diagCam{};
+      diagCam.eye = {-1.0, 0.0, 1.0};
+      diagCam.target = {0.0, 0.0, 0.0};
+      diagCam.up = {0.0, 1.0, 0.0};
+      const auto tCam = makeTriangleCameraFromCornell(diagCam, 1, 1);
+      TriangleRenderBuffers diagBuf{};
+      REQUIRE(renderTriangleSingleBounceReference(bvhDiag, flatScene, tCam, 1, 1, 16, 42U, TriangleDirectMode::AreaMc,
+                                                  1, diagBuf, err));
+      CHECK(diagBuf.surfaceIds[0] == 1);
+      CHECK(diagBuf.giRgb[0] > 0.05f);
     }
   }
 

@@ -145,16 +145,14 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
     uint tid = localId.y * 8u + localId.x;
     uint frameIdx = sp.frameAndFlags.x;
-    // 4-phase 2x2 staggering preserves blue-noise spacing & seeded smoothness on static scenes;
-    // when dynamic rigid bodies are active, allow 2-phase checkerboard fast-fill strictly on uncovered holes (cov < 0.05).
+    // Spec 0391 / ADR 0416 D3: decouple regular 4-phase coverage (256/256 on all 4 tile parities)
+    // from dynamic 2-phase checkerboard hole-fill (cov < 0.05) so odd tile rows never starve.
     bool inQuadPhase = ((tileX & 1u) == (frameIdx & 1u)) && ((tileY & 1u) == ((frameIdx >> 1u) & 1u));
     bool hasMotionVectors = (sp.frameAndFlags.w & kSurfelFrameFlagHasMotionVectors) != 0u;
     bool hasDynamicBodies = asuint(sp.lifecycleAndCoverage.w) > 0u || hasMotionVectors;
-    if (hasDynamicBodies) {
-        if (((tileX + tileY) & 1u) != (frameIdx & 1u)) return;
-    } else if (!inQuadPhase) {
-        return;
-    }
+    bool regular = inQuadPhase;
+    bool fast = hasDynamicBodies && (((tileX + tileY) & 1u) == (frameIdx & 1u)) && !regular;
+    if (!regular && !fast) return;
 
     // Workgroup-uniform per-tile cap stops sub-pixel clutter (foliage/bottles/railings) from saturating the pool.
     uint tileIdx = tileY * sp.screenAndTiles.z + tileX;
@@ -163,8 +161,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     if (tileCount >= 16u) return;
 
     int2 extent = int2(sp.screenAndTiles.xy);
-    // Spec 0385 R4 (P1-5): decouple pixel jitter from tile phase bits so every tile visits all 256/256 pixels.
-    uint jStep = hasDynamicBodies ? (frameIdx >> 1u) : (frameIdx >> 2u);
+    uint jStep = regular ? (frameIdx >> 2u) : (((tileY & 1u) == 0u) ? (frameIdx >> 2u) : (frameIdx >> 1u));
     int2 jitter = int2(int(jStep & 1u), int((jStep >> 1u) & 1u));
     int2 px = min(int2(tileX * 16u, tileY * 16u) + int2(localId.xy) * 2 + jitter, extent - 1);
 
@@ -256,7 +253,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     }
 
                     float spawnThreshold = max(sp.tuning.w, 0.15);
-                    bool allowSpawn = inQuadPhase ? (cov < spawnThreshold) : (cov < 0.05);
+                    bool allowSpawn = regular ? (cov < spawnThreshold) : (cov < 0.05);
                     if (allowSpawn && !(nearEdge && tileCount >= 10u && cov > 0.01)) {
                         bool buriedStatic = false;
                         if (sp.projectionOffsetScale.w < 0.0 && pixDynMotion == 0u) {
