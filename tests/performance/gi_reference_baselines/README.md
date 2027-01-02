@@ -6,7 +6,7 @@ Committed `atlantis.gi_compare/1` hardware quality baselines for gated GI Algori
 
 | File | GPU | Driver | Platform / Config | Source Rev | Canonical LF SHA-256 |
 |---|---|---|---|---|---|
-| `amd-radeon-rx-7900-xt-win-x64-release.json` | AMD Radeon RX 7900 XT | `2.0.424 (0x008001a8)` | `win-x64` / `Release` | `6a339126` | `8873777e7e019f326b5c64da6a3911c498ae342890c7c63a888a7829a3b242fe` (208,227 B) |
+| `amd-radeon-rx-7900-xt-win-x64-release.json` | AMD Radeon RX 7900 XT | `2.0.424 (0x008001a8)` | `win-x64` / `Release` | `85391916` | `b2fb90aacf5c9b707a713ce634154cdd4c26b049f189dee1dd92962420835e0a` (208,298 B; refreshed [Spec 0395](../../../docs/specs/0395-gi-reference-amd-baseline-refresh-post-wave23.md) post-Wave-23) |
 
 ## Gated Invocation
 
