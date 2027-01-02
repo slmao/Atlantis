@@ -1,0 +1,109 @@
+{
+  "schema": "atlantis.threejs_prototype/1",
+  "name": "Tidegate",
+  "tickRateHz": 60,
+  "totalTicks": 900,
+  "scene": {
+    "gltfPath": "assets/tidegate.gltf",
+    "entrySceneGuid": "39410000-0000-4000-8000-000000000001",
+    "activeCameraNode": "main_camera"
+  },
+  "entityBindings": [
+    {
+      "nodeName": "grid_core",
+      "entityGuid": "39410000-0000-4000-8000-000000000201",
+      "role": "protected"
+    },
+    {
+      "nodeName": "grid_core_beacon",
+      "entityGuid": "39410000-0000-4000-8000-000000000202",
+      "role": "marker"
+    },
+    {
+      "nodeName": "grid_entry_north_c",
+      "entityGuid": "39410000-0000-4000-8000-000000000212",
+      "role": "marker"
+    },
+    {
+      "nodeName": "grid_entry_north_e",
+      "entityGuid": "39410000-0000-4000-8000-000000000213",
+      "role": "marker"
+    },
+    {
+      "nodeName": "grid_entry_north_w",
+      "entityGuid": "39410000-0000-4000-8000-000000000211",
+      "role": "marker"
+    },
+    {
+      "nodeName": "grid_wall_center_inner",
+      "entityGuid": "39410000-0000-4000-8000-000000000102",
+      "role": "writable"
+    },
+    {
+      "nodeName": "grid_wall_center_outer",
+      "entityGuid": "39410000-0000-4000-8000-000000000101",
+      "role": "writable"
+    },
+    {
+      "nodeName": "grid_wall_east_sluice",
+      "entityGuid": "39410000-0000-4000-8000-000000000104",
+      "role": "writable"
+    },
+    {
+      "nodeName": "grid_wall_west_sluice",
+      "entityGuid": "39410000-0000-4000-8000-000000000103",
+      "role": "writable"
+    },
+    {
+      "nodeName": "main_camera",
+      "entityGuid": "39410000-0000-4000-8000-000000000002",
+      "role": "camera"
+    },
+    {
+      "nodeName": "sun_light",
+      "entityGuid": "39410000-0000-4000-8000-000000000003",
+      "role": "light"
+    },
+    {
+      "nodeName": "tpl_enemy_heavy",
+      "entityGuid": "39410000-0000-4000-8000-000000000303",
+      "role": "marker"
+    },
+    {
+      "nodeName": "tpl_enemy_scout",
+      "entityGuid": "39410000-0000-4000-8000-000000000302",
+      "role": "marker"
+    },
+    {
+      "nodeName": "tpl_enemy_shell",
+      "entityGuid": "39410000-0000-4000-8000-000000000305",
+      "role": "marker"
+    },
+    {
+      "nodeName": "tpl_player_shell",
+      "entityGuid": "39410000-0000-4000-8000-000000000304",
+      "role": "marker"
+    },
+    {
+      "nodeName": "tpl_player_tank",
+      "entityGuid": "39410000-0000-4000-8000-000000000301",
+      "role": "marker"
+    }
+  ],
+  "rules": {
+    "schedulePath": "gameplay/schedules/baseline.schedule.json",
+    "protectionPath": "gameplay/protection/baseline.protection.json"
+  },
+  "policies": [
+    "center_breach",
+    "flank_no_breach"
+  ],
+  "goldenTraceDir": "golden_traces",
+  "simulationEntry": null,
+  "behaviorIr": "gameplay/behavior/behavior_ir.json",
+  "inputMap": "gameplay/input/input_map.json",
+  "inputStreams": {
+    "center_breach": "gameplay/inputs/center_breach.input.json",
+    "flank_no_breach": "gameplay/inputs/flank_no_breach.input.json"
+  }
+}

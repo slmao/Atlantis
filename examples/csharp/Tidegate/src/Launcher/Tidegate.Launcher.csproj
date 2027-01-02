@@ -1,0 +1,144 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props"
+          Condition="'$(ATLANTIS_SDK_ROOT)' != '' And Exists('$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props')" />
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Tidegate</AssemblyName>
+    <RootNamespace>Tidegate.Launcher</RootNamespace>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../GameLogic/Tidegate.GameLogic.csproj" />
+    <Content Include="../../atlantis.project.json"
+             Link="atlantis.project.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/schedules/baseline.schedule.json"
+             Link="gameplay/schedules/baseline.schedule.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/protection/baseline.protection.json"
+             Link="gameplay/protection/baseline.protection.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/parity/entity_map.json"
+             Link="gameplay/parity/entity_map.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/parity/import_record.json"
+             Link="gameplay/parity/import_record.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../assets/scenes/tidegate_level.scene.txt"
+             Link="assets/scenes/tidegate_level.scene.txt"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/behavior/behavior_ir.json"
+             Link="gameplay/behavior/behavior_ir.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/input/input_map.json"
+             Link="gameplay/input/input_map.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/inputs/center_breach.input.json"
+             Link="gameplay/inputs/center_breach.input.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/inputs/flank_no_breach.input.json"
+             Link="gameplay/inputs/flank_no_breach.input.json"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/core_hit.wav"
+             Link="gameplay/presentation/audio/core_hit.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/enemy_shot.wav"
+             Link="gameplay/presentation/audio/enemy_shot.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/explode.wav"
+             Link="gameplay/presentation/audio/explode.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/outcome.wav"
+             Link="gameplay/presentation/audio/outcome.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/player_hit.wav"
+             Link="gameplay/presentation/audio/player_hit.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/respawn.wav"
+             Link="gameplay/presentation/audio/respawn.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/ricochet.wav"
+             Link="gameplay/presentation/audio/ricochet.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/shot.wav"
+             Link="gameplay/presentation/audio/shot.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/wall_break.wav"
+             Link="gameplay/presentation/audio/wall_break.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/wall_hit.wav"
+             Link="gameplay/presentation/audio/wall_hit.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/audio/warning.wav"
+             Link="gameplay/presentation/audio/warning.wav"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/core_hit.avfx"
+             Link="gameplay/presentation/vfx/core_hit.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/debris.avfx"
+             Link="gameplay/presentation/vfx/debris.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/explosion.avfx"
+             Link="gameplay/presentation/vfx/explosion.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/muzzle.avfx"
+             Link="gameplay/presentation/vfx/muzzle.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/muzzle_enemy.avfx"
+             Link="gameplay/presentation/vfx/muzzle_enemy.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/respawn.avfx"
+             Link="gameplay/presentation/vfx/respawn.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/spark.avfx"
+             Link="gameplay/presentation/vfx/spark.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/spark_cyan.avfx"
+             Link="gameplay/presentation/vfx/spark_cyan.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
+    <Content Include="../../gameplay/presentation/vfx/warning.avfx"
+             Link="gameplay/presentation/vfx/warning.avfx"
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />  </ItemGroup>
+
+  <ItemGroup Condition="'$(ATLANTIS_SDK_ROOT)' == '' Or !Exists('$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props')">
+    <ProjectReference Include="../../../../../src/csharp/Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+    <ProjectReference Include="../../../../../src/csharp/Atlantis.Engine/Atlantis.Engine.csproj" />
+    <ProjectReference Include="../../../../../src/csharp/Atlantis.Rules.Core/Atlantis.Rules.Core.csproj" />
+  </ItemGroup>
+
+</Project>

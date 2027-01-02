@@ -1,0 +1,82 @@
+{
+  "schema": "atlantis.input_stream/1",
+  "events": [
+    {
+      "tick": 1,
+      "sequence": 0,
+      "actionId": "fire",
+      "value": 1,
+      "phase": "press"
+    },
+    {
+      "tick": 65,
+      "sequence": 0,
+      "actionId": "moveN",
+      "value": 1,
+      "phase": "press"
+    },
+    {
+      "tick": 155,
+      "sequence": 0,
+      "actionId": "moveN",
+      "value": 0,
+      "phase": "release"
+    },
+    {
+      "tick": 260,
+      "sequence": 0,
+      "actionId": "moveW",
+      "value": 1,
+      "phase": "press"
+    },
+    {
+      "tick": 295,
+      "sequence": 0,
+      "actionId": "moveW",
+      "value": 0,
+      "phase": "release"
+    },
+    {
+      "tick": 295,
+      "sequence": 1,
+      "actionId": "moveE",
+      "value": 1,
+      "phase": "press"
+    },
+    {
+      "tick": 365,
+      "sequence": 0,
+      "actionId": "moveE",
+      "value": 0,
+      "phase": "release"
+    },
+    {
+      "tick": 365,
+      "sequence": 1,
+      "actionId": "moveW",
+      "value": 1,
+      "phase": "press"
+    },
+    {
+      "tick": 400,
+      "sequence": 0,
+      "actionId": "moveW",
+      "value": 0,
+      "phase": "release"
+    },
+    {
+      "tick": 400,
+      "sequence": 1,
+      "actionId": "moveN",
+      "value": 1,
+      "phase": "press"
+    },
+    {
+      "tick": 420,
+      "sequence": 0,
+      "actionId": "moveN",
+      "value": 0,
+      "phase": "release"
+    }
+  ]
+}

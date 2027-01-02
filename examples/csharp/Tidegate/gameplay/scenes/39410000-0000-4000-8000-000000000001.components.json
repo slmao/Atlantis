@@ -1,0 +1,39 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "39410000-0000-4000-8000-000000000001",
+  "entities": [
+    {
+      "entity": "39410000-0000-4000-8000-000000000101",
+      "components": [
+        {
+          "type": "Tidegate.GameLogic.WritableNodeConfig",
+          "fields": {
+            "SlotIndex": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "39410000-0000-4000-8000-000000000102",
+      "components": [
+        {
+          "type": "Tidegate.GameLogic.WritableNodeConfig",
+          "fields": {
+            "SlotIndex": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "39410000-0000-4000-8000-000000000201",
+      "components": [
+        {
+          "type": "Tidegate.GameLogic.ProtectedAnchorConfig",
+          "fields": {
+            "SlotIndex": 0
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -327,6 +327,17 @@ public static class OptimizationPipeline
                     errors.Add("Baseline Behavior IR declares zero policies.");
 
                 bool matrixOk = sortedPolicies.Length > 0;
+                if (ir0.IsGridAction)
+                {
+                    matrixOk = VerifyGridActionV3Matrix(
+                        n0, n1, ir0, ir1, pos0, pos1, mat0, mat1,
+                        scheduleRels, inputRels, sortedPolicies,
+                        n0UseO1, n1UseO1, prototypeDir, errors,
+                        ref verifiedPolicies, ref verifiedWorkloads, ref verifiedInputStreams,
+                        ref divergentTicks, ref n0Ms, ref n1Ms, ref steadyAlloc);
+                }
+                else
+                {
                 RuleScheduleDocument? timingSched0 = null, timingSched1 = null;
                 int timingSchedCount = -1;
 
@@ -480,6 +491,7 @@ public static class OptimizationPipeline
                     }
                     finally { if (Directory.Exists(tmpCand)) try { Directory.Delete(tmpCand, recursive: true); } catch { } }
                 }
+                }
 
                 semanticOk = matrixOk
                     && verifiedPolicies == sortedPolicies.Length
@@ -568,6 +580,288 @@ public static class OptimizationPipeline
             evals.Count,
             rejected,
             evals));
+    }
+
+    // Verifies v3 gridAction N0 vs N1 equivalence across event-driven termination, multi-key inputStreams, O1 0 B/tick timing & strict prototype parity (Spec 0394 R7).
+    private static bool VerifyGridActionV3Matrix(
+        LoadedProjectGraph n0,
+        LoadedProjectGraph n1,
+        BehaviorIrDocument ir0,
+        BehaviorIrDocument ir1,
+        Dictionary<string, double[]> pos0,
+        Dictionary<string, double[]> pos1,
+        Dictionary<string, System.Numerics.Matrix4x4> mat0,
+        Dictionary<string, System.Numerics.Matrix4x4> mat1,
+        SortedSet<string> scheduleRels,
+        SortedSet<string> inputRels,
+        string[] sortedPolicies,
+        bool n0UseO1,
+        bool n1UseO1,
+        string? prototypeDir,
+        List<string> errors,
+        ref int verifiedPolicies,
+        ref int verifiedWorkloads,
+        ref int verifiedInputStreams,
+        ref int divergentTicks,
+        ref double n0Ms,
+        ref double n1Ms,
+        ref long steadyAlloc)
+    {
+        if (!ir1.IsGridAction || ir0.GridAction is null || ir1.GridAction is null)
+        {
+            errors.Add("Candidate N1 behavior_ir.json is not a valid v3 gridAction document.");
+            return false;
+        }
+        bool matrixOk = sortedPolicies.Length > 0;
+        string baseSched0Path = Path.Combine(n0.ProjectDir, "gameplay", "schedules", "baseline.schedule.json");
+        string baseSched1Path = Path.Combine(n1.ProjectDir, "gameplay", "schedules", "baseline.schedule.json");
+        if (!File.Exists(baseSched0Path) || !File.Exists(baseSched1Path))
+        {
+            errors.Add("Missing baseline.schedule.json in N0 or N1.");
+            return false;
+        }
+        foreach (string sRel in scheduleRels)
+        {
+            if (!File.Exists(Path.Combine(n0.ProjectDir, sRel.Replace('/', Path.DirectorySeparatorChar)))
+                || !File.Exists(Path.Combine(n1.ProjectDir, sRel.Replace('/', Path.DirectorySeparatorChar))))
+            {
+                errors.Add($"Missing mandatory schedule '{sRel}' in N0 or N1.");
+                return false;
+            }
+            verifiedWorkloads++;
+        }
+
+        RuleScheduleDocument sc0 = RuleDocumentCodec.LoadSchedule(baseSched0Path);
+        RuleScheduleDocument sc1 = RuleDocumentCodec.LoadSchedule(baseSched1Path);
+        var verifiedStreamsSet = new HashSet<string>(StringComparer.Ordinal);
+        string? benchPolicy = null;
+        IReadOnlyList<BehaviorInputEvent>? benchStream = null;
+
+        // 1. Verify every declared policy (binding its policy inputStream when mode=="inputStream") until event-driven termination.
+        foreach (string policy in sortedPolicies)
+        {
+            BehaviorPolicyDriver polDef = ir0.Policies[policy];
+            IReadOnlyList<BehaviorInputEvent>? ev0 = null, ev1 = null;
+            string? streamRel = null;
+            if (string.Equals(polDef.Mode, "inputStream", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(polDef.InputStream))
+            {
+                streamRel = $"gameplay/inputs/{polDef.InputStream}.input.json";
+                string i0Path = Path.Combine(n0.ProjectDir, streamRel.Replace('/', Path.DirectorySeparatorChar));
+                string i1Path = Path.Combine(n1.ProjectDir, streamRel.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(i0Path) || !File.Exists(i1Path))
+                {
+                    errors.Add($"Missing policy '{policy}' inputStream '{streamRel}' in N0 or N1.");
+                    return false;
+                }
+                ev0 = BehaviorIrEngine.LoadInputStream(i0Path);
+                ev1 = BehaviorIrEngine.LoadInputStream(i1Path);
+            }
+
+            var e0 = new BehaviorIrEngine(ir0, sc0, pos0, policy, false, mat0, useOptimizedKernel: n0UseO1, recordTickDigests: true);
+            var e1 = new BehaviorIrEngine(ir1, sc1, pos1, policy, false, mat1, useOptimizedKernel: n1UseO1, recordTickDigests: true);
+            if (ev0 is not null) { e0.SetInputStream(ev0); e1.SetInputStream(ev1!); }
+            GridActionEngine g0 = e0.GridAction!, g1 = e1.GridAction!;
+
+            int polDiv = 0;
+            for (ulong t = 1UL; t <= ir0.TotalTicks && !(g0.IsTerminal && g1.IsTerminal); ++t)
+            {
+                g0.ClearPendingEvents();
+                g1.ClearPendingEvents();
+                e0.StepTick();
+                e1.StepTick();
+                if (g0.LastTickDigest != g1.LastTickDigest || g0.Lifecycle != g1.Lifecycle || g0.DefeatReason != g1.DefeatReason)
+                    polDiv++;
+                if (g0.IsTerminal != g1.IsTerminal)
+                {
+                    polDiv++;
+                    break;
+                }
+            }
+            bool assertionsMatch = g0.AssertionResults.Count == g1.AssertionResults.Count
+                && g0.AssertionResults.Zip(g1.AssertionResults).All(static p =>
+                    p.First.Name == p.Second.Name && p.First.Tick == p.Second.Tick && p.First.Passed == p.Second.Passed && p.First.Actual == p.Second.Actual);
+            divergentTicks += polDiv;
+            if (polDiv > 0 || g0.RollingDigest != g1.RollingDigest || !assertionsMatch)
+            {
+                errors.Add($"v3 gridAction policy '{policy}' diverged between N0 and N1 (divergentTicks={polDiv}, assertionsMatch={assertionsMatch}).");
+                return false;
+            }
+            verifiedPolicies++;
+            if (streamRel is not null) verifiedStreamsSet.Add(streamRel);
+            if (benchPolicy is null) { benchPolicy = policy; benchStream = ev0; }
+        }
+
+        // 2. Verify any additional inputStreams not already bound directly by a policy.
+        string fallbackPolicy = sortedPolicies[0];
+        foreach (string inRel in inputRels)
+        {
+            string i0Path = Path.Combine(n0.ProjectDir, inRel.Replace('/', Path.DirectorySeparatorChar));
+            string i1Path = Path.Combine(n1.ProjectDir, inRel.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(i1Path)) { errors.Add($"Candidate N1 missing mandatory input stream '{inRel}'."); return false; }
+            if (!verifiedStreamsSet.Contains(inRel))
+            {
+                var ev0 = BehaviorIrEngine.LoadInputStream(i0Path);
+                var ev1 = BehaviorIrEngine.LoadInputStream(i1Path);
+                var e0 = new BehaviorIrEngine(ir0, sc0, pos0, fallbackPolicy, false, mat0, useOptimizedKernel: n0UseO1, recordTickDigests: true);
+                var e1 = new BehaviorIrEngine(ir1, sc1, pos1, fallbackPolicy, false, mat1, useOptimizedKernel: n1UseO1, recordTickDigests: true);
+                e0.SetInputStream(ev0);
+                e1.SetInputStream(ev1);
+                GridActionEngine g0 = e0.GridAction!, g1 = e1.GridAction!;
+                int stDiv = 0;
+                for (ulong t = 1UL; t <= ir0.TotalTicks && !(g0.IsTerminal && g1.IsTerminal); ++t)
+                {
+                    g0.ClearPendingEvents();
+                    g1.ClearPendingEvents();
+                    e0.StepTick();
+                    e1.StepTick();
+                    if (g0.LastTickDigest != g1.LastTickDigest) stDiv++;
+                    if (g0.IsTerminal != g1.IsTerminal) { stDiv++; break; }
+                }
+                divergentTicks += stDiv;
+                if (stDiv > 0 || g0.RollingDigest != g1.RollingDigest)
+                {
+                    errors.Add($"v3 gridAction input stream '{inRel}' diverged between N0 and N1 (divergentTicks={stDiv}).");
+                    return false;
+                }
+            }
+            verifiedInputStreams++;
+        }
+
+        // 3. Measure real packaged N0 vs N1 steady-state O1 timing & 0 B/tick allocation.
+        if (benchPolicy is not null)
+        {
+            var t0 = new BehaviorIrEngine(ir0, sc0, pos0, benchPolicy, false, mat0, useOptimizedKernel: n0UseO1, recordTickDigests: false);
+            var t1 = new BehaviorIrEngine(ir1, sc1, pos1, benchPolicy, false, mat1, useOptimizedKernel: n1UseO1, recordTickDigests: false);
+            if (benchStream is not null) { t0.SetInputStream(benchStream); t1.SetInputStream(benchStream); }
+            GridActionEngine g0 = t0.GridAction!, g1 = t1.GridAction!;
+
+            for (int w = 0; w < 5; ++w)
+            {
+                t0.Reset(); t1.Reset();
+                for (ulong t = 1UL; t <= ir0.TotalTicks && !g0.IsTerminal; ++t) { g0.ClearPendingEvents(); t0.StepTick(); }
+                for (ulong t = 1UL; t <= ir1.TotalTicks && !g1.IsTerminal; ++t) { g1.ClearPendingEvents(); t1.StepTick(); }
+            }
+
+            const int reps = 9;
+            double[] s0 = new double[reps], s1 = new double[reps];
+            long maxAlloc = 0L;
+            for (int r = 0; r < reps; ++r)
+            {
+                t0.Reset();
+                long ts0 = Stopwatch.GetTimestamp();
+                for (ulong t = 1UL; t <= ir0.TotalTicks && !g0.IsTerminal; ++t) { g0.ClearPendingEvents(); t0.StepTick(); }
+                s0[r] = (Stopwatch.GetTimestamp() - ts0) * 1000.0 / Stopwatch.Frequency;
+
+                t1.Reset();
+                long allocStart = GC.GetAllocatedBytesForCurrentThread();
+                long ts1 = Stopwatch.GetTimestamp();
+                for (ulong t = 1UL; t <= ir1.TotalTicks && !g1.IsTerminal; ++t) { g1.ClearPendingEvents(); t1.StepTick(); }
+                long ts1End = Stopwatch.GetTimestamp();
+                long alloc = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - allocStart);
+                if (alloc > maxAlloc) maxAlloc = alloc;
+                s1[r] = (ts1End - ts1) * 1000.0 / Stopwatch.Frequency;
+            }
+            Array.Sort(s0);
+            Array.Sort(s1);
+            n0Ms = s0[reps / 2];
+            n1Ms = s1[reps / 2];
+            steadyAlloc = maxAlloc;
+        }
+
+        // 4. Strict prototype parity gate against golden traces when prototypeDir is supplied.
+        if (matrixOk && prototypeDir is not null)
+        {
+            string tmpCand = Path.Combine(Path.GetTempPath(), "atl_opt_v3_verify_" + Guid.NewGuid().ToString("N")[..8]);
+            try
+            {
+                WriteV3CandidateTraces(n1, ir1, sc1, pos1, mat1, n1UseO1, tmpCand);
+                var gate = ParityGateVerifier.VerifyAgainstPrototype(prototypeDir, tmpCand, options: new ParityVerifyOptions(Strict: true));
+                if (!gate.Ok)
+                {
+                    errors.Add($"Strict v3 prototype parity gate failed: {gate.Code} {gate.Message}");
+                    return false;
+                }
+            }
+            finally { if (Directory.Exists(tmpCand)) try { Directory.Delete(tmpCand, recursive: true); } catch { } }
+        }
+        return matrixOk;
+    }
+
+    private static void WriteV3CandidateTraces(
+        LoadedProjectGraph proj,
+        BehaviorIrDocument ir,
+        RuleScheduleDocument sc,
+        Dictionary<string, double[]> pos,
+        Dictionary<string, System.Numerics.Matrix4x4> mat,
+        bool useO1,
+        string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        string schedSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(proj.ProjectDir, "gameplay", "schedules", "baseline.schedule.json"));
+        string protSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(proj.ProjectDir, "gameplay", "protection", "baseline.protection.json"));
+        string sceneSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(proj.EntrySceneFull);
+        string irSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(proj.ProjectDir, "gameplay", "behavior", "behavior_ir.json"));
+        string importRecPath = Path.Combine(proj.ProjectDir, "gameplay", "parity", "import_record.json");
+        string? importRecSha = File.Exists(importRecPath) ? PrototypeContractCodec.Sha256FileUtf8LfNoBom(importRecPath) : null;
+
+        foreach (string policy in ir.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+        {
+            BehaviorPolicyDriver polDef = ir.Policies[policy];
+            var eng = new BehaviorIrEngine(ir, sc, pos, policy, false, mat, useOptimizedKernel: useO1, recordTickDigests: true);
+            string? inputSha = null;
+            if (string.Equals(polDef.Mode, "inputStream", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(polDef.InputStream))
+            {
+                string stPath = Path.Combine(proj.ProjectDir, "gameplay", "inputs", $"{polDef.InputStream}.input.json");
+                eng.SetInputStream(BehaviorIrEngine.LoadInputStream(stPath));
+                inputSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(stPath);
+            }
+            GridActionEngine g = eng.GridAction!;
+            var cps = new List<object>();
+            var fbuf = new StringBuilder();
+            for (ulong t = 1UL; t <= ir.TotalTicks; ++t)
+            {
+                g.ClearPendingEvents();
+                eng.StepTick();
+                if (t % ir.CheckpointIntervalTicks == 0UL || g.IsTerminal || t == ir.TotalTicks)
+                {
+                    BehaviorIrCheckpoint cp = eng.CaptureCheckpoint();
+                    fbuf.Append(cp.Tick.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(':').Append(cp.StateDigest).Append('\n');
+                    cps.Add(new { tick = cp.Tick, stateDigest = cp.StateDigest, rollingDigest = cp.RollingDigest, counters = cp.Counters, entities = Array.Empty<object>() });
+                }
+                if (g.IsTerminal) break;
+            }
+            string finalDigest = PrototypeContractCodec.Sha256Hex(Encoding.UTF8.GetBytes(fbuf.ToString()));
+            var traceDoc = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["schema"] = ParityTraceDocument.SchemaIdV2,
+                ["prototypeName"] = proj.ProjectName,
+                ["policy"] = policy,
+                ["tickRateHz"] = ir.TickRateHz,
+                ["totalTicks"] = ir.TotalTicks,
+                ["terminalTick"] = g.Tick,
+                ["outcome"] = g.Lifecycle.ToString(),
+                ["defeatReason"] = g.DefeatReason.ToString(),
+                ["seed"] = BehaviorIrEngine.DefaultSeed,
+                ["executionSource"] = "offline_module",
+                ["importRecordSha256"] = importRecSha,
+                ["scheduleSha256"] = schedSha,
+                ["protectionSha256"] = protSha,
+                ["sceneSha256"] = sceneSha,
+                ["behaviorIrSha256"] = irSha,
+                ["tickDigests"] = g.TickDigests,
+                ["checkpoints"] = cps,
+                ["finalDigest"] = finalDigest,
+                ["assertions"] = g.AssertionResults.Select(static a => new
+                {
+                    name = a.Name, tick = a.Tick, passed = a.Passed, metric = a.Metric,
+                    actual = a.Actual, op = a.Op, expected = a.Expected, detail = a.Detail,
+                }).ToArray(),
+            };
+            if (inputSha is not null) traceDoc["inputStreamSha256"] = inputSha;
+            PrototypeSceneIngestor.WriteUtf8Lf(
+                Path.Combine(outDir, $"{policy}.trace.json"),
+                JsonSerializer.Serialize(traceDoc, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        }
     }
 
     private static bool VerifyAssetClosure(LoadedProjectGraph n0, LoadedProjectGraph n1, List<string> errors)

@@ -22,7 +22,7 @@ using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free verification suite PB-01..PB-74 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380 / 0384 / 0388 / 0394.
+// Deterministic GPU-free verification suite PB-01..PB-76 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380 / 0384 / 0388 / 0394.
 public static class Program
 {
     private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
@@ -138,7 +138,13 @@ public static class Program
             TestPb73V3LauncherTraceJsonAndFailOnAssertion(v3Fixture, tmpRoot);
             TestPb74V3MultiKeyStrictParityAndFaultInjection(v3Fixture, tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-74) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            // PB-75..PB-76 (Spec 0394 M3 / ADR 0417): Tidegate 21x13 reference zero-edit parity, 10x clean restarts, assertions & O1-O5 optimization.
+            string tidegateProtoDir = Path.Combine(repoRoot, "examples", "threejs_prototypes", "Tidegate");
+            string tidegateNativeDir = Path.Combine(repoRoot, "examples", "csharp", "Tidegate");
+            TestPb75TidegateZeroEditParityRestartsAndAssertions(repoRoot, tidegateProtoDir, tidegateNativeDir, tmpRoot);
+            TestPb76TidegateO1ToO5OptimizationAndZeroAlloc(tidegateProtoDir, tidegateNativeDir, tmpRoot);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-76) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -3545,6 +3551,156 @@ fs.writeFileSync({{JsonSerializer.Serialize(tracePath)}}, JSON.stringify(out, nu
         Check(!rAssert.Ok && rAssert.Data?.FirstDivergence?.Field == "assertions[0]", $"PB-74 assertions fault mismatch: {rAssert.Code} {rAssert.Message}");
 
         Pass($"PB-74 v3 multi-key strict parity (2/2 policies, 0-tick drift, nodeGolden={fx.UsedNodeGolden}) & 4/4 v3 fault injections verified");
+    }
+
+    // PB-75 (Spec 0394 M3): Tidegate 21x13 zero-edit tree match, 10x clean restarts, compiled Launcher --trace-json/--fail-on-assertion & strict 2/2 0-tick parity.
+    private static void TestPb75TidegateZeroEditParityRestartsAndAssertions(string repoRoot, string tidegateProtoDir, string tidegateNativeDir, string tmpRoot)
+    {
+        Check(Directory.Exists(tidegateProtoDir) && Directory.Exists(tidegateNativeDir),
+            "PB-75 Tidegate prototype & native reference directories must exist");
+
+        // 0. Zero game-name hardcoding in core/bridge libraries.
+        foreach (string dir in new[] { Path.Combine(repoRoot, "src", "csharp", "Atlantis.Rules.Core"), Path.Combine(repoRoot, "src", "csharp", "Atlantis.PrototypeBridge") })
+            foreach (string cs in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
+                if (!cs.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                    Check(!File.ReadAllText(cs, Encoding.UTF8).Contains("Tidegate", StringComparison.OrdinalIgnoreCase),
+                        $"PB-75 game-name hardcoding detected in '{cs}'");
+
+        // 1. Fresh zero-edit import must match committed examples/csharp/Tidegate (binary byte-exact; text LF-normalized for cross-OS git checkout).
+        string reimportDir = Path.Combine(tmpRoot, "pb75_tidegate_reimport");
+        var imp = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(tidegateProtoDir, reimportDir, Overwrite: true));
+        Check(imp.Ok, $"PB-75 Tidegate zero-edit re-import failed: {imp.Code} {imp.Message}");
+        string[] expectedFiles = Directory.GetFiles(tidegateNativeDir, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(tidegateNativeDir, f).Replace('\\', '/'))
+            .Where(static r => !r.Contains("/bin/", StringComparison.OrdinalIgnoreCase)
+                && !r.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
+                && !r.StartsWith(".atlantis/", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(static x => x, StringComparer.Ordinal).ToArray();
+        string[] actualFiles = Directory.GetFiles(reimportDir, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(reimportDir, f).Replace('\\', '/'))
+            .OrderBy(static x => x, StringComparer.Ordinal).ToArray();
+        Check(expectedFiles.SequenceEqual(actualFiles), $"PB-75 Tidegate zero-edit file list mismatch ({expectedFiles.Length} vs {actualFiles.Length})");
+        foreach (string rel in expectedFiles)
+        {
+            string committed = Path.Combine(tidegateNativeDir, rel.Replace('/', Path.DirectorySeparatorChar));
+            string fresh = Path.Combine(reimportDir, rel.Replace('/', Path.DirectorySeparatorChar));
+            string ext = Path.GetExtension(rel);
+            bool same = ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".avfx", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".wav", StringComparison.OrdinalIgnoreCase)
+                ? File.ReadAllBytes(committed).SequenceEqual(File.ReadAllBytes(fresh))
+                : PrototypeContractCodec.Sha256FileUtf8LfNoBom(committed) == PrototypeContractCodec.Sha256FileUtf8LfNoBom(fresh);
+            Check(same, $"PB-75 Tidegate zero-edit drift in '{rel}'");
+        }
+
+        // 2. 10x consecutive clean restarts across both contrasting tactical replays (center_breach vs flank_no_breach).
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(tidegateNativeDir, "gameplay", "behavior", "behavior_ir.json"));
+        foreach (var (pol, expectBreach) in new[] { ("center_breach", true), ("flank_no_breach", false) })
+        {
+            var stream = BehaviorIrEngine.LoadInputStream(Path.Combine(tidegateNativeDir, "gameplay", "inputs", $"{pol}.input.json"));
+            var eng = new GridActionEngine(ir, recordTickDigests: true, useOptimizedKernel: true);
+            eng.SetInputStream(stream);
+            string? baselineDigest = null;
+            for (int r = 0; r < 10; ++r)
+            {
+                eng.Reset();
+                for (ulong t = 1UL; t <= ir.TotalTicks && !eng.IsTerminal; ++t) { eng.ClearPendingEvents(); eng.StepTick(); }
+                if (r == 0)
+                {
+                    baselineDigest = eng.RollingDigest;
+                    Check(expectBreach ? (eng.WallsBroken >= 2 && eng.FirstBreachTick > 0) : (eng.WallsBroken == 0 && eng.FirstBreachTick < 0),
+                        $"PB-75 Tidegate '{pol}' breach expectation failed (walls={eng.WallsBroken}, firstBreach={eng.FirstBreachTick})");
+                }
+                else
+                {
+                    Check(eng.RollingDigest == baselineDigest, $"PB-75 Tidegate '{pol}' restart #{r + 1}/10 diverged");
+                }
+            }
+        }
+
+        // 3. Compile & execute Tidegate Launcher in temp dir with --policy all --trace-json --fail-on-assertion + strict verify-parity.
+        string sdkDir = Path.Combine(tmpRoot, "pb75_fake_sdk");
+        Directory.CreateDirectory(Path.Combine(sdkDir, "sdk", "dotnet"));
+        string binDir = Path.GetDirectoryName(typeof(GameHost).Assembly.Location)!;
+        string? genDll = new[]
+        {
+            Path.Combine(Directory.GetParent(binDir)?.FullName ?? binDir, "Atlantis.Engine.Generators", "Atlantis.Engine.Generators.dll"),
+            Path.Combine(binDir, "Atlantis.Engine.Generators.dll"),
+            Path.Combine(repoRoot, "src", "csharp", "Atlantis.Engine.Generators", "bin", "Release", "net10.0", "Atlantis.Engine.Generators.dll"),
+            Path.Combine(repoRoot, "src", "csharp", "Atlantis.Engine.Generators", "bin", "Debug", "net10.0", "Atlantis.Engine.Generators.dll"),
+        }.FirstOrDefault(File.Exists);
+        string analyzerItem = genDll is not null
+            ? $"    <Analyzer Include=\"{genDll}\" />"
+            : $"    <ProjectReference Include=\"{Path.Combine(repoRoot, "src", "csharp", "Atlantis.Engine.Generators", "Atlantis.Engine.Generators.csproj")}\" OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" />";
+        File.WriteAllText(Path.Combine(sdkDir, "sdk", "dotnet", "Atlantis.Sdk.props"), $"""
+<Project>
+  <ItemGroup>
+    <Reference Include="Atlantis.Gameplay"><HintPath>{Path.Combine(binDir, "Atlantis.Gameplay.dll")}</HintPath></Reference>
+    <Reference Include="Atlantis.Engine"><HintPath>{Path.Combine(binDir, "Atlantis.Engine.dll")}</HintPath></Reference>
+    <Reference Include="Atlantis.Ui.Core"><HintPath>{Path.Combine(binDir, "Atlantis.Ui.Core.dll")}</HintPath></Reference>
+    <Reference Include="Atlantis.Rules.Core"><HintPath>{Path.Combine(binDir, "Atlantis.Rules.Core.dll")}</HintPath></Reference>
+{analyzerItem}
+  </ItemGroup>
+</Project>
+""", new UTF8Encoding(false));
+
+        var bp = Process.Start(new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+            ArgumentList = { "build", Path.Combine(reimportDir, "src", "Launcher", "Tidegate.Launcher.csproj"), "-c", "Release", "-v", "minimal", $"-p:ATLANTIS_SDK_ROOT={sdkDir}" },
+        })!;
+        string bOut = bp.StandardOutput.ReadToEnd(), bErr = bp.StandardError.ReadToEnd();
+        bp.WaitForExit(60_000);
+        Check(bp.ExitCode == 0, $"PB-75 Tidegate Launcher build failed: {bOut}\n{bErr}");
+
+        string launcherDll = Path.Combine(reimportDir, "src", "Launcher", "bin", "Release", "net10.0", "Tidegate.dll");
+        string candDir = Path.Combine(tmpRoot, "pb75_tidegate_cand");
+        string ptJson = Path.Combine(tmpRoot, "pb75_tidegate_playtest.json");
+        var (rc, lOut) = RunDotnet(launcherDll, "--headless-run", "--policy", "all", "--project-root", reimportDir, "--trace-out", candDir, "--trace-json", ptJson, "--fail-on-assertion");
+        Check(rc == 0 && File.Exists(ptJson), $"PB-75 Tidegate Launcher --headless-run failed (rc={rc}): {lOut}");
+        PlaytestTraceReport ptRep = PlaytestTraceReport.Load(ptJson);
+        Check(ptRep.AllAssertionsPassed && ptRep.AssertionsCount >= 4, $"PB-75 Tidegate playtest trace assertions failed ({ptRep.FailedAssertionCount})");
+
+        string importRec = Path.Combine(reimportDir, "gameplay", "parity", "import_record.json");
+        var parity = ParityGateVerifier.VerifyAgainstPrototype(tidegateProtoDir, candDir,
+            options: new ParityVerifyOptions(Strict: true, ImportRecordPath: importRec, RequireExecutionSource: "offline_module"));
+        Check(parity.Ok && parity.Data is { Verdict: "PASS", PassedPolicyCount: 2, DivergentTicks: 0 },
+            $"PB-75 Tidegate strict parity failed: {parity.Code} {parity.Message}");
+
+        Pass($"PB-75 Tidegate 21x13 zero-edit ({expectedFiles.Length} files), 10x clean restarts, assertions ({ptRep.AssertionsCount}) & strict 2/2 0-tick parity verified");
+    }
+
+    // PB-76 (Spec 0394 M3): Tidegate full O1-O5 OptimizationPipeline (Analyze -> Plan -> Apply -> Verify -> Select) with 0 B/tick steady-state & 0-tick drift.
+    private static void TestPb76TidegateO1ToO5OptimizationAndZeroAlloc(string tidegateProtoDir, string tidegateNativeDir, string tmpRoot)
+    {
+        var an = OptimizationPipeline.Analyze(tidegateNativeDir);
+        Check(an.Ok && an.Data is not null && an.Data.Opportunities.Any(static o => o.PassId == "O1" && o.Status == "applicable"),
+            $"PB-76 Tidegate Analyze failed: {an.Code} {an.Message}");
+
+        string n1Dir = Path.Combine(tmpRoot, "pb76_tidegate_n1");
+        var app = OptimizationPipeline.Apply(tidegateNativeDir, n1Dir, new OptimizationOptions(Overwrite: true));
+        Check(app.Ok && app.Data is not null && app.Data.AfterBytes < app.Data.BeforeBytes && app.Data.AfterUniqueMeshes < app.Data.BeforeUniqueMeshes,
+            $"PB-76 Tidegate Apply expected O2 mesh/byte reduction: {app.Code} {app.Message}");
+
+        // Verify O3 preserved all staged v3 .avfx/.wav feedback assets and multi-key inputStreams.
+        Check(File.Exists(Path.Combine(n1Dir, "gameplay", "presentation", "vfx", "debris.avfx"))
+            && File.Exists(Path.Combine(n1Dir, "gameplay", "presentation", "audio", "wall_break.wav"))
+            && File.Exists(Path.Combine(n1Dir, "gameplay", "inputs", "center_breach.input.json")),
+            "PB-76 O3 must preserve all staged v3 feedback assets and inputStreams in N1");
+
+        var sel = OptimizationPipeline.Select(tidegateNativeDir, new[] { n1Dir }, tidegateProtoDir);
+        OptimizationVerifyReport? ver = sel.Data?.Candidates.FirstOrDefault()?.Verify;
+        Check(sel.Ok && sel.Data is not null && !sel.Data.RetainedBaselineN0
+            && sel.Data.SelectedCandidateDir == Path.GetFullPath(n1Dir)
+            && ver is not null && ver.Verdict == "PASS"
+            && ver.VerifiedPolicies == 2
+            && ver.VerifiedInputStreams == 2
+            && ver.DivergentTicks == 0
+            && !ver.O1EnabledInN0 && ver.O1EnabledInN1
+            && ver.O1SteadyStateAllocBytes == 0L,
+            $"PB-76 Tidegate Select/Verify failed: retained={sel.Data?.RetainedBaselineN0} verdict={ver?.Verdict} pol={ver?.VerifiedPolicies} in={ver?.VerifiedInputStreams} o1={ver?.O1EnabledInN0}->{ver?.O1EnabledInN1} alloc={ver?.O1SteadyStateAllocBytes} err={string.Join("; ", ver?.Errors ?? Array.Empty<string>())}");
+
+        Pass($"PB-76 Tidegate O1-O5 verified (meshes {app.Data!.BeforeUniqueMeshes}->{app.Data.AfterUniqueMeshes}, bytes {ver!.BeforeBytes}->{ver.AfterBytes}, O1 {ver.O1N0Ms:F2}ms->{ver.O1N1Ms:F2}ms +{ver.O1SpeedupPct:F1}%, 0 B alloc, 0-tick drift)");
     }
 
     private sealed class MutableV3InputState : IInputState

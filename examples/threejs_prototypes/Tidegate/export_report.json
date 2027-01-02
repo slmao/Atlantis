@@ -1,0 +1,63 @@
+{
+  "schema": "atlantis.prototype_export_report/1",
+  "ok": true,
+  "prototypeName": "Tidegate",
+  "behaviorIrSchema": "atlantis.behavior_ir/3",
+  "policies": [
+    "center_breach",
+    "flank_no_breach"
+  ],
+  "unsupportedFeatures": [],
+  "files": [
+    {
+      "path": "assets/tidegate.gltf",
+      "sha256": "4827d252c660f7de1c6b237896e56ad57a9be9a227a99b0b7fef3b68283511e2",
+      "bytes": 56911
+    },
+    {
+      "path": "gameplay/behavior/behavior_ir.json",
+      "sha256": "dcf6a9c15979a4b65e492a0168f43b8a6305d8d6c7688a647a7c423afd04c983",
+      "bytes": 9183
+    },
+    {
+      "path": "gameplay/input/input_map.json",
+      "sha256": "2783592320cdfbf3d080502da2c8b0d00f4075c051665b24b8c9ec884af0236a",
+      "bytes": 1096
+    },
+    {
+      "path": "gameplay/inputs/center_breach.input.json",
+      "sha256": "7f56e528168f4d47a9c24976cf8efd3ff6a10966887fd061fce68f9b759034d2",
+      "bytes": 1397
+    },
+    {
+      "path": "gameplay/inputs/flank_no_breach.input.json",
+      "sha256": "766b8d1a27788dddedf99d3c7b7c505bdcb3acaf6e5a91d64a49fc13a2a9df47",
+      "bytes": 1396
+    },
+    {
+      "path": "gameplay/protection/baseline.protection.json",
+      "sha256": "5422fb03551a57cffc49b035c8d86274f86d040c01b724493679604b823310ca",
+      "bytes": 1081
+    },
+    {
+      "path": "gameplay/schedules/baseline.schedule.json",
+      "sha256": "4921cd478732afff041ba99fdc9141bdd5b8052af4e4744c5345ba836f1d0ae9",
+      "bytes": 189
+    },
+    {
+      "path": "golden_traces/center_breach.trace.json",
+      "sha256": "ac668fcb15401b8a2fcde6685c1280084132695cbe03549e8a7c1ab7a124fdc6",
+      "bytes": 28599
+    },
+    {
+      "path": "golden_traces/flank_no_breach.trace.json",
+      "sha256": "569eab7765122ba2a562976998f0739e761ec7c6ebe91399b523d550428a65fb",
+      "bytes": 28123
+    },
+    {
+      "path": "prototype.manifest.json",
+      "sha256": "af7e25bdd28dcf0016d474a0504e38e7b5eb54f85a9e23796b305cab1f9b66af",
+      "bytes": 2992
+    }
+  ]
+}
