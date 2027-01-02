@@ -2405,6 +2405,27 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     ATLANTIS_CHECK_MSG(!(opaqueProbe && opaqueProbe->diffuseGi != nullptr),
                        "Deferred SSGI and ProbeWorld GI are mutually exclusive");
     const auto& pw = *activeProbeWorldGi;
+    if (pw.readOnlyDebugFreeze) {
+      // Spec 0385 R7 / ADR 0412: expose converged probe & surfel buffers read-only without running compute update passes.
+      const auto currProbeRes = builder.declareResource("probe_world_slots_curr");
+      pwCurrProbeRes = currProbeRes;
+      const auto& sf = pw.surfel;
+      const bool frozenSurfel =
+          pw.useSurfaceCache && sf.maintainPipeline != nullptr && sf.tileIndexBuffer != nullptr &&
+          sf.poolBuffer != nullptr && sf.tilesX > 0U && sf.tilesY > 0U;
+      std::optional<render_graph::ResourceHandle> sfIndexFrozenRes, sfPoolFrozenRes;
+      if (frozenSurfel) {
+        sfIndexFrozenRes = builder.declareResource("surfel_index_scatter");
+        sfPoolFrozenRes = builder.declareResource("surfel_pool_filter");
+      }
+      const auto probeConsumer = deferredResolvePass.value_or(drawPass);
+      builder.reads(probeConsumer, currProbeRes, rhi::ResourceState::FragmentStorageRead);
+      if (deferredResolvePass.has_value() && frozenSurfel) {
+        builder.reads(*deferredResolvePass, *sfIndexFrozenRes, rhi::ResourceState::FragmentStorageRead);
+        builder.reads(*deferredResolvePass, *sfPoolFrozenRes, rhi::ResourceState::FragmentStorageRead);
+      }
+      bloomResourceBase += 1U + (frozenSurfel ? 2U : 0U);
+    } else {
     const auto& nu = pw.nearUpload;
     const bool runNearUpload = pw.useSurfaceCache && nu.stagingBuffer != nullptr &&
                                (nu.bomSizeBytes > 0U || nu.colOffsetsSizeBytes > 0U || nu.surfaceStaticSizeBytes > 0U ||
@@ -2935,6 +2956,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                          (nuLit ? 1U : 0U) + (nuCurrProbe ? 1U : 0U) + (runLight ? 1U : 0U) + (runScreen ? 2U : 0U) +
                          (runFilter ? 1U : 0U) + (runFarRotate ? 1U : 0U) + (runFar ? 1U : 0U) +
                          (runFarLight ? 1U : 0U) + (runSurfel ? 17U : 0U);
+    }
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     const auto traceTarget = builder.declareResource("deferred_ssgi_half_radiance");
@@ -4124,6 +4146,27 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
   if (activeProbeWorldGi != nullptr) {
     const auto& pw = *activeProbeWorldGi;
+    if (pw.readOnlyDebugFreeze) {
+      std::size_t idx = deferredGiResourceBase;
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = pw.currProbeIncoming,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = &pw.currProbeBuffer});
+      const auto& sf = pw.surfel;
+      const bool frozenSurfel =
+          pw.useSurfaceCache && sf.maintainPipeline != nullptr && sf.tileIndexBuffer != nullptr &&
+          sf.poolBuffer != nullptr && sf.tilesX > 0U && sf.tilesY > 0U;
+      if (frozenSurfel) {
+        bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                            .incomingState = sf.tileIndexIncoming,
+                            .finalState = rhi::ResourceState::ComputeShaderRead,
+                            .buffer = sf.tileIndexBuffer});
+        bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                            .incomingState = sf.poolIncoming,
+                            .finalState = rhi::ResourceState::ComputeShaderRead,
+                            .buffer = sf.poolBuffer});
+      }
+    } else {
     const auto& nu = pw.nearUpload;
     const bool runNearUpload = pw.useSurfaceCache && nu.stagingBuffer != nullptr &&
                                (nu.bomSizeBytes > 0U || nu.colOffsetsSizeBytes > 0U || nu.surfaceStaticSizeBytes > 0U ||
@@ -4307,6 +4350,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .incomingState = rhi::ResourceState::ComputeShaderWrite,
                           .finalState = rhi::ResourceState::ComputeShaderRead,
                           .buffer = sf.poolBuffer});
+    }
     }
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;

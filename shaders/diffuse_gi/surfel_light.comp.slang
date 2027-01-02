@@ -22,6 +22,7 @@ groupshared SurfelGpu gSurfel;
 groupshared float4 gRayRadAndWeight[16];
 groupshared float3 gAxisW[16];             // ROMA axis directions for kTraceMaxSteps directional continuation
 groupshared float gRayTotalWeight[16];
+groupshared float gRayAoWeight[16];        // Spec 0385 R2: dedicated AO denominator weights (independent of energy sW)
 groupshared float4 gRayBentAndVis[16];     // xyz = dir * w * vis, w = w * vis (Spec 0342 / ADR 0376 D1)
 groupshared float4 gRomaIrrAndSuppFlag;    // rgb = ROMA currIrr, w = 1 if run world-seeded cosine BOM-DDA
 groupshared float4 gRomaBentAndAo;         // xyz = ROMA bentN, w = ROMA bentAo
@@ -33,13 +34,13 @@ groupshared float3 gNeeUnoccIrr[16];       // Exact horizon-clipped Stokes unocc
 groupshared float2 gNeeVisSample[16];      // Per-thread (weightedVis, weight) for lockstep reduction
 groupshared float3 gNeeIrr;                // Shadowed Pure GI Card NEE irradiance for this surfel
 
-// World-space stable R2 stratified 4x4 cosine hemisphere sampler keyed by (surfelId, frameIdx).
-float3 sampleSurfelCosineDir(float3 n, uint stratumIdx, uint surfelId, uint frameIdx) {
+// World-space stable R2 stratified 4x4 cosine hemisphere sampler keyed by (stableKey, frameIdx) (Spec 0385 R7).
+float3 sampleSurfelCosineDir(float3 n, uint stratumIdx, uint stableKey, uint frameIdx) {
     float3 up = abs(n.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     float3 t = normalize(cross(up, n));
     float3 b = cross(n, t);
 
-    uint h = (surfelId * 747796405u + 2891336453u);
+    uint h = (stableKey * 747796405u + 2891336453u);
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
     h = (h >> 22u) ^ h;
     float2 baseJitter = float2(float(h & 0xFFFFu), float((h >> 16u) & 0xFFFFu)) * (1.0 / 65536.0);
@@ -169,7 +170,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     uint cardIdx = gNeeCardIdx[k];
                     AreaLightGpu al = loadAreaLight(worldParamsBuf, cardIdx);
                     uint aFlags = asuint(al.colorAndFlags.w);
-                    uint h = ((gSurfelId ^ (cardIdx * 1664525u)) * 747796405u + 2891336453u);
+                    uint neeStableKey = surfelStableKey(gSurfel.posAndRadius.xyz, gSurfel.geomAndState.x);
+                    uint h = ((neeStableKey ^ (cardIdx * 1664525u)) * 747796405u + 2891336453u);
                     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
                     h = (h >> 22u) ^ h;
                     float2 baseJ = float2(float(h & 0xFFFFu), float((h >> 16u) & 0xFFFFu)) * (1.0 / 65536.0);
@@ -197,7 +199,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                             } else {
                                 RomaTraceHit sh = traceBomDdaBounded(
                                     bomWords, wp.volumeCenterAndHalf.xyz, halfExtents, wp.romaInfo.x, wp.romaInfo.y,
-                                    rayOrigin, sDir, 64u);
+                                    rayOrigin, sDir, wp.romaInfo.x * 3u, tLimit);
                                 if (sh.status == kTraceHit && sh.tWorld < tLimit) {
                                     bool selfShell =
                                         (sh.tWorld >= (dist - 2.2 * voxelH)) &&
@@ -394,9 +396,10 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // 3. Workgroup-uniform 16-ray bounded stratified cosine BOM-DDA (world-space seed).
+    // 3. Workgroup-uniform 16-ray bounded stratified cosine BOM-DDA (spatial-keyed world-space seed).
     if (gRomaIrrAndSuppFlag.w > 0.5) {
-        float3 cDir = sampleSurfelCosineDir(anchorN, tid, gSurfelId, frameIdx);
+        uint stableKey = surfelStableKey(gSurfel.posAndRadius.xyz, gSurfel.geomAndState.x);
+        float3 cDir = sampleSurfelCosineDir(anchorN, tid, stableKey, frameIdx);
         RomaTraceHit hit = traceBomDdaBounded(bomWords, wp.volumeCenterAndHalf.xyz, halfExtents,
                                               wp.romaInfo.x, wp.romaInfo.y, rayOrigin, cDir, 64u);
         float3 sRad = float3(0.0);
@@ -427,7 +430,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             romaCont = (contHit.status == kTraceHit);
             hit.status = romaCont ? kTraceHit : kTraceEscape;
         }
-        if (hit.status == kTraceHit && (romaCont || hit.tWorld > 0.0)) {
+        if (hit.status == kTraceHit && (romaCont || !hit.originOccupied)) {
             float4 s = romaCont
                 ? evaluateSurfaceCacheHitEx(wp, contAxis, contHit, contSign, cDir, bomWords, columnOffsets,
                                             surfaceStatic, surfaceLitRadiance, stripCardEmissive)
@@ -438,7 +441,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 sRad = max(s.rgb, float3(0.0));
                 sW = saturate(s.a);
                 obsW = pastBound ? 0.0 : sW;
-                cVis = romaCont ? 1.0 : smoothstep(0.08 * contactR, contactR, hit.tWorld);
+                float hitDist = romaCont ? (hit.tWorld + contHit.tWorld) : hit.tWorld;
+                cVis = smoothstep(0.08 * contactR, contactR, hitDist);
             }
         } else if (hit.status == kTraceEscape) {
             float3 skyRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(cDir, 0.0).rgb, float3(0.0))
@@ -455,7 +459,9 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         }
         gRayRadAndWeight[tid] = float4(sRad, sW);
         gRayTotalWeight[tid] = obsW;
-        float aoW = pastBound ? 1.0 : obsW;  // 64 empty voxel steps prove contactR openness even if the far lookup is unresolved.
+        // Spec 0385 R2: track AO weight independently of energy sW; unresolved pastBound hits count openness only if hit.tWorld >= contactR.
+        float aoW = pastBound ? ((hit.tWorld >= contactR || hit.status == kTraceEscape) ? 1.0 : sW) : obsW;
+        gRayAoWeight[tid] = aoW;
         gRayBentAndVis[tid] = (aoW > 1e-6) ? float4(cDir * (cVis * aoW), cVis * aoW) : float4(0.0);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -528,6 +534,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 float ddaRawLumSum = 0.0;
                 float3 ddaBentSum = float3(0.0);
                 float ddaVisSum = 0.0;
+                float ddaAoWeightSum = 0.0;
                 for (uint r = 0u; r < 16u; ++r) {
                     float3 rRad = gRayRadAndWeight[r].rgb;
                     float rW = gRayRadAndWeight[r].w;
@@ -544,6 +551,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     ddaSumW += rW;
                     ddaBentSum += gRayBentAndVis[r].xyz;
                     ddaVisSum += gRayBentAndVis[r].w;
+                    ddaAoWeightSum += gRayAoWeight[r];
                 }
                 if (ddaSumW > 1e-6) {
                     float3 ddaIrr = kRomaPi * ddaSumRad / ddaSumW;
@@ -553,15 +561,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         hasValidCandidate = true;
                         currIrr = ddaIrr;
                         ddaSupport = saturate(ddaIndepW * (1.0 / 16.0));
-                        // Energy coverage (ddaSumW) vs independent support (ddaIndepW); both count ROMA-continued rays.
+                        // Energy coverage (ddaSumW) includes ROMA-continued rays; independent support (ddaIndepW) excludes them (obsW = 0).
                         coverage = saturate(ddaSumW * (1.0 / 16.0));
                         commitIndepFrac = saturate(ddaIndepW / ddaSumW);
                         ddaDom = computeSurfelDominance(ddaSumC, ddaSumC2, ddaMaxC);
                         float neeLum = dot(neeIrr, float3(0.2126, 0.7152, 0.0722));
                         ddaRawIrrLum = (kRomaPi * ddaRawLumSum / ddaSumW) + neeLum;
 
-                        // Normalize Bent/AO over all resolved rays (64-step empty segments prove contactR <= 1.5 m openness).
-                        float ddaAo = saturate(ddaVisSum / ddaSumW);
+                        // Spec 0385 R2: normalize AO over dedicated ddaAoWeightSum so partial-weight energy hits never inflate AO.
+                        float ddaAo = (ddaAoWeightSum > 1e-6) ? saturate(ddaVisSum / ddaAoWeightSum) : gRomaBentAndAo.w;
                         float ddaBentLen2 = dot(ddaBentSum, ddaBentSum);
                         float3 ddaBentN = (ddaBentLen2 > 1e-8) ? (ddaBentSum * rsqrt(ddaBentLen2)) : anchorN;
                         if (dot(ddaBentN, anchorN) < 0.05) ddaBentN = normalize(lerp(anchorN, ddaBentN, 0.5));

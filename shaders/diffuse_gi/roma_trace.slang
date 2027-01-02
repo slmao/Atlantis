@@ -10,7 +10,8 @@ struct RomaTraceHit {
     uint status;
     float tWorld;
     float confidence;
-    int3 cell;  // (colX, colY, hitZ) for ROMA, or (vx, vy, vz) for BOM-DDA
+    int3 cell;            // (colX, colY, hitZ) for ROMA, or (vx, vy, vz) for BOM-DDA
+    bool originOccupied;  // Spec 0385 R1: true only when exact un-shifted origin (tEnter==0) lies in an occupied voxel
 };
 
 RomaTraceHit traceRomaAxis(StructuredBuffer<uint> romaWords, RomaAxisGpu axis, uint axisIndex,
@@ -20,6 +21,7 @@ RomaTraceHit traceRomaAxis(StructuredBuffer<uint> romaWords, RomaAxisGpu axis, u
     res.tWorld = 1e30;
     res.confidence = 1.0;
     res.cell = int3(0, 0, 0);
+    res.originOccupied = false;
 
     float3 rel = origin - axis.centerAndHalf.xyz;
     float halfN = 0.5 * float(n);
@@ -64,14 +66,16 @@ RomaTraceHit traceRomaAxis(StructuredBuffer<uint> romaWords, RomaAxisGpu axis, u
     return res;
 }
 
-// Spec 0265 / ADR 0302 D4 & Spec 0280 R1: 3D Amanatides-Woo BOM-DDA with configurable step cap.
+// Spec 0265/0280/0385 R1/R3: 3D Amanatides-Woo BOM-DDA with exact origin cell test, tMaxLimit early-out, and seam check.
 RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
-                                uint n, uint wpc, float3 origin, float3 dir, uint maxSteps) {
+                                uint n, uint wpc, float3 origin, float3 dir, uint maxSteps,
+                                float tMaxLimit = 1e30) {
     RomaTraceHit res;
     res.status = kTraceEscape;
     res.tWorld = 1e30;
     res.confidence = 1.0;
     res.cell = int3(0, 0, 0);
+    res.originOccupied = false;
 
     float3 bMin = center - halfExtents;
     float3 bMax = center + halfExtents;
@@ -88,10 +92,15 @@ RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, 
         res.status = kTraceOutside;
         return res;
     }
+    float tStop = min(tExit, tMaxLimit);
+    if (tStop <= tEnter) {
+        return res;
+    }
 
     float3 h = (2.0 * halfExtents) / float(n);
-    float3 pStart = origin + dir * (tEnter + 1e-4);
-    int3 v = clamp(int3((pStart - bMin) / h), int3(0), int3(int(n) - 1));
+    // Exact un-shifted origin when inside the volume prevents skipping 1..99um empty gaps before adjacent walls.
+    float3 pStart = (tEnter > 0.0) ? (origin + dir * (tEnter + 1e-4)) : origin;
+    int3 v = clamp(int3(floor((pStart - bMin) / h)), int3(0), int3(int(n) - 1));
     int3 stepDir = int3(dir.x >= 0.0 ? 1 : -1, dir.y >= 0.0 ? 1 : -1, dir.z >= 0.0 ? 1 : -1);
     float3 nextBound = bMin + float3(v + int3(stepDir.x > 0 ? 1 : 0, stepDir.y > 0 ? 1 : 0, stepDir.z > 0 ? 1 : 0)) * h;
     float3 tMax = float3(abs(dir.x) > 1e-7 ? (nextBound.x - origin.x) * invDir.x : 1e30,
@@ -106,6 +115,7 @@ RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, 
             res.status = kTraceHit;
             res.tWorld = max(0.0, tCurr);
             res.cell = v;
+            res.originOccupied = (s == 0u && tEnter == 0.0);
             return res;
         }
         if (tMax.x < tMax.y && tMax.x < tMax.z) {
@@ -124,10 +134,19 @@ RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, 
             v.z += stepDir.z;
             if (v.z < 0 || v.z >= int(n)) return res;
         }
-        if (tCurr > tExit) return res;
+        if (tCurr > tStop) return res;
+    }
+    // Check the exit boundary cell v once before returning kTraceMaxSteps so a solid wall on the seam never escapes.
+    uint baseCap = (uint(v.x) + n * uint(v.y)) * wpc;
+    if (((bomWords[baseCap + (uint(v.z) >> 5u)] >> (uint(v.z) & 31u)) & 1u) != 0u) {
+        res.status = kTraceHit;
+        res.tWorld = max(0.0, tCurr);
+        res.cell = v;
+        return res;
     }
     res.status = kTraceMaxSteps;
-    res.tWorld = max(0.0, tCurr);  // Entry of the first unchecked voxel: origin for directional far-field continuation.
+    res.tWorld = max(0.0, tCurr);
+    res.cell = v;
     return res;
 }
 
@@ -285,7 +304,7 @@ float4 evaluateSurfaceCacheHit(WorldProbeParams params, RomaAxisGpu axis, RomaTr
                                      surfaceStatic, surfaceLitRadiance, false);
 }
 
-// Spec 0365 / ADR 0398 D1: Bounded BOM-DDA segment visibility for analytic Area Lights (0=occluded, 1=visible).
+// Spec 0365/0385 R3: Bounded BOM-DDA segment visibility for analytic Area Lights with tLimit early-out (0=occluded, 1=visible).
 float traceAreaLightBomShadow(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
                               uint n, uint wpc, float3 origin, float3 targetPt, float voxelH, uint maxSteps) {
     float3 toTarget = targetPt - origin;
@@ -293,6 +312,7 @@ float traceAreaLightBomShadow(StructuredBuffer<uint> bomWords, float3 center, fl
     float margin = max(voxelH, 1e-3);
     float tLimit = dist - 1.5 * margin;
     if (!isfinite(dist) || dist <= 1e-4 || tLimit <= 0.25 * margin) return 1.0;
-    RomaTraceHit hit = traceBomDdaBounded(bomWords, center, halfExtents, n, wpc, origin, toTarget / dist, maxSteps);
+    RomaTraceHit hit =
+        traceBomDdaBounded(bomWords, center, halfExtents, n, wpc, origin, toTarget / dist, maxSteps, tLimit);
     return (hit.status == kTraceHit && hit.tWorld < tLimit) ? 0.0 : 1.0;
 }

@@ -1229,30 +1229,43 @@ TEST_CASE("Spec 0382 R4: Fibonacci 16-axis ROMA lattice full-set and 8-ray check
         minSep = std::min(minSep, ang);
       }
     }
+    // Exact spherical Voronoi covering radius: every maximal empty cap center is equidistant from >= 3 signed vertices.
     double maxHole = 0.0;
-    constexpr double kGolden = 2.39996322972865332223;
-    for (int k = 0; k < 2000; ++k) {
-      const double y = 1.0 - 2.0 * (static_cast<double>(k) + 0.5) / 2000.0;
-      const double r = std::sqrt(std::max(0.0, 1.0 - y * y));
-      const std::array<double, 3> p{r * std::cos(k * kGolden), y, r * std::sin(k * kGolden)};
-      double bestDot = -1.0;
-      for (const auto& d : dirs) bestDot = std::max(bestDot, dot3(p, d));
-      maxHole = std::max(maxHole, std::acos(std::clamp(bestDot, -1.0, 1.0)) * kRadToDeg);
+    const std::size_t m = dirs.size();
+    for (std::size_t i = 0; i < m; ++i) {
+      for (std::size_t j = i + 1; j < m; ++j) {
+        const std::array<double, 3> ab{dirs[j][0] - dirs[i][0], dirs[j][1] - dirs[i][1], dirs[j][2] - dirs[i][2]};
+        for (std::size_t k = j + 1; k < m; ++k) {
+          const std::array<double, 3> ac{dirs[k][0] - dirs[i][0], dirs[k][1] - dirs[i][1], dirs[k][2] - dirs[i][2]};
+          const std::array<double, 3> c{ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2],
+                                        ab[0] * ac[1] - ab[1] * ac[0]};
+          const double len = std::sqrt(dot3(c, c));
+          if (len <= 1e-12) continue;
+          const std::array<double, 3> q{c[0] / len, c[1] / len, c[2] / len};
+          double bestAbsDot = 0.0;
+          for (const auto& a : subset) bestAbsDot = std::max(bestAbsDot, std::abs(dot3(q, a)));
+          maxHole = std::max(maxHole, std::acos(std::clamp(bestAbsDot, 0.0, 1.0)) * kRadToDeg);
+        }
+      }
     }
     CHECK(minSep >= minSepFloorDeg);
     CHECK(maxHole <= maxHoleCeilDeg);
   };
 
-  std::vector<std::array<double, 3>> all16;
-  std::vector<std::array<double, 3>> parity0;
-  std::vector<std::array<double, 3>> parity1;
-  for (std::size_t i = 0; i < 16U; ++i) {
-    const std::array<double, 3> w{axes[i].wAndDw[0], axes[i].wAndDw[1], axes[i].wAndDw[2]};
-    all16.push_back(w);
-    if ((((i >> 2U) + (i & 3U)) & 1U) == 0U) parity0.push_back(w);
-    else parity1.push_back(w);
-  }
-  checkIsotropy(all16, 20.0, 28.0);
-  checkIsotropy(parity0, 30.0, 45.0);
-  checkIsotropy(parity1, 30.0, 45.0);
+  auto checkSet = [&](const std::vector<atlantis::renderer::RomaAxisGpu>& set) {
+    std::vector<std::array<double, 3>> all16;
+    std::vector<std::array<double, 3>> parity0;
+    std::vector<std::array<double, 3>> parity1;
+    for (std::size_t i = 0; i < 16U; ++i) {
+      const std::array<double, 3> w{set[i].wAndDw[0], set[i].wAndDw[1], set[i].wAndDw[2]};
+      all16.push_back(w);
+      if ((((i >> 2U) + (i & 3U)) & 1U) == 0U) parity0.push_back(w);
+      else parity1.push_back(w);
+    }
+    checkIsotropy(all16, 20.5, 28.0);
+    checkIsotropy(parity0, 33.0, 45.0);
+    checkIsotropy(parity1, 33.0, 45.0);
+  };
+  checkSet(axes);
+  checkSet(axesAlt);  // Spec 0385 R6: non-default seed preserves both 8-ray checkerboard parities identically.
 }

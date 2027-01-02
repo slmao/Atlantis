@@ -860,8 +860,14 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     std::array<float, 3> volumeHalfExtents{};
   };
 
+  const int diagFrame = captureFrames.back();
+  std::vector<float> diagWw;
+  std::vector<float> diagWs;
+  std::vector<float> diagSurfelGi;
+
   auto runFreshSequence = [&](int stopFrame, const std::set<int>& readFrames, WorldProbeDebugMode finalReadMode,
-                              std::vector<CapturedFrame>& captured, ReplayStats& stats) -> bool {
+                              bool captureSameStateDiags, std::vector<CapturedFrame>& captured,
+                              ReplayStats& stats) -> bool {
     SceneRenderView view;
     pipeline.ensureLiveAttachments(view, ext, false, RenderPath::Deferred, true);
     bool materialsAdded = true;
@@ -934,31 +940,33 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
       }
       prep.probeWorldDebugMode = (f == stopFrame) ? finalReadMode : WorldProbeDebugMode::GiOnly;
 
-      auto target = offscreen.value()->acquireTarget();
-      auto cmd = gpu.createCommandList();
-      if (target.isErr() || cmd.isErr()) {
-        outError = "Failed to acquire offscreen target or command list at frame " + std::to_string(f);
-        view.retire();
-        return false;
-      }
-      static_cast<void>(pipeline.recordLiveView(view, prep, *cmd.value(), *target.value(),
-                                                LiveViewRecordBindings{
-                                                    .cameraUniformBuffer = *camBuf.value(),
-                                                    .outputTransformPipeline = *outPipePtr,
-                                                    .drawItems = drawItems,
-                                                    .shadowCasterDrawItems = drawItems,
-                                                    .finalColorState = ResourceState::TransferSource,
-                                                }));
-      if (pw.staggeredStride != 1U || pw.multiBounceBeta != 0.0f || pw.traceMode != traceMode ||
-          pw.surfelCosineSupplement != cosineSupp) {
-        outError = "ProbeWorldGiResources override was mutated during recordLiveView";
-        view.retire();
-        return false;
-      }
-      if (gpu.submit(std::move(cmd.value()), *target.value()).isErr() || gpu.waitIdle().isErr()) {
-        outError = "Failed to submit GPU frame " + std::to_string(f);
-        view.retire();
-        return false;
+      {
+        auto target = offscreen.value()->acquireTarget();
+        auto cmd = gpu.createCommandList();
+        if (target.isErr() || cmd.isErr()) {
+          outError = "Failed to acquire offscreen target or command list at frame " + std::to_string(f);
+          view.retire();
+          return false;
+        }
+        static_cast<void>(pipeline.recordLiveView(view, prep, *cmd.value(), *target.value(),
+                                                  LiveViewRecordBindings{
+                                                      .cameraUniformBuffer = *camBuf.value(),
+                                                      .outputTransformPipeline = *outPipePtr,
+                                                      .drawItems = drawItems,
+                                                      .shadowCasterDrawItems = drawItems,
+                                                      .finalColorState = ResourceState::TransferSource,
+                                                  }));
+        if (pw.staggeredStride != 1U || pw.multiBounceBeta != 0.0f || pw.traceMode != traceMode ||
+            pw.surfelCosineSupplement != cosineSupp) {
+          outError = "ProbeWorldGiResources override was mutated during recordLiveView";
+          view.retire();
+          return false;
+        }
+        if (gpu.submit(std::move(cmd.value()), *target.value()).isErr() || gpu.waitIdle().isErr()) {
+          outError = "Failed to submit GPU frame " + std::to_string(f);
+          view.retire();
+          return false;
+        }
       }
       pipeline.commitLiveView(view, prep, true);
 
@@ -999,6 +1007,49 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
         stats.activeSurfels = frameActiveSurfels;
         stats.surfelOverflow = frameSurfelOverflow;
       }
+
+      if (captureSameStateDiags && f == diagFrame) {
+        // Spec 0385 R7 / ADR 0412: read ww, ws, and surfel_gi from the exact same converged frame state.
+        pw.readOnlyDebugFreeze = true;
+        auto readFrozenDebug = [&](WorldProbeDebugMode mode, std::vector<std::array<float, 4>>& outRgba) -> bool {
+          prep.probeWorldDebugMode = mode;
+          {
+            auto dTarget = offscreen.value()->acquireTarget();
+            auto dCmd = gpu.createCommandList();
+            if (dTarget.isErr() || dCmd.isErr()) {
+              outError = "Failed to acquire target/command list for frozen debug readback";
+              return false;
+            }
+            static_cast<void>(pipeline.recordLiveView(view, prep, *dCmd.value(), *dTarget.value(),
+                                                      LiveViewRecordBindings{
+                                                          .cameraUniformBuffer = *camBuf.value(),
+                                                          .outputTransformPipeline = *outPipePtr,
+                                                          .drawItems = drawItems,
+                                                          .shadowCasterDrawItems = drawItems,
+                                                          .finalColorState = ResourceState::TransferSource,
+                                                      }));
+            if (gpu.submit(std::move(dCmd.value()), *dTarget.value()).isErr() || gpu.waitIdle().isErr()) {
+              outError = "Failed to submit frozen debug readback pass";
+              return false;
+            }
+          }
+          return readbackLinearHdr(gpu, *rbPipe.value(), *view.hdrColorTarget, *view.deferredLive.sampler, ext, outRgba,
+                                   outError);
+        };
+        std::vector<std::array<float, 4>> tmpRgba;
+        const bool okWw = readFrozenDebug(WorldProbeDebugMode::WorldWeight, tmpRgba);
+        if (okWw) extractRedChannel(tmpRgba, diagWw);
+        const bool okWs = okWw && readFrozenDebug(WorldProbeDebugMode::ScreenWeight, tmpRgba);
+        if (okWs) extractRedChannel(tmpRgba, diagWs);
+        const bool okSg =
+            okWs && (!isSurfel || readFrozenDebug(WorldProbeDebugMode::ScreenOnlyGi, tmpRgba));
+        if (okSg && isSurfel) stripAlphaToRgb(tmpRgba, diagSurfelGi);
+        pw.readOnlyDebugFreeze = false;
+        if (!okSg) {
+          view.retire();
+          return false;
+        }
+      }
     }
     view.retire();
     return true;
@@ -1007,7 +1058,9 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
   const std::set<int> primaryFrames(captureFrames.begin(), captureFrames.end());
   std::vector<CapturedFrame> primaryCaps;
   ReplayStats stats{};
-  if (!runFreshSequence(opts.frames, primaryFrames, WorldProbeDebugMode::GiOnly, primaryCaps, stats)) return false;
+  if (!runFreshSequence(opts.frames, primaryFrames, WorldProbeDebugMode::GiOnly, opts.diagnostics, primaryCaps, stats)) {
+    return false;
+  }
 
   if (isSurfel && (stats.activeSurfels == 0U || stats.surfelOverflow != 0U)) {
     outError = "Surfel invariant failed: activeSurfels=" + std::to_string(stats.activeSurfels) +
@@ -1017,29 +1070,7 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
   summary.activeSurfels = stats.activeSurfels;
   summary.surfelOverflow = stats.surfelOverflow;
 
-  const int diagFrame = captureFrames.back();
-  std::vector<float> diagWw;
-  std::vector<float> diagWs;
-  std::vector<float> diagSurfelGi;
   if (opts.diagnostics) {
-    std::vector<CapturedFrame> tmp;
-    ReplayStats dummyStats{};
-    const std::set<int> onlyDiag{diagFrame};
-
-    if (!runFreshSequence(diagFrame, onlyDiag, WorldProbeDebugMode::WorldWeight, tmp, dummyStats)) return false;
-    extractRedChannel(tmp.back().rgba, diagWw);
-    tmp.clear();
-
-    if (!runFreshSequence(diagFrame, onlyDiag, WorldProbeDebugMode::ScreenWeight, tmp, dummyStats)) return false;
-    extractRedChannel(tmp.back().rgba, diagWs);
-    tmp.clear();
-
-    if (isSurfel) {
-      if (!runFreshSequence(diagFrame, onlyDiag, WorldProbeDebugMode::ScreenOnlyGi, tmp, dummyStats)) return false;
-      stripAlphaToRgb(tmp.back().rgba, diagSurfelGi);
-      tmp.clear();
-    }
-
     for (float w : diagWs) {
       if (w > 0.05f) ++summary.wsCoveredPixels;
     }
@@ -1139,7 +1170,7 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
     man.files.push_back(fe);
 
     if (opts.diagnostics && frameNum == diagFrame) {
-      man.generation.diagnosticsReplay = "independent_replay";
+      man.generation.diagnosticsReplay = "same_state_frozen";
       if (!writeFloat32Array(writeDir / "ww.f32.bin", diagWw, fe, kSemanticWorldWeight, 1, outError)) return false;
       man.files.push_back(fe);
       if (!writeFloat32Array(writeDir / "ws.f32.bin", diagWs, fe, kSemanticSurfelWeight, 1, outError)) return false;

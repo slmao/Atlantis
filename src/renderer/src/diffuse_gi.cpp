@@ -1972,9 +1972,10 @@ ScreenProbeParamsGpu ProbeWorldGiResources::makeScreenParams(const std::array<fl
 DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugMode debugMode) noexcept {
   const std::uint32_t curr = next;
   const std::uint32_t prev = 1U - curr;
+  const std::uint32_t activeProbeSlot = readOnlyDebugFreeze ? prev : curr;
   const auto he = config.effectiveHalfExtents();
   DeferredProbeWorldGiInput out{
-      .romaRotatePipeline = dirtyAxisMask != 0U ? romaRotatePipeline.get() : nullptr,
+      .romaRotatePipeline = (!readOnlyDebugFreeze && dirtyAxisMask != 0U) ? romaRotatePipeline.get() : nullptr,
       .worldProbeUpdatePipeline = *worldProbeUpdatePipeline,
       .resolvePipeline = resolvePipeline.get(),
       .bomBuffer = *bomBuffer,
@@ -1984,11 +1985,12 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
       .surfaceAtlasBuffer = surfaceAtlasBuffer.get(),
       .paramsBuffer = *paramsBuffer,
       .prevProbeBuffer = *probeBuffers[prev],
-      .currProbeBuffer = *probeBuffers[curr],
+      .currProbeBuffer = *probeBuffers[activeProbeSlot],
       .bomIncoming = rhi::ResourceState::ComputeShaderRead,
       .romaIncoming = romaInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .prevProbeIncoming = probeInitialized[prev] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
-      .currProbeIncoming = probeInitialized[curr] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
+      .currProbeIncoming =
+          probeInitialized[activeProbeSlot] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .rotatePush = RomaRotatePush{config.romaResolution,
                                    config.wordsPerColumn(),
                                    dirtyAxisMask,
@@ -1998,6 +2000,7 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
                                    {romaDirtyMax[0], romaDirtyMax[1], romaDirtyMax[2], 0.0f}},
       .probeSlotCount = config.totalSlots(),
       .debugMode = debugMode,
+      .readOnlyDebugFreeze = readOnlyDebugFreeze,
       .screenProbeUpdatePipeline = screenProbeEnabled ? screenProbeUpdatePipeline.get() : nullptr,
       .screenProbeFilterPipeline = screenProbeEnabled ? screenProbeFilterPipeline.get() : nullptr,
       .screenParamsBuffer = screenProbeEnabled ? screenParamsBuffer.get() : nullptr,
@@ -2084,6 +2087,7 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
 }
 
 void ProbeWorldGiResources::advanceFrame() noexcept {
+  if (readOnlyDebugFreeze) return;  // Spec 0385 R7: keep converged ping-pong and frame state intact while frozen.
   pendingNearUpload = {};
   if (dirtyAxisMask != 0U) {
     romaInitialized = true;

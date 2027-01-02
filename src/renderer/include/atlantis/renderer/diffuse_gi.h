@@ -727,6 +727,7 @@ struct DeferredProbeWorldGiInput {
   RomaRotatePush rotatePush{};
   std::uint32_t probeSlotCount = 0;
   WorldProbeDebugMode debugMode = WorldProbeDebugMode::Final;
+  bool readOnlyDebugFreeze = false;  // Spec 0385 R7 / ADR 0412: skip GI compute updates and composite converged buffers read-only.
   // Spec 0263 / ADR 0300 & Spec 0269 / ADR 0306: optional Screen Probe + filter resources (null in ProbeWorld).
   rhi::ComputePipeline* screenProbeUpdatePipeline = nullptr;
   rhi::ComputePipeline* screenProbeFilterPipeline = nullptr;
@@ -939,6 +940,7 @@ struct ProbeWorldGiResources {
   bool surfelResetPending = true;
   bool surfelCosineSupplement = true;
   bool surfelFreezeSpawn = false;
+  bool readOnlyDebugFreeze = false;  // Spec 0385 R7: bind converged buffers read-only for same-state debug readback.
   std::uint32_t surfelMaxCount = kSurfelMaxCount;
   std::uint32_t surfelMaxTileEntries = kSurfelMaxTileEntries;
   std::uint32_t surfelMaxUpdates = kSurfelDefaultUpdates;

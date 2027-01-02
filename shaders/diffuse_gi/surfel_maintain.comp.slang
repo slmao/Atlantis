@@ -408,8 +408,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                     queued = true;
                 }
             }
+            uint stableKey = surfelStableKey(s.posAndRadius.xyz, s.geomAndState.x);
             if (!queued && rotateBudget > 0u &&
-                (isUrgent || isWarmOrSticky || ((id + frameIdx) & rotateMask) == 0u || ageSinceLit >= rotateAge)) {
+                (isUrgent || isWarmOrSticky || ((stableKey + frameIdx) & rotateMask) == 0u || ageSinceLit >= rotateAge)) {
                 uint rSlot;
                 InterlockedAdd(surfelMeta[kMetaUpdateRotateCount], 1u, rSlot);
                 if (rSlot < rotateBudget) {

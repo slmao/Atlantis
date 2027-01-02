@@ -483,7 +483,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             romaCont = (contHit.status == kTraceHit);
             hit.status = romaCont ? kTraceHit : kTraceEscape;
         }
-        if (hit.status == kTraceHit && (romaCont || hit.tWorld > 0.0)) {
+        if (hit.status == kTraceHit && (romaCont || !hit.originOccupied)) {
             float4 s = romaCont
                 ? evaluateSurfaceCacheHit(wp, contAxis, contHit, contSign, dir, bomWords, columnOffsets,
                                           surfaceStatic, surfaceLitRadiance)
@@ -542,20 +542,25 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 ddaSumRad += rRad * rW;
                 ddaSumW += rW;
             }
-            float3 ddaIrr = (ddaSumW > 1e-6) ? (kRomaPi * ddaSumRad / ddaSumW) : float3(0.0);
-            if (!all(isfinite(ddaIrr))) ddaIrr = float3(0.0);
-            ddaIrr = max(ddaIrr, float3(0.0));
-            float ddaCov = saturate(ddaSumW * (1.0 / 16.0)) * saturate(gRayOriginAndConf.w);
-
-            float romaLum = dot(gSupplementRomaIrrAndFlag.rgb, float3(0.2126, 0.7152, 0.0722));
-            float ddaLum = dot(ddaIrr, float3(0.2126, 0.7152, 0.0722));
             bool highVar = (gPrevStickyMeta & 0x100u) != 0u;
-            bool mismatch = abs(ddaLum - romaLum) > max(0.30 * romaLum, 0.15);
             uint prevCd = gPrevStickyMeta & 7u;
-            stickyCooldown = (highVar || mismatch) ? 7u : (prevCd > 0u ? (prevCd - 1u) : 0u);
+            if (ddaSumW > 1e-6) {
+                float3 ddaIrr = kRomaPi * ddaSumRad / ddaSumW;
+                if (!all(isfinite(ddaIrr))) ddaIrr = float3(0.0);
+                ddaIrr = max(ddaIrr, float3(0.0));
+                float ddaCov = saturate(ddaSumW * (1.0 / 16.0)) * saturate(gRayOriginAndConf.w);
 
-            currIrr = ddaIrr;
-            coverage = ddaCov;
+                float romaLum = dot(gSupplementRomaIrrAndFlag.rgb, float3(0.2126, 0.7152, 0.0722));
+                float ddaLum = dot(ddaIrr, float3(0.2126, 0.7152, 0.0722));
+                bool mismatch = abs(ddaLum - romaLum) > max(0.30 * romaLum, 0.15);
+                stickyCooldown = (highVar || mismatch) ? 7u : (prevCd > 0u ? (prevCd - 1u) : 0u);
+
+                currIrr = ddaIrr;
+                coverage = ddaCov;
+            } else {
+                // Spec 0385 R5 (P1-6): zero-support supplement keeps valid ROMA estimate instead of overwriting black.
+                stickyCooldown = highVar ? 7u : (prevCd > 0u ? (prevCd - 1u) : 0u);
+            }
         }
 #endif
 
@@ -567,24 +572,33 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float meanLumSq = currLum * currLum;
 
         if (hasValidHist) {
+            if (sp.temporalAndFilter.w < 0.0 && gRayOriginAndConf.w <= 0.01) {
+                // Spec 0385 R5 (P1-6): buried/unsafe origin freezes history and defers to WorldProbe (finalConf = 0).
+                finalIrr = histIrr;
+                meanLum = histLum.x;
+                meanLumSq = histLum.y;
+                finalAge = min(uint(round(prevAge)), 64u);
+                finalConf = 0.0;
+            } else {
 #if WORLD_PROBE_SURFACE_CACHE
-            if (prevAge >= 3.0 && currLum > 1e-5) {
-                float sigma = sqrt(max(histLum.y - histLum.x * histLum.x, 0.0));
-                float maxCurrLum = max(histLum.x + 3.0 * sigma + 0.15, histLum.x * 2.5 + 0.25);
-                if (currLum > maxCurrLum) {
-                    currIrr *= (maxCurrLum / currLum);
-                    currLum = maxCurrLum;
+                if (prevAge >= 3.0 && currLum > 1e-5) {
+                    float sigma = sqrt(max(histLum.y - histLum.x * histLum.x, 0.0));
+                    float maxCurrLum = max(histLum.x + 3.0 * sigma + 0.15, histLum.x * 2.5 + 0.25);
+                    if (currLum > maxCurrLum) {
+                        currIrr *= (maxCurrLum / currLum);
+                        currLum = maxCurrLum;
+                    }
                 }
-            }
 #endif
-            float maxHistW = saturate(sp.temporalAndFilter.x);
-            float ageCap = prevAge / (prevAge + 1.0);
-            float hHist = min(maxHistW, ageCap);
-            finalIrr = lerp(currIrr, histIrr, hHist);
-            meanLum = lerp(currLum, histLum.x, hHist);
-            meanLumSq = lerp(currLum * currLum, histLum.y, hHist);
-            finalAge = min(uint(round(prevAge)) + 1u, 64u);
-            finalConf = max(coverage, 0.5);
+                float maxHistW = saturate(sp.temporalAndFilter.x);
+                float ageCap = prevAge / (prevAge + 1.0);
+                float hHist = min(maxHistW, ageCap);
+                finalIrr = lerp(currIrr, histIrr, hHist);
+                meanLum = lerp(currLum, histLum.x, hHist);
+                meanLumSq = lerp(currLum * currLum, histLum.y, hHist);
+                finalAge = min(uint(round(prevAge)) + 1u, 64u);
+                finalConf = max(coverage, 0.5);
+            }
         }
 
         uint packedSurface = (gAnchorValidAndOffset & ~0xE0000u) | ((stickyCooldown & 7u) << 17u);

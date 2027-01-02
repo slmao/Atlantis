@@ -163,7 +163,9 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     if (tileCount >= 16u) return;
 
     int2 extent = int2(sp.screenAndTiles.xy);
-    int2 jitter = int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
+    // Spec 0385 R4 (P1-5): decouple pixel jitter from tile phase bits so every tile visits all 256/256 pixels.
+    uint jStep = hasDynamicBodies ? (frameIdx >> 1u) : (frameIdx >> 2u);
+    int2 jitter = int2(int(jStep & 1u), int((jStep >> 1u) & 1u));
     int2 px = min(int2(tileX * 16u, tileY * 16u) + int2(localId.xy) * 2 + jitter, extent - 1);
 
     uint candKey = 0u;
@@ -261,7 +263,17 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                             float4 probeOrig = computeSurfelSafeOrigin(wp, worldPos, geoN, sp.camWorldPosAndBias.w, false);
                             buriedStatic = (probeOrig.w <= 0.01);
                         }
-                        if (!(buriedStatic && !hasDynamicBodies)) {
+                        bool rejectBuriedStatic = buriedStatic;
+                        if (buriedStatic && hasDynamicBodies) {
+                            // Spec 0385 R4 (P1-5): only admit buried candidates actually on or near a dynamic body.
+                            uint maxDynSlot = min(asuint(sp.lifecycleAndCoverage.w), kSurfelMaxDynamicBodies);
+                            bool nearMoved = false;
+                            bool onOrNearDyn = (maxDynSlot > 0u) &&
+                                               (findTightestDynamicBody(dynamicBodies, maxDynSlot, worldPos, geoN) > 0u ||
+                                                isPointNearDynamicBody(dynamicBodies, maxDynSlot, worldPos, 0.95, false, nearMoved));
+                            rejectBuriedStatic = !onOrNearDyn;
+                        }
+                        if (!rejectBuriedStatic) {
                             float tanHalfFovY = max(abs(sp.projection.y), 0.1);
                             float radiusPx = max(sp.tuning.x, 4.0);
                             float3 toCam = sp.camWorldPosAndBias.xyz - worldPos;
