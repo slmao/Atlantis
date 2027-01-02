@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -146,6 +147,32 @@ std::uint32_t packRgb9e5Cpu(std::array<float, 3> rgb) noexcept {
   const std::uint32_t gm = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(g / denom + 0.5f)), 511U);
   const std::uint32_t bm = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(b / denom + 0.5f)), 511U);
   return rm | (gm << 9U) | (bm << 18U) | (static_cast<std::uint32_t>(expShared) << 27U);
+}
+
+std::array<float, 3> unpackRgb9e5Cpu(std::uint32_t packed) noexcept {
+  const int expShared = static_cast<int>((packed >> 27U) & 0x1FU) - 24;
+  const float scale = std::exp2(static_cast<float>(expShared));
+  return {
+      static_cast<float>(packed & 0x1FFU) * scale,
+      static_cast<float>((packed >> 9U) & 0x1FFU) * scale,
+      static_cast<float>((packed >> 18U) & 0x1FFU) * scale,
+  };
+}
+
+std::array<float, 3> unpackOctNormal16Cpu(std::uint32_t packed) noexcept {
+  float ox = (static_cast<float>(packed & 0xFFFFU) / 65535.0f) * 2.0f - 1.0f;
+  float oy = (static_cast<float>((packed >> 16U) & 0xFFFFU) / 65535.0f) * 2.0f - 1.0f;
+  float oz = 1.0f - std::abs(ox) - std::abs(oy);
+  if (oz < 0.0f) {
+    const float sx = ox >= 0.0f ? 1.0f : -1.0f;
+    const float sy = oy >= 0.0f ? 1.0f : -1.0f;
+    const float tx = (1.0f - std::abs(oy)) * sx;
+    const float ty = (1.0f - std::abs(ox)) * sy;
+    ox = tx;
+    oy = ty;
+  }
+  const float len = std::sqrt(ox * ox + oy * oy + oz * oz);
+  return len > 1e-6f ? std::array<float, 3>{ox / len, oy / len, oz / len} : std::array<float, 3>{0.0f, 1.0f, 0.0f};
 }
 
 std::vector<RomaAxisGpu> buildBoxProjectedAxes(std::uint32_t n, std::array<float, 3> center,
@@ -3711,5 +3738,734 @@ TEST_CASE("Spec 0391 B51-B52: Frozen diagnostics zero-byte GI buffer diff, Hybri
     hybridView = {};
   }
 
+  REQUIRE(gpu.waitIdle().isOk());
+}
+
+namespace {
+
+// Spec 0393 C23: Independent FP64 slab-clipped BOM-DDA shadow oracle matching B2 tLimit/3n semantics.
+struct BomShadowOracleResult {
+  bool occluded = false;
+  std::uint32_t steps = 0U;
+  int outcome = 2;  // 0 = Hit, 1 = Limit, 2 = ExitBox
+};
+
+BomShadowOracleResult traceAreaLightShadowCpuOracle(const SceneSurfaceCacheUpload& up,
+                                                    std::array<double, 3> origin, std::array<double, 3> target,
+                                                    double margin, std::uint32_t maxSteps) noexcept {
+  const std::uint32_t n = up.config.romaResolution;
+  const std::uint32_t wpc = up.config.wordsPerColumn();
+  const auto he = up.config.effectiveHalfExtents();
+  const std::array<double, 3> vMin{double(up.config.volumeCenter[0]) - double(he[0]),
+                                   double(up.config.volumeCenter[1]) - double(he[1]),
+                                   double(up.config.volumeCenter[2]) - double(he[2])};
+  const std::array<double, 3> vMax{double(up.config.volumeCenter[0]) + double(he[0]),
+                                   double(up.config.volumeCenter[1]) + double(he[1]),
+                                   double(up.config.volumeCenter[2]) + double(he[2])};
+  const std::array<double, 3> h{(vMax[0] - vMin[0]) / double(n), (vMax[1] - vMin[1]) / double(n),
+                                (vMax[2] - vMin[2]) / double(n)};
+
+  const std::array<double, 3> diff{target[0] - origin[0], target[1] - origin[1], target[2] - origin[2]};
+  const double dist = std::sqrt(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]);
+  const double m = std::max(margin, 1e-3);
+  const double tLimit = dist - 1.5 * m;
+  if (!std::isfinite(dist) || dist <= 1e-4 || tLimit <= 0.25 * m) return {false, 0U, 1};
+
+  const std::array<double, 3> dir{diff[0] / dist, diff[1] / dist, diff[2] / dist};
+  double tEnter = 0.0;
+  double tExit = tLimit;
+  for (int a = 0; a < 3; ++a) {
+    if (std::abs(dir[a]) < 1e-12) {
+      if (origin[a] < vMin[a] || origin[a] > vMax[a]) return {false, 0U, 2};
+    } else {
+      double t0 = (vMin[a] - origin[a]) / dir[a];
+      double t1 = (vMax[a] - origin[a]) / dir[a];
+      if (t0 > t1) std::swap(t0, t1);
+      tEnter = std::max(tEnter, t0);
+      tExit = std::min(tExit, t1);
+    }
+  }
+  if (tEnter >= tExit) return {false, 0U, 2};
+
+  const std::array<double, 3> pStart{origin[0] + dir[0] * tEnter, origin[1] + dir[1] * tEnter,
+                                     origin[2] + dir[2] * tEnter};
+  std::array<int, 3> cell{};
+  std::array<int, 3> step{};
+  std::array<double, 3> tMax{};
+  std::array<double, 3> tDelta{};
+  for (int a = 0; a < 3; ++a) {
+    const double u = (pStart[a] - vMin[a]) / h[a];
+    int c = static_cast<int>(std::floor(u));
+    if (dir[a] < 0.0 && std::abs(u - std::round(u)) < 1e-9 && static_cast<int>(std::round(u)) == c) --c;
+    cell[a] = std::clamp(c, 0, static_cast<int>(n) - 1);
+    step[a] = dir[a] > 0.0 ? 1 : (dir[a] < 0.0 ? -1 : 0);
+    if (step[a] == 0) {
+      tMax[a] = 1e30;
+      tDelta[a] = 1e30;
+    } else {
+      const double nextBoundary = vMin[a] + double(cell[a] + (step[a] > 0 ? 1 : 0)) * h[a];
+      tMax[a] = (nextBoundary - origin[a]) / dir[a];
+      tDelta[a] = h[a] / std::abs(dir[a]);
+    }
+  }
+
+  auto isOccupied = [&](int cx, int cy, int cz) noexcept -> bool {
+    if (cx < 0 || cy < 0 || cz < 0 || cx >= int(n) || cy >= int(n) || cz >= int(n)) return false;
+    const std::size_t col = std::size_t(cy) * n + std::size_t(cx);
+    return ((up.bomWords[col * wpc + std::size_t(cz >> 5)] >> (cz & 31)) & 1U) != 0U;
+  };
+
+  double tCurr = tEnter;
+  for (std::uint32_t s = 0U; s <= maxSteps; ++s) {
+    const double tNext = std::min({tMax[0], tMax[1], tMax[2]});
+    if (std::max(tCurr, tEnter) < std::min({tNext, tExit, tLimit}) && isOccupied(cell[0], cell[1], cell[2])) {
+      return {true, s + 1U, 0};
+    }
+    if (tNext >= tLimit) return {false, s + 1U, 1};
+    if (tNext >= tExit) return {false, s + 1U, 2};
+    const double tieEps = 1e-10 * std::max(1.0, tNext);
+    for (int a = 0; a < 3; ++a) {
+      if (tMax[a] <= tNext + tieEps) {
+        cell[a] += step[a];
+        tMax[a] += tDelta[a];
+      }
+    }
+    tCurr = tNext;
+    if (cell[0] < 0 || cell[1] < 0 || cell[2] < 0 || cell[0] >= int(n) || cell[1] >= int(n) || cell[2] >= int(n)) {
+      return {false, s + 1U, 2};
+    }
+  }
+  return {false, maxSteps, 1};
+}
+
+WorldProbeGridConfig makeC23GridConfig(std::uint32_t n, std::array<float, 3> halfExtents) noexcept {
+  WorldProbeGridConfig c = WorldProbeGridConfig::bistroLocal96();
+  c.romaResolution = n;
+  c.volumeCenter = {0.0f, 0.0f, 0.0f};
+  c.volumeHalfExtent = std::max({halfExtents[0], halfExtents[1], halfExtents[2]});
+  c.volumeHalfExtents = halfExtents;
+  c.useSurfaceCache = true;
+  c.maxSurfaceRecords = 131072U;
+  if (halfExtents[0] > 4.0f) {
+    c.gridDims = {16U, 8U, 16U};
+    c.spacing = 1.0f;
+    c.gridOrigin = {-7.5f, -3.5f, -7.5f};
+  } else {
+    c.gridDims = {12U, 8U, 12U};
+    c.spacing = 0.56f;
+    c.gridOrigin = {-3.08f, -1.96f, -3.08f};
+  }
+  return c;
+}
+
+// Build L active rectangular area lights (0/1/4/8/16) in the right half of the cubic room (x > 0.6), facing back wall.
+std::vector<AreaLightGpu> makeC23CubicAreaLights(std::uint32_t count, std::uint32_t flags) {
+  std::vector<AreaLightGpu> out;
+  out.reserve(count);
+  for (std::uint32_t i = 0U; i < count; ++i) {
+    const std::uint32_t col = i % 4U;
+    const std::uint32_t row = i / 4U;
+    const float x = 0.90f + float(col) * 0.55f;
+    const float y = -0.80f + float(row) * 0.55f;
+    const float z = -0.25f + float((i & 1U) ? 1 : -1) * 0.45f;
+    out.push_back(AreaLightGpu{
+        .centerAndHalfW = {x, y, z, 0.20f},
+        .rightAndHalfH = {1.0f, 0.0f, 0.0f, 0.20f},
+        .upAndRange = {0.0f, 1.0f, 0.0f, 12.0f},
+        .colorAndFlags = {2.2f, 2.0f, 2.6f, std::bit_cast<float>(flags)},
+    });
+  }
+  return out;
+}
+
+// Build L active rectangular area lights near (+6.6, +2.4, +6.6) in the 16x8x16 m volume for 3n long-diagonal reach.
+std::vector<AreaLightGpu> makeC23DiagonalAreaLights(std::uint32_t count, std::uint32_t flags) {
+  std::vector<AreaLightGpu> out;
+  out.reserve(count);
+  for (std::uint32_t i = 0U; i < count; ++i) {
+    const float dx = float(i % 4U) * 0.45f;
+    const float dy = float((i / 4U) % 2U) * 0.45f;
+    const float dz = float(i / 8U) * 0.45f;
+    out.push_back(AreaLightGpu{
+        .centerAndHalfW = {6.8f - dx, 2.8f - dy, 6.8f - dz, 0.45f},
+        .rightAndHalfH = {1.0f, 0.0f, 0.0f, 0.45f},
+        .upAndRange = {0.0f, 1.0f, 0.0f, 36.0f},
+        .colorAndFlags = {18.0f, 20.0f, 26.0f, std::bit_cast<float>(flags)},
+    });
+  }
+  return out;
+}
+
+// Mean unpacked RGB9E5 luminance across surface-cache records inside an axis-aligned world box.
+double meanSurfaceLitInBox(const SceneSurfaceCacheUpload& up, std::span<const std::uint8_t> litBytes,
+                           std::array<float, 3> bmin, std::array<float, 3> bmax, std::size_t* outCount = nullptr) {
+  const std::uint32_t n = up.config.romaResolution;
+  const auto he = up.config.effectiveHalfExtents();
+  double sum = 0.0;
+  std::size_t cnt = 0U;
+  for (std::size_t i = 0U; i < up.surfaceStatic.size(); ++i) {
+    const std::uint32_t p = up.surfaceStatic[i].packedVoxelCoord;
+    const float vx = float(p & 0xFFU);
+    const float vy = float((p >> 8U) & 0xFFU);
+    const float vz = float((p >> 16U) & 0xFFU);
+    const float wx = up.config.volumeCenter[0] - he[0] + ((vx + 0.5f) / float(n)) * (2.0f * he[0]);
+    const float wy = up.config.volumeCenter[1] - he[1] + ((vy + 0.5f) / float(n)) * (2.0f * he[1]);
+    const float wz = up.config.volumeCenter[2] - he[2] + ((vz + 0.5f) / float(n)) * (2.0f * he[2]);
+    if (wx < bmin[0] || wx > bmax[0] || wy < bmin[1] || wy > bmax[1] || wz < bmin[2] || wz > bmax[2]) continue;
+    std::uint32_t packed = 0U;
+    std::memcpy(&packed, litBytes.data() + i * 4U, 4U);
+    const auto rgb = unpackRgb9e5Cpu(packed);
+    REQUIRE((std::isfinite(rgb[0]) && std::isfinite(rgb[1]) && std::isfinite(rgb[2])));
+    sum += 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    ++cnt;
+  }
+  if (outCount != nullptr) *outCount = cnt;
+  return cnt > 0U ? (sum / double(cnt)) : 0.0;
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0393 C23: Multi-area-light GPU scaling and BOM-DDA shadow stress",
+          "[vulkan_backend][diffuse_gi][surfel][gpu]") {
+  const auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestRes.isOk());
+  const RenderPipelineShaderSet shaders = buildShaderSet(manifestRes.value());
+
+  auto devRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis C23 Multi-Area-Light Stress", .enableValidationLayers = true});
+  REQUIRE(devRes.isOk());
+  Device& gpu = *devRes.value();
+
+  auto pipeRes = SceneRenderPipeline::create(gpu, shaders, false);
+  REQUIRE(pipeRes.isOk());
+  SceneRenderPipeline pipeline = std::move(pipeRes.value());
+  auto outPipe = pipeline.createOutputTransformPipeline(Format::Rgba8Unorm);
+  REQUIRE(outPipe != nullptr);
+  Pipeline* outPipePtr = outPipe.get();
+  pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
+
+  const auto readbackSpv =
+      readSpirvFile(std::filesystem::path(ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR) / "hdr_linear_readback.comp.spv");
+  const std::array<ComputeBindingDesc, 2> rbBindings = {{
+      {.binding = 0, .type = ComputeDescriptorType::SampledTexture},
+      {.binding = 1, .type = ComputeDescriptorType::StorageBuffer},
+  }};
+  auto rbPipe = gpu.createComputePipeline({
+      .computeShader = {readbackSpv.data(), readbackSpv.size()},
+      .bindings = rbBindings,
+      .pushConstantSizeBytes = 8,
+  });
+  REQUIRE(rbPipe.isOk());
+
+  constexpr Extent2D kExt{64, 48};
+  const double aspect = double(kExt.width) / double(kExt.height);
+  auto whiteTex = uploadSolid2d(gpu, {255, 255, 255, 255});
+  auto blackTex = uploadSolid2d(gpu, {0, 0, 0, 255});
+  auto matSampler = gpu.createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
+  REQUIRE(matSampler.isOk());
+  auto pMat = gpu.createPipeline({
+      .vertexShader = {shaders.pbrDirectLit.vertexSpirv.data(), shaders.pbrDirectLit.vertexSpirv.size()},
+      .fragmentShader = {shaders.pbrDirectLit.fragmentSpirv.data(), shaders.pbrDirectLit.fragmentSpirv.size()},
+      .vertexInputLayout = pbrLayout60(),
+      .colorFormat = HdrFormat::Rgba16Float,
+      .depthFormat = DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = 128,
+      .sampledTextureBindingCount = 3,
+  });
+  REQUIRE(pMat.isOk());
+  Material neutralMat(std::move(pMat.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
+                      matSampler.value().get(), {0.75f, 0.75f, 0.75f, 1.0f}, 0.0f, 1.0f,
+                      MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f,
+                      {0.0f, 0.0f, 0.0f}, MaterialAlphaMode::Opaque, 0.0f, blackTex.get());
+
+  Mesh floorMesh = buildQuadMesh(gpu, {-3, -2, 3}, {3, -2, 3}, {3, -2, -3}, {-3, -2, -3}, {0, 1, 0}, {1, 0, 0});
+  Mesh backMesh = buildQuadMesh(gpu, {-3, -2, -3}, {3, -2, -3}, {3, 2, -3}, {-3, 2, -3}, {0, 0, 1}, {1, 0, 0});
+  Mesh leftMesh = buildQuadMesh(gpu, {-3, -2, 3}, {-3, -2, -3}, {-3, 2, -3}, {-3, 2, 3}, {1, 0, 0}, {0, 0, -1});
+  Mesh rightMesh = buildQuadMesh(gpu, {3, -2, -3}, {3, -2, 3}, {3, 2, 3}, {3, 2, -3}, {-1, 0, 0}, {0, 0, 1});
+  const std::array<float, 16> idMat{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  std::vector<DrawItem> roomDraws = {
+      {.mesh = &floorMesh, .material = &neutralMat, .objectToWorld = idMat},
+      {.mesh = &backMesh, .material = &neutralMat, .objectToWorld = idMat},
+      {.mesh = &leftMesh, .material = &neutralMat, .objectToWorld = idMat},
+      {.mesh = &rightMesh, .material = &neutralMat, .objectToWorld = idMat},
+  };
+
+  auto camBuf = gpu.createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  auto offscreen = gpu.createOffscreenTarget({.extent = kExt, .format = Format::Rgba8Unorm});
+  REQUIRE((camBuf.isOk() && offscreen.isOk()));
+  const CornellCamera camFront{{0.0, 0.0, 3.6}, {0.0, -0.1, -2.0}, {0, 1, 0}, 1.04719755};
+  const LightSetup noLights{};
+  writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), camFront, aspect, noLights);
+  const auto viewM = camFront.viewMatrix();
+  const auto projM = camFront.projectionMatrix(aspect);
+  const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, camFront.eye),
+                                 {float(camFront.eye.x), float(camFront.eye.y), float(camFront.eye.z)}};
+
+  // 1-voxel-thick room + center axial occluder (x=0) + secondary interleaved baffle (x=-1.45) to keep lavapipe fast.
+  const std::array<RoomBox, 6> cubicSlabs{{
+      {.bmin = {-3.0f, -2.0f, -3.0f}, .bmax = {3.0f, -2.0f, 3.0f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {-3.0f, -2.0f, -3.0f}, .bmax = {3.0f, 2.0f, -3.0f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {-3.0f, -2.0f, -3.0f}, .bmax = {-3.0f, 2.0f, 3.0f}, .normal = {1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {3.0f, -2.0f, -3.0f}, .bmax = {3.0f, 2.0f, 3.0f}, .normal = {-1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {0.0f, -2.0f, -2.95f}, .bmax = {0.0f, 2.0f, 1.8f}, .normal = {1, 0, 0}, .albedo = {0.20f, 0.20f, 0.20f}, .flags = 1U},
+      {.bmin = {-1.45f, -2.0f, -2.95f}, .bmax = {-1.45f, 2.0f, 1.4f}, .normal = {1, 0, 0}, .albedo = {0.20f, 0.20f, 0.20f}, .flags = 1U},
+  }};
+
+  constexpr std::array<std::uint32_t, 5> kLightCounts{0U, 1U, 4U, 8U, 16U};
+  constexpr std::uint32_t kDirectGiFlags = kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi | kAreaLightFlagTwoSided;
+  constexpr std::uint32_t kPureGiFlags = kAreaLightFlagAffectGi | kAreaLightFlagTwoSided;
+
+  auto runConfig = [&](SceneRenderView& view, const SceneSurfaceCacheUpload& up, std::span<const AreaLightGpu> lights,
+                       int frames, bool& matAdded, std::vector<std::uint8_t>* outLitBytes) {
+    std::vector<std::array<float, 4>> hdr;
+    for (int f = 0; f < frames; ++f) {
+      ViewEffectsSettings fx{};
+      fx.diffuseGiMode = DiffuseGiMode::ProbeSurfel;
+      fx.blackSkyBackground = true;
+      auto prep = pipeline.prepareLiveView(view, LiveViewPrepareInput{
+                                                     .extent = kExt,
+                                                     .targetFormat = Format::Rgba8Unorm,
+                                                     .renderPathRequest = RenderPath::Deferred,
+                                                     .camera = camState,
+                                                     .effects = fx,
+                                                     .hasEnvironment = false,
+                                                     .hasDirectionalLight = false,
+                                                     .drawItems = roomDraws,
+                                                     .materialsAddedThisFrame = matAdded,
+                                                     .sceneGeneration = up.sceneGeneration,
+                                                     .cameraIdentity = 1U,
+                                                     .diffuseGiSurfaceCache = &up,
+                                                     .diffuseGiLightingChange = (f == 0) ? DiffuseGiLightingChange::Step
+                                                                                         : DiffuseGiLightingChange::None,
+                                                     .diffuseGiAreaLights = lights,
+                                                 });
+      matAdded = false;
+      REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi));
+      auto& pw = view.deferredLive.probeWorld;
+      pw.staggeredStride = 1U;
+      pw.multiBounceBeta = 0.0f;
+      pw.writeParams(pw.makeSceneParams(false, 0.75f, -1.0f));
+      pw.writeSurfelParams(pw.makeSurfelParams(viewM, projM, camState.worldPosition, up.sceneGeneration, -1.0f, 1.0f));
+      prep.probeWorldDebugMode = WorldProbeDebugMode::GiOnly;
+      {
+        auto target = offscreen.value()->acquireTarget();
+        auto cmd = gpu.createCommandList();
+        REQUIRE((target.isOk() && cmd.isOk()));
+        static_cast<void>(pipeline.recordLiveView(
+            view, prep, *cmd.value(), *target.value(),
+            LiveViewRecordBindings{
+                .cameraUniformBuffer = *camBuf.value(),
+                .outputTransformPipeline = *outPipePtr,
+                .drawItems = roomDraws,
+                .shadowCasterDrawItems = roomDraws,
+                .finalColorState = ResourceState::TransferSource,
+            }));
+        REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+      }
+      pipeline.commitLiveView(view, prep, true);
+      if (f + 1 == frames) {
+        CHECK(pw.activeAreaLightCount == lights.size());
+        CHECK(pw.config.romaResolution == up.config.romaResolution);
+        CHECK(pw.surfaceRecordCount == up.surfaceStatic.size());
+        const auto meta = readbackBufferBytes(gpu, *pw.surfelMetaBuffer, 64U);
+        std::uint32_t tileOverflow = 0U;
+        std::memcpy(&tileOverflow, meta.data() + 12U * 4U, 4U);
+        CHECK(tileOverflow == 0U);
+        if (outLitBytes != nullptr) {
+          *outLitBytes = readbackBufferBytes(gpu, *pw.surfaceLitBuffer, up.surfaceStatic.size() * 4U);
+        }
+        hdr = readbackLinearHdr(gpu, *rbPipe.value(), *view.hdrColorTarget, *view.deferredLive.sampler, kExt);
+      }
+    }
+    for (const auto& px : hdr) {
+      REQUIRE((std::isfinite(px[0]) && std::isfinite(px[1]) && std::isfinite(px[2])));
+    }
+    return hdr;
+  };
+
+  // Part 1: 64^3, 96^3, 128^3 cubic grids with 0/1/4/8/16 AffectDirect|AffectGi lights + axial/interleaved occluders.
+  std::uint64_t genCounter = 100U;
+  for (const std::uint32_t n : {64U, 96U, 128U}) {
+    const auto cfg = makeC23GridConfig(n, {3.2f, 3.2f, 3.2f});
+    const auto up = buildRoomSurfaceCache(cfg, cubicSlabs, ++genCounter, 1U);
+    SceneRenderView view;
+    pipeline.ensureLiveAttachments(view, kExt, false, RenderPath::Deferred, true);
+    bool matAdded = true;
+
+    double prevLitRight = -1.0;
+    double prevGiRight = -1.0;
+    for (const std::uint32_t lCount : kLightCounts) {
+      const auto lights = makeC23CubicAreaLights(lCount, kDirectGiFlags);
+      std::vector<std::uint8_t> litBytes;
+      const auto gi = runConfig(view, up, lights, (lCount == 0U) ? 2 : 4, matAdded, &litBytes);
+
+      std::size_t rightCnt = 0U, leftCnt = 0U;
+      const double litRight = meanSurfaceLitInBox(up, litBytes, {0.8f, -1.2f, -3.15f}, {2.6f, 1.2f, -2.85f}, &rightCnt);
+      const double litLeft = meanSurfaceLitInBox(up, litBytes, {-2.6f, -1.2f, -3.15f}, {-1.8f, 1.2f, -2.85f}, &leftCnt);
+      REQUIRE((rightCnt > 0U && leftCnt > 0U));
+      const auto giRight = regionMean(gi, kExt, 40, 16, 54, 32);
+      const auto giLeft = regionMean(gi, kExt, 10, 16, 22, 32);
+      const double giRightY = 0.2126 * giRight[0] + 0.7152 * giRight[1] + 0.0722 * giRight[2];
+      const double giLeftY = 0.2126 * giLeft[0] + 0.7152 * giLeft[1] + 0.0722 * giLeft[2];
+
+      INFO("C23 cubic n=" << n << " lights=" << lCount << " litRight=" << litRight << " litLeft=" << litLeft
+                          << " giRightY=" << giRightY << " giLeftY=" << giLeftY);
+      if (lCount == 0U) {
+        CHECK(litRight == 0.0);
+        CHECK(giRightY < 1e-4);
+      } else {
+        CHECK(litRight > prevLitRight * 1.05);
+        CHECK(giRightY > prevGiRight * 1.05);
+        // Axial + interleaved baffles block all right-half area lights from reaching the far-left back wall.
+        CHECK(litLeft < litRight * 0.05);
+        CHECK(giLeftY < giRightY * 0.35);
+        // Verify CPU B2 BOM-DDA shadow oracle agrees on representative right (unoccluded) and left (occluded) points.
+        const double maxCellH = 6.4 / double(n);
+        const auto& l0 = lights[0];
+        const std::array<double, 3> lPos{l0.centerAndHalfW[0], l0.centerAndHalfW[1], l0.centerAndHalfW[2]};
+        const auto occRight = traceAreaLightShadowCpuOracle(up, {1.7, 0.0, -2.85}, lPos, maxCellH, n * 3U);
+        const auto occLeft = traceAreaLightShadowCpuOracle(up, {-2.2, 0.0, -2.85}, lPos, maxCellH, n * 3U);
+        CHECK_FALSE(occRight.occluded);
+        CHECK(occLeft.occluded);
+      }
+      prevLitRight = litRight;
+      prevGiRight = giRightY;
+    }
+    view = {};
+  }
+
+  // Part 2: 128^3 non-cubic 16x8x16 m open long-diagonal (3n shadow cap) + mid-diagonal occluder verification.
+  {
+    const auto cfg = makeC23GridConfig(128U, {8.0f, 4.0f, 8.0f});
+    // Receiver corner patch at (-7.4..-6.2, -3.5..-2.3, -7.4) facing +Z + small floor strip under camera.
+    const std::array<RoomBox, 3> openDiagSlabs{{
+        {.bmin = {-7.5f, -3.6f, -7.5f}, .bmax = {-5.8f, -2.0f, -7.5f}, .normal = {0, 0, 1}, .albedo = {0.85f, 0.85f, 0.85f}},
+        {.bmin = {-7.5f, -3.6f, -7.5f}, .bmax = {-5.8f, -3.6f, -5.8f}, .normal = {0, 1, 0}, .albedo = {0.85f, 0.85f, 0.85f}},
+        {.bmin = {-2.0f, -2.0f, -2.0f}, .bmax = {2.0f, -2.0f, 2.0f}, .normal = {0, 1, 0}, .albedo = {0.50f, 0.50f, 0.50f}},
+    }};
+    const std::array<RoomBox, 4> occDiagSlabs{{
+        openDiagSlabs[0],
+        openDiagSlabs[1],
+        openDiagSlabs[2],
+        {.bmin = {-1.2f, -1.2f, -1.2f}, .bmax = {1.2f, 1.2f, 1.2f}, .normal = {0, 0, -1}, .albedo = {0.20f, 0.20f, 0.20f}, .flags = 1U},
+    }};
+    const auto openUp = buildRoomSurfaceCache(cfg, openDiagSlabs, ++genCounter, 1U);
+    const auto occUp = buildRoomSurfaceCache(cfg, occDiagSlabs, ++genCounter, 1U);
+
+    SceneRenderView view;
+    pipeline.ensureLiveAttachments(view, kExt, false, RenderPath::Deferred, true);
+    bool matAdded = true;
+    double prevDiagLit = -1.0;
+    double openDiag16Lit = 0.0;
+    for (const std::uint32_t lCount : kLightCounts) {
+      const auto lights = makeC23DiagonalAreaLights(lCount, kDirectGiFlags);
+      std::vector<std::uint8_t> litBytes;
+      static_cast<void>(runConfig(view, openUp, lights, 2, matAdded, &litBytes));
+      CHECK(view.deferredLive.probeWorld.config.effectiveHalfExtents() == std::array<float, 3>{8.0f, 4.0f, 8.0f});
+      std::size_t cnt = 0U;
+      const double diagLit = meanSurfaceLitInBox(openUp, litBytes, {-7.6f, -3.7f, -7.6f}, {-5.7f, -1.9f, -7.35f}, &cnt);
+      REQUIRE(cnt > 0U);
+      INFO("C23 16x8x16 non-cubic 128^3 open diagonal lights=" << lCount << " diagLit=" << diagLit);
+      if (lCount == 0U) {
+        CHECK(diagLit == 0.0);
+      } else {
+        CHECK(diagLit > prevDiagLit * 1.05);
+      }
+      prevDiagLit = diagLit;
+      if (lCount == 16U) openDiag16Lit = diagLit;
+    }
+
+    // Mid-diagonal occluder at ~10.3 m (~165 DDA cells along the 20.6 m ray) must shadow far corner under 3n=384 cap.
+    const auto lights16 = makeC23DiagonalAreaLights(16U, kDirectGiFlags);
+    std::vector<std::uint8_t> occLitBytes;
+    static_cast<void>(runConfig(view, occUp, lights16, 2, matAdded, &occLitBytes));
+    std::size_t occCnt = 0U;
+    const double occDiag16Lit = meanSurfaceLitInBox(occUp, occLitBytes, {-7.6f, -3.7f, -7.6f}, {-5.7f, -1.9f, -7.35f}, &occCnt);
+    REQUIRE(occCnt > 0U);
+    const auto oracleOpen = traceAreaLightShadowCpuOracle(openUp, {-6.7, -2.8, -7.35}, {6.8, 2.8, 6.8}, 0.125, 384U);
+    const auto oracleOcc = traceAreaLightShadowCpuOracle(occUp, {-6.7, -2.8, -7.35}, {6.8, 2.8, 6.8}, 0.125, 384U);
+    INFO("C23 16x8x16 diagonal 3n check: open16=" << openDiag16Lit << " occ16=" << occDiag16Lit
+         << " oracleOpen(occ=" << oracleOpen.occluded << ",steps=" << oracleOpen.steps
+         << ") oracleOcc(occ=" << oracleOcc.occluded << ",steps=" << oracleOcc.steps << ")");
+    CHECK_FALSE(oracleOpen.occluded);
+    CHECK(oracleOpen.steps > 220U);  // Exceeds old 1.5n=192 cap, proving 3n=384 long-diagonal traversal.
+    CHECK(oracleOcc.occluded);
+    CHECK(oracleOcc.steps > 110U);   // Past 64-step near window.
+    CHECK(occDiag16Lit < openDiag16Lit * 0.08);
+    view = {};
+  }
+
+  // Part 3: Surfel NEE pure GI card scaling (0/1/4/8/16 cards across all 3 batching tiers: 16/8/4 rays/card).
+  {
+    const auto cfg = makeC23GridConfig(96U, {3.2f, 3.2f, 3.2f});
+    const auto up = buildRoomSurfaceCache(cfg, cubicSlabs, ++genCounter, 1U);
+    SceneRenderView view;
+    pipeline.ensureLiveAttachments(view, kExt, false, RenderPath::Deferred, true);
+    bool matAdded = true;
+    double prevNeeGi = -1.0;
+    for (const std::uint32_t lCount : kLightCounts) {
+      const auto cards = makeC23CubicAreaLights(lCount, kPureGiFlags);
+      const auto gi = runConfig(view, up, cards, (lCount == 0U) ? 2 : 6, matAdded, nullptr);
+      const auto giRight = regionMean(gi, kExt, 40, 16, 54, 32);
+      const auto giLeft = regionMean(gi, kExt, 10, 16, 22, 32);
+      const double rightY = 0.2126 * giRight[0] + 0.7152 * giRight[1] + 0.0722 * giRight[2];
+      const double leftY = 0.2126 * giLeft[0] + 0.7152 * giLeft[1] + 0.0722 * giLeft[2];
+      INFO("C23 Surfel NEE 96^3 cards=" << lCount << " rightY=" << rightY << " leftY=" << leftY);
+      if (lCount == 0U) {
+        CHECK(rightY < 1e-4);
+      } else {
+        CHECK(rightY > prevNeeGi * 1.05);
+        CHECK(leftY < rightY * 0.45);
+      }
+      prevNeeGi = rightY;
+    }
+    view = {};
+  }
+
+  REQUIRE(gpu.waitIdle().isOk());
+}
+
+TEST_CASE("Spec 0393 C23: Multi-area-light hardware GPU timing sweep", "[.c23_timing]") {
+  const auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestRes.isOk());
+  const RenderPipelineShaderSet shaders = buildShaderSet(manifestRes.value());
+
+  // Clean uninstrumented hardware timing device (validation layers disabled; never runs in CI/default suites).
+  auto devRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis C23 Hardware Timing", .enableValidationLayers = false});
+  REQUIRE(devRes.isOk());
+  Device& gpu = *devRes.value();
+  const auto devInfo = gpu.deviceInfo();
+  REQUIRE(gpu.supportsFrameGpuTiming());
+  gpu.setFrameGpuTimingEnabled(true);
+
+  auto pipeRes = SceneRenderPipeline::create(gpu, shaders, false);
+  REQUIRE(pipeRes.isOk());
+  SceneRenderPipeline pipeline = std::move(pipeRes.value());
+  auto outPipe = pipeline.createOutputTransformPipeline(Format::Rgba8Unorm);
+  REQUIRE(outPipe != nullptr);
+  Pipeline* outPipePtr = outPipe.get();
+  pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
+
+  constexpr Extent2D kExt{1920, 1080};
+  const double aspect = double(kExt.width) / double(kExt.height);
+  auto whiteTex = uploadSolid2d(gpu, {255, 255, 255, 255});
+  auto blackTex = uploadSolid2d(gpu, {0, 0, 0, 255});
+  auto matSampler = gpu.createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
+  REQUIRE(matSampler.isOk());
+  auto pMat = gpu.createPipeline({
+      .vertexShader = {shaders.pbrDirectLit.vertexSpirv.data(), shaders.pbrDirectLit.vertexSpirv.size()},
+      .fragmentShader = {shaders.pbrDirectLit.fragmentSpirv.data(), shaders.pbrDirectLit.fragmentSpirv.size()},
+      .vertexInputLayout = pbrLayout60(),
+      .colorFormat = HdrFormat::Rgba16Float,
+      .depthFormat = DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = 128,
+      .sampledTextureBindingCount = 3,
+  });
+  REQUIRE(pMat.isOk());
+  Material neutralMat(std::move(pMat.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
+                      matSampler.value().get(), {0.75f, 0.75f, 0.75f, 1.0f}, 0.0f, 1.0f,
+                      MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f,
+                      {0.0f, 0.0f, 0.0f}, MaterialAlphaMode::Opaque, 0.0f, blackTex.get());
+  Mesh floorMesh = buildQuadMesh(gpu, {-3, -2, 3}, {3, -2, 3}, {3, -2, -3}, {-3, -2, -3}, {0, 1, 0}, {1, 0, 0});
+  Mesh backMesh = buildQuadMesh(gpu, {-3, -2, -3}, {3, -2, -3}, {3, 2, -3}, {-3, 2, -3}, {0, 0, 1}, {1, 0, 0});
+  Mesh leftMesh = buildQuadMesh(gpu, {-3, -2, 3}, {-3, -2, -3}, {-3, 2, -3}, {-3, 2, 3}, {1, 0, 0}, {0, 0, -1});
+  Mesh rightMesh = buildQuadMesh(gpu, {3, -2, -3}, {3, -2, 3}, {3, 2, 3}, {3, 2, -3}, {-1, 0, 0}, {0, 0, 1});
+  const std::array<float, 16> idMat{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  std::vector<DrawItem> roomDraws = {
+      {.mesh = &floorMesh, .material = &neutralMat, .objectToWorld = idMat},
+      {.mesh = &backMesh, .material = &neutralMat, .objectToWorld = idMat},
+      {.mesh = &leftMesh, .material = &neutralMat, .objectToWorld = idMat},
+      {.mesh = &rightMesh, .material = &neutralMat, .objectToWorld = idMat},
+  };
+  auto camBuf = gpu.createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  auto offscreen = gpu.createOffscreenTarget({.extent = kExt, .format = Format::Rgba8Unorm});
+  REQUIRE((camBuf.isOk() && offscreen.isOk()));
+  const CornellCamera camFront{{0.0, 0.0, 3.6}, {0.0, -0.1, -2.0}, {0, 1, 0}, 1.04719755};
+  writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), camFront, aspect, LightSetup{});
+  const auto viewM = camFront.viewMatrix();
+  const auto projM = camFront.projectionMatrix(aspect);
+  const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, camFront.eye),
+                                 {float(camFront.eye.x), float(camFront.eye.y), float(camFront.eye.z)}};
+
+  const std::array<RoomBox, 6> cubicSlabs{{
+      {.bmin = {-3.0f, -2.0f, -3.0f}, .bmax = {3.0f, -2.0f, 3.0f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {-3.0f, -2.0f, -3.0f}, .bmax = {3.0f, 2.0f, -3.0f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {-3.0f, -2.0f, -3.0f}, .bmax = {-3.0f, 2.0f, 3.0f}, .normal = {1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {3.0f, -2.0f, -3.0f}, .bmax = {3.0f, 2.0f, 3.0f}, .normal = {-1, 0, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {0.0f, -2.0f, -2.95f}, .bmax = {0.0f, 2.0f, 1.8f}, .normal = {1, 0, 0}, .albedo = {0.20f, 0.20f, 0.20f}, .flags = 1U},
+      {.bmin = {-1.45f, -2.0f, -2.95f}, .bmax = {-1.45f, 2.0f, 1.4f}, .normal = {1, 0, 0}, .albedo = {0.20f, 0.20f, 0.20f}, .flags = 1U},
+  }};
+  const std::array<RoomBox, 3> diagSlabs{{
+      {.bmin = {-7.5f, -3.6f, -7.5f}, .bmax = {-5.8f, -2.0f, -7.5f}, .normal = {0, 0, 1}, .albedo = {0.85f, 0.85f, 0.85f}},
+      {.bmin = {-7.5f, -3.6f, -7.5f}, .bmax = {-5.8f, -3.6f, -5.8f}, .normal = {0, 1, 0}, .albedo = {0.85f, 0.85f, 0.85f}},
+      {.bmin = {-2.0f, -2.0f, -2.0f}, .bmax = {2.0f, -2.0f, 2.0f}, .normal = {0, 1, 0}, .albedo = {0.50f, 0.50f, 0.50f}},
+  }};
+
+  std::printf("C23_TIMING_HEADER gpu=\"%s\" driver=\"%s\" api=\"%s\" res=1920x1080\n", devInfo.gpuName.c_str(),
+              devInfo.driverInfo.c_str(), devInfo.apiVersion.c_str());
+
+  struct SweepCase {
+    const char* label;
+    std::uint32_t n;
+    std::array<float, 3> he;
+    bool diagonal;
+    std::uint32_t flags;
+    Extent2D ext;
+  };
+  constexpr std::uint32_t kDirectGiFlags = kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi | kAreaLightFlagTwoSided;
+  constexpr std::uint32_t kPureGiFlags = kAreaLightFlagAffectGi | kAreaLightFlagTwoSided;
+  const std::array<SweepCase, 7> cases{{
+      {"cubic64_light_surfaces_64x48", 64U, {3.2f, 3.2f, 3.2f}, false, kDirectGiFlags, {64, 48}},
+      {"cubic96_light_surfaces_64x48", 96U, {3.2f, 3.2f, 3.2f}, false, kDirectGiFlags, {64, 48}},
+      {"cubic128_light_surfaces_64x48", 128U, {3.2f, 3.2f, 3.2f}, false, kDirectGiFlags, {64, 48}},
+      {"noncubic128_16x8x16_diag_64x48", 128U, {8.0f, 4.0f, 8.0f}, true, kDirectGiFlags, {64, 48}},
+      {"cubic128_full_1080p", 128U, {3.2f, 3.2f, 3.2f}, false, kDirectGiFlags, {1920, 1080}},
+      {"cubic96_surfel_nee_1080p", 96U, {3.2f, 3.2f, 3.2f}, false, kPureGiFlags, {1920, 1080}},
+      {"noncubic128_surfel_nee_1080p", 128U, {8.0f, 4.0f, 8.0f}, true, kPureGiFlags, {1920, 1080}},
+  }};
+
+  std::uint64_t gen = 500U;
+  for (const auto& sc : cases) {
+    const double scAspect = double(sc.ext.width) / double(sc.ext.height);
+    writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), camFront, scAspect, LightSetup{});
+    const auto scProjM = camFront.projectionMatrix(scAspect);
+    const ViewCameraState scCamState{viewM, scProjM, cameraWorldFromView(viewM, camFront.eye),
+                                     {float(camFront.eye.x), float(camFront.eye.y), float(camFront.eye.z)}};
+    auto scOffscreen = gpu.createOffscreenTarget({.extent = sc.ext, .format = Format::Rgba8Unorm});
+    REQUIRE(scOffscreen.isOk());
+    const auto cfg = makeC23GridConfig(sc.n, sc.he);
+    const auto up = sc.diagonal ? buildRoomSurfaceCache(cfg, diagSlabs, ++gen, 1U)
+                                : buildRoomSurfaceCache(cfg, cubicSlabs, ++gen, 1U);
+    SceneRenderView view;
+    pipeline.ensureLiveAttachments(view, sc.ext, false, RenderPath::Deferred, true);
+    bool matAdded = true;
+    double baseP50 = 0.0;
+
+    for (const std::uint32_t lCount : {0U, 1U, 4U, 8U, 16U}) {
+      const auto lights = sc.diagonal ? makeC23DiagonalAreaLights(lCount, sc.flags)
+                                      : makeC23CubicAreaLights(lCount, sc.flags);
+      std::vector<double> samples;
+      samples.reserve(48U);
+      for (int f = 0; f < 64; ++f) {
+        ViewEffectsSettings fx{};
+        fx.diffuseGiMode = DiffuseGiMode::ProbeSurfel;
+        fx.blackSkyBackground = true;
+        auto prep = pipeline.prepareLiveView(view, LiveViewPrepareInput{
+                                                       .extent = sc.ext,
+                                                       .targetFormat = Format::Rgba8Unorm,
+                                                       .renderPathRequest = RenderPath::Deferred,
+                                                       .camera = scCamState,
+                                                       .effects = fx,
+                                                       .hasEnvironment = false,
+                                                       .hasDirectionalLight = false,
+                                                       .drawItems = roomDraws,
+                                                       .materialsAddedThisFrame = matAdded,
+                                                       .sceneGeneration = up.sceneGeneration,
+                                                       .cameraIdentity = 1U,
+                                                       .diffuseGiSurfaceCache = &up,
+                                                       .diffuseGiAreaLights = lights,
+                                                   });
+        matAdded = false;
+        REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi));
+        auto& pw = view.deferredLive.probeWorld;
+        pw.staggeredStride = 1U;
+        pw.multiBounceBeta = 0.0f;
+        pw.writeParams(pw.makeSceneParams(false, 0.75f, -1.0f));
+        pw.writeSurfelParams(pw.makeSurfelParams(viewM, scProjM, scCamState.worldPosition, up.sceneGeneration, -1.0f, 1.0f));
+        {
+          auto target = scOffscreen.value()->acquireTarget();
+          auto cmd = gpu.createCommandList();
+          REQUIRE((target.isOk() && cmd.isOk()));
+          cmd.value()->beginFrameTiming();
+          static_cast<void>(pipeline.recordLiveView(
+              view, prep, *cmd.value(), *target.value(),
+              LiveViewRecordBindings{
+                  .cameraUniformBuffer = *camBuf.value(),
+                  .outputTransformPipeline = *outPipePtr,
+                  .drawItems = roomDraws,
+                  .shadowCasterDrawItems = roomDraws,
+                  .finalColorState = ResourceState::TransferSource,
+              }));
+          cmd.value()->endFrameTiming();
+          REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+        }
+        pipeline.commitLiveView(view, prep, true);
+        if (f >= 16) {
+          if (const auto ms = gpu.lastCompletedGpuFrameMs(); ms.has_value()) samples.push_back(*ms);
+        }
+      }
+      REQUIRE(samples.size() == 48U);
+      std::sort(samples.begin(), samples.end());
+      const double p50 = samples[samples.size() / 2U];
+      const double p95 = samples[(samples.size() * 95U) / 100U];
+      const double p99 = samples[samples.size() - 1U];
+      if (lCount == 0U) baseP50 = p50;
+      const auto meta = readbackBufferBytes(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer, 64U);
+      std::uint32_t freeCount = 0U, overflow = 0U;
+      std::memcpy(&freeCount, meta.data() + 0U, 4U);
+      std::memcpy(&overflow, meta.data() + 12U * 4U, 4U);
+      const std::uint32_t activeSurfels = (kSurfelMaxCount >= freeCount) ? (kSurfelMaxCount - freeCount) : 0U;
+      CHECK(overflow == 0U);
+
+      // Separate CPU B2 BOM-DDA step/outcome audit on a strided sample of surface records (decoupled from GPU timing).
+      std::vector<std::uint32_t> stepHist;
+      std::uint64_t hits = 0U, limits = 0U, exits = 0U;
+      if (lCount > 0U) {
+        const std::size_t stride = std::max<std::size_t>(1U, up.surfaceStatic.size() / 256U);
+        const std::array<double, 3> cellSize{2.0 * double(sc.he[0]) / double(sc.n),
+                                             2.0 * double(sc.he[1]) / double(sc.n),
+                                             2.0 * double(sc.he[2]) / double(sc.n)};
+        const double maxCellH = std::max({cellSize[0], cellSize[1], cellSize[2]});
+        for (std::size_t i = 0U; i < up.surfaceStatic.size(); i += stride) {
+          const auto& st = up.surfaceStatic[i];
+          const std::uint32_t p = st.packedVoxelCoord;
+          const double wx = -double(sc.he[0]) + ((double(p & 0xFFU) + 0.5) / double(sc.n)) * (2.0 * double(sc.he[0]));
+          const double wy = -double(sc.he[1]) + ((double((p >> 8U) & 0xFFU) + 0.5) / double(sc.n)) * (2.0 * double(sc.he[1]));
+          const double wz = -double(sc.he[2]) + ((double((p >> 16U) & 0xFFU) + 0.5) / double(sc.n)) * (2.0 * double(sc.he[2]));
+          const auto sn = unpackOctNormal16Cpu(st.octNormal);
+          const bool doubleSided = (((st.albedoAndFlags >> 24U) & 1U) != 0U);
+          for (const auto& al : lights) {
+            std::array<double, 3> evalN{sn[0], sn[1], sn[2]};
+            const std::array<double, 3> toL{double(al.centerAndHalfW[0]) - wx, double(al.centerAndHalfW[1]) - wy,
+                                            double(al.centerAndHalfW[2]) - wz};
+            const double side = toL[0] * evalN[0] + toL[1] * evalN[1] + toL[2] * evalN[2];
+            if (doubleSided && side < 0.0) evalN = {-evalN[0], -evalN[1], -evalN[2]};
+            else if (side <= 1e-4) continue;
+            const double voxelH = std::max(std::abs(evalN[0]) * cellSize[0] + std::abs(evalN[1]) * cellSize[1] +
+                                               std::abs(evalN[2]) * cellSize[2],
+                                           1e-3);
+            const std::array<double, 3> rayOri{wx + evalN[0] * 1.25 * voxelH, wy + evalN[1] * 1.25 * voxelH,
+                                               wz + evalN[2] * 1.25 * voxelH};
+            const auto r = traceAreaLightShadowCpuOracle(
+                up, rayOri, {al.centerAndHalfW[0], al.centerAndHalfW[1], al.centerAndHalfW[2]}, maxCellH, sc.n * 3U);
+            stepHist.push_back(r.steps);
+            if (r.outcome == 0) ++hits;
+            else if (r.outcome == 1) ++limits;
+            else ++exits;
+          }
+        }
+      }
+      double meanSteps = 0.0;
+      std::uint32_t p95Steps = 0U, maxStepsObs = 0U;
+      if (!stepHist.empty()) {
+        std::sort(stepHist.begin(), stepHist.end());
+        double sSum = 0.0;
+        for (std::uint32_t st : stepHist) sSum += double(st);
+        meanSteps = sSum / double(stepHist.size());
+        p95Steps = stepHist[(stepHist.size() * 95U) / 100U];
+        maxStepsObs = stepHist.back();
+      }
+      const double totalRays = double(hits + limits + exits);
+      std::printf("C23_TIMING case=%s n=%u lights=%u records=%zu surfels=%u p50_ms=%.4f p95_ms=%.4f p99_ms=%.4f "
+                  "delta_p50_ms=%+.4f steps_mean=%.1f steps_p95=%u steps_max=%u hit_pct=%.1f limit_pct=%.1f exit_pct=%.1f\n",
+                  sc.label, sc.n, lCount, up.surfaceStatic.size(), activeSurfels, p50, p95, p99, p50 - baseP50,
+                  meanSteps, p95Steps, maxStepsObs,
+                  totalRays > 0.0 ? (100.0 * double(hits) / totalRays) : 0.0,
+                  totalRays > 0.0 ? (100.0 * double(limits) / totalRays) : 0.0,
+                  totalRays > 0.0 ? (100.0 * double(exits) / totalRays) : 0.0);
+    }
+    view = {};
+  }
   REQUIRE(gpu.waitIdle().isOk());
 }
