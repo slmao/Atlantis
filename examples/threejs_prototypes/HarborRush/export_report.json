@@ -13,13 +13,13 @@
   "files": [
     {
       "path": "assets/harborrush.gltf",
-      "sha256": "39c92978dad315e384986896aef7d74ca982c5bd7cf9893be54c977c612042a7",
-      "bytes": 34821
+      "sha256": "fd497ba987182eb55b2a786239384e84dd405bb6866f973b69609598c4c6dc52",
+      "bytes": 34829
     },
     {
       "path": "gameplay/behavior/behavior_ir.json",
-      "sha256": "13745077ca27e8c572d51b0c0d40de17d0300eb5098d120afc67b4b8244d38e1",
-      "bytes": 4972
+      "sha256": "5be2446fb13dff06d11eb9fcb8443704b311aa7abdf9a2984f516d3e77319adc",
+      "bytes": 5388
     },
     {
       "path": "gameplay/input/input_map.json",
@@ -48,38 +48,38 @@
     },
     {
       "path": "gameplay/schedules/baseline.schedule.json",
-      "sha256": "a75e9021c5f7bf0b588598e9f601d7600c2f0f891ceb47d8c3aa0f3213d3aa39",
-      "bytes": 5658
+      "sha256": "0bb6ffdbae39bfd6ad36b51fd17cf50238f16273c35f3d956a22ed0cba8a4b0f",
+      "bytes": 5663
     },
     {
       "path": "gameplay/schedules/hr_1k.schedule.json",
-      "sha256": "671d7c8824494a63864ecbaeabb02b0f5dea172c247e4aae9351c7a50c986dec",
-      "bytes": 231346
+      "sha256": "f77cd4f9f5bb00b0042287c0a415a6cf51f9adfbb7471d0aec0f09b5751a7291",
+      "bytes": 231581
     },
     {
       "path": "gameplay/schedules/hr_3k.schedule.json",
-      "sha256": "ab242a66910768cff3024c0ef3bba0ba34e5bc30b7115a5e1ab9802e8e61bc09",
-      "bytes": 693649
+      "sha256": "8badbaf14d2753ecc512db0e1851eedc503fdcf1bf8f0d8e641049e277431785",
+      "bytes": 694365
     },
     {
       "path": "golden_traces/BarrageNorth.trace.json",
-      "sha256": "915428169953da2757aed1ee8b923e1c703ac136f8c30943c7ea92b0577746a7",
-      "bytes": 50079
+      "sha256": "23edb9bc84ba859709f084fc3762e52cb85999093ec7dd5e96e3014cd1cf2ef4",
+      "bytes": 50077
     },
     {
       "path": "golden_traces/BarrageSouth.trace.json",
-      "sha256": "4e45a0da7d4adf71df03e3996309f1c8a052680825f8a85dd31cd32551fc1ed7",
-      "bytes": 50083
+      "sha256": "5d15a12a3484f244c7ba4f469533639f0f64d0cdb6cda5d429b93668361a32de",
+      "bytes": 50077
     },
     {
       "path": "golden_traces/NoOp.trace.json",
-      "sha256": "91fb33f711b50e6e0c357bc6ad1bedf6444605da2b69d2178a6d0c930dedd28b",
+      "sha256": "bbdc4c669a4f253ac4d022114746c0a9caf9d3ec8b2dcad81bc5f326642ddc94",
       "bytes": 50069
     },
     {
       "path": "golden_traces/SweepAlt.trace.json",
-      "sha256": "a9f3b1aba0358d730d78fd6e8520779c6f9773dbb0c12cd9583d726ff83fe69f",
-      "bytes": 50082
+      "sha256": "926e6c06c9e00960582a70b1d521779cdab4f76a6d4616e7023199cf83530fa6",
+      "bytes": 50076
     },
     {
       "path": "prototype.manifest.json",

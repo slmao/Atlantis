@@ -18,11 +18,11 @@ const BONUS_ZONE_GUID = "37600000-0000-4000-8000-000000000402";
 export const SKIFF_TPL_GUID = "37600000-0000-4000-8000-000000000501";
 export const BARGE_TPL_GUID = "37600000-0000-4000-8000-000000000502";
 
-// 3 harbor channels split into 8 sub-tracks each (24 tracks) so 1,000+ concurrent ships achieve wide distinct screen coverage.
+// 3 harbor channels split into 13 + 14 + 13 = 40 tracks (dZ=0.46) so 1,000 HR-1K hulls have zero same-lane or cross-lane overlap (Spec 0384 R3 / M2).
 const LANE_Z = [
-  -8.0, -7.4, -6.8, -6.2, -5.6, -5.0, -4.4, -3.8,
-  -2.1, -1.5, -0.9, -0.3, 0.3, 0.9, 1.5, 2.1,
-  3.8, 4.4, 5.0, 5.6, 6.2, 6.8, 7.4, 8.0,
+  -9.38, -8.92, -8.46, -8.00, -7.54, -7.08, -6.62, -6.16, -5.70, -5.24, -4.78, -4.32, -3.86,
+  -2.99, -2.53, -2.07, -1.61, -1.15, -0.69, -0.23, 0.23, 0.69, 1.15, 1.61, 2.07, 2.53, 2.99,
+  3.86, 4.32, 4.78, 5.24, 5.70, 6.16, 6.62, 7.08, 7.54, 8.00, 8.46, 8.92, 9.38,
 ];
 
 function buildHrPlaySchedule(): BehaviorScheduleDocument {
@@ -63,36 +63,39 @@ function buildHrPlaySchedule(): BehaviorScheduleDocument {
   };
 }
 
-// Sustained armada schedule: spawns perTick units over ticks 1..250 so ticks 301..900 hold 100% alive in-frustum units, then engage defenses 901..1800.
-function buildArmadaSchedule(perTick: number, prefix: string): BehaviorScheduleDocument {
-  const items: BehaviorScheduleItem[] = [];
+// Non-overlapping armada schedule: spawns shipsPerLane per lane across ticks 1..300 so ticks 301..900 hold 100% alive non-overlapping units (M2).
+function buildArmadaSchedule(shipsPerLane: number, intervalTicks: number, prefix: string): BehaviorScheduleDocument {
+  const rawItems: BehaviorScheduleItem[] = [];
   let seq = 0;
-  for (let tick = 1; tick <= 250; ++tick) {
-    for (let k = 0; k < perTick; ++k) {
+  for (let wave = 0; wave < shipsPerLane; ++wave) {
+    for (let lane = 0; lane < LANE_Z.length; ++lane) {
       seq++;
-      const lane = (tick * perTick + k) % LANE_Z.length;
-      const isBarge = (seq % 2) === 0;
-      items.push({
+      const atTick = 1 + wave * intervalTicks + (lane % intervalTicks);
+      const isBarge = (lane % 2) === 0;
+      rawItems.push({
         itemId: `${prefix}_${String(seq).padStart(4, "0")}`,
-        phaseId: tick <= 125 ? "phase_1" : "phase_2",
-        subGroupId: tick <= 125 ? "p1_armada" : "p2_armada",
-        atTick: tick,
+        phaseId: atTick <= 150 ? "phase_1" : "phase_2",
+        subGroupId: atTick <= 150 ? "p1_armada" : "p2_armada",
+        atTick,
         kind: isBarge ? "barge" : "skiff",
         lane,
         maxHp: isBarge ? 70 : 40,
         reward: isBarge ? 20 : 12,
-        maxDwellTicks: isBarge ? 1650 : 1350,
+        // Matched effective speed (~0.0333 units/tick) keeps 12-tick spacing = 0.400 > barge hull 0.36 & skiff hull 0.34 with 0 overlaps!
+        maxDwellTicks: isBarge ? 1046 : 1230,
       });
     }
   }
+  rawItems.sort((a, b) => (a.atTick - b.atTick) || (a.lane - b.lane));
+  const maxPerTick = Math.ceil(LANE_Z.length / intervalTicks);
   return {
     schema: "atlantis.rules.schedule/1",
     handlerRegistryVersion: 1,
     tickRateHz: 60,
     scheduleEndTick: 1620,
     tailObservationTicks: 180,
-    maxItemsPerTick: perTick,
-    items,
+    maxItemsPerTick: maxPerTick,
+    items: rawItems,
   };
 }
 
@@ -126,18 +129,18 @@ export function buildHarborRushPrototype(): HarborRushBuild {
   sun.rotation.set(-0.62, 2.15, 0);
   scene.add(sun);
 
-  // Fixed top-down harbor camera framing X in [-22, +22], Z in [-12, +12] cleanly inside 16:9 viewport.
+  // Fixed top-down harbor camera framing X in [-16.5, +24.5], Z in [-9.38, +9.38] cleanly inside 16:9 viewport (|ndc| <= 0.85).
   const camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.5, 180);
-  camera.position.set(0, 32, 22);
+  camera.position.set(3, 29, 21);
   camera.rotation.set(-0.96, 0, 0);
   scene.add(camera);
 
   const water = new THREE.Mesh(
-    new THREE.BoxGeometry(44, 0.4, 22),
+    new THREE.BoxGeometry(48, 0.4, 23),
     new THREE.MeshStandardMaterial({ name: "harbor_water_mat", color: 0x0b2540, roughness: 0.72, metalness: 0.12 }),
   );
   water.name = "harbor_water";
-  water.position.set(0, -0.2, 0);
+  water.position.set(3.5, -0.2, 0);
   scene.add(water);
 
   const concreteMat = new THREE.MeshStandardMaterial({ name: "pier_concrete_mat", color: 0x475569, roughness: 0.85, metalness: 0.05 });
@@ -149,11 +152,11 @@ export function buildHarborRushPrototype(): HarborRushBuild {
     m.position.set(x, y, z);
     scene.add(m);
   };
-  addStaticBox("north_breakwater", 42, 1.2, 1.4, 0, 0.6, -9.2, concreteMat);
-  addStaticBox("south_breakwater", 42, 1.2, 1.4, 0, 0.6, 9.2, concreteMat);
-  addStaticBox("west_seawall", 2.0, 1.5, 20.0, -18.5, 0.75, 0, concreteMat);
-  addStaticBox("channel_divider_north", 30, 0.5, 0.65, 1.0, 0.25, -3.0, jettyMat);
-  addStaticBox("channel_divider_south", 30, 0.5, 0.65, 1.0, 0.25, 3.0, jettyMat);
+  addStaticBox("north_breakwater", 46, 1.2, 1.4, 3.5, 0.6, -10.5, concreteMat);
+  addStaticBox("south_breakwater", 46, 1.2, 1.4, 3.5, 0.6, 10.5, concreteMat);
+  addStaticBox("west_seawall", 2.0, 1.5, 22.4, -18.5, 0.75, 0, concreteMat);
+  addStaticBox("channel_divider_north", 38, 0.5, 0.44, 5.0, 0.25, -3.42, jettyMat);
+  addStaticBox("channel_divider_south", 38, 0.5, 0.44, 5.0, 0.25, 3.42, jettyMat);
 
   // Hierarchical defense pier root exercising parent-child 4x4 affine transforms.
   const pierRoot = new THREE.Object3D();
@@ -205,24 +208,24 @@ export function buildHarborRushPrototype(): HarborRushBuild {
   bonusZone.position.set(2.0, 0.7, 0);
   scene.add(bonusZone);
 
-  // Actor mesh templates exported in glTF and bound via presentation.actorMeshes for generic pooled rendering.
+  // Actor mesh templates sized for zero same-lane/cross-lane hull overlap across all 1,000 HR-1K ships (dX=0.400, dZ=0.460, Spec 0384 R3 / M2).
   const skiffMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.75, 0.45, 0.35),
+    new THREE.BoxGeometry(0.34, 0.44, 0.34),
     new THREE.MeshStandardMaterial({ name: "skiff_hull_mat", color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 1.1, roughness: 0.35 }),
   );
-  skiffMesh.position.set(21.0, -5.0, -2.0);
+  skiffMesh.position.set(25.0, -5.0, -2.0);
   scene.add(skiffMesh);
 
   const bargeMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.95, 0.55, 0.48),
+    new THREE.BoxGeometry(0.36, 0.46, 0.38),
     new THREE.MeshStandardMaterial({ name: "barge_hull_mat", color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 1.0, roughness: 0.4 }),
   );
-  bargeMesh.position.set(21.0, -5.0, 2.0);
+  bargeMesh.position.set(25.0, -5.0, 2.0);
   scene.add(bargeMesh);
 
   const hrPlay = buildHrPlaySchedule();
-  const hr1k = buildArmadaSchedule(4, "hr1k");
-  const hr3k = buildArmadaSchedule(12, "hr3k");
+  const hr1k = buildArmadaSchedule(25, 12, "hr1k");
+  const hr3k = buildArmadaSchedule(75, 4, "hr3k");
   const humanEvents = buildCanonicalHumanEvents();
 
   const prototype = definePrototype({
@@ -288,7 +291,7 @@ export function buildHarborRushPrototype(): HarborRushBuild {
           barge: { hpScale: 1.2, speedScale: 0.85, rewardScale: 1.25, presentationKey: "barge_mesh" },
         },
         actorSpawn: {
-          spawnX: 17.5,
+          spawnX: 24.5,
           spawnY: 0.7,
           laneZ: LANE_Z,
           goalX: -16.5,
@@ -303,8 +306,8 @@ export function buildHarborRushPrototype(): HarborRushBuild {
         },
         // Defenses cover x <= -6.0 so HR-1K/HR-3K units stay 100% alive across ticks 301..900 before entering live combat at tick 901+.
         emitters: [
-          { entityGuid: SENTRY_N_GUID, intervalTicks: 24, damage: 16, preferredLanes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], maxRange: 7.5 },
-          { entityGuid: SENTRY_S_GUID, intervalTicks: 24, damage: 16, preferredLanes: [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], maxRange: 7.5 },
+          { entityGuid: SENTRY_N_GUID, intervalTicks: 24, damage: 16, preferredLanes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19], maxRange: 7.5 },
+          { entityGuid: SENTRY_S_GUID, intervalTicks: 24, damage: 16, preferredLanes: [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39], maxRange: 7.5 },
         ],
         actions: [
           { id: "barrage_north", entityGuid: BARRAGE_N_GUID, radius: 5.8, damage: 34, cooldownTicks: 105, initialDelayTicks: 60, keyHint: "1", incrementVar: "barragesFired" },

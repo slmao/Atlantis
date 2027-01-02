@@ -1,7 +1,7 @@
 // Browser interactive HarborRush preview with InstancedMesh rendering (up to 3,000 ships), Pause/Restart & HUD (Spec 0376 R1/R4).
 import * as THREE from "three";
 import { buildHarborRushPrototype } from "./prototype.js";
-import { BehaviorIrRuntime, resolveGltfWorldTransformsByGuid } from "./sdk/behavior_ir_v2.js";
+import { BehaviorIrRuntime, advanceFixedStepClock, resolveGltfWorldTransformsByGuid, type FixedStepClockState } from "./sdk/behavior_ir_v2.js";
 import { serializeThreeSceneToGltf } from "./sdk/gltf_serialize.js";
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -46,14 +46,27 @@ const statsEl = document.getElementById("stats");
 const badgeEl = document.getElementById("stateBadge");
 
 const irDoc = prototype.getRules()!.behavior;
-let rt = new BehaviorIrRuntime(irDoc, workloads[activeWorkload], positions, policy, { worldMatrices: matrices, interactiveMode: policy === "Interactive" });
+const recordDigests = params.get("trace") === "1";
+let rt = new BehaviorIrRuntime(irDoc, workloads[activeWorkload], positions, policy, {
+  worldMatrices: matrices,
+  interactiveMode: policy === "Interactive",
+  recordTickDigests: recordDigests,
+});
 const pendingActions: string[] = [];
 const dummy = new THREE.Object3D();
+const fixedStepMs = 1000 / 60;
+const clock: FixedStepClockState = { lastTs: null, accumMs: 0 };
 
 function restart(workloadKey: string): void {
   activeWorkload = workloadKey;
   pendingActions.length = 0;
-  rt = new BehaviorIrRuntime(irDoc, workloads[activeWorkload], positions, policy, { worldMatrices: matrices, interactiveMode: policy === "Interactive" });
+  clock.lastTs = null;
+  clock.accumMs = 0;
+  rt = new BehaviorIrRuntime(irDoc, workloads[activeWorkload], positions, policy, {
+    worldMatrices: matrices,
+    interactiveMode: policy === "Interactive",
+    recordTickDigests: recordDigests,
+  });
 }
 
 document.getElementById("btnPause")?.addEventListener("click", () => { rt.paused = !rt.paused; });
@@ -68,10 +81,6 @@ window.addEventListener("keydown", (e) => {
   else if (k === "1" || k === "q") pendingActions.push("barrage_north");
   else if (k === "2" || k === "e") pendingActions.push("barrage_south");
 });
-
-const fixedStepMs = 1000 / 60;
-let accum = 0;
-let lastTs: number | null = null;
 
 function syncInstances(): { active: number; skiffs: number; barges: number } {
   let sc = 0, bc = 0;
@@ -92,19 +101,25 @@ function syncInstances(): { active: number; skiffs: number; barges: number } {
 }
 
 function frame(ts: number): void {
-  if (lastTs !== null) accum = Math.min(accum + (ts - lastTs), fixedStepMs * 4);
-  lastTs = ts;
-  while (accum >= fixedStepMs && rt.tick < rt.ir.totalTicks && !rt.paused) {
+  const steps = advanceFixedStepClock(clock, ts, fixedStepMs, rt.paused, 8);
+  for (let i = 0; i < steps && rt.tick < rt.ir.totalTicks && !rt.paused; ++i) {
     const manual = pendingActions.shift();
     rt.stepTick(manual);
-    accum -= fixedStepMs;
   }
   const counts = syncInstances();
   const v = rt.variables;
   const st = rt.paused ? "PAUSED" : v.integrity <= 0 ? "DEFEAT" : rt.tick >= rt.ir.totalTicks ? "VICTORY" : "PLAYING";
   if (badgeEl) badgeEl.textContent = `[${st}]`;
   if (statsEl) statsEl.textContent = `wl=${activeWorkload} t=${rt.tick}/${rt.ir.totalTicks} act=${counts.active} score=${v.score} cleared=${v.cleared} breached=${v.breached} hp=${v.integrity}`;
-  (window as unknown as Record<string, unknown>).__HARBOR_RUSH__ = { tick: rt.tick, workload: activeWorkload, state: st, active: counts.active, variables: { ...v }, rollingDigest: rt.rollingDigest };
+  (window as unknown as Record<string, unknown>).__HARBOR_RUSH__ = {
+    tick: rt.tick,
+    workload: activeWorkload,
+    state: st,
+    active: counts.active,
+    variables: { ...v },
+    digestRecorded: rt.recordTickDigests,
+    rollingDigest: rt.recordTickDigests ? rt.rollingDigest : null,
+  };
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

@@ -20,7 +20,6 @@ public static class Program
         string policy = "NoOp";
         string? traceOut = null;
         string? projectRoot = FindProjectRoot();
-        string? executionSourceOverride = null;
         ulong seed = PulseCorridorSimulation.DefaultSeed;
         var captures = new Dictionary<ulong, string>();
 
@@ -48,7 +47,6 @@ public static class Program
                 captures[cTick] = cPath;
             else if (a == "--policy" && i + 1 < args.Length) policy = args[++i];
             else if (a == "--trace-out" && i + 1 < args.Length) traceOut = args[++i];
-            else if (a == "--execution-source" && i + 1 < args.Length) executionSourceOverride = args[++i];
             else if (a == "--project-root" && i + 1 < args.Length) projectRoot = args[++i];
             else if (a == "--seed" && i + 1 < args.Length && ulong.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong s)) seed = s;
             else if (a == "--catalog" && i + 1 < args.Length) hostOpts.CatalogPath = args[++i];
@@ -84,7 +82,7 @@ public static class Program
                 }
                 else
                 {
-                    var mod = new PulseCorridorModule(projectRoot, policy, traceOut, seed, executionSourceOverride ?? "offline_module");
+                    var mod = new PulseCorridorModule(projectRoot, policy, traceOut, seed, "offline_module");
                     mod.RunHeadlessToCompletion();
                     Console.WriteLine(JsonSerializer.Serialize(new { ok = true, prototype = "PulseCorridor", summary = mod.LastSummary }));
                 }
@@ -98,7 +96,7 @@ public static class Program
         }
 
         LoadHostDefaults(projectRoot, hostOpts);
-        string execSource = executionSourceOverride ?? (hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed");
+        string execSource = hostOpts.Headless ? "gamehost_headless" : "gamehost_windowed";
         var liveMod = new PulseCorridorModule(projectRoot, policy, traceOut, seed, execSource, exitOnComplete, captures);
         return GameHost.Run(liveMod, hostOpts);
     }

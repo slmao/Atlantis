@@ -257,16 +257,51 @@ def compare_frame_pairs(
     window_size: int = 8,
     diff_dir: pathlib.Path | None = None,
     diff_gain: int = 8,
+    expected_ticks: list[int] | None = None,
 ) -> dict:
-    """Compare ordered (tick, baseline_png, candidate_png) pairs and return atlantis.visual_parity_report/1."""
+    """Compare ordered (tick, baseline_png, candidate_png) pairs and return atlantis.visual_parity_report/1 (Spec 0380 / 0384 m2)."""
     frames: list[dict] = []
     errors: list[str] = []
     if len(pairs) < min_ticks:
         errors.append(f"Insufficient captured ticks: got {len(pairs)}, required >= {min_ticks}.")
 
-    worst_ssim = 1.0
-    worst_mae_255 = 0.0
+    # Enforce unique ticks, expected tick set, distinct resolved PNG paths per tick, and uniform resolution (m2).
+    seen_ticks: set[int] = set()
+    dup_ticks: list[int] = []
+    seen_base_paths: set[str] = set()
+    seen_cand_paths: set[str] = set()
+    for tick, base_path, cand_path in pairs:
+        if tick in seen_ticks:
+            dup_ticks.append(tick)
+        else:
+            seen_ticks.add(tick)
+        b_key = str(base_path.resolve())
+        c_key = str(cand_path.resolve())
+        if b_key in seen_base_paths:
+            errors.append(f"Tick {tick}: duplicate baseline PNG path '{base_path}' reused across multiple ticks.")
+        else:
+            seen_base_paths.add(b_key)
+        if c_key in seen_cand_paths:
+            errors.append(f"Tick {tick}: duplicate candidate PNG path '{cand_path}' reused across multiple ticks.")
+        else:
+            seen_cand_paths.add(c_key)
+    if dup_ticks:
+        errors.append(f"Duplicate tick IDs in capture pairs: {sorted(set(dup_ticks))}.")
+    if expected_ticks is not None:
+        exp_set = set(expected_ticks)
+        if len(exp_set) != len(expected_ticks):
+            errors.append("Expected tick list contains duplicate entries.")
+        missing_ticks = sorted(exp_set - seen_ticks)
+        extra_ticks = sorted(seen_ticks - exp_set)
+        if missing_ticks:
+            errors.append(f"Missing expected capture ticks: {missing_ticks}.")
+        if extra_ticks:
+            errors.append(f"Unexpected extra capture ticks: {extra_ticks}.")
+
+    worst_ssim: float | None = None
+    worst_mae_255: float | None = None
     worst_tick: int | None = None
+    expected_res: tuple[int, int] | None = None
     for tick, base_path, cand_path in pairs:
         entry: dict = {
             "tick": tick,
@@ -290,6 +325,10 @@ def compare_frame_pairs(
         try:
             img_a = read_png_rgb(base_path)
             img_b = read_png_rgb(cand_path)
+            if expected_res is None:
+                expected_res = (img_a.width, img_a.height)
+            elif (img_a.width, img_a.height) != expected_res:
+                raise ValueError(f"Resolution changed from {expected_res[0]}x{expected_res[1]} to {img_a.width}x{img_a.height}.")
             m, diff_bytes = compute_metrics(img_a, img_b, window_size=window_size, diff_gain=diff_gain)
             entry.update(m)
             if diff_dir is not None:
@@ -298,7 +337,11 @@ def compare_frame_pairs(
                 entry["diffPng"] = str(dp)
             frame_ok = m["luminanceSsim"] >= min_ssim and m["maxChannelMae255"] <= max_mae_255
             entry["ok"] = frame_ok
-            if m["luminanceSsim"] < worst_ssim or (m["luminanceSsim"] == worst_ssim and m["maxChannelMae255"] >= worst_mae_255):
+            if (
+                worst_ssim is None
+                or m["luminanceSsim"] < worst_ssim
+                or (m["luminanceSsim"] == worst_ssim and m["maxChannelMae255"] >= (worst_mae_255 or 0.0))
+            ):
                 worst_ssim = m["luminanceSsim"]
                 worst_mae_255 = m["maxChannelMae255"]
                 worst_tick = tick
@@ -327,8 +370,8 @@ def compare_frame_pairs(
         "comparedFrames": len(frames),
         "passedFrames": sum(1 for f in frames if f.get("ok")),
         "worstTick": worst_tick,
-        "worstSsim": round(worst_ssim, 6) if frames else None,
-        "worstChannelMae255": round(worst_mae_255, 6) if frames else None,
+        "worstSsim": round(worst_ssim, 6) if worst_ssim is not None else None,
+        "worstChannelMae255": round(worst_mae_255, 6) if worst_mae_255 is not None else None,
         "errors": errors,
         "frames": frames,
     }
@@ -391,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
         bdir, cdir = pathlib.Path(args.baseline_dir), pathlib.Path(args.candidate_dir)
         pairs = [(t, bdir / args.pattern.format(tick=t), cdir / args.pattern.format(tick=t)) for t in ticks]
         diff_dir = pathlib.Path(args.diff_dir) if args.diff_dir else None
-        report = compare_frame_pairs(pairs, min_ssim, max_mae_255, min_ticks=min_ticks, window_size=window_size, diff_dir=diff_dir, diff_gain=diff_gain)
+        report = compare_frame_pairs(pairs, min_ssim, max_mae_255, min_ticks=min_ticks, window_size=window_size, diff_dir=diff_dir, diff_gain=diff_gain, expected_ticks=ticks)
     else:
         print("Specify either (--baseline-png & --candidate-png) or (--baseline-dir & --candidate-dir).", file=sys.stderr)
         return 2

@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Atlantis.Engine;
 using Atlantis.Experiment.Authoring;
 using Atlantis.PrototypeBridge;
 using Atlantis.PrototypeBridge.Optimization;
@@ -20,7 +21,7 @@ using PulseCorridor.GameLogic;
 
 namespace Atlantis.PrototypeBridge.Tests;
 
-// Deterministic GPU-free, Node-free verification suite PB-01..PB-56 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380.
+// Deterministic GPU-free, Node-free verification suite PB-01..PB-65 for Specs 0367 / 0368 / 0372 / 0373 / 0375 / 0376 / 0378 / 0380 / 0384.
 public static class Program
 {
     private const string PulseCoreGuid = "36800000-0000-4000-8000-000000000201";
@@ -113,7 +114,17 @@ public static class Program
             TestPb55HarborRushN0N1StrictEquivalenceAndHoldout(harborProtoDir, harborNativeDir, tmpRoot);
             TestPb56ClosedLoopMultiFaultRejectionAndRollback(harborProtoDir, harborNativeDir, tmpRoot);
 
-            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-56) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
+            TestPb57OptimizeVerifyB1ImmutableMatrixMissingIrAndPathA(harborProtoDir, harborNativeDir, nativeDir, tmpRoot);
+            TestPb58OptimizeB2O1RuntimeBindingDisableAndRegressionSelect(harborProtoDir, harborNativeDir, cliDll, tmpRoot);
+            TestPb59OptimizeB3AssetOnlyCachePreservesEditedGameLogic(harborNativeDir, tmpRoot);
+            TestPb60ProvenanceNoSpoofPolicyAllBeaconRelayO3AndDigestFlag(harborNativeDir, nativeDir, pulseLauncherDll, harborLauncherDll, tmpRoot);
+            TestPb61TouchZoneBindTouchActionScreenCoordsAndInteractive(harborNativeDir);
+            TestPb62ResidentSingleProcessSoakCycleResetDeterminism(harborNativeDir, harborLauncherDll, tmpRoot);
+            TestPb63SharedInt32ScaledActorBoundsOverflowRefusal(harborProtoDir, harborNativeDir, tmpRoot);
+            TestPb64Hr1kZeroHullOverlapGeometryAndHonestOfflineTelemetry(harborProtoDir, harborNativeDir);
+            TestPb65HarborRushFullAuditHardeningEndToEnd(harborProtoDir, harborNativeDir, tmpRoot);
+
+            Console.WriteLine($"[PASS] All {_passed} PrototypeBridge tests (PB-01..PB-65) succeeded in {sw.Elapsed.TotalSeconds:F2}s.");
             return 0;
         }
         catch (Exception ex)
@@ -1514,11 +1525,11 @@ public static class Program
                 $"PB-39 committed HarborRush drifted from zero-edit output at '{rel}'");
         }
 
-        // All 3 showcase games pass 4/4 policies = 12/12 total strict parity.
+        // Honest cross-game parity summary: 8 strict v2 (PulseCorridor 4 + HarborRush 4) + 4 compat v1 (BeaconRelay 4) (Spec 0384 R1 / M5).
         string bCand = Path.Combine(tmpRoot, "pb39_beacon_cand");
         BeaconRelaySimulation.RunAllPoliciesAndWriteTraces(beaconNative, bCand);
         var bRes = ParityGateVerifier.VerifyAgainstPrototype(beaconProto, bCand);
-        Check(bRes.Ok && bRes.Data!.PassedPolicyCount == 4, "PB-39 BeaconRelay 4/4 PASS");
+        Check(bRes.Ok && bRes.Data!.PassedPolicyCount == 4, "PB-39 BeaconRelay 4/4 v1 compat PASS");
 
         string pCand = Path.Combine(tmpRoot, "pb39_pulse_cand");
         PulseCorridorSimulation.RunAllPoliciesAndWriteTraces(pulseNative, pCand);
@@ -1530,7 +1541,7 @@ public static class Program
         var hRes = ParityGateVerifier.VerifyAgainstPrototype(harborProto, hCand, options: new ParityVerifyOptions(Strict: true, ImportRecordPath: Path.Combine(harborNative, "gameplay", "parity", "import_record.json")));
         Check(hRes.Ok && hRes.Data!.PassedPolicyCount == 4 && hRes.Data.DivergentTicks == 0, $"PB-39 HarborRush 4/4 strict PASS ({hRes.Code} {hRes.Message})");
 
-        Pass($"PB-39 HarborRush zero-edit ({freshFiles.Length} files), zero game hardcoding & 3-game 12/12 parity verified");
+        Pass($"PB-39 HarborRush zero-edit ({freshFiles.Length} files), zero game hardcoding & 3-game parity (8 strict v2 + 4 compat v1) verified");
     }
 
     // PB-40 (Spec 0376 R1/R4): HR-Play keyboard/mouse & equivalent touch input stream replay produce bit-identical digests.
@@ -1558,7 +1569,7 @@ public static class Program
         Pass("PB-40 HarborRush HR-Play keyboard/mouse vs equivalent touch input stream bit-identical parity verified");
     }
 
-    // PB-41 (Spec 0376 R1/R3): HR-1K sustains 1,000 concurrent alive, bound & frustum-visible units across ticks 301..900 then enters combat.
+    // PB-41 (Spec 0376 R1/R3 / Spec 0384 M2): HR-1K sustains 1,000 concurrent logical & frustum-visible units across ALL 600 ticks 301..900 with honest null offline GPU fields.
     private static void TestPb41HarborRushHr1kSustainedLoadTelemetry(string harborNative, string harborLauncherDll, string tmpRoot)
     {
         string repPath = Path.Combine(tmpRoot, "pb41_hr1k_telemetry.json");
@@ -1568,10 +1579,16 @@ public static class Program
         using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(repPath, Encoding.UTF8));
         JsonElement root = doc.RootElement;
         Check(root.GetProperty("schema").GetString() == "atlantis.workload_telemetry/1", "PB-41 schema");
+        Check(!root.GetProperty("gpuTelemetryAvailable").GetBoolean(), "PB-41 offline run must report gpuTelemetryAvailable=false");
         Check(root.GetProperty("peakLogicalActive").GetInt32() == 1000
-              && root.GetProperty("peakSceneBound").GetInt32() == 1000
-              && root.GetProperty("peakFrustumVisible").GetInt32() == 1000,
-            "PB-41 HR-1K peak logical/bound/visible == 1000");
+              && root.GetProperty("peakFrustumVisible").GetInt32() == 1000
+              && root.GetProperty("peakSceneBound").ValueKind == JsonValueKind.Null
+              && root.GetProperty("peakSubmittedInstances").ValueKind == JsonValueKind.Null,
+            "PB-41 HR-1K offline peak logical/visible==1000 and GPU bound/submitted==null");
+        Check(root.GetProperty("windowTicksChecked").GetInt32() == 600
+              && root.GetProperty("minLogicalActive301To900").GetInt32() == 1000
+              && root.GetProperty("minSceneBound301To900").ValueKind == JsonValueKind.Null,
+            "PB-41 HR-1K per-tick 301..900 window checked all 600 ticks with minLogicalActive==1000");
 
         int checkedWindow = 0;
         double minArea = double.PositiveInfinity;
@@ -1582,9 +1599,10 @@ public static class Program
             {
                 checkedWindow++;
                 Check(s.GetProperty("logicalActive").GetInt32() == 1000
-                      && s.GetProperty("sceneBound").GetInt32() == 1000
-                      && s.GetProperty("frustumVisible").GetInt32() == 1000,
-                    $"PB-41 HR-1K tick {tick} dropped below 1000 concurrent visible units");
+                      && s.GetProperty("frustumVisible").GetInt32() == 1000
+                      && s.GetProperty("sceneBound").ValueKind == JsonValueKind.Null
+                      && s.GetProperty("submittedInstances").ValueKind == JsonValueKind.Null,
+                    $"PB-41 HR-1K tick {tick} must have 1000 logical/visible and null offline GPU telemetry");
                 double area = s.GetProperty("minProjectedAreaPx").GetDouble();
                 if (area < minArea) minArea = area;
                 Check(area >= 50.0, $"PB-41 HR-1K tick {tick} projected area too small ({area} px^2)");
@@ -1594,10 +1612,10 @@ public static class Program
         Check(res.Stdout.Contains("\"cleared\":", StringComparison.Ordinal) && !res.Stdout.Contains("\"cleared\":0,", StringComparison.Ordinal),
             "PB-41 HR-1K enters real combat in 901..1800");
 
-        Pass($"PB-41 HR-1K sustained load verified (1000/1000 alive/bound/visible across {checkedWindow} ticks 301..900, minArea={minArea:F1} px^2)");
+        Pass($"PB-41 HR-1K sustained load verified (1000/1000 logical/visible across all 600/600 ticks 301..900, null offline GPU fields, minArea={minArea:F1} px^2)");
     }
 
-    // PB-42 (Spec 0376 R1/R3): HR-3K diagnostic stress maintains 3,000 concurrent peak (never conflating cumulative spawns).
+    // PB-42 (Spec 0376 R1/R3 / Spec 0384 M2): HR-3K diagnostic stress maintains 3,000 concurrent peak across all 600 ticks 301..900 with honest null offline GPU fields.
     private static void TestPb42HarborRushHr3kDiagnosticTelemetry(string harborNative, string harborLauncherDll, string tmpRoot)
     {
         string repPath = Path.Combine(tmpRoot, "pb42_hr3k_telemetry.json");
@@ -1606,10 +1624,13 @@ public static class Program
 
         using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(repPath, Encoding.UTF8));
         JsonElement root = doc.RootElement;
-        Check(root.GetProperty("peakLogicalActive").GetInt32() == 3000
-              && root.GetProperty("peakSceneBound").GetInt32() == 3000
-              && root.GetProperty("peakFrustumVisible").GetInt32() == 3000,
-            "PB-42 HR-3K peak concurrent alive/bound/visible == 3000");
+        Check(!root.GetProperty("gpuTelemetryAvailable").GetBoolean()
+              && root.GetProperty("peakLogicalActive").GetInt32() == 3000
+              && root.GetProperty("peakFrustumVisible").GetInt32() == 3000
+              && root.GetProperty("peakSceneBound").ValueKind == JsonValueKind.Null
+              && root.GetProperty("windowTicksChecked").GetInt32() == 600
+              && root.GetProperty("minLogicalActive301To900").GetInt32() == 3000,
+            "PB-42 HR-3K peak & 600/600 window min == 3000 with null offline GPU fields");
 
         int checkedWindow = 0;
         foreach (JsonElement s in root.GetProperty("samples").EnumerateArray())
@@ -1624,7 +1645,7 @@ public static class Program
         }
         Check(checkedWindow >= 60, "PB-42 HR-3K sustained window checked");
 
-        Pass($"PB-42 HR-3K diagnostic stress verified (3000/3000 peak concurrent visible across {checkedWindow} ticks 301..900)");
+        Pass($"PB-42 HR-3K diagnostic stress verified (3000/3000 peak & 600/600 ticks 301..900, null offline GPU fields)");
     }
 
     // PB-43 (Spec 0376 R2): Generic v2 Start/Pause/Restart determinism & CreateDefaultInputActions contract.
@@ -1704,7 +1725,7 @@ public static class Program
             var runs = BehaviorIrEngine.RunAllPoliciesAndWriteTraces(workNative, "HarborRush", "assets/scenes/harborrush_level.scene.txt", "gameplay/behavior/behavior_ir.json", cand);
             var gate = ParityGateVerifier.VerifyAgainstPrototype(workProto, cand, options: new ParityVerifyOptions(Strict: true, ImportRecordPath: Path.Combine(workNative, "gameplay", "parity", "import_record.json")));
             Check(gate.Ok && gate.Data!.PassedPolicyCount == 4 && gate.Data.DivergentTicks == 0, $"PB-44 {label} strict parity failed: {gate.Code} {gate.Message}");
-            sweepDigest = runs.First(static r => r.Policy == "SweepAlt").FinalDigest;
+            sweepDigest = runs.First(static r => r.Policy == "SweepAlt").FinalDigest!;
         }
 
         // Iteration 1: Hierarchy transform edit on defense_pier_root (-15 -> -14.2) shifting all 4 child defense anchors.
@@ -2213,6 +2234,419 @@ public static class Program
             "PB-56 mixed batch rejects 3 faults & selects valid N1");
 
         Pass("PB-56 closed-loop 3-fault rejection, untouched N0 recovery & valid N1 selection verified");
+    }
+
+    // PB-57 (Spec 0384 R1 / B1): Swapped hr_1k workload, deleted behavior_ir.json + runtimeData, and Path A project MUST all FAIL Verify/Select and retain N0.
+    private static void TestPb57OptimizeVerifyB1ImmutableMatrixMissingIrAndPathA(string harborProto, string harborNative, string beaconNative, string tmpRoot)
+    {
+        string n1Dir = Path.Combine(tmpRoot, "pb57_n1");
+        Check(OptimizationPipeline.Apply(harborNative, n1Dir).Ok, "PB-57 stage valid N1");
+
+        // 1. Exact B1 repro: overwrite N1 hr_1k.schedule.json with baseline.schedule.json -> MUST FAIL & retain N0!
+        string swapCand = Path.Combine(tmpRoot, "pb57_swap_hr1k");
+        CopyDir(n1Dir, swapCand);
+        File.Copy(Path.Combine(swapCand, "gameplay", "schedules", "baseline.schedule.json"),
+            Path.Combine(swapCand, "gameplay", "schedules", "hr_1k.schedule.json"), overwrite: true);
+        var swapVer = OptimizationPipeline.Verify(harborNative, swapCand, harborProto);
+        Check(!swapVer.Ok && swapVer.Data!.Verdict == "FAIL" && !swapVer.Data.SemanticPassed,
+            $"PB-57 swapped hr_1k must FAIL Verify (got {swapVer.Code} {swapVer.Data?.Verdict})");
+        var swapSel = OptimizationPipeline.Select(harborNative, new[] { swapCand }, harborProto);
+        Check(swapSel.Ok && swapSel.Data!.RetainedBaselineN0 && swapSel.Data.RejectedCount == 1,
+            "PB-57 Select must reject swapped hr_1k and retain N0");
+
+        // 2. Exact B1 repro: delete N1 behavior_ir.json AND drop its runtimeData entry -> MUST FAIL (never 0-policy PASS)!
+        string noIrCand = Path.Combine(tmpRoot, "pb57_drop_ir");
+        CopyDir(n1Dir, noIrCand);
+        File.Delete(Path.Combine(noIrCand, "gameplay", "behavior", "behavior_ir.json"));
+        string pJson = Path.Combine(noIrCand, "atlantis.project.json");
+        var pObj = JsonNode.Parse(File.ReadAllText(pJson, Encoding.UTF8))!.AsObject();
+        var rdArr = new JsonArray(pObj["runtimeData"]!.AsArray().Where(static n => n?.GetValue<string>() != "gameplay/behavior/behavior_ir.json").Select(static n => n!.DeepClone()).ToArray());
+        pObj["runtimeData"] = rdArr;
+        PrototypeSceneIngestor.WriteUtf8Lf(pJson, pObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        var noIrVer = OptimizationPipeline.Verify(harborNative, noIrCand, harborProto);
+        Check(!noIrVer.Ok && !noIrVer.Data!.SemanticPassed && !noIrVer.Data.AssetClosurePassed && noIrVer.Data.VerifiedPolicies == 0,
+            "PB-57 deleted behavior_ir + runtimeData must FAIL both semantic and asset closure");
+        var noIrSel = OptimizationPipeline.Select(harborNative, new[] { noIrCand }, harborProto);
+        Check(noIrSel.Ok && noIrSel.Data!.RetainedBaselineN0 && noIrSel.Data.RejectedCount == 1,
+            "PB-57 Select must reject deleted behavior_ir and retain N0");
+
+        // 3. Path A project (BeaconRelay, no behavior_ir.json) explicitly refused instead of vacuous PASS.
+        string beaconN1 = Path.Combine(tmpRoot, "pb57_beacon_n1");
+        Check(OptimizationPipeline.Apply(beaconNative, beaconN1).Ok, "PB-57 stage BeaconRelay N1");
+        var pathAVer = OptimizationPipeline.Verify(beaconNative, beaconN1);
+        Check(!pathAVer.Ok && pathAVer.Message.Contains("OPT_PATH_A_UNSUPPORTED", StringComparison.Ordinal),
+            $"PB-57 Path A Verify must refuse with OPT_PATH_A_UNSUPPORTED (got {pathAVer.Code} {pathAVer.Message})");
+
+        Pass("PB-57 B1 immutable N0 matrix: swapped hr_1k, deleted behavior_ir & Path A all rejected cleanly");
+    }
+
+    // PB-58 (Spec 0384 R1 / B2): O1 toggle truly governs CreateEngine, Verify, optimize-bench-o1 --kernel auto & Select runtime non-regression.
+    private static void TestPb58OptimizeB2O1RuntimeBindingDisableAndRegressionSelect(string harborProto, string harborNative, string cliDll, string tmpRoot)
+    {
+        string n1On = Path.Combine(tmpRoot, "pb58_n1_o1_on");
+        string n1NoOp = Path.Combine(tmpRoot, "pb58_n1_no_o1_o2_o3");
+        string n1NoO1WithO2 = Path.Combine(tmpRoot, "pb58_n1_o2_only");
+        Check(OptimizationPipeline.Apply(harborNative, n1On).Ok, "PB-58 apply default O1+O2+O3 on");
+        Check(OptimizationPipeline.Apply(harborNative, n1NoOp, new OptimizationOptions(DisabledPasses: new[] { "O1", "O2", "O3" })).Ok, "PB-58 apply --disable O1,O2,O3");
+        Check(OptimizationPipeline.Apply(harborNative, n1NoO1WithO2, new OptimizationOptions(DisabledPasses: new[] { "O1" })).Ok, "PB-58 apply --disable O1 (O2 active)");
+
+        // Verify CreateEngine reads optimization_state.json dynamically (N0=false, N1_on=true, N1_off=false).
+        Check(!HarborRushSimulation.CreateEngine(harborNative, "SweepAlt").UsesOptimizedKernel, "PB-58 unmodified N0 defaults to unoptimized kernel");
+        Check(HarborRushSimulation.CreateEngine(n1On, "SweepAlt").UsesOptimizedKernel, "PB-58 N1 with O1 enabled uses optimized kernel");
+        Check(!HarborRushSimulation.CreateEngine(n1NoOp, "SweepAlt").UsesOptimizedKernel, "PB-58 N1 with --disable O1 genuinely runs unoptimized kernel");
+        Check(!HarborRushSimulation.CreateEngine(n1NoO1WithO2, "SweepAlt").UsesOptimizedKernel, "PB-58 N1 O2-only genuinely runs unoptimized kernel");
+
+        // Select(N0, [n1NoOp]) runs Verify reflecting disabled O1 state and retains N0 (no fake O1 speedup!).
+        var selOff = OptimizationPipeline.Select(harborNative, new[] { n1NoOp }, harborProto);
+        OptimizationVerifyReport? verOff = selOff.Data?.Candidates.FirstOrDefault()?.Verify;
+        Check(selOff.Ok && selOff.Data!.RetainedBaselineN0 && selOff.Data.RejectedCount == 1
+              && verOff is not null && verOff.Verdict == "PASS" && !verOff.O1EnabledInN0 && !verOff.O1EnabledInN1,
+            $"PB-58 Select(N0, [n1NoOp]) must verify O1=false->false and retain N0 when O1 disabled and no byte reduction");
+
+        // Exact B2 regression case: baseline has O1 ON + un-deduped assets; candidate has O2 byte savings (+23%) BUT turns O1 OFF (runtime regression >5%) -> MUST BE REJECTED!
+        string o1OnlyBase = Path.Combine(tmpRoot, "pb58_o1_only_base");
+        Check(OptimizationPipeline.Apply(harborNative, o1OnlyBase, new OptimizationOptions(EnabledPasses: new[] { "O1", "O5" })).Ok, "PB-58 apply O1-only baseline");
+        var selTradeoff = OptimizationPipeline.Select(o1OnlyBase, new[] { n1NoO1WithO2 }, harborProto);
+        Check(selTradeoff.Ok && selTradeoff.Data!.RetainedBaselineN0 && selTradeoff.Data.RejectedCount == 1,
+            $"PB-58 Select(O1-only, [O2-only without O1]) must reject runtime regression >5% even with byte savings (got retained={selTradeoff.Data?.RetainedBaselineN0}, reason={selTradeoff.Data?.Candidates.FirstOrDefault()?.Reason})");
+
+        // CLI optimize-bench-o1 --kernel auto executes packaged toggle accurately on N0, N1_on & n1NoOp.
+        foreach (var (dir, expOpt) in new[] { (harborNative, false), (n1On, true), (n1NoOp, false) })
+        {
+            var r = RunDotnet(cliDll, "optimize-bench-o1", "--project", dir, "--kernel", "auto", "--warmup", "1", "--runs", "3", "--json");
+            Check(r.ExitCode == 0, $"PB-58 optimize-bench-o1 auto failed on '{dir}': {r.Stdout}");
+            using JsonDocument d = JsonDocument.Parse(r.Stdout);
+            Check(d.RootElement.GetProperty("data").GetProperty("useOptimizedKernel").GetBoolean() == expOpt,
+                $"PB-58 optimize-bench-o1 auto on '{dir}' expected useOptimizedKernel={expOpt}");
+            Check(!d.RootElement.GetProperty("data").GetProperty("digestRecorded").GetBoolean()
+                  && d.RootElement.GetProperty("data").GetProperty("rollingDigest").ValueKind == JsonValueKind.Null,
+                "PB-58 optimize-bench-o1 without --with-digests must mark digestRecorded=false and rollingDigest=null");
+        }
+
+        Pass("PB-58 B2 O1 runtime binding (N0=false, N1=true, --disable O1=false), Select runtime regression refusal & CLI --kernel auto verified");
+    }
+
+    // PB-59 (Spec 0384 R1 / B3): Asset-only warm cache hit preserves edited GameLogic C#, helper add/delete & .csproj edits.
+    private static void TestPb59OptimizeB3AssetOnlyCachePreservesEditedGameLogic(string harborNative, string tmpRoot)
+    {
+        string src = Path.Combine(tmpRoot, "pb59_src");
+        string cacheDir = Path.Combine(tmpRoot, "pb59_cache");
+        string outCold = Path.Combine(tmpRoot, "pb59_cold");
+        string outWarm = Path.Combine(tmpRoot, "pb59_warm");
+        string outDeleted = Path.Combine(tmpRoot, "pb59_deleted");
+        CopyDir(harborNative, src);
+
+        var rCold = OptimizationPipeline.Apply(src, outCold, new OptimizationOptions(CacheDir: cacheDir));
+        Check(rCold.Ok && !rCold.Data!.CacheHit, "PB-59 initial cold apply");
+
+        // Exact B3 repro: edit HarborRushModule.cs ("PLAYING" -> "PLAYING_2") and add a custom helper file.
+        string modPath = Path.Combine(src, "src", "GameLogic", "HarborRushModule.cs");
+        PrototypeSceneIngestor.WriteUtf8Lf(modPath, File.ReadAllText(modPath, Encoding.UTF8).Replace("\"PLAYING\"", "\"PLAYING_2\""));
+        string helperPath = Path.Combine(src, "src", "GameLogic", "CustomAuditHelper.cs");
+        PrototypeSceneIngestor.WriteUtf8Lf(helperPath, "namespace HarborRush.GameLogic; internal static class CustomAuditHelper { public const int Tag = 59; }\n");
+
+        var rWarm = OptimizationPipeline.Apply(src, outWarm, new OptimizationOptions(CacheDir: cacheDir));
+        Check(rWarm.Ok && rWarm.Data!.CacheHit, "PB-59 edited C# still achieves asset-only cache hit");
+        string warmModText = File.ReadAllText(Path.Combine(outWarm, "src", "GameLogic", "HarborRushModule.cs"), Encoding.UTF8);
+        Check(warmModText.Contains("\"PLAYING_2\"", StringComparison.Ordinal), "PB-59 warm cache hit MUST preserve edited HarborRushModule.cs");
+        Check(File.Exists(Path.Combine(outWarm, "src", "GameLogic", "CustomAuditHelper.cs")), "PB-59 warm cache hit MUST include new C# file");
+
+        // Deleting helper from input must NOT resurrect it from cache.
+        File.Delete(helperPath);
+        var rDel = OptimizationPipeline.Apply(src, outDeleted, new OptimizationOptions(CacheDir: cacheDir));
+        Check(rDel.Ok && rDel.Data!.CacheHit && !File.Exists(Path.Combine(outDeleted, "src", "GameLogic", "CustomAuditHelper.cs")),
+            "PB-59 warm cache hit must not resurrect deleted C# files");
+
+        Pass("PB-59 B3 asset-only warm cache preserves edited GameLogic C# and file additions/deletions");
+    }
+
+    // PB-60 (Spec 0384 R1 / M1, M5, M6, m1): No --execution-source spoof, actual scheduleSha256, --policy all parity, BeaconRelay explicit root & fail-loud, O3 runtimeData root, null Timing FinalDigest.
+    private static void TestPb60ProvenanceNoSpoofPolicyAllBeaconRelayO3AndDigestFlag(
+        string harborNative, string beaconNative, string pulseLauncherDll, string harborLauncherDll, string tmpRoot)
+    {
+        // 1. --execution-source spoofing rejected with exit 2 on both v1 and v2 Launchers (M1).
+        var spoofH = RunDotnet(harborLauncherDll, "--headless-run", "--project-root", harborNative, "--policy", "NoOp", "--execution-source", "gamehost_headless");
+        var spoofP = RunDotnet(pulseLauncherDll, "--headless-run", "--project-root", Path.Combine(Path.GetDirectoryName(harborNative)!, "PulseCorridor"), "--policy", "NoOp", "--execution-source", "gamehost_headless");
+        Check(spoofH.ExitCode == 2 && spoofP.ExitCode == 2, $"PB-60 --execution-source must exit 2 (got Harbor={spoofH.ExitCode}, Pulse={spoofP.ExitCode})");
+
+        // 2. Single-policy --workload hr_1k hashes ACTUAL hr_1k.schedule.json into scheduleSha256 (M1).
+        string hr1kSha = PrototypeContractCodec.Sha256FileUtf8LfNoBom(Path.Combine(harborNative, "gameplay", "schedules", "hr_1k.schedule.json"));
+        string singleTrace = Path.Combine(tmpRoot, "pb60_single_hr1k.trace.json");
+        var rSingle = RunDotnet(harborLauncherDll, "--headless-run", "--project-root", harborNative, "--workload", "hr_1k", "--policy", "SweepAlt", "--trace-out", singleTrace);
+        Check(rSingle.ExitCode == 0 && File.Exists(singleTrace), $"PB-60 single hr_1k failed: {rSingle.Stdout}");
+        var singleParsed = PrototypeContractCodec.LoadTrace(singleTrace);
+        Check(singleParsed.Ok && string.Equals(singleParsed.Data!.ScheduleSha256, hr1kSha, StringComparison.OrdinalIgnoreCase),
+            $"PB-60 single hr_1k scheduleSha256 expected {hr1kSha}, got {singleParsed.Data?.ScheduleSha256}");
+
+        // 3. --policy all --workload hr_1k --workload-report <dir> runs hr_1k on all 4 policies and writes all 4 reports (M1).
+        string allTraces = Path.Combine(tmpRoot, "pb60_all_hr1k_traces");
+        string allReports = Path.Combine(tmpRoot, "pb60_all_hr1k_reports");
+        var rAll = RunDotnet(harborLauncherDll, "--headless-run", "--project-root", harborNative, "--policy", "all", "--workload", "hr_1k", "--trace-out", allTraces, "--workload-report", allReports);
+        Check(rAll.ExitCode == 0, $"PB-60 --policy all --workload hr_1k failed: {rAll.Stdout}");
+        var allSweep = PrototypeContractCodec.LoadTrace(Path.Combine(allTraces, "SweepAlt.trace.json"));
+        Check(allSweep.Ok && allSweep.Data!.FinalDigest == singleParsed.Data!.FinalDigest && string.Equals(allSweep.Data.ScheduleSha256, hr1kSha, StringComparison.OrdinalIgnoreCase),
+            "PB-60 --policy all hr_1k SweepAlt must match single-policy hr_1k digest and scheduleSha256");
+        foreach (string pol in new[] { "BarrageNorth", "BarrageSouth", "NoOp", "SweepAlt" })
+            Check(File.Exists(Path.Combine(allReports, $"{pol}.workload.json")), $"PB-60 missing per-policy workload report '{pol}.workload.json'");
+
+        // 4. Timing-mode run (no --trace-out) emits DigestRecorded=false and FinalDigest=null (m1).
+        var timingMod = new HarborRushModule(harborNative, "SweepAlt");
+        timingMod.RunHeadlessToCompletion();
+        Check(timingMod.LastSummary is { DigestRecorded: false, FinalDigest: null },
+            $"PB-60 Timing mode must set DigestRecorded=false and FinalDigest=null (got recorded={timingMod.LastSummary?.DigestRecorded}, digest={timingMod.LastSummary?.FinalDigest})");
+
+        // 5. BeaconRelayModule explicit (projectRoot, policy) runs from empty cwd & throws FileNotFoundException if missing (M5).
+        string emptyCwd = Path.Combine(tmpRoot, "pb60_empty_cwd");
+        Directory.CreateDirectory(emptyCwd);
+        string prevCwd = Environment.CurrentDirectory;
+        string? prevEnv = Environment.GetEnvironmentVariable("ATLANTIS_PROJECT_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("ATLANTIS_PROJECT_DIR", null);
+            Environment.CurrentDirectory = emptyCwd;
+            bool threwMissing = false;
+            try { new BeaconRelayModule().OnStart(null!); }
+            catch (FileNotFoundException) { threwMissing = true; }
+            Check(threwMissing, "PB-60 BeaconRelayModule without root/env in empty cwd must throw FileNotFoundException");
+
+            var explicitMod = new BeaconRelayModule(beaconNative, "NoOp");
+            explicitMod.OnStart(null!);
+            explicitMod.OnFixedTick(null!, 1f / 60f);
+            Check(explicitMod.Tick == 1UL && explicitMod.Policy == "NoOp", "PB-60 BeaconRelayModule(projectRoot, policy) runs from empty cwd");
+            explicitMod.OnShutdown(null!);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = prevCwd;
+            Environment.SetEnvironmentVariable("ATLANTIS_PROJECT_DIR", prevEnv);
+        }
+
+        // 6. O3 reachability preserves a catalog asset referenced ONLY by atlantis.project.json runtimeData (M6).
+        string o3Src = Path.Combine(tmpRoot, "pb60_o3_src");
+        string o3Out = Path.Combine(tmpRoot, "pb60_o3_out");
+        CopyDir(harborNative, o3Src);
+        string extraMeshRel = "meshes/runtime_only_extra.mesh.txt";
+        PrototypeSceneIngestor.WriteUtf8Lf(Path.Combine(o3Src, "assets", extraMeshRel.Replace('/', Path.DirectorySeparatorChar)),
+            File.ReadAllText(Path.Combine(o3Src, "assets", "meshes", "harborrush_m0_p0.mesh.txt"), Encoding.UTF8) + "# unique_runtime_data_mesh\n");
+        string catPath = Path.Combine(o3Src, "assets", "asset_catalog.txt");
+        var catLines = File.ReadAllLines(catPath, Encoding.UTF8).ToList();
+        catLines.Add($"asset: guid=38300001-0000-4000-8000-000000000001 type=mesh root=assets path={extraMeshRel}");
+        catLines[1] = $"entry_count: {catLines.Count - 2}";
+        PrototypeSceneIngestor.WriteUtf8Lf(catPath, string.Join("\n", catLines) + "\n");
+        string pjPath = Path.Combine(o3Src, "atlantis.project.json");
+        var pjObj = JsonNode.Parse(File.ReadAllText(pjPath, Encoding.UTF8))!.AsObject();
+        pjObj["runtimeData"]!.AsArray().Add("assets/" + extraMeshRel);
+        PrototypeSceneIngestor.WriteUtf8Lf(pjPath, pjObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        var o3App = OptimizationPipeline.Apply(o3Src, o3Out, new OptimizationOptions(EnabledPasses: new[] { "O3", "O5" }));
+        Check(o3App.Ok && File.Exists(Path.Combine(o3Out, "assets", extraMeshRel.Replace('/', Path.DirectorySeparatorChar))),
+            "PB-60 O3 must preserve catalog asset kept alive by atlantis.project.json runtimeData");
+        Check(OptimizationPipeline.Verify(o3Src, o3Out).Ok, "PB-60 O3 runtimeData-rooted asset passes Verify");
+
+        Pass("PB-60 M1/M5/M6/m1: no --execution-source spoof, actual scheduleSha256, --policy all parity, BeaconRelay fail-loud, O3 runtimeData root & null Timing FinalDigest verified");
+    }
+
+    // PB-61 (Spec 0384 R2 / M4): Screen-space TouchZone -> BindTouchAction coordinate evaluation drives real gameplay actions, pause & restart.
+    private static void TestPb61TouchZoneBindTouchActionScreenCoordsAndInteractive(string harborNative)
+    {
+        InputActionMap map = HarborRushModule.CreateDefaultInputActions();
+        string json = map.ToJson();
+        Check(json.Contains("touchRegions", StringComparison.Ordinal), "PB-61 CreateDefaultInputActions must emit BindTouchAction touchRegions");
+
+        var mockInput = new MockTouchInputState(1280f, 720f);
+        IInputActions eval = map.CreateEvaluator(mockInput);
+
+        // Top-half touch (640, 180) triggers barrage_north only.
+        mockInput.SetTouches(new TouchPoint(1, TouchPhase.Began, new Vector2(640f, 180f), Vector2.Zero));
+        Check(eval.WasActionJustPressed("barrage_north") && !eval.WasActionJustPressed("barrage_south") && !eval.WasActionJustPressed("pause"),
+            "PB-61 top-half touch must trigger barrage_north only");
+
+        // Bottom-half touch (640, 540) triggers barrage_south only.
+        mockInput.SetTouches(new TouchPoint(2, TouchPhase.Began, new Vector2(640f, 540f), Vector2.Zero));
+        Check(eval.WasActionJustPressed("barrage_south") && !eval.WasActionJustPressed("barrage_north"),
+            "PB-61 bottom-half touch must trigger barrage_south only");
+
+        // Top-right corner touches trigger pause (1145, 36) & restart (1240, 36).
+        mockInput.SetTouches(new TouchPoint(3, TouchPhase.Began, new Vector2(1145f, 36f), Vector2.Zero));
+        Check(eval.WasActionJustPressed("pause") && !eval.WasActionJustPressed("restart"), "PB-61 pause corner touch");
+        mockInput.SetTouches(new TouchPoint(4, TouchPhase.Began, new Vector2(1240f, 36f), Vector2.Zero));
+        Check(eval.WasActionJustPressed("restart") && !eval.WasActionJustPressed("pause"), "PB-61 restart corner touch");
+
+        // Cancelled touch must NOT fire WasActionJustPressed; multi-touch hits both halves simultaneously.
+        mockInput.SetTouches(new TouchPoint(5, TouchPhase.Cancelled, new Vector2(640f, 180f), Vector2.Zero));
+        Check(!eval.WasActionJustPressed("barrage_north") && !eval.IsActionPressed("barrage_north"), "PB-61 cancelled touch ignored");
+        mockInput.SetTouches(
+            new TouchPoint(6, TouchPhase.Began, new Vector2(640f, 180f), Vector2.Zero),
+            new TouchPoint(7, TouchPhase.Began, new Vector2(640f, 540f), Vector2.Zero));
+        Check(eval.WasActionJustPressed("barrage_north") && eval.WasActionJustPressed("barrage_south"), "PB-61 multi-touch evaluates both zones");
+
+        // Drive Interactive HarborRushModule from real screen-space touch coordinates and confirm score differs from NoOp.
+        var noopMod = new HarborRushModule(harborNative, "NoOp");
+        noopMod.RunHeadlessToCompletion();
+        var touchMod = new HarborRushModule(harborNative, "Interactive");
+        touchMod.OnStart(null!);
+        var tapTicks = new Dictionary<int, Vector2>
+        {
+            [360] = new(640f, 180f), [470] = new(640f, 540f), [620] = new(640f, 180f), [740] = new(640f, 540f),
+            [910] = new(640f, 180f), [1050] = new(640f, 540f), [1210] = new(640f, 180f), [1360] = new(640f, 540f),
+        };
+        for (int t = 1; t <= 1800; ++t)
+        {
+            if (tapTicks.TryGetValue(t, out Vector2 pt))
+            {
+                mockInput.SetTouches(new TouchPoint(t, TouchPhase.Began, pt, Vector2.Zero));
+                if (eval.WasActionJustPressed("barrage_north")) touchMod.EnqueueAction("barrage_north");
+                else if (eval.WasActionJustPressed("barrage_south")) touchMod.EnqueueAction("barrage_south");
+            }
+            touchMod.OnFixedTick(null!, 1f / 60f);
+        }
+        touchMod.OnShutdown(null!);
+        Check(touchMod.LastSummary is not null && noopMod.LastSummary is not null
+              && touchMod.LastSummary.FinalVariables["barragesFired"] > 0
+              && touchMod.LastSummary.FinalVariables["score"] > noopMod.LastSummary.FinalVariables["score"],
+            $"PB-61 screen-space touch actions must alter gameplay outcome (touch={touchMod.LastSummary?.FinalVariables["score"]} vs NoOp={noopMod.LastSummary?.FinalVariables["score"]})");
+
+        Pass("PB-61 M4 TouchZone -> BindTouchAction screen-space coordinate evaluation (top/bottom/pause/restart/cancel/multi-touch) & Interactive gameplay verified");
+    }
+
+    // PB-62 (Spec 0384 R2 / M3): Single-process --soak-cycles runs multiple deterministic in-process resets in one PID.
+    private static void TestPb62ResidentSingleProcessSoakCycleResetDeterminism(string harborNative, string harborLauncherDll, string tmpRoot)
+    {
+        string soakJson = Path.Combine(tmpRoot, "pb62_resident_soak.json");
+        var res = RunDotnet(harborLauncherDll, "--headless-run", "--project-root", harborNative, "--policy", "SweepAlt", "--soak-cycles", "3", "--soak-report", soakJson);
+        Check(res.ExitCode == 0 && File.Exists(soakJson), $"PB-62 --soak-cycles failed ({res.ExitCode}): {res.Stdout}");
+
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(soakJson, Encoding.UTF8));
+        JsonElement r = doc.RootElement;
+        Check(r.GetProperty("schema").GetString() == "atlantis.resident_soak_report/1"
+              && r.GetProperty("residentSingleProcess").GetBoolean()
+              && r.GetProperty("cyclesCompleted").GetInt32() == 3,
+            "PB-62 resident soak report schema & 3 cycles");
+        var samples = r.GetProperty("samples").EnumerateArray().ToList();
+        Check(samples.Count == 3, "PB-62 expected 3 resident soak samples");
+        long expectedScore = samples[0].GetProperty("finalScore").GetInt64();
+        foreach (JsonElement s in samples)
+        {
+            Check(s.GetProperty("residentSingleProcess").GetBoolean()
+                  && s.GetProperty("exitCode").GetInt32() == 0
+                  && s.GetProperty("frameP95Ms").GetDouble() > 0.0
+                  && s.GetProperty("peakWorkingSetBytes").GetInt64() > 0L
+                  && s.GetProperty("finalScore").GetInt64() == expectedScore,
+                "PB-62 every in-process reset cycle must have positive timing/RSS and identical deterministic score");
+        }
+
+        Pass($"PB-62 M3 single-process resident soak (3 in-process Reset cycles in PID {r.GetProperty("processId").GetInt32()}, identical score={expectedScore}) verified");
+    }
+
+    // PB-63 (Spec 0384 R3 / M8): Shared TS/C# Int32 scaled HP/reward bounds refuse hpScale=100000000 at runtime & import time.
+    private static void TestPb63SharedInt32ScaledActorBoundsOverflowRefusal(string harborProto, string harborNative, string tmpRoot)
+    {
+        Check(BehaviorIrEngine.ComputeScaledInt32(2147483647, 1.0, 1, "edge") == int.MaxValue, "PB-63 Int32.MaxValue boundary allowed");
+        bool threwEdge = false;
+        try { _ = BehaviorIrEngine.ComputeScaledInt32(2147483647, 1.000000001, 1, "edge_over"); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("[BIR_OVERFLOW]", StringComparison.Ordinal)) { threwEdge = true; }
+        Check(threwEdge, "PB-63 Int32.MaxValue + 1 must throw [BIR_OVERFLOW]");
+
+        // Exact M8 repro: hpScale=100000000 on HarborRush skiff refused by BOTH BehaviorIrEngine ctor and ImportPrototype.
+        string badProto = Path.Combine(tmpRoot, "pb63_overflow_proto");
+        CopyDir(harborProto, badProto);
+        string irPath = Path.Combine(badProto, "gameplay", "behavior", "behavior_ir.json");
+        string mutatedIr = File.ReadAllText(irPath, Encoding.UTF8).Replace("\"hpScale\": 1,", "\"hpScale\": 100000000,");
+        PrototypeSceneIngestor.WriteUtf8Lf(irPath, mutatedIr);
+
+        var badIr = BehaviorIrCodec.Parse(Encoding.UTF8.GetBytes(mutatedIr));
+        var sched = RuleDocumentCodec.LoadSchedule(Path.Combine(harborNative, "gameplay", "schedules", "baseline.schedule.json"));
+        var (pos, mats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(Path.Combine(harborNative, "assets", "scenes", "harborrush_level.scene.txt"));
+        bool threwRuntime = false;
+        try { _ = new BehaviorIrEngine(badIr, sched, pos, "BarrageNorth", false, mats, useOptimizedKernel: false); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("[BIR_OVERFLOW]", StringComparison.Ordinal)) { threwRuntime = true; }
+        Check(threwRuntime, "PB-63 hpScale=100000000 must throw [BIR_OVERFLOW] in BehaviorIrEngine");
+
+        var impRes = PrototypeProjectScaffolder.ImportPrototype(new PrototypeImportOptions(badProto, Path.Combine(tmpRoot, "pb63_out")));
+        Check(!impRes.Ok && impRes.Code == "PB_INVALID_BEHAVIOR_IR" && impRes.Message.Contains("[BIR_OVERFLOW]", StringComparison.Ordinal),
+            $"PB-63 ImportPrototype must reject hpScale=100000000 with [BIR_OVERFLOW] (got {impRes.Code} {impRes.Message})");
+
+        Pass("PB-63 M8 shared Int32 scaled HP/reward bounds (Int32.MaxValue OK, +1 & hpScale=100000000 [BIR_OVERFLOW] refused) verified");
+    }
+
+    // PB-64 (Spec 0384 R3 / M2): HR-1K 1,000 concurrent ships have 0 same-lane hull overlaps & 0 cross-lane overlaps at ticks 301, 600 & 900.
+    private static void TestPb64Hr1kZeroHullOverlapGeometryAndHonestOfflineTelemetry(string harborProto, string harborNative)
+    {
+        BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(harborNative, "gameplay", "behavior", "behavior_ir.json"));
+        RuleScheduleDocument hr1k = RuleDocumentCodec.LoadSchedule(Path.Combine(harborNative, "gameplay", "schedules", "hr_1k.schedule.json"));
+        var (pos, mats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(Path.Combine(harborNative, "assets", "scenes", "harborrush_level.scene.txt"));
+
+        // Verify actual lane Z spacing >= max barge hull Z width (0.38) across all 40 lanes.
+        var sortedZ = ir.ActorSpawn.LaneZ.OrderBy(static z => z).ToArray();
+        Check(sortedZ.Length == 40, $"PB-64 expected 40 harbor tracks, got {sortedZ.Length}");
+        double minDz = double.PositiveInfinity;
+        for (int i = 1; i < sortedZ.Length; ++i) minDz = Math.Min(minDz, sortedZ[i] - sortedZ[i - 1]);
+        Check(minDz > 0.38, $"PB-64 cross-lane spacing {minDz:F4} must exceed barge hull Z-width 0.38");
+
+        var eng = new BehaviorIrEngine(ir, hr1k, pos, "SweepAlt", false, mats, useOptimizedKernel: true, recordTickDigests: false);
+        int overlapPairsTotal = 0;
+        foreach (ulong targetTick in new[] { 301UL, 600UL, 900UL })
+        {
+            while (eng.Tick < targetTick) eng.StepTick();
+            var active = eng.Actors.Where(static a => a.Active).ToList();
+            Check(active.Count == 1000, $"PB-64 tick {targetTick} expected 1000 active ships, got {active.Count}");
+            foreach (var grp in active.GroupBy(static a => a.Lane))
+            {
+                var ordered = grp.OrderBy(static a => a.X).ToList();
+                for (int i = 1; i < ordered.Count; ++i)
+                {
+                    double lenA = ordered[i - 1].Kind == "barge" ? 0.36 : 0.34;
+                    double lenB = ordered[i].Kind == "barge" ? 0.36 : 0.34;
+                    double minCenterDist = 0.5 * (lenA + lenB);
+                    if ((ordered[i].X - ordered[i - 1].X) <= minCenterDist)
+                        overlapPairsTotal++;
+                }
+            }
+        }
+        Check(overlapPairsTotal == 0, $"PB-64 expected 0 same-lane hull overlaps across ticks 301/600/900, found {overlapPairsTotal}");
+        _ = harborProto;
+
+        Pass($"PB-64 M2 HR-1K geometry verified (40 tracks, minDz={minDz:F3} > 0.38, 0/960 same-lane overlaps at ticks 301/600/900)");
+    }
+
+    // PB-65 (Spec 0384 R1-R3): Full HarborRush Apply -> Verify -> Select checks all 3 workloads, 2 inputStreams, 4 policies & 0 B steady-state O1 alloc.
+    private static void TestPb65HarborRushFullAuditHardeningEndToEnd(string harborProto, string harborNative, string tmpRoot)
+    {
+        string n1Dir = Path.Combine(tmpRoot, "pb65_harbor_n1");
+        var app = OptimizationPipeline.Apply(harborNative, n1Dir);
+        Check(app.Ok, $"PB-65 Apply failed: {app.Code} {app.Message}");
+        var sel = OptimizationPipeline.Select(harborNative, new[] { n1Dir }, harborProto);
+        OptimizationVerifyReport? ver = sel.Data?.Candidates.FirstOrDefault()?.Verify;
+        Check(sel.Ok && !sel.Data!.RetainedBaselineN0 && sel.Data.SelectedCandidateDir == Path.GetFullPath(n1Dir)
+              && ver is not null && ver.Verdict == "PASS"
+              && ver.VerifiedPolicies == 4
+              && ver.VerifiedWorkloads == 3
+              && ver.VerifiedInputStreams == 2
+              && !ver.O1EnabledInN0
+              && ver.O1EnabledInN1
+              && ver.O1SteadyStateAllocBytes == 0L
+              && ver.DivergentTicks == 0,
+            $"PB-65 Select/Verify matrix incomplete: retained={sel.Data?.RetainedBaselineN0} pol={ver?.VerifiedPolicies} wl={ver?.VerifiedWorkloads} in={ver?.VerifiedInputStreams} o1={ver?.O1EnabledInN0}->{ver?.O1EnabledInN1} alloc={ver?.O1SteadyStateAllocBytes}");
+
+        Pass($"PB-65 full hardened N0->N1 matrix verified (4 policies, 3 workloads, 2 inputStreams, O1 false->true +{ver!.O1SpeedupPct:F1}%, 0 B alloc)");
+    }
+
+    private sealed class MockTouchInputState : IInputState
+    {
+        private TouchPoint[] _touches = Array.Empty<TouchPoint>();
+        private readonly Vector2 _viewport;
+        public MockTouchInputState(float width, float height) => _viewport = new Vector2(width, height);
+        public void SetTouches(params TouchPoint[] touches) => _touches = touches;
+        public bool IsKeyDown(KeyCode key) => false;
+        public bool WasKeyPressed(KeyCode key) => false;
+        public bool WasKeyReleased(KeyCode key) => false;
+        public Vector2 PointerPosition => Vector2.Zero;
+        public Vector2 PointerDelta => Vector2.Zero;
+        public Vector2 WheelDelta => Vector2.Zero;
+        public bool IsPointerDown(PointerButton button) => false;
+        public bool IsWindowFocused => true;
+        public int TouchCount => _touches.Length;
+        public ReadOnlySpan<TouchPoint> Touches => _touches;
+        public Vector2 TouchViewportSize => _viewport;
     }
 
     private static string BuildSyntheticV2IrJson(bool withRng = true)

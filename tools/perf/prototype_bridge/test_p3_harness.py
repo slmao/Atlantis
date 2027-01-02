@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import pathlib
 import struct
+import subprocess
 import sys
 import tempfile
 import zlib
+from unittest import mock
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[2]
@@ -131,10 +133,27 @@ def test_png_filters_and_visual_gate(tmp: pathlib.Path) -> None:
     rep_bad = compare_frames.compare_frame_pairs([(1, base, bad)], 0.99, 2.0, min_ticks=1)
     assert not rep_bad["ok"] and rep_bad["verdict"] == "FAIL" and rep_bad["worstChannelMae255"] > 2.0
 
-    # Fail-closed on dimension mismatch, missing file, and insufficient tick count.
+    # Fail-closed on dimension mismatch, missing file, insufficient ticks, duplicate tick/path reuse, and missing expected ticks (m2).
     assert not compare_frames.compare_frame_pairs([(1, base, small)], 0.99, 2.0, min_ticks=1)["ok"]
     assert not compare_frames.compare_frame_pairs([(1, base, tmp / "missing.png")], 0.99, 2.0, min_ticks=1)["ok"]
     assert not compare_frames.compare_frame_pairs([(1, base, same)], 0.99, 2.0, min_ticks=12)["ok"]
+
+    # m2 repro: passing the exact same PNG file path 12 times MUST fail closed.
+    dup_path_pairs = [(t, base, same) for t in range(1, 13)]
+    rep_dup_path = compare_frames.compare_frame_pairs(dup_path_pairs, 0.99, 2.0, min_ticks=12)
+    assert not rep_dup_path["ok"] and any("duplicate" in e.lower() for e in rep_dup_path["errors"])
+
+    # Distinct per-tick PNG files whose pixels happen to be identical MUST pass when expected_ticks matches.
+    distinct_pairs = []
+    for t in (1, 60, 180):
+        bp = tmp / f"base_t{t}.png"
+        cp = tmp / f"cand_t{t}.png"
+        compare_frames.write_png_rgb(bp, w, h, rgb)
+        compare_frames.write_png_rgb(cp, w, h, rgb)
+        distinct_pairs.append((t, bp, cp))
+    assert compare_frames.compare_frame_pairs(distinct_pairs, 0.99, 2.0, min_ticks=3, expected_ticks=[1, 60, 180])["ok"]
+    assert not compare_frames.compare_frame_pairs(distinct_pairs, 0.99, 2.0, min_ticks=3, expected_ticks=[1, 60, 301])["ok"]
+    assert not compare_frames.compare_frame_pairs([(1, distinct_pairs[0][1], distinct_pairs[0][2]), (1, distinct_pairs[1][1], distinct_pairs[1][2])], 0.99, 2.0, min_ticks=2)["ok"]
     print("[PASS] test_png_filters_and_visual_gate")
 
 
@@ -148,7 +167,7 @@ def test_paired_launch_soak_and_closure(tmp: pathlib.Path) -> None:
     assert not launch_reg["ok"] and "Cold launch regressed" in launch_reg["errors"][0]
 
     soak_samples = [
-        {"cycle": i + 1, "exitCode": 0, "frameP95Ms": 2.0 + 0.01 * i, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000 + i * 200_000}
+        {"cycle": i + 1, "elapsedSec": float((i + 1) * 300), "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 2.0 + 0.01 * i, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000 + i * 200_000}
         for i in range(6)
     ]
     soak_full = run_p3_campaign.evaluate_soak_drift(soak_samples, duration_minutes=30.0, required_minutes=30.0, p95_budget_ms=8.3333, p99_budget_ms=12.5)
@@ -156,12 +175,24 @@ def test_paired_launch_soak_and_closure(tmp: pathlib.Path) -> None:
     soak_short = run_p3_campaign.evaluate_soak_drift(soak_samples, duration_minutes=1.0, required_minutes=30.0, p95_budget_ms=8.3333, p99_budget_ms=12.5)
     assert not soak_short["ok"] and soak_short["windowDriftOk"] and not soak_short["fullDurationMet"]
 
+    # M3 repro: all-zero P95/P99/RSS samples and non-resident restart samples MUST fail closed.
+    zero_samples = [
+        {"cycle": i + 1, "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 0.0, "frameP99Ms": 0.0, "peakWorkingSetBytes": 0}
+        for i in range(4)
+    ]
+    assert not run_p3_campaign.evaluate_soak_drift(zero_samples, duration_minutes=30.0)["windowDriftOk"]
+    non_res = [
+        {"cycle": i + 1, "exitCode": 0, "residentSingleProcess": False, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000}
+        for i in range(4)
+    ]
+    assert not run_p3_campaign.evaluate_soak_drift(non_res, duration_minutes=30.0)["windowDriftOk"]
+
     # Soak RSS leak > 5% fails closed.
     leaky = [
-        {"cycle": 1, "exitCode": 0, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000},
-        {"cycle": 2, "exitCode": 0, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000},
-        {"cycle": 3, "exitCode": 0, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 120_000_000},
-        {"cycle": 4, "exitCode": 0, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 120_000_000},
+        {"cycle": 1, "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000},
+        {"cycle": 2, "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000},
+        {"cycle": 3, "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 120_000_000},
+        {"cycle": 4, "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 120_000_000},
     ]
     assert not run_p3_campaign.evaluate_soak_drift(leaky, duration_minutes=30.0)["windowDriftOk"]
 
@@ -189,37 +220,40 @@ def test_three_verdict_separation_and_recompute(tmp: pathlib.Path) -> None:
     assert a1_v["auto_opt_effective"]["status"] == "BLOCKED"
     assert a1_v["migration_gain_established"]["status"] == "BLOCKED"
 
-    # 2. W1 with full soak PASS, paired auto-opt PASS, but no browser T -> migration is INCOMPARABLE (not PASS!).
+    # 2. W1 with full resident soak PASS, VVL confirmed, HR-1K telemetry PASS, paired auto-opt PASS, but no browser T -> migration INCOMPARABLE.
     good_ev = {
         "semanticParityPassed": True,
         "packageClosurePassed": True,
         "vvlErrors": 0,
+        "vvlLoadedConfirmed": True,
         "visualParityPassed": True,
+        "hr1kWorkloadPassed": True,
+        "o1EnabledInN1": True,
         "timingWorkloads": {
             "hr_play": {"n1GroupFrameP95Ms": [2.0] * 5, "n1GroupFrameP99Ms": [3.0] * 5},
             "hr_1k": {"n1GroupFrameP95Ms": [3.5] * 5, "n1GroupFrameP99Ms": [5.0] * 5},
         },
-        "autoOptPaired": run_p3_campaign.compute_paired_gain([(10.0, 6.0)] * 5),
+        "autoOptPaired": run_p3_campaign.compute_paired_gain([(10.0, 6.0)] * 5, min_improvement_pct=15.0),
         "packageSizeRegressionPct": 0.0,
         "peakRssRegressionPct": 0.5,
         "liveFrameP95RegressionPct": 0.2,
         "launch": run_p3_campaign.evaluate_launch_drift([100] * 5, [100] * 5, [50] * 5, [50] * 5),
         "soak": run_p3_campaign.evaluate_soak_drift(
-            [{"cycle": i, "exitCode": 0, "frameP95Ms": 3.5, "frameP99Ms": 5.0, "peakWorkingSetBytes": 100_000_000} for i in range(6)],
+            [{"cycle": i + 1, "elapsedSec": float((i + 1) * 300), "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 3.5, "frameP99Ms": 5.0, "peakWorkingSetBytes": 100_000_000} for i in range(6)],
             duration_minutes=30.0,
             required_minutes=30.0,
         ),
         "migrationPaired": None,
     }
     w1_v = run_p3_campaign.evaluate_device_verdicts("W1", cfg, good_ev)
-    assert w1_v["native_deliverable"]["status"] == "PASS"
-    assert w1_v["auto_opt_effective"]["status"] == "PASS"
-    assert w1_v["migration_gain_established"]["status"] == "INCOMPARABLE"
+    assert w1_v["native_deliverable"]["status"] == "PASS", w1_v
+    assert w1_v["auto_opt_effective"]["status"] == "PASS", w1_v
+    assert w1_v["migration_gain_established"]["status"] == "INCOMPARABLE", w1_v
 
     # 3. Short 1-min soak smoke yields INCONCLUSIVE on native_deliverable while auto_opt_effective stays independently PASS.
     smoke_ev = dict(good_ev)
     smoke_ev["soak"] = run_p3_campaign.evaluate_soak_drift(
-        [{"cycle": i, "exitCode": 0, "frameP95Ms": 3.5, "frameP99Ms": 5.0, "peakWorkingSetBytes": 100_000_000} for i in range(6)],
+        [{"cycle": i + 1, "elapsedSec": float((i + 1) * 10), "exitCode": 0, "residentSingleProcess": True, "frameP95Ms": 3.5, "frameP99Ms": 5.0, "peakWorkingSetBytes": 100_000_000} for i in range(6)],
         duration_minutes=1.0,
         required_minutes=30.0,
     )
@@ -227,33 +261,187 @@ def test_three_verdict_separation_and_recompute(tmp: pathlib.Path) -> None:
     assert w1_smoke["native_deliverable"]["status"] == "INCONCLUSIVE"
     assert w1_smoke["auto_opt_effective"]["status"] == "PASS"
 
-    # 4. Comparable browser T vs N1 >= 20% gain yields PASS on migration_gain_established; <20% yields FAIL.
+    # 4. B5 strict negative reproducers: every single missing/partial evidence bypass MUST NOT PASS!
+    # 4a. vvlLoadedConfirmed=False -> native FAIL.
+    ev_no_vvl = dict(good_ev, vvlLoadedConfirmed=False)
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, ev_no_vvl)["native_deliverable"]["status"] == "FAIL"
+    # 4b. Missing HR-1K workload telemetry -> native INCONCLUSIVE; failed -> FAIL.
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, dict(good_ev, hr1kWorkloadPassed=None))["native_deliverable"]["status"] == "INCONCLUSIVE"
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, dict(good_ev, hr1kWorkloadPassed=False))["native_deliverable"]["status"] == "FAIL"
+    # 4c. Missing ANY secondary metric -> auto_opt INCONCLUSIVE (never PASS).
+    for miss_key in ("packageSizeRegressionPct", "peakRssRegressionPct", "liveFrameP95RegressionPct", "launch"):
+        assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, dict(good_ev, **{miss_key: None}))["auto_opt_effective"]["status"] == "INCONCLUSIVE"
+    # 4d. Only 3/5 groups meeting >=15% threshold (20%, 20%, 20%, 1%, 1%) -> auto_opt FAIL.
+    ev_3of5 = dict(good_ev, autoOptPaired=run_p3_campaign.compute_paired_gain([(10.0, 8.0), (10.0, 8.0), (10.0, 8.0), (10.0, 9.9), (10.0, 9.9)], min_improvement_pct=15.0))
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, ev_3of5)["auto_opt_effective"]["status"] == "FAIL"
+    # 4e. Disjoint P95/P99 budget failures (group 1 P95>8.333, group 2 P99>12.5 => joint 3/5 < 4) -> native FAIL.
+    ev_disjoint = dict(
+        good_ev,
+        timingWorkloads={
+            "hr_play": {"n1GroupFrameP95Ms": [2.0] * 5, "n1GroupFrameP99Ms": [3.0] * 5},
+            "hr_1k": {"n1GroupFrameP95Ms": [9.0, 3.0, 3.0, 3.0, 3.0], "n1GroupFrameP99Ms": [10.0, 14.0, 5.0, 5.0, 5.0]},
+        },
+    )
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, ev_disjoint)["native_deliverable"]["status"] == "FAIL"
+    # 4f. o1EnabledInN1=False -> auto_opt FAIL.
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, dict(good_ev, o1EnabledInN1=False))["auto_opt_effective"]["status"] == "FAIL"
+
+    # 5. Comparable browser T vs N1 >= 20% gain yields PASS; semantic/visual False, missing rawGroups or missing hrPlayRegressionPct cannot PASS.
     mig_pass_ev = dict(good_ev)
     mig_pass_ev["migrationPaired"] = {
         "comparable": True,
-        "hr1k": run_p3_campaign.compute_paired_gain([(16.0, 4.0)] * 5),
+        "hr1k": run_p3_campaign.compute_paired_gain([(16.0, 4.0)] * 5, min_improvement_pct=20.0),
         "hrPlayRegressionPct": 0.0,
     }
     assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, mig_pass_ev)["migration_gain_established"]["status"] == "PASS"
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, dict(mig_pass_ev, semanticParityPassed=False))["migration_gain_established"]["status"] == "FAIL"
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, dict(mig_pass_ev, visualParityPassed=False))["migration_gain_established"]["status"] == "FAIL"
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, dict(good_ev, migrationPaired={"comparable": True, "hr1k": {"groups": 5, "medianImprovementPct": 25.0, "consistentGroups": 5}}))["migration_gain_established"]["status"] == "INCONCLUSIVE"
+    assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, dict(good_ev, migrationPaired={"comparable": True, "hr1k": run_p3_campaign.compute_paired_gain([(16.0, 4.0)] * 5)}))["migration_gain_established"]["status"] == "INCONCLUSIVE"
 
     mig_fail_ev = dict(good_ev)
     mig_fail_ev["migrationPaired"] = {
         "comparable": True,
-        "hr1k": run_p3_campaign.compute_paired_gain([(10.0, 9.0)] * 5),
+        "hr1k": run_p3_campaign.compute_paired_gain([(10.0, 9.0)] * 5, min_improvement_pct=20.0),
         "hrPlayRegressionPct": 0.0,
     }
     assert run_p3_campaign.evaluate_device_verdicts("W1", cfg, mig_fail_ev)["migration_gain_established"]["status"] == "FAIL"
 
-    # 5. Recompute from saved run dir matches identically.
-    rdir = tmp / "run_recompute"
-    rdir.mkdir()
-    (rdir / "verdict.json").write_text(
+    # 6. B5 raw-artifact recompute: verdict.json-only directory MUST fail closed; complete raw dir passes; deleting any raw file fails!
+    only_verdict_dir = tmp / "run_only_verdict"
+    only_verdict_dir.mkdir()
+    (only_verdict_dir / "verdict.json").write_text(
         json.dumps({"runId": "synthetic", "devices": {"W1": w1_v, "A1": a1_v}, "w1Evidence": good_ev, "a1Probe": {"blockedReason": "No physical A1 attached", "apkBuildStatus": "Build PASS"}}),
         encoding="utf-8",
     )
-    rec = run_p3_campaign.recompute_verdicts_from_run_dir(rdir, cfg)
-    assert rec["matchesSaved"]
+    threw_missing = False
+    try:
+        run_p3_campaign.recompute_verdicts_from_run_dir(only_verdict_dir, cfg)
+    except FileNotFoundError:
+        threw_missing = True
+    assert threw_missing, "recompute_verdicts_from_run_dir must fail closed when raw artifacts are absent"
+
+    full_dir = tmp / "run_full_raw"
+    for sub in ("packages", "optimizer", "parity", "visual/hr_play", "visual/hr_1k", "perf/hr_play", "perf/hr_1k", "perf/launch", "perf/soak"):
+        (full_dir / sub).mkdir(parents=True, exist_ok=True)
+    (full_dir / "packages" / "closure.json").write_text(json.dumps({"n0": {"ok": True, "totalBytes": 1000}, "n1": {"ok": True, "totalBytes": 1000}}), encoding="utf-8")
+    (full_dir / "optimizer" / "verify.json").write_text(json.dumps({"ok": True, "data": {"o1EnabledInN1": True}}), encoding="utf-8")
+    (full_dir / "parity" / "vvl_summary.json").write_text(json.dumps({"vvlErrors": 0, "vvlLoadedConfirmed": True, "goldenHrPlaySweepDigest": "abc"}), encoding="utf-8")
+    for fn in ("hr_play_n0.trace.json", "hr_play_n1.trace.json", "hr_1k_n0.trace.json", "hr_1k_n1.trace.json"):
+        (full_dir / "parity" / fn).write_text(json.dumps({"finalDigest": "abc", "tickDigests": ["t1", "t2"]}), encoding="utf-8")
+    (full_dir / "parity" / "hr_1k_n1.workload.json").write_text(
+        json.dumps({"schema": "atlantis.workload_telemetry/1", "gpuTelemetryAvailable": True, "windowTicksChecked": 600, "minLogicalActive301To900": 1000, "minSceneBound301To900": 1000, "minSubmittedActors301To900": 1000}),
+        encoding="utf-8",
+    )
+    vis_ok_doc = {"ok": True, "comparedFrames": 12, "frames": [{"tick": i, "ok": True} for i in range(12)]}
+    (full_dir / "visual" / "hr_play" / "visual_parity_report.json").write_text(json.dumps(vis_ok_doc), encoding="utf-8")
+    (full_dir / "visual" / "hr_1k" / "visual_parity_report.json").write_text(json.dumps(vis_ok_doc), encoding="utf-8")
+    raw_groups_play = [{"arms": {"N0": {"frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000, "gameplayStepP50Ms": 1.0}, "N1": {"frameP95Ms": 2.0, "frameP99Ms": 3.0, "peakWorkingSetBytes": 100_000_000, "gameplayStepP50Ms": 0.6}}} for _ in range(5)]
+    raw_groups_1k = [{"arms": {"N0": {"frameP95Ms": 3.5, "frameP99Ms": 5.0, "peakWorkingSetBytes": 100_000_000, "gameplayStepP50Ms": 10.0}, "N1": {"frameP95Ms": 3.5, "frameP99Ms": 5.0, "peakWorkingSetBytes": 100_500_000, "gameplayStepP50Ms": 6.0}}} for _ in range(5)]
+    (full_dir / "perf" / "hr_play" / "summary.json").write_text(json.dumps({"n1GroupFrameP95Ms": [2.0] * 5, "n1GroupFrameP99Ms": [3.0] * 5, "groups": raw_groups_play}), encoding="utf-8")
+    (full_dir / "perf" / "hr_1k" / "summary.json").write_text(json.dumps({"n1GroupFrameP95Ms": [3.5] * 5, "n1GroupFrameP99Ms": [5.0] * 5, "groups": raw_groups_1k}), encoding="utf-8")
+    (full_dir / "perf" / "launch" / "launch_summary.json").write_text(json.dumps(good_ev["launch"]), encoding="utf-8")
+    (full_dir / "perf" / "soak" / "resident_soak_raw.json").write_text(json.dumps({"durationSeconds": 1800.0, "samples": good_ev["soak"]["samples"]}), encoding="utf-8")
+    (full_dir / "a1_probe.json").write_text(json.dumps({"blockedReason": "No physical A1 attached", "apkBuildStatus": "Build PASS"}), encoding="utf-8")
+    (full_dir / "verdict.json").write_text(json.dumps({"runId": "full_raw", "devices": {"W1": w1_v, "A1": a1_v}}), encoding="utf-8")
+
+    rec_full = run_p3_campaign.recompute_verdicts_from_run_dir(full_dir, cfg)
+    assert rec_full["matchesSaved"] and rec_full["recomputedFromRawArtifacts"]
+    # Deleting one raw artifact breaks recompute immediately.
+    (full_dir / "parity" / "hr_1k_n1.workload.json").unlink()
+    threw_deleted = False
+    try:
+        run_p3_campaign.recompute_verdicts_from_run_dir(full_dir, cfg)
+    except FileNotFoundError:
+        threw_deleted = True
+    assert threw_deleted, "Deleting raw hr_1k_n1.workload.json must fail recompute"
     print("[PASS] test_three_verdict_separation_and_recompute")
+
+
+def test_b4_infra_separation_and_m4_a1_blocked(tmp: pathlib.Path) -> None:
+    cfg = run_p3_campaign.load_p3_config(REPO_ROOT / "benchmarks" / "prototype_bridge" / "p3_config.json")
+
+    # M4 repro: online adb device + Build PASS with no executed adb runner MUST stay BLOCKED (never empty-evidence FAIL).
+    fake_sdk = tmp / "fake_sdk"
+    (fake_sdk / "android" / "arm64-v8a").mkdir(parents=True)
+    (fake_sdk / "android" / "arm64-v8a" / "libatlantis_runtime_capi.so").write_bytes(b"so")
+    with mock.patch.object(run_p3_campaign, "_detect_adb", return_value="adb"), mock.patch.object(
+        run_p3_campaign,
+        "_run_checked",
+        side_effect=[
+            subprocess.CompletedProcess(["publish"], 0, stdout="ok", stderr=""),
+            subprocess.CompletedProcess(["adb", "devices"], 0, stdout="List of devices attached\nemulator-5554\tdevice\n", stderr=""),
+        ],
+    ):
+        probe = run_p3_campaign.probe_android_a1(fake_sdk, tmp / "proj", tmp / "work")
+        assert probe["apkBuildStatus"] == "Build PASS"
+        assert probe["onlineDevices"] == ["emulator-5554"]
+        assert probe["blockedReason"] is not None
+        a1_v = run_p3_campaign.evaluate_device_verdicts("A1", cfg, probe)
+        assert a1_v["native_deliverable"]["status"] == "BLOCKED"
+        assert a1_v["auto_opt_effective"]["status"] == "BLOCKED"
+        assert a1_v["migration_gain_established"]["status"] == "BLOCKED"
+
+    # B4 repro: visual publish failure (missing PNG) + optimize-bench-o1 exit 1 MUST yield INFRA_ERROR & ok=False!
+    n0 = tmp / "b4_n0"
+    n1 = tmp / "b4_n1"
+    for d in (n0, n1):
+        (d / "gameplay" / "behavior").mkdir(parents=True)
+        (d / "assets" / "materials").mkdir(parents=True)
+        (d / "gameplay" / "behavior" / "behavior_ir.json").write_text('{"damage": 34}\n', encoding="utf-8")
+        (d / "assets" / "materials" / "harborrush_mat0.material.txt").write_text("base_color_factor: 0.1 0.2 0.3 1.0\n", encoding="utf-8")
+    vis_dir = tmp / "b4_vis"
+    vis_dir.mkdir()
+    compare_frames.write_png_rgb(vis_dir / "tick_600.png", 16, 16, _gradient_rgb(16, 16))
+
+    def fake_cli(_cli, args_list):
+        cmd = args_list[0]
+        if cmd == "optimize-verify":
+            return 1, {"ok": False, "code": "OPT_VERIFY_FAILED", "data": {"semanticPassed": False}, "message": "sem fail"}
+        if cmd == "optimize-apply":
+            return 1, {"ok": False, "message": "apply crashed"}
+        if cmd == "optimize-bench-o1":
+            return 1, {"ok": False, "message": "bench crashed"}
+        return 0, {"ok": True, "data": {"retainedBaselineN0": False}}
+
+    def fake_checked(cmd, **_kw):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="publish failed")
+
+    def fake_live(_exe, _cwd, _env, _rep, _res, _pol, _wl=None, trace_out=None, **_kw):
+        if trace_out is not None:
+            trace_out.parent.mkdir(parents=True, exist_ok=True)
+            trace_out.write_text(json.dumps({"finalDigest": "d0", "tickDigests": ["a"]}), encoding="utf-8")
+        return subprocess.CompletedProcess(["exe"], 0, stdout="", stderr="")
+
+    with mock.patch.object(run_p3_campaign, "_run_cli_json", side_effect=fake_cli), \
+         mock.patch.object(run_p3_campaign, "_run_checked", side_effect=fake_checked), \
+         mock.patch.object(run_p3_campaign, "_run_harbor_live", side_effect=fake_live):
+        cl = run_p3_campaign.run_closed_loop_demo(
+            cfg=cfg,
+            cli_dll=tmp / "cli.dll",
+            proj_tool=tmp / "proj.exe",
+            sdk_dir=tmp / "sdk",
+            n0_proj=n0,
+            n1_proj=n1,
+            harbor_proto=tmp / "proto",
+            exe_n0=tmp / "n0.exe",
+            exe_n1=tmp / "n1.exe",
+            n0_vis_dir=vis_dir,
+            n1_vis_reports={"hr_play": {"ok": True, "worstSsim": 1.0}, "hr_1k": {"ok": True, "worstSsim": 1.0}},
+            n0_hr_play_digest="d0",
+            auto_opt_paired=run_p3_campaign.compute_paired_gain([(10.0, 6.0)] * 5, min_improvement_pct=15.0),
+            replay_path=tmp / "r.json",
+            res_w1="1280x720",
+            relocated_cwd=tmp,
+            rel_env={},
+            out_dir=tmp / "b4_out",
+        )
+        assert not cl["ok"], "B4 closed-loop must NOT pass when publish/perf subprocesses fail"
+        by_cand = {d["candidate"]: d for d in cl["dispositions"]}
+        assert by_cand["cand_2_visual_fault"]["disposition"] == "INFRA_ERROR"
+        assert by_cand["cand_3_perf_regression"]["disposition"] == "INFRA_ERROR"
+        assert by_cand["cand_3_perf_regression"]["regressionPct"] is None
+    print("[PASS] test_b4_infra_separation_and_m4_a1_blocked")
 
 
 def main() -> int:
@@ -262,6 +450,7 @@ def main() -> int:
         test_png_filters_and_visual_gate(tmp)
         test_paired_launch_soak_and_closure(tmp)
         test_three_verdict_separation_and_recompute(tmp)
+        test_b4_infra_separation_and_m4_a1_blocked(tmp)
     print("[PASS] All BR-P3 harness self-tests succeeded.")
     return 0
 

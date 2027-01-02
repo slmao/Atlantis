@@ -73,7 +73,7 @@ public static class Program
             string devCat = Path.Combine(projectRoot, ".atlantis", "cooked", "asset_catalog.txt");
             hostOpts.CatalogPath = File.Exists(pkgCat) ? pkgCat : devCat;
         }
-        return GameHost.Run(new BeaconRelayModule(), hostOpts);
+        return GameHost.Run(new BeaconRelayModule(projectRoot, policy), hostOpts);
     }
 
     private static string? FindProjectRoot()

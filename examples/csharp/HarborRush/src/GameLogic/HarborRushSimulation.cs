@@ -38,13 +38,14 @@ public static class HarborRushSimulation
         return summaries;
     }
 
-    public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null, bool recordTickDigests = true)
+    public static BehaviorIrEngine CreateEngine(string projectDir, string policy, bool interactiveMode = false, string? scheduleOverridePath = null, bool recordTickDigests = true, bool? useOptimizedKernel = null)
     {
         string schedPath = string.IsNullOrWhiteSpace(scheduleOverridePath) ? Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json") : Path.GetFullPath(scheduleOverridePath);
         RuleScheduleDocument sched = RuleDocumentCodec.LoadSchedule(schedPath);
         BehaviorIrDocument ir = BehaviorIrCodec.Load(Path.Combine(projectDir, BehaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar)));
         var (worldPos, worldMats) = BehaviorIrEngine.LoadWorldTransformsFromSceneTxt(
             Path.Combine(projectDir, EntrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar)));
-        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats, useOptimizedKernel: true, recordTickDigests: recordTickDigests);
+        bool effectiveO1 = useOptimizedKernel ?? BehaviorIrEngine.ReadO1OptimizedKernelFromProject(projectDir, defaultValue: false);
+        return new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode, worldMats, useOptimizedKernel: effectiveO1, recordTickDigests: recordTickDigests);
     }
 }

@@ -328,6 +328,22 @@ internal static class OptimizationAnalyzer
     internal static HashSet<string> ComputeReachableAssetGuids(LoadedProjectGraph g)
     {
         var reachable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void MarkMaterialDeps(string matGuid)
+        {
+            if (g.MaterialTextureRels.TryGetValue(matGuid, out List<string>? texRels))
+            {
+                foreach (string rel in texRels)
+                {
+                    if (g.CatalogByRel.TryGetValue(rel, out CatalogAssetEntry? te)) reachable.Add(te.Guid);
+                }
+            }
+            if (g.MaterialTextureGuids.TryGetValue(matGuid, out List<string>? texGuids))
+            {
+                foreach (string tg in texGuids) reachable.Add(tg);
+            }
+        }
+
         foreach (CatalogAssetEntry e in g.CatalogByGuid.Values.Where(static x => x.Type == "scene"))
             reachable.Add(e.Guid);
         foreach (SceneNodeRecord n in g.SceneNodes)
@@ -336,18 +352,46 @@ internal static class OptimizationAnalyzer
             if (n.MaterialGuid is not null)
             {
                 reachable.Add(n.MaterialGuid);
-                if (g.MaterialTextureRels.TryGetValue(n.MaterialGuid, out List<string>? texRels))
+                MarkMaterialDeps(n.MaterialGuid);
+            }
+        }
+
+        // Union runtimeData roots so O3 never prunes catalog assets explicitly kept alive by atlantis.project.json (Spec 0384 R1 / M6).
+        foreach (string rdRaw in g.RuntimeData)
+        {
+            string norm = rdRaw.Replace('\\', '/').TrimStart('/');
+            foreach (CatalogAssetEntry e in g.CatalogByGuid.Values)
+            {
+                string combined = $"{e.Root.Trim('/')}/{e.RelPath.TrimStart('/')}";
+                if (string.Equals(norm, combined, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(norm, e.RelPath, StringComparison.OrdinalIgnoreCase))
                 {
-                    foreach (string rel in texRels)
-                    {
-                        if (g.CatalogByRel.TryGetValue(rel, out CatalogAssetEntry? te)) reachable.Add(te.Guid);
-                    }
-                }
-                if (g.MaterialTextureGuids.TryGetValue(n.MaterialGuid, out List<string>? texGuids))
-                {
-                    foreach (string tg in texGuids) reachable.Add(tg);
+                    reachable.Add(e.Guid);
+                    if (e.Type == "material") MarkMaterialDeps(e.Guid);
                 }
             }
+        }
+
+        // Preserve any asset GUID explicitly referenced by behavior_ir presentation.actorMeshes.
+        string irPath = Path.Combine(g.ProjectDir, "gameplay", "behavior", "behavior_ir.json");
+        if (File.Exists(irPath))
+        {
+            try
+            {
+                BehaviorIrDocument ir = BehaviorIrCodec.Load(irPath);
+                if (ir.Presentation?.ActorMeshes is not null)
+                {
+                    foreach (string refVal in ir.Presentation.ActorMeshes.Values)
+                    {
+                        if (g.CatalogByGuid.TryGetValue(refVal, out CatalogAssetEntry? ce))
+                        {
+                            reachable.Add(ce.Guid);
+                            if (ce.Type == "material") MarkMaterialDeps(ce.Guid);
+                        }
+                    }
+                }
+            }
+            catch { }
         }
         return reachable;
     }

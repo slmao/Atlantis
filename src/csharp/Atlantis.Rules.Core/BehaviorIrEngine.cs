@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -40,9 +41,10 @@ public sealed record BehaviorIrCheckpoint(
 
 public sealed record BehaviorIrRunSummary(
     string Policy,
-    string FinalDigest,
+    string? FinalDigest,
     ulong TotalTicks,
-    IReadOnlyDictionary<string, long> FinalVariables);
+    IReadOnlyDictionary<string, long> FinalVariables,
+    bool DigestRecorded = true);
 
 public sealed record SceneCameraInfo(
     Matrix4x4 WorldMatrix,
@@ -53,14 +55,15 @@ public sealed record SceneCameraInfo(
 public sealed record BehaviorWorkloadSample(
     ulong Tick,
     int LogicalActive,
-    int SceneBound,
+    int? SceneBound,
     int FrustumVisible,
-    int SubmittedInstances,
+    int? SubmittedInstances,
     double MinProjectedAreaPx,
     double MaxProjectedAreaPx,
     int OccludedSampleCount,
     double TickMs,
-    long GcAllocatedBytes);
+    long GcAllocatedBytes,
+    int? TotalSceneDrawItems = null);
 
 // Deterministic runtime-safe executor for atlantis.behavior_ir/1 with per-tick rolling digest & 4x4 affine scene eval (Spec 0368 / Spec 0372).
 public sealed class BehaviorIrEngine
@@ -389,6 +392,7 @@ public sealed class BehaviorIrEngine
         }
 
         // Pre-sort schedule items stably by (AtTick ASC, OriginalIndex ASC) and pre-allocate actor pool for 0 B/tick steady-state runs.
+        ValidateScheduleActorBounds(_ir, schedule);
         int sc = schedule.Items.Count;
         if (useOptimizedKernel && sc > 0)
         {
@@ -410,8 +414,8 @@ public sealed class BehaviorIrEngine
                 {
                     hpScale = at.HpScale; speedScale = at.SpeedScale; rewardScale = at.RewardScale;
                 }
-                int hp = Math.Max(1, (int)Math.Round(item.MaxHp * hpScale, MidpointRounding.AwayFromZero));
-                int reward = Math.Max(0, (int)Math.Round(item.Reward * rewardScale, MidpointRounding.AwayFromZero));
+                int hp = ComputeScaledInt32(item.MaxHp, hpScale, 1, $"actor '{item.ItemId}' maxHp");
+                int reward = ComputeScaledInt32(item.Reward, rewardScale, 0, $"actor '{item.ItemId}' reward");
                 double vx = (_spawnDeltaX / Math.Max(1.0, (double)item.MaxDwellTicks)) * speedScale;
                 _sortedSpawns[i] = new PreparedSpawn(item.AtTick, item.ItemId, item.Kind, item.Lane, z, hp, reward, vx);
                 _actorPool[i] = new BehaviorActor { ItemId = item.ItemId, Kind = item.Kind };
@@ -424,6 +428,46 @@ public sealed class BehaviorIrEngine
             _actorPool = Array.Empty<BehaviorActor>();
             _activeIndices = Array.Empty<int>();
         }
+    }
+
+    // Shared TS/C# Int32 safe-range rounding preventing silent Int32 wraparound on large actorTypes scales (Spec 0384 R3 / M8).
+    public static int ComputeScaledInt32(int baseValue, double scale, int minValue, string fieldLabel)
+    {
+        double raw = baseValue * scale;
+        if (!double.IsFinite(raw))
+            throw new InvalidDataException($"[BIR_OVERFLOW] Scaled {fieldLabel} ({baseValue} * {scale}) is non-finite.");
+        double rounded = Math.Round(raw, MidpointRounding.AwayFromZero);
+        if (rounded > int.MaxValue || rounded < int.MinValue)
+            throw new InvalidDataException($"[BIR_OVERFLOW] Scaled {fieldLabel} ({baseValue} * {scale} = {rounded}) exceeds shared Int32 bounds [{minValue}, {int.MaxValue}].");
+        return Math.Max(minValue, (int)rounded);
+    }
+
+    public static void ValidateScheduleActorBounds(BehaviorIrDocument ir, RuleScheduleDocument schedule)
+    {
+        for (int i = 0; i < schedule.Items.Count; ++i)
+        {
+            RuleScheduleItem item = schedule.Items[i];
+            double hpScale = 1.0, rewardScale = 1.0;
+            if (ir.ActorTypes is not null && ir.ActorTypes.TryGetValue(item.Kind, out BehaviorActorTypeDef? at))
+            {
+                hpScale = at.HpScale;
+                rewardScale = at.RewardScale;
+            }
+            _ = ComputeScaledInt32(item.MaxHp, hpScale, 1, $"actor '{item.ItemId}' maxHp");
+            _ = ComputeScaledInt32(item.Reward, rewardScale, 0, $"actor '{item.ItemId}' reward");
+        }
+    }
+
+    // Reads actual O1 toggle from gameplay/optimization/optimization_state.json so N0/N1 execute their packaged kernel (Spec 0384 R1 / B2).
+    public static bool ReadO1OptimizedKernelFromProject(string projectDir, bool defaultValue = false)
+    {
+        string statePath = Path.Combine(projectDir, "gameplay", "optimization", "optimization_state.json");
+        if (!File.Exists(statePath)) return defaultValue;
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(statePath, Encoding.UTF8));
+        if (!doc.RootElement.TryGetProperty("o1OptimizedKernel", out JsonElement el)
+            || (el.ValueKind != JsonValueKind.True && el.ValueKind != JsonValueKind.False))
+            throw new InvalidDataException($"[OPT_STATE] Missing boolean 'o1OptimizedKernel' in '{statePath}'.");
+        return el.GetBoolean();
     }
 
     public void SetPaused(bool paused) => _paused = paused;
@@ -454,6 +498,62 @@ public sealed class BehaviorIrEngine
         _lastTickDigest = new('0', 16);
     }
 
+    // Zero-allocation 64-bit exact per-tick state hash covering tick, cursor, RNG, variables, cooldowns & all active actors (Spec 0384).
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public ulong ComputeFastStateHash64()
+    {
+        const ulong fnvOffset = 14695981039346656037UL;
+        const ulong fnvPrime = 1099511628211UL;
+        static ulong Mix(ulong h, ulong v) => (h ^ v) * fnvPrime;
+
+        ulong h = Mix(fnvOffset, Tick);
+        h = Mix(h, (ulong)(uint)_policyCursor);
+        h = Mix(h, _rngState);
+        for (int i = 0; i < _sortedVarNames.Length; ++i)
+        {
+            long val = _useOptimizedKernel ? _varValues[i] : _vars[_sortedVarNames[i]];
+            h = Mix(h, unchecked((ulong)val));
+        }
+        for (int i = 0; i < _sortedActionIds.Length; ++i)
+        {
+            ulong cd = _useOptimizedKernel ? _actionNextReadyArr[i] : _actionNextReady[_sortedActionIds[i]];
+            h = Mix(h, cd);
+        }
+        if (_useOptimizedKernel)
+        {
+            h = Mix(h, (ulong)(uint)_activeCount);
+            for (int k = 0; k < _activeCount; ++k)
+            {
+                BehaviorActor a = _actors[_activeIndices[k]];
+                h = Mix(h, (ulong)(uint)StringComparer.Ordinal.GetHashCode(a.ItemId));
+                h = Mix(h, (ulong)(uint)a.Lane);
+                h = Mix(h, unchecked((ulong)a.Hp));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.X))));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.Y))));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.Z))));
+            }
+        }
+        else
+        {
+            int activeCount = 0;
+            for (int i = 0; i < _actors.Count; ++i)
+                if (_actors[i].Active) activeCount++;
+            h = Mix(h, (ulong)(uint)activeCount);
+            for (int i = 0; i < _actors.Count; ++i)
+            {
+                BehaviorActor a = _actors[i];
+                if (!a.Active) continue;
+                h = Mix(h, (ulong)(uint)StringComparer.Ordinal.GetHashCode(a.ItemId));
+                h = Mix(h, (ulong)(uint)a.Lane);
+                h = Mix(h, unchecked((ulong)a.Hp));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.X))));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.Y))));
+                h = Mix(h, unchecked((ulong)BitConverter.DoubleToInt64Bits(Round4(a.Z))));
+            }
+        }
+        return h;
+    }
+
     public int GetActiveActorCount()
     {
         if (_useOptimizedKernel) return _activeCount;
@@ -463,16 +563,17 @@ public sealed class BehaviorIrEngine
         return count;
     }
 
-    // Evaluates logical active actors against active camera frustum & screen coverage for atlantis.workload_telemetry/1 (Spec 0376 R3).
+    // Evaluates logical active actors against active camera frustum & screen coverage for atlantis.workload_telemetry/1 (Spec 0376 / Spec 0384 R3).
     public BehaviorWorkloadSample CaptureWorkloadSample(
         SceneCameraInfo? camera,
         int viewportWidth,
         int viewportHeight,
-        int sceneBoundCount,
-        int submittedInstances,
+        int? sceneBoundCount,
+        int? submittedInstances,
         double tickMs,
         long gcAllocatedBytes,
-        float actorBoundingRadius = 0.45f)
+        float actorBoundingRadius = 0.45f,
+        int? totalSceneDrawItems = null)
     {
         int logicalActive = 0, frustumVisible = 0, occluded = 0;
         double minArea = double.PositiveInfinity, maxArea = 0.0;
@@ -522,7 +623,8 @@ public sealed class BehaviorIrEngine
             Math.Round(maxArea, 2),
             occluded,
             Math.Round(tickMs, 4),
-            gcAllocatedBytes);
+            gcAllocatedBytes,
+            totalSceneDrawItems);
     }
 
     public static IReadOnlyList<BehaviorInputEvent> LoadInputStream(string path) =>
@@ -562,15 +664,25 @@ public sealed class BehaviorIrEngine
         string policy,
         int viewportWidth,
         int viewportHeight,
-        IReadOnlyList<BehaviorWorkloadSample> samples)
+        IReadOnlyList<BehaviorWorkloadSample> samples,
+        bool gpuTelemetryAvailable = true,
+        int? minLogicalActive301To900 = null,
+        int? minSceneBound301To900 = null,
+        int? minSubmittedActors301To900 = null,
+        int windowTicksChecked = 0)
     {
-        int peakLogical = 0, peakBound = 0, peakVisible = 0, peakSubmitted = 0;
+        int peakLogical = 0, peakVisible = 0;
+        int? peakBound = null, peakSubmitted = null, peakTotalDrawItems = null;
         for (int i = 0; i < samples.Count; ++i)
         {
             if (samples[i].LogicalActive > peakLogical) peakLogical = samples[i].LogicalActive;
-            if (samples[i].SceneBound > peakBound) peakBound = samples[i].SceneBound;
             if (samples[i].FrustumVisible > peakVisible) peakVisible = samples[i].FrustumVisible;
-            if (samples[i].SubmittedInstances > peakSubmitted) peakSubmitted = samples[i].SubmittedInstances;
+            if (samples[i].SceneBound.HasValue && (!peakBound.HasValue || samples[i].SceneBound!.Value > peakBound.Value))
+                peakBound = samples[i].SceneBound!.Value;
+            if (samples[i].SubmittedInstances.HasValue && (!peakSubmitted.HasValue || samples[i].SubmittedInstances!.Value > peakSubmitted.Value))
+                peakSubmitted = samples[i].SubmittedInstances!.Value;
+            if (samples[i].TotalSceneDrawItems.HasValue && (!peakTotalDrawItems.HasValue || samples[i].TotalSceneDrawItems!.Value > peakTotalDrawItems.Value))
+                peakTotalDrawItems = samples[i].TotalSceneDrawItems!.Value;
         }
         var doc = new
         {
@@ -579,10 +691,17 @@ public sealed class BehaviorIrEngine
             workload = workloadName,
             policy,
             viewport = new[] { viewportWidth, viewportHeight },
+            gpuTelemetryAvailable,
             peakLogicalActive = peakLogical,
             peakSceneBound = peakBound,
             peakFrustumVisible = peakVisible,
             peakSubmittedInstances = peakSubmitted,
+            peakSubmittedActorInstances = peakSubmitted,
+            peakTotalSceneDrawItems = peakTotalDrawItems,
+            windowTicksChecked,
+            minLogicalActive301To900,
+            minSceneBound301To900,
+            minSubmittedActors301To900,
             samples = samples.Select(static s => new
             {
                 tick = s.Tick,
@@ -590,6 +709,8 @@ public sealed class BehaviorIrEngine
                 sceneBound = s.SceneBound,
                 frustumVisible = s.FrustumVisible,
                 submittedInstances = s.SubmittedInstances,
+                submittedActorInstances = s.SubmittedInstances,
+                totalSceneDrawItems = s.TotalSceneDrawItems,
                 minProjectedAreaPx = s.MinProjectedAreaPx,
                 maxProjectedAreaPx = s.MaxProjectedAreaPx,
                 occludedSampleCount = s.OccludedSampleCount,
@@ -694,8 +815,8 @@ public sealed class BehaviorIrEngine
                 speedScale = at.SpeedScale;
                 rewardScale = at.RewardScale;
             }
-            int hp = Math.Max(1, (int)Math.Round(item.MaxHp * hpScale, MidpointRounding.AwayFromZero));
-            int reward = Math.Max(0, (int)Math.Round(item.Reward * rewardScale, MidpointRounding.AwayFromZero));
+            int hp = ComputeScaledInt32(item.MaxHp, hpScale, 1, $"actor '{item.ItemId}' maxHp");
+            int reward = ComputeScaledInt32(item.Reward, rewardScale, 0, $"actor '{item.ItemId}' reward");
             double vx = (_spawnDeltaX / Math.Max(1.0, (double)item.MaxDwellTicks)) * speedScale;
             _actors.Add(new BehaviorActor
             {
@@ -796,6 +917,8 @@ public sealed class BehaviorIrEngine
     }
 
     // O1 hot-path tick: O(S) schedule cursor, integer slots, compact active-actor table (stable order) & 0 B/tick steady-state alloc (Spec 0378 R2).
+    // AggressiveOptimization bypasses Tier-0 QuickJitForLoops instrumentation so O1 runs at full Tier-1 speed from tick 1.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void StepTickOptimized(string? manualActionId)
     {
         Tick++;
@@ -938,6 +1061,7 @@ public sealed class BehaviorIrEngine
         if (_recordTickDigests) AdvanceRollingDigest();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void TryExecuteActionOptimized(int actionIdx, bool isPolicyDriven)
     {
         if (Tick < _actionNextReadyArr[actionIdx]) return;
@@ -965,6 +1089,7 @@ public sealed class BehaviorIrEngine
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void FireEmitterOptimized(in PreparedEmitter em)
     {
         double px = em.PosX, pz = em.PosZ, maxRangeSq = em.MaxRangeSq;
@@ -1007,6 +1132,7 @@ public sealed class BehaviorIrEngine
         if (target is not null) target.Hp -= em.Damage;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void AddVarSlot(int idx, long delta)
     {
         Int128 v = (Int128)_varValues[idx] + delta;
@@ -1079,9 +1205,12 @@ public sealed class BehaviorIrEngine
         ulong seed = DefaultSeed,
         IReadOnlyList<string>? tickDigests = null,
         string executionSource = "offline_module",
-        string? importRecordSha256 = null)
+        string? importRecordSha256 = null,
+        string? schedulePathOverride = null)
     {
-        string schedPath = Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json");
+        string schedPath = string.IsNullOrWhiteSpace(schedulePathOverride)
+            ? Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json")
+            : Path.GetFullPath(schedulePathOverride);
         string protPath = Path.Combine(projectDir, "gameplay", "protection", "baseline.protection.json");
         string scenePath = Path.Combine(projectDir, entrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar));
         string irPath = Path.Combine(projectDir, behaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar));
@@ -1159,9 +1288,13 @@ public sealed class BehaviorIrEngine
         string behaviorIrRelativePath,
         string policy,
         string traceOutPath,
-        ulong seed = DefaultSeed)
+        ulong seed = DefaultSeed,
+        string? schedulePathOverride = null,
+        string? inputStreamPath = null)
     {
-        string schedPath = Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json");
+        string schedPath = string.IsNullOrWhiteSpace(schedulePathOverride)
+            ? Path.Combine(projectDir, "gameplay", "schedules", "baseline.schedule.json")
+            : Path.GetFullPath(schedulePathOverride);
         string scenePath = Path.Combine(projectDir, entrySceneRelativePath.Replace('/', Path.DirectorySeparatorChar));
         string irPath = Path.Combine(projectDir, behaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar));
 
@@ -1169,7 +1302,10 @@ public sealed class BehaviorIrEngine
         BehaviorIrDocument ir = BehaviorIrCodec.Load(irPath);
         var (worldPos, worldMats) = LoadWorldTransformsFromSceneTxt(scenePath);
 
-        var engine = new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode: false, entityWorldMatrices: worldMats);
+        bool useOpt = ReadO1OptimizedKernelFromProject(projectDir, defaultValue: false);
+        var engine = new BehaviorIrEngine(ir, sched, worldPos, policy, interactiveMode: false, entityWorldMatrices: worldMats, useOptimizedKernel: useOpt, recordTickDigests: true);
+        if (!string.IsNullOrWhiteSpace(inputStreamPath))
+            engine.SetInputStream(LoadInputStream(inputStreamPath));
         var checkpoints = new List<BehaviorIrCheckpoint>((int)(ir.TotalTicks / ir.CheckpointIntervalTicks) + 2);
         for (ulong t = 1UL; t <= ir.TotalTicks; ++t)
         {
@@ -1181,7 +1317,7 @@ public sealed class BehaviorIrEngine
         return WriteTraceFromCheckpoints(
             projectDir, prototypeName, entrySceneRelativePath, behaviorIrRelativePath,
             policy, ir, checkpoints, engine.Variables, traceOutPath, seed,
-            engine.TickDigests, executionSource: "offline_module");
+            engine.TickDigests, executionSource: "offline_module", importRecordSha256: null, schedulePathOverride: schedPath);
     }
 
     public static IReadOnlyList<BehaviorIrRunSummary> RunAllPoliciesAndWriteTraces(
@@ -1190,13 +1326,15 @@ public sealed class BehaviorIrEngine
         string entrySceneRelativePath,
         string behaviorIrRelativePath,
         string outDir,
-        ulong seed = DefaultSeed)
+        ulong seed = DefaultSeed,
+        string? schedulePathOverride = null,
+        string? inputStreamPath = null)
     {
         string irPath = Path.Combine(projectDir, behaviorIrRelativePath.Replace('/', Path.DirectorySeparatorChar));
         BehaviorIrDocument ir = BehaviorIrCodec.Load(irPath);
         var summaries = new List<BehaviorIrRunSummary>(ir.Policies.Count);
         foreach (string policy in ir.Policies.Keys.OrderBy(static k => k, StringComparer.Ordinal))
-            summaries.Add(RunPolicyAndWriteTrace(projectDir, prototypeName, entrySceneRelativePath, behaviorIrRelativePath, policy, Path.Combine(outDir, $"{policy}.trace.json"), seed));
+            summaries.Add(RunPolicyAndWriteTrace(projectDir, prototypeName, entrySceneRelativePath, behaviorIrRelativePath, policy, Path.Combine(outDir, $"{policy}.trace.json"), seed, schedulePathOverride, inputStreamPath));
         return summaries;
     }
 
@@ -1280,6 +1418,7 @@ public sealed class BehaviorIrEngine
     }
 
     // Continuous inclusive segment-vs-OBB test in local zone space via inverse 4x4 world matrix (0 B heap allocation, Spec 0375 / 0378).
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     public static bool SegmentIntersectsZoneLocalObb(
         BehaviorTriggerZone zone,
         Matrix4x4 invZoneWorld,
@@ -1298,6 +1437,7 @@ public sealed class BehaviorIrEngine
         return tMax >= 0.0 && tMin <= 1.0;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool ClipSlabAxis(double s0, double s1, double minB, double maxB, ref double tMin, ref double tMax)
     {
         const double eps = 1e-6;

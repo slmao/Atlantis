@@ -155,7 +155,11 @@ public sealed record OptimizationVerifyReport(
     double O1N1Ms,
     double O1SpeedupPct,
     long O1SteadyStateAllocBytes,
-    IReadOnlyList<string> Errors)
+    IReadOnlyList<string> Errors,
+    int VerifiedWorkloads = 0,
+    int VerifiedInputStreams = 0,
+    bool O1EnabledInN0 = false,
+    bool O1EnabledInN1 = false)
 {
     public const string SchemaId = "atlantis.optimization_verify/1";
 }

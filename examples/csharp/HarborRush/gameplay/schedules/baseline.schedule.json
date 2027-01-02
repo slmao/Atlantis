@@ -89,7 +89,7 @@
       "subGroupId": "p1_flank",
       "atTick": 370,
       "kind": "skiff",
-      "lane": 1,
+      "lane": 25,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 450
@@ -100,7 +100,7 @@
       "subGroupId": "p1_flank",
       "atTick": 410,
       "kind": "barge",
-      "lane": 5,
+      "lane": 29,
       "maxHp": 72,
       "reward": 25,
       "maxDwellTicks": 450
@@ -111,7 +111,7 @@
       "subGroupId": "p1_flank",
       "atTick": 450,
       "kind": "skiff",
-      "lane": 9,
+      "lane": 33,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 450
@@ -122,7 +122,7 @@
       "subGroupId": "p1_flank",
       "atTick": 490,
       "kind": "skiff",
-      "lane": 13,
+      "lane": 37,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 450
@@ -133,7 +133,7 @@
       "subGroupId": "p1_flank",
       "atTick": 530,
       "kind": "barge",
-      "lane": 17,
+      "lane": 1,
       "maxHp": 72,
       "reward": 25,
       "maxDwellTicks": 450
@@ -144,7 +144,7 @@
       "subGroupId": "p2_surge_a",
       "atTick": 660,
       "kind": "skiff",
-      "lane": 15,
+      "lane": 39,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 430
@@ -155,7 +155,7 @@
       "subGroupId": "p2_surge_a",
       "atTick": 695,
       "kind": "skiff",
-      "lane": 19,
+      "lane": 3,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 430
@@ -166,7 +166,7 @@
       "subGroupId": "p2_surge_a",
       "atTick": 730,
       "kind": "barge",
-      "lane": 23,
+      "lane": 7,
       "maxHp": 72,
       "reward": 25,
       "maxDwellTicks": 430
@@ -177,7 +177,7 @@
       "subGroupId": "p2_surge_a",
       "atTick": 765,
       "kind": "skiff",
-      "lane": 3,
+      "lane": 11,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 430
@@ -188,7 +188,7 @@
       "subGroupId": "p2_surge_a",
       "atTick": 800,
       "kind": "skiff",
-      "lane": 7,
+      "lane": 15,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 430
@@ -199,7 +199,7 @@
       "subGroupId": "p2_surge_a",
       "atTick": 835,
       "kind": "barge",
-      "lane": 11,
+      "lane": 19,
       "maxHp": 72,
       "reward": 25,
       "maxDwellTicks": 430
@@ -210,7 +210,7 @@
       "subGroupId": "p2_surge_b",
       "atTick": 960,
       "kind": "skiff",
-      "lane": 9,
+      "lane": 17,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 410
@@ -221,7 +221,7 @@
       "subGroupId": "p2_surge_b",
       "atTick": 995,
       "kind": "skiff",
-      "lane": 13,
+      "lane": 21,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 410
@@ -232,7 +232,7 @@
       "subGroupId": "p2_surge_b",
       "atTick": 1030,
       "kind": "barge",
-      "lane": 17,
+      "lane": 25,
       "maxHp": 72,
       "reward": 25,
       "maxDwellTicks": 410
@@ -243,7 +243,7 @@
       "subGroupId": "p2_surge_b",
       "atTick": 1065,
       "kind": "skiff",
-      "lane": 21,
+      "lane": 29,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 410
@@ -254,7 +254,7 @@
       "subGroupId": "p2_surge_b",
       "atTick": 1100,
       "kind": "skiff",
-      "lane": 1,
+      "lane": 33,
       "maxHp": 38,
       "reward": 14,
       "maxDwellTicks": 410
@@ -265,7 +265,7 @@
       "subGroupId": "p2_surge_b",
       "atTick": 1135,
       "kind": "barge",
-      "lane": 5,
+      "lane": 37,
       "maxHp": 72,
       "reward": 25,
       "maxDwellTicks": 410
