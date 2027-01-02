@@ -87,6 +87,94 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 surfelTileIndex[h] = 0u;
             }
         }
+
+        // Spec 0391 / ADR 0416: deterministic cyclic-cursor selection over the 1024-uint candidate bitmap.
+        GroupMemoryBarrierWithGroupSync();
+        uint maxUpdates = min(sp.poolAndBudget.z, kSurfelMaxUpdates);
+        uint priorityBudget = min(sp.poolAndBudget.w, maxUpdates);
+        uint rotateBudget = maxUpdates - priorityBudget;
+        if (rotateBudget == 0u || maxSurfels == 0u) {
+            if (tid == 0u) {
+                surfelMeta[kMetaUpdateRotateCount] = 0u;
+            }
+            return;
+        }
+
+        uint cursor = surfelMeta[kMetaRotateCursor] % maxSurfels;
+        uint words[4];
+        uint totalLocal = 0u;
+        uint belowLocal = 0u;
+        [unroll]
+        for (uint j = 0u; j < 4u; ++j) {
+            uint wordIdx = tid * 4u + j;
+            uint baseId = wordIdx * 32u;
+            uint w = 0u;
+            if (baseId < maxSurfels) {
+                w = surfelMeta[kMetaRotateBitmapBase + wordIdx];
+                uint rem = maxSurfels - baseId;
+                if (rem < 32u) {
+                    w &= ((1u << rem) - 1u);
+                }
+            }
+            words[j] = w;
+            totalLocal += countbits(w);
+            if (baseId + 32u <= cursor) {
+                belowLocal += countbits(w);
+            } else if (baseId < cursor) {
+                uint lowBits = cursor - baseId;
+                belowLocal += countbits(w & ((1u << lowBits) - 1u));
+            }
+        }
+        // Device + groupshared fence ensures all 1024 bitmap words are read before any write to updateQueue[priorityBudget..].
+        AllMemoryBarrierWithGroupSync();
+
+        gScan[tid] = totalLocal;
+        GroupMemoryBarrierWithGroupSync();
+        for (uint stride = 1u; stride < 256u; stride <<= 1u) {
+            uint addVal = (tid >= stride) ? gScan[tid - stride] : 0u;
+            GroupMemoryBarrierWithGroupSync();
+            gScan[tid] += addVal;
+            GroupMemoryBarrierWithGroupSync();
+        }
+        uint baseRank = (tid > 0u) ? gScan[tid - 1u] : 0u;
+        uint totalEligible = gScan[255u];
+        GroupMemoryBarrierWithGroupSync();
+
+        gScan[tid] = belowLocal;
+        GroupMemoryBarrierWithGroupSync();
+        for (uint stride = 1u; stride < 256u; stride <<= 1u) {
+            uint addVal = (tid >= stride) ? gScan[tid - stride] : 0u;
+            GroupMemoryBarrierWithGroupSync();
+            gScan[tid] += addVal;
+            GroupMemoryBarrierWithGroupSync();
+        }
+        uint countBelow = gScan[255u];
+
+        uint emitCount = min(rotateBudget, totalEligible);
+        if (tid == 0u) {
+            surfelMeta[kMetaUpdateRotateCount] = emitCount;
+        }
+        if (emitCount > 0u) {
+            uint r = baseRank;
+            [unroll]
+            for (uint j = 0u; j < 4u; ++j) {
+                uint w = words[j];
+                uint baseId = (tid * 4u + j) * 32u;
+                while (w != 0u) {
+                    uint bit = firstbitlow(w);
+                    w &= (w - 1u);
+                    uint id = baseId + bit;
+                    uint k = (r >= countBelow) ? (r - countBelow) : (r + totalEligible - countBelow);
+                    if (k < emitCount) {
+                        surfelMeta[kMetaUpdateQueueBase + priorityBudget + k] = id;
+                        if (k == emitCount - 1u) {
+                            surfelMeta[kMetaRotateCursor] = (id + 1u) % maxSurfels;
+                        }
+                    }
+                    ++r;
+                }
+            }
+        }
         return;
     }
 

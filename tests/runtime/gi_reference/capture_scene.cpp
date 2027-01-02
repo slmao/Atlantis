@@ -1009,8 +1009,13 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
       }
 
       if (captureSameStateDiags && f == diagFrame) {
-        // Spec 0385 R7 / ADR 0412: read ww, ws, and surfel_gi from the exact same converged frame state.
-        pw.readOnlyDebugFreeze = true;
+        // Spec 0385 R7 / Spec 0391 D4 / ADR 0416: RAII-scoped read-only freeze on converged Deferred ProbeWorld/ProbeSurfel.
+        ProbeWorldGiResources::ScopedReadOnlyDebugFreeze freezeGuard(pw);
+        if (!freezeGuard.active()) {
+          outError = "Failed to enter readOnlyDebugFreeze (requires converged Deferred ProbeWorld/ProbeSurfel)";
+          view.retire();
+          return false;
+        }
         auto readFrozenDebug = [&](WorldProbeDebugMode mode, std::vector<std::array<float, 4>>& outRgba) -> bool {
           prep.probeWorldDebugMode = mode;
           {
@@ -1044,7 +1049,6 @@ bool runGpuCapture(const CaptureRunOptions& opts, CaptureRunSummary& outSummary,
         const bool okSg =
             okWs && (!isSurfel || readFrozenDebug(WorldProbeDebugMode::ScreenOnlyGi, tmpRgba));
         if (okSg && isSurfel) stripAlphaToRgb(tmpRgba, diagSurfelGi);
-        pw.readOnlyDebugFreeze = false;
         if (!okSg) {
           view.retire();
           return false;

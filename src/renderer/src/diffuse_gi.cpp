@@ -1883,6 +1883,8 @@ SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 
   // During Step relight boost, reserve minimal spawn slots (256) so urgent lighting-version updates drain up to 3,840/frame.
   const std::uint32_t priorityBudget =
       initialWarmup ? maxUpdates : (relightBoost ? 512U : ((maxUpdates * 3U) / 4U));
+  // ADR 0416 D1 disjointness: whenever rotateBudget > 0, priorityBudget must stay below the [7168..8192) bitmap tail.
+  ATLANTIS_CHECK(priorityBudget == maxUpdates || priorityBudget <= kSurfelMaxUpdates - 1024U);
   const std::uint32_t flags = (surfelResetPending ? 1U : 0U) | (surfelFreezeSpawn ? 2U : 0U) |
                               (surfelCosineSupplement ? 4U : 0U) | (dynamicLightingActive ? 8U : 0U) |
                               (surfelHasNewlyPromotedBodies ? 16U : 0U) | (hasMotionVectors ? 32U : 0U) |
@@ -1969,13 +1971,26 @@ ScreenProbeParamsGpu ProbeWorldGiResources::makeScreenParams(const std::array<fl
   };
 }
 
+bool ProbeWorldGiResources::canEnterReadOnlyDebugFreeze() const noexcept {
+  if (!ready() || forwardOnly || screenProbeEnabled) return false;
+  if (pendingNearUpload.stagingBuffer != nullptr) return false;
+  const std::uint32_t prev = 1U - next;
+  if (!probeInitialized[prev]) return false;
+  if (surfelEnabled && !surfelInitialized) return false;
+  return true;
+}
+
 DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugMode debugMode) noexcept {
+  const bool freezeActive = readOnlyDebugFreeze && canEnterReadOnlyDebugFreeze();
+  ATLANTIS_CHECK_MSG(!readOnlyDebugFreeze || freezeActive,
+                     "readOnlyDebugFreeze requires a converged Deferred ProbeWorld/ProbeSurfel view (ProbeHybrid unsupported)");
   const std::uint32_t curr = next;
   const std::uint32_t prev = 1U - curr;
-  const std::uint32_t activeProbeSlot = readOnlyDebugFreeze ? prev : curr;
+  const std::uint32_t activeProbeSlot = freezeActive ? prev : curr;
+  const bool bindScreenProbe = screenProbeEnabled && !freezeActive;
   const auto he = config.effectiveHalfExtents();
   DeferredProbeWorldGiInput out{
-      .romaRotatePipeline = (!readOnlyDebugFreeze && dirtyAxisMask != 0U) ? romaRotatePipeline.get() : nullptr,
+      .romaRotatePipeline = (!freezeActive && dirtyAxisMask != 0U) ? romaRotatePipeline.get() : nullptr,
       .worldProbeUpdatePipeline = *worldProbeUpdatePipeline,
       .resolvePipeline = resolvePipeline.get(),
       .bomBuffer = *bomBuffer,
@@ -2000,33 +2015,33 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
                                    {romaDirtyMax[0], romaDirtyMax[1], romaDirtyMax[2], 0.0f}},
       .probeSlotCount = config.totalSlots(),
       .debugMode = debugMode,
-      .readOnlyDebugFreeze = readOnlyDebugFreeze,
-      .screenProbeUpdatePipeline = screenProbeEnabled ? screenProbeUpdatePipeline.get() : nullptr,
-      .screenProbeFilterPipeline = screenProbeEnabled ? screenProbeFilterPipeline.get() : nullptr,
-      .screenParamsBuffer = screenProbeEnabled ? screenParamsBuffer.get() : nullptr,
-      .prevScreenProbeBuffer = screenProbeEnabled ? screenProbeBuffers[prev].get() : nullptr,
-      .currScreenProbeBuffer = screenProbeEnabled ? screenProbeBuffers[curr].get() : nullptr,
-      .filteredScreenProbeBuffer = screenProbeEnabled ? filteredScreenProbeBuffer.get() : nullptr,
+      .readOnlyDebugFreeze = freezeActive,
+      .screenProbeUpdatePipeline = bindScreenProbe ? screenProbeUpdatePipeline.get() : nullptr,
+      .screenProbeFilterPipeline = bindScreenProbe ? screenProbeFilterPipeline.get() : nullptr,
+      .screenParamsBuffer = bindScreenProbe ? screenParamsBuffer.get() : nullptr,
+      .prevScreenProbeBuffer = bindScreenProbe ? screenProbeBuffers[prev].get() : nullptr,
+      .currScreenProbeBuffer = bindScreenProbe ? screenProbeBuffers[curr].get() : nullptr,
+      .filteredScreenProbeBuffer = bindScreenProbe ? filteredScreenProbeBuffer.get() : nullptr,
       .prevScreenIncoming =
           screenProbeInitialized[prev] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .currScreenIncoming =
           screenProbeInitialized[curr] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .filteredScreenIncoming =
           filteredScreenInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
-      .screenTilesX = screenProbeEnabled ? screenTilesX : 0U,
-      .screenTilesY = screenProbeEnabled ? screenTilesY : 0U,
+      .screenTilesX = bindScreenProbe ? screenTilesX : 0U,
+      .screenTilesY = bindScreenProbe ? screenTilesY : 0U,
       .useSurfaceCache = useSurfaceCache,
-      .lightSurfacesPipeline = useSurfaceCache ? lightSurfacesPipeline.get() : nullptr,
+      .lightSurfacesPipeline = (useSurfaceCache && !freezeActive) ? lightSurfacesPipeline.get() : nullptr,
       .columnOffsetsBuffer = useSurfaceCache ? columnOffsetsBuffer.get() : nullptr,
       .surfaceStaticBuffer = useSurfaceCache ? surfaceStaticBuffer.get() : nullptr,
       .surfaceLitBuffer = useSurfaceCache ? surfaceLitBuffer.get() : nullptr,
       .fallbackBlackCube = useSurfaceCache ? fallbackBlackCube.get() : nullptr,
       .fallbackCubeSampler = useSurfaceCache ? fallbackCubeSampler.get() : nullptr,
       .surfaceLitIncoming = surfaceLitInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
-      .surfaceRecordCount = useSurfaceCache ? surfaceRecordCount : 0U,
-      .nearUpload = pendingNearUpload,
+      .surfaceRecordCount = (useSurfaceCache && !freezeActive) ? surfaceRecordCount : 0U,
+      .nearUpload = freezeActive ? DeferredProbeWorldGiInput::NearUploadInput{} : pendingNearUpload,
   };
-  if (farCascadeEnabled) {
+  if (farCascadeEnabled && !freezeActive) {
     const auto fhe = farConfig.effectiveHalfExtents();
     // Relight Far surface cache on boot/scroll and every 4 frames when staggered (2x faster than 8-frame probe cycle).
     const bool runFarLightThisFrame =

@@ -21,9 +21,28 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     if (tileX >= tilesX || tileY >= tilesY) return;
 
     uint tid = localId.y * 8u + localId.x;
-    // Fused per-frame transient counter reset (replaces dedicated surfel_clear transfer pass).
-    if (tileX == 0u && tileY == 0u && tid < 12u) {
-        surfelMeta[4u + tid] = 0u;
+    // Fused per-frame transient counter reset [4..12]; preserve persistent kMetaRotateCursor (13) except on reset/scene change.
+    if (tileX == 0u && tileY == 0u) {
+        if (tid < 9u) {
+            surfelMeta[4u + tid] = 0u;
+        } else if (tid == 9u) {
+            uint flags = sp.frameAndFlags.w;
+            uint sceneGenLow8 = (flags >> 8u) & 0xFFu;
+            if ((flags & 1u) != 0u || surfelMeta[kMetaLastSceneGen] != sceneGenLow8) {
+                surfelMeta[kMetaRotateCursor] = 0u;
+            }
+        }
+    }
+    // Spec 0391 / ADR 0416: clear 1024-uint rotation candidate bitmap [7168..8192) only when rotateBudget > 0 (disjoint from priority).
+    uint maxUpdates = min(sp.poolAndBudget.z, kSurfelMaxUpdates);
+    uint priorityBudget = min(sp.poolAndBudget.w, maxUpdates);
+    if (maxUpdates > priorityBudget) {
+        uint totalTiles = max(tilesX * tilesY, 1u);
+        uint totalThreads = totalTiles * 64u;
+        uint linearTid = (tileY * tilesX + tileX) * 64u + tid;
+        for (uint bi = linearTid; bi < kMetaRotateBitmapUints; bi += totalThreads) {
+            surfelMeta[kMetaRotateBitmapBase + bi] = 0u;
+        }
     }
     int2 extent = int2(sp.screenAndTiles.xy);
     int2 basePx = int2(tileX * 16u + localId.x * 2u, tileY * 16u + localId.y * 2u);

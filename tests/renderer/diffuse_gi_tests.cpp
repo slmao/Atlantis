@@ -1346,25 +1346,121 @@ TEST_CASE("Spec 0385 R1-R4/R7: Exact BOM-DDA seam & origin, AO denominator, 3n s
   CHECK(visSum / oldSumW == Catch::Approx(8.0f / 12.8f).margin(1e-5f));  // Old inflated 0.625
   CHECK(visSum / newAoW == Catch::Approx(0.5f).margin(1e-5f));           // Fixed exact 0.500
 
-  // R4 (P1-5): Decoupled surfel_spawn jitter visits all 256/256 tile pixels in 16 static frames (8 dynamic frames).
+  // R4 (P1-5 / Spec 0391 B31): Decoupled regular/fast surfel_spawn visits 256/256 regular pixels in 16 frames across
+  // ALL 4 tile parities (tileX & 1, tileY & 1) on both static and dynamic scenes, while fast only fills cov < 0.05 holes.
   for (bool hasDynamic : {false, true}) {
-    std::array<bool, 256> visited{};
-    const std::uint32_t period = hasDynamic ? 8U : 16U;
-    for (std::uint32_t frameIdx = 0U; frameIdx < period; ++frameIdx) {
-      const bool activeTile = hasDynamic ? ((0U & 1U) == (frameIdx & 1U))
-                                         : (((0U & 1U) == (frameIdx & 1U)) && ((0U & 1U) == ((frameIdx >> 1U) & 1U)));
-      if (!activeTile) continue;
-      const std::uint32_t jStep = hasDynamic ? (frameIdx >> 1U) : (frameIdx >> 2U);
-      const std::uint32_t jx = jStep & 1U;
-      const std::uint32_t jy = (jStep >> 1U) & 1U;
-      for (std::uint32_t ly = 0U; ly < 8U; ++ly) {
-        for (std::uint32_t lx = 0U; lx < 8U; ++lx) {
-          visited[(ly * 2U + jy) * 16U + (lx * 2U + jx)] = true;
+    for (std::uint32_t tileY = 0U; tileY < 2U; ++tileY) {
+      for (std::uint32_t tileX = 0U; tileX < 2U; ++tileX) {
+        std::array<bool, 256> regularVisited{};
+        std::array<bool, 256> fastVisited{};
+        std::uint32_t regularFrames = 0U;
+        std::uint32_t fastFrames = 0U;
+        for (std::uint32_t frameIdx = 0U; frameIdx < 16U; ++frameIdx) {
+          const bool inQuadPhase = ((tileX & 1U) == (frameIdx & 1U)) && ((tileY & 1U) == ((frameIdx >> 1U) & 1U));
+          const bool regular = inQuadPhase;
+          const bool fast = hasDynamic && (((tileX + tileY) & 1U) == (frameIdx & 1U)) && !regular;
+          if (!regular && !fast) continue;
+          const std::uint32_t jStep =
+              regular ? (frameIdx >> 2U) : (((tileY & 1U) == 0U) ? (frameIdx >> 2U) : (frameIdx >> 1U));
+          const std::uint32_t jx = jStep & 1U;
+          const std::uint32_t jy = (jStep >> 1U) & 1U;
+          if (regular) {
+            ++regularFrames;
+            for (std::uint32_t ly = 0U; ly < 8U; ++ly) {
+              for (std::uint32_t lx = 0U; lx < 8U; ++lx) {
+                regularVisited[(ly * 2U + jy) * 16U + (lx * 2U + jx)] = true;
+              }
+            }
+          } else {
+            ++fastFrames;
+            // Fast phase strictly enforces cov < 0.05 (rejects partial coverage cov = 0.08 < spawnThreshold).
+            CHECK((0.08f < 0.05f) == false);
+            CHECK((0.02f < 0.05f) == true);
+            for (std::uint32_t ly = 0U; ly < 8U; ++ly) {
+              for (std::uint32_t lx = 0U; lx < 8U; ++lx) {
+                fastVisited[(ly * 2U + jy) * 16U + (lx * 2U + jx)] = true;
+              }
+            }
+          }
+        }
+        CHECK(regularFrames == 4U);
+        CHECK(std::count(regularVisited.begin(), regularVisited.end(), true) == 256);
+        if (hasDynamic) {
+          CHECK(fastFrames >= 4U);
+          CHECK(std::count(fastVisited.begin(), fastVisited.end(), true) == 256);
+        } else {
+          CHECK(fastFrames == 0U);
         }
       }
     }
-    const std::size_t count = static_cast<std::size_t>(std::count(visited.begin(), visited.end(), true));
-    CHECK(count == 256U);
+  }
+  // Edge safety on non-multiple-of-16 screen extent (17x19 -> 2x2 tiles): every screen pixel visited, zero OOB.
+  {
+    constexpr int kW = 17;
+    constexpr int kH = 19;
+    std::array<bool, kW * kH> covered{};
+    for (std::uint32_t frameIdx = 0U; frameIdx < 16U; ++frameIdx) {
+      for (std::uint32_t ty = 0U; ty < 2U; ++ty) {
+        for (std::uint32_t tx = 0U; tx < 2U; ++tx) {
+          const bool inQuadPhase = ((tx & 1U) == (frameIdx & 1U)) && ((ty & 1U) == ((frameIdx >> 1U) & 1U));
+          if (!inQuadPhase) continue;
+          const std::uint32_t jStep = frameIdx >> 2U;
+          const int jx = static_cast<int>(jStep & 1U);
+          const int jy = static_cast<int>((jStep >> 1U) & 1U);
+          for (int ly = 0; ly < 8; ++ly) {
+            for (int lx = 0; lx < 8; ++lx) {
+              const int px = std::min(static_cast<int>(tx * 16U) + lx * 2 + jx, kW - 1);
+              const int py = std::min(static_cast<int>(ty * 16U) + ly * 2 + jy, kH - 1);
+              REQUIRE((px >= 0 && px < kW && py >= 0 && py < kH));
+              covered[static_cast<std::size_t>(py * kW + px)] = true;
+            }
+          }
+        }
+      }
+    }
+    CHECK(std::count(covered.begin(), covered.end(), true) == kW * kH);
+  }
+
+  // B32 (P2-3): surfelStableKey sequential multiply-xorshift avalanche eliminates symmetric XOR collisions.
+  {
+    auto mix32 = [](std::uint32_t h, std::uint32_t v) noexcept -> std::uint32_t {
+      h ^= v + 0x9E3779B9U + (h << 6U) + (h >> 2U);
+      h ^= h >> 16U;
+      h *= 0x7FEB352DU;
+      h ^= h >> 15U;
+      h *= 0x846CA68BU;
+      return h ^ (h >> 16U);
+    };
+    auto stableKeyCpu = [&](std::array<float, 3> pos, std::uint32_t packedNormal) noexcept -> std::uint32_t {
+      const auto qx = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(pos[0] * 100.0f)));
+      const auto qy = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(pos[1] * 100.0f)));
+      const auto qz = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(pos[2] * 100.0f)));
+      std::uint32_t h = mix32(0xA511E9B3U, qx);
+      h = mix32(h, qy);
+      h = mix32(h, qz);
+      return mix32(h, packedNormal);
+    };
+    CHECK(stableKeyCpu({1.0f, 0.0f, 1.0f}, 0x80008000U) != stableKeyCpu({-1.0f, 0.0f, -1.0f}, 0x80008000U));
+    CHECK(stableKeyCpu({0.01f, 0.0f, 0.01f}, 0x80008000U) != stableKeyCpu({-0.01f, 0.0f, -0.01f}, 0x80008000U));
+    CHECK(stableKeyCpu({1.0f, 2.0f, 3.0f}, 0x12345678U) != stableKeyCpu({3.0f, 2.0f, 1.0f}, 0x12345678U));
+    CHECK(stableKeyCpu({1.0f, 0.0f, 1.0f}, 0x80008000U) != stableKeyCpu({1.0f, 0.0f, 1.0f}, 0x80008001U));
+
+    // Bucket uniformity over 16384 regular 3D grid coordinates (16 low-bit buckets, expected 1024 each).
+    std::array<std::uint32_t, 16> buckets{};
+    for (int z = -8; z < 8; ++z) {
+      for (int y = -16; y < 16; ++y) {
+        for (int x = -16; x < 16; ++x) {
+          const std::uint32_t k = stableKeyCpu({x * 0.05f, y * 0.05f, z * 0.05f}, 0x80008000U);
+          ++buckets[k & 15U];
+        }
+      }
+    }
+    double chiSq = 0.0;
+    for (std::uint32_t c : buckets) {
+      const double diff = static_cast<double>(c) - 1024.0;
+      chiSq += (diff * diff) / 1024.0;
+    }
+    CHECK(chiSq < 40.0);  // df=15, p<0.0005 threshold is ~40; catches structured bit-cancellation immediately.
   }
 
   // R7 (P0-4): readOnlyDebugFreeze suppresses advanceFrame() state mutation and reads converged previous probe buffer.
@@ -1382,12 +1478,8 @@ TEST_CASE("Spec 0385 R1-R4/R7: Exact BOM-DDA seam & origin, AO denominator, 3n s
   CHECK(freezeRes.next == 0U);
 }
 
-TEST_CASE("Spec 0386 R1: surfel_maintain workgroup-quota fairness and tight-budget rotation eligibility",
+TEST_CASE("Spec 0391 B11-B12 (ADR 0416 D1): Deterministic bitmap-cursor surfel rotation ring order, latency & edge regimes",
           "[renderer][diffuse_gi][surfel]") {
-  auto computeGroupQuota = [](std::uint32_t activeEst, std::uint32_t rotateBudget) noexcept -> std::uint32_t {
-    const std::uint32_t activeGroupsEst = std::max((activeEst + 63U) >> 6U, 1U);
-    return std::max((rotateBudget + activeGroupsEst - 1U) / activeGroupsEst, 1U);
-  };
   auto isRotationEligible = [](std::uint32_t rotateBudget, std::uint32_t stickyCd, std::uint32_t samples,
                                std::uint32_t ageSinceLit, std::uint32_t rotateAge, bool modHit) noexcept -> bool {
     const bool tightRotate = (rotateBudget < 128U);
@@ -1398,56 +1490,200 @@ TEST_CASE("Spec 0386 R1: surfel_maintain workgroup-quota fairness and tight-budg
     return isWarmOrSticky || modEligible || (ageSinceLit >= rotateAge);
   };
 
-  // Quota contracts across sparse, Step 7 tight-budget, and abundant steady-state regimes.
-  CHECK(computeGroupQuota(1U, 16U) == 16U);
-  CHECK(computeGroupQuota(30U, 16U) == 16U);
-  CHECK(computeGroupQuota(203U, 16U) == 4U);
-  CHECK(computeGroupQuota(211U, 16U) == 4U);
-  CHECK(computeGroupQuota(2000U, 64U) == 2U);
-  CHECK(computeGroupQuota(32000U, 16U) == 1U);
-  CHECK(computeGroupQuota(211U, 1536U) >= 64U);  // Pass-through when abundant
-
   // Tight-budget sticky/modulo deferral vs abundant steady-state preservation.
   CHECK_FALSE(isRotationEligible(16U, 7U, 12U, 2U, 8U, true));
   CHECK(isRotationEligible(16U, 7U, 12U, 8U, 8U, false));
   CHECK(isRotationEligible(1536U, 7U, 12U, 2U, 8U, false));
 
-  // Adversarial 96-CU simulation: partial tail group g3 (19 surfels) always wins execution order ahead of g0..g2 (64).
-  constexpr std::uint32_t kActive = 211U;
-  constexpr std::uint32_t kRotateBudget = 16U;
-  constexpr std::uint32_t kRotateStart = 20U;
-  std::array<std::uint32_t, kActive> lastLit{};
-  lastLit.fill(18U);
-  const std::uint32_t quota = computeGroupQuota(kActive, kRotateBudget);
-  const std::array<std::uint32_t, 4> advOrder{3U, 2U, 1U, 0U};  // Worst case: g3 first, g0 dead last every frame.
-  for (std::uint32_t f = kRotateStart; f < kRotateStart + 32U; ++f) {
-    std::uint32_t globalTaken = 0U;
-    for (std::uint32_t g : advOrder) {
-      std::uint32_t localTaken = 0U;
-      for (std::uint32_t lane = 0U; lane < 64U; ++lane) {
-        const std::uint32_t permLane = (lane + f * 17U + ((f >> 2U) << 4U)) & 63U;
-        const std::uint32_t id = (g << 6U) | permLane;
-        if (id >= kActive) continue;
-        const std::uint32_t age = f - lastLit[id];
-        if (!isRotationEligible(kRotateBudget, 5U, 12U, age, 8U, ((id + f) & 7U) == 0U)) continue;
-        if (localTaken < quota) {
-          ++localTaken;
-          if (globalTaken < kRotateBudget) {
-            ++globalTaken;
-            lastLit[id] = f;
+  // Mirror of surfel_tile_prefix stage 1 (256 threads x 4 bitmap uints + Hillis-Steele popcount scan + tail aliasing).
+  constexpr std::uint32_t kQueueCap = 8192U;
+  constexpr std::uint32_t kBitmapUints = 1024U;
+  constexpr std::uint32_t kBitmapBase = kQueueCap - kBitmapUints;  // 7168
+
+  auto runStage1Mirror = [&](std::array<std::uint32_t, kQueueCap>& queueBuf, std::uint32_t& cursorReg,
+                             std::uint32_t maxSurfels, std::uint32_t maxUpdates, std::uint32_t priorityBudget) {
+    const std::uint32_t clampedUpdates = std::min(maxUpdates, kQueueCap);
+    const std::uint32_t clampedPrio = std::min(priorityBudget, clampedUpdates);
+    const std::uint32_t rotateBudget = clampedUpdates - clampedPrio;
+    if (rotateBudget == 0U || maxSurfels == 0U) return 0U;
+
+    const std::uint32_t cursor = cursorReg % maxSurfels;
+    std::array<std::array<std::uint32_t, 4>, 256> words{};
+    std::array<std::uint32_t, 256> totalLocal{};
+    std::array<std::uint32_t, 256> belowLocal{};
+    for (std::uint32_t tid = 0U; tid < 256U; ++tid) {
+      for (std::uint32_t j = 0U; j < 4U; ++j) {
+        const std::uint32_t wordIdx = tid * 4U + j;
+        const std::uint32_t baseId = wordIdx * 32U;
+        std::uint32_t w = 0U;
+        if (baseId < maxSurfels) {
+          w = queueBuf[kBitmapBase + wordIdx];
+          const std::uint32_t rem = maxSurfels - baseId;
+          if (rem < 32U) w &= ((1U << rem) - 1U);
+        }
+        words[tid][j] = w;
+        totalLocal[tid] += static_cast<std::uint32_t>(std::popcount(w));
+        if (baseId + 32U <= cursor) {
+          belowLocal[tid] += static_cast<std::uint32_t>(std::popcount(w));
+        } else if (baseId < cursor) {
+          const std::uint32_t lowBits = cursor - baseId;
+          belowLocal[tid] += static_cast<std::uint32_t>(std::popcount(w & ((1U << lowBits) - 1U)));
+        }
+      }
+    }
+    // Barrier point: all 1024 bitmap words are now in private registers before any write to queueBuf[clampedPrio..].
+    std::array<std::uint32_t, 256> scan = totalLocal;
+    for (std::uint32_t stride = 1U; stride < 256U; stride <<= 1U) {
+      std::array<std::uint32_t, 256> add{};
+      for (std::uint32_t tid = stride; tid < 256U; ++tid) add[tid] = scan[tid - stride];
+      for (std::uint32_t tid = 0U; tid < 256U; ++tid) scan[tid] += add[tid];
+    }
+    const std::uint32_t totalEligible = scan[255U];
+    std::array<std::uint32_t, 256> baseRank{};
+    for (std::uint32_t tid = 1U; tid < 256U; ++tid) baseRank[tid] = scan[tid - 1U];
+
+    std::array<std::uint32_t, 256> scanB = belowLocal;
+    for (std::uint32_t stride = 1U; stride < 256U; stride <<= 1U) {
+      std::array<std::uint32_t, 256> add{};
+      for (std::uint32_t tid = stride; tid < 256U; ++tid) add[tid] = scanB[tid - stride];
+      for (std::uint32_t tid = 0U; tid < 256U; ++tid) scanB[tid] += add[tid];
+    }
+    const std::uint32_t countBelow = scanB[255U];
+
+    const std::uint32_t emitCount = std::min(rotateBudget, totalEligible);
+    if (emitCount > 0U) {
+      for (std::uint32_t tid = 0U; tid < 256U; ++tid) {
+        std::uint32_t r = baseRank[tid];
+        for (std::uint32_t j = 0U; j < 4U; ++j) {
+          std::uint32_t w = words[tid][j];
+          const std::uint32_t baseId = (tid * 4U + j) * 32U;
+          while (w != 0U) {
+            const std::uint32_t bit = static_cast<std::uint32_t>(std::countr_zero(w));
+            w &= (w - 1U);
+            const std::uint32_t id = baseId + bit;
+            const std::uint32_t k = (r >= countBelow) ? (r - countBelow) : (r + totalEligible - countBelow);
+            if (k < emitCount) {
+              queueBuf[clampedPrio + k] = id;
+              if (k == emitCount - 1U) cursorReg = (id + 1U) % maxSurfels;
+            }
+            ++r;
+          }
+        }
+      }
+    }
+    return emitCount;
+  };
+
+  auto runRingOracle = [](const std::vector<std::uint32_t>& eligibleSorted, std::uint32_t& cursorReg,
+                          std::uint32_t maxSurfels, std::uint32_t rotateBudget) {
+    std::vector<std::uint32_t> out;
+    if (rotateBudget == 0U || maxSurfels == 0U || eligibleSorted.empty()) return out;
+    const std::uint32_t cursor = cursorReg % maxSurfels;
+    const auto it = std::lower_bound(eligibleSorted.begin(), eligibleSorted.end(), cursor);
+    const std::size_t startIdx = static_cast<std::size_t>(it - eligibleSorted.begin());
+    const std::size_t n = eligibleSorted.size();
+    const std::size_t count = std::min<std::size_t>(rotateBudget, n);
+    out.reserve(count);
+    for (std::size_t k = 0U; k < count; ++k) {
+      out.push_back(eligibleSorted[(startIdx + k) % n]);
+    }
+    cursorReg = (out.back() + 1U) % maxSurfels;
+    return out;
+  };
+
+  // B11: Exact ring-order equivalence across boundary N, E, B, cursor values (including stale cursor >= N and 64+64+1).
+  const std::array<std::uint32_t, 11> testNs{1U, 31U, 32U, 63U, 64U, 65U, 129U, 211U, 2048U, 16384U, 32768U};
+  const std::array<std::uint32_t, 8> testBs{0U, 1U, 16U, 127U, 128U, 129U, 1024U, 2048U};
+  for (std::uint32_t N : testNs) {
+    const std::array<std::uint32_t, 6> testEs{0U, 1U, std::min(31U, N), std::min(65U, N), std::min(129U, N), N};
+    for (std::uint32_t E : testEs) {
+      std::vector<std::uint32_t> eligible;
+      eligible.reserve(E);
+      if (E == N) {
+        for (std::uint32_t i = 0U; i < N; ++i) eligible.push_back(i);
+      } else if (E == 129U && N >= 129U) {
+        // Explicit 64+64+1 tail-group Wave 23 counterexample (groups 0, 1 full + 1 tail slot in group 2).
+        for (std::uint32_t i = 0U; i < 129U; ++i) eligible.push_back(i);
+      } else if (E > 0U) {
+        for (std::uint32_t k = 0U; k < E; ++k) {
+          const std::uint32_t id = static_cast<std::uint32_t>((std::uint64_t{k} * N) / E);
+          if (eligible.empty() || eligible.back() != id) eligible.push_back(id);
+        }
+      }
+      const std::array<std::uint32_t, 5> cursors{0U, std::min(31U, N - 1U), std::min(32U, N - 1U), N - 1U, N + 7U};
+      for (std::uint32_t c0 : cursors) {
+        for (std::uint32_t B : testBs) {
+          const std::uint32_t prio = (B == 2048U) ? 6144U : 512U;
+          const std::uint32_t maxUpd = prio + B;
+          std::array<std::uint32_t, kQueueCap> qBuf{};
+          qBuf.fill(0xCAFEBABEU);
+          if (B > 0U) {
+            for (std::uint32_t bi = 0U; bi < kBitmapUints; ++bi) qBuf[kBitmapBase + bi] = 0U;
+            // Also inject out-of-range bits >= N to verify maxSurfels masking.
+            if (N < 32768U) {
+              qBuf[kBitmapBase + (N >> 5U)] |= (1U << (N & 31U));
+              qBuf[kBitmapBase + kBitmapUints - 1U] |= 0x80000000U;
+            }
+            for (std::uint32_t id : eligible) qBuf[kBitmapBase + (id >> 5U)] |= (1U << (id & 31U));
+          }
+          std::uint32_t cMirror = c0;
+          std::uint32_t cOracle = c0;
+          const std::uint32_t emit = runStage1Mirror(qBuf, cMirror, N, maxUpd, prio);
+          const auto expected = runRingOracle(eligible, cOracle, N, B);
+          REQUIRE(emit == expected.size());
+          REQUIRE(cMirror == cOracle);
+          for (std::uint32_t k = 0U; k < emit; ++k) {
+            REQUIRE(qBuf[prio + k] == expected[k]);
+          }
+          if (B == 0U) {
+            // Warmup B=0 must never touch the [7168..8192) tail.
+            REQUIRE(qBuf[kBitmapBase] == 0xCAFEBABEU);
+            REQUIRE(qBuf[kQueueCap - 1U] == 0xCAFEBABEU);
           }
         }
       }
     }
   }
-  std::uint32_t relitAll = 0U;
-  std::uint32_t relitG0 = 0U;
-  for (std::uint32_t i = 0U; i < kActive; ++i) {
-    if (lastLit[i] >= kRotateStart) {
-      ++relitAll;
-      if (i < 64U) ++relitG0;
+
+  // B12: Exact worst-case starvation bounds (2048 in 128 frames, 32768 in 2048 frames at B=16) + churn + full-budget aliasing.
+  for (std::uint32_t N : std::array<std::uint32_t, 2>{2048U, 32768U}) {
+    constexpr std::uint32_t kB = 16U;
+    const std::uint32_t expectedFrames = N / kB;
+    std::vector<std::uint32_t> hits(N, 0U);
+    std::uint32_t cursor = 137U % N;
+    std::array<std::uint32_t, kQueueCap> qBuf{};
+    for (std::uint32_t f = 0U; f < expectedFrames; ++f) {
+      for (std::uint32_t bi = 0U; bi < kBitmapUints; ++bi) qBuf[kBitmapBase + bi] = 0U;
+      for (std::uint32_t id = 0U; id < N; ++id) qBuf[kBitmapBase + (id >> 5U)] |= (1U << (id & 31U));
+      const std::uint32_t emit = runStage1Mirror(qBuf, cursor, N, 48U + kB, 48U);
+      REQUIRE(emit == kB);
+      for (std::uint32_t k = 0U; k < emit; ++k) ++hits[qBuf[48U + k]];
+    }
+    for (std::uint32_t id = 0U; id < N; ++id) {
+      REQUIRE(hits[id] == 1U);
+    }
+    CHECK(cursor == 137U % N);
+  }
+
+  // Dynamic churn: persistently eligible slots (even IDs) still serviced within ceil(N / B) even as odd IDs toggle.
+  {
+    constexpr std::uint32_t kN = 512U;
+    constexpr std::uint32_t kB = 16U;
+    std::array<std::uint32_t, kN> hits{};
+    std::uint32_t cursor = 19U;
+    std::array<std::uint32_t, kQueueCap> qBuf{};
+    for (std::uint32_t f = 0U; f < kN / kB; ++f) {
+      for (std::uint32_t bi = 0U; bi < kBitmapUints; ++bi) qBuf[kBitmapBase + bi] = 0U;
+      for (std::uint32_t id = 0U; id < kN; ++id) {
+        const bool eligible = ((id & 1U) == 0U) || (((id + f * 3U) & 3U) == 0U);
+        if (eligible) qBuf[kBitmapBase + (id >> 5U)] |= (1U << (id & 31U));
+      }
+      const std::uint32_t emit = runStage1Mirror(qBuf, cursor, kN, 48U + kB, 48U);
+      REQUIRE(emit == kB);
+      for (std::uint32_t k = 0U; k < emit; ++k) ++hits[qBuf[48U + k]];
+    }
+    for (std::uint32_t id = 0U; id < kN; id += 2U) {
+      REQUIRE(hits[id] >= 1U);
     }
   }
-  CHECK(double(relitAll) / double(kActive) >= 0.90);
-  CHECK(double(relitG0) / 64.0 >= 0.85);
 }

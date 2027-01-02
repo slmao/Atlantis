@@ -1815,15 +1815,17 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
   }
   if (prepared.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
     auto& pw = view.deferredLive.probeWorld;
-    if (pw.screenProbeEnabled) {
-      pw.commitCameraHistory(cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection),
-                             prepared.unjitteredCamera.view, prepared.unjitteredCamera.worldMatrix,
-                             prepared.sceneGeneration, prepared.cameraIdentity);
-    } else if (pw.surfelEnabled) {
-      pw.lastSceneGeneration = prepared.sceneGeneration;
-      pw.lastCameraIdentity = prepared.cameraIdentity;
+    if (!pw.readOnlyDebugFreeze) {
+      if (pw.screenProbeEnabled) {
+        pw.commitCameraHistory(cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection),
+                               prepared.unjitteredCamera.view, prepared.unjitteredCamera.worldMatrix,
+                               prepared.sceneGeneration, prepared.cameraIdentity);
+      } else if (pw.surfelEnabled) {
+        pw.lastSceneGeneration = prepared.sceneGeneration;
+        pw.lastCameraIdentity = prepared.cameraIdentity;
+      }
+      pw.advanceFrame();
     }
-    pw.advanceFrame();
   }
   if (prepared.forwardHasProbeWorldGi && view.forwardProbeWorld.ready()) {
     view.forwardProbeWorld.advanceFrame();

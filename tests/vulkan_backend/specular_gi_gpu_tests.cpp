@@ -623,6 +623,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
               .drawItems = draws,
               .shadowCasterDrawItems = draws,
               .environmentLighting = env,
+              .finalColorState = ResourceState::TransferSource,
               .blackSkyBackground = (env == nullptr),
           });
       lastFinalHdr = endStates.finalHdrColor;

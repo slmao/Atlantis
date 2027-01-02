@@ -480,10 +480,16 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         bool romaValid = (gLightMeta & (1u << 20u)) != 0u;
         bool unsafeOrigin = (gLightMeta & (1u << 21u)) != 0u;
 
-        // Preserve prior valid history (or defer brand-new surfel to WorldProbe) when origin is buried in lagging BOM.
+        // Spec 0391 D4 (P2-4): withdraw current weight (rel=0 -> WorldProbe fallback) while preserving raw history RGB/age.
         if (unsafeOrigin) {
+            uint2 prevRaw = surfelRawIrr[gSurfelId];
+            float4 prevIrrRel = unpackHalf4(prevRaw);
+            uint2 withdrawn = packHalf4(float4(max(prevIrrRel.rgb, float3(0.0)), 0.0));
             gSurfel.geomAndState.y = (state & ~kSurfelFlagDirty);
             gSurfel.geomAndState.w = frameIdx;
+            gSurfel.irradianceAndStats.x = withdrawn.x;
+            gSurfel.irradianceAndStats.y = withdrawn.y;
+            surfelRawIrr[gSurfelId] = withdrawn;
             surfelPool[gSurfelId] = gSurfel;
             return;
         }
@@ -595,10 +601,16 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             }
         }
 
-        // Do not advance phase, sticky, keepProbing, or history moments when neither estimator produced a valid result.
+        // Spec 0391 D4 (P2-4): zero-support preserves raw history/age/sticky while withdrawing current surfel weight (rel=0).
         if (!hasValidCandidate) {
+            uint2 prevRaw = surfelRawIrr[gSurfelId];
+            float4 prevIrrRel = unpackHalf4(prevRaw);
+            uint2 withdrawn = packHalf4(float4(max(prevIrrRel.rgb, float3(0.0)), 0.0));
             gSurfel.geomAndState.y = (state & ~kSurfelFlagDirty);
             gSurfel.geomAndState.w = frameIdx;
+            gSurfel.irradianceAndStats.x = withdrawn.x;
+            gSurfel.irradianceAndStats.y = withdrawn.y;
+            surfelRawIrr[gSurfelId] = withdrawn;
             surfelPool[gSurfelId] = gSurfel;
             return;
         }

@@ -418,7 +418,10 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
                             float bw = (dx == 0 ? (1.0 - frac.x) : frac.x) * (dy == 0 ? (1.0 - frac.y) : frac.y);
                             float4 prevIrr = unpackHalf4(prev.irradianceAndConf);
-                            float w = max(bw, 1e-3) * saturate(prevIrr.a);
+                            // Spec 0391 D4 (P2-4): allow recovery from preserved zero-support history (age > 0, conf == 0).
+                            float histConf = (prevIrr.a > 1e-4) ? saturate(prevIrr.a)
+                                                                : ((prev.ageAndVersion.x > 0u) ? 0.25 : 0.0);
+                            float w = max(bw, 1e-3) * histConf;
                             histIrrSum += prevIrr.rgb * w;
                             histLumSum += unpackHalf2(prev.lumMoments.x) * w;
                             histAgeSum += float(prev.ageAndVersion.x) * w;
@@ -566,14 +569,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
         float3 finalIrr = currIrr;
         float finalConf = coverage;
-        uint finalAge = 1u;
+        uint finalAge = (coverage > 1e-6) ? 1u : 0u;
         float currLum = dot(currIrr, float3(0.2126, 0.7152, 0.0722));
         float meanLum = currLum;
         float meanLumSq = currLum * currLum;
 
         if (hasValidHist) {
-            if (sp.temporalAndFilter.w < 0.0 && gRayOriginAndConf.w <= 0.01) {
-                // Spec 0385 R5 (P1-6): buried/unsafe origin freezes history and defers to WorldProbe (finalConf = 0).
+            if ((sp.temporalAndFilter.w < 0.0 && gRayOriginAndConf.w <= 0.01) || coverage <= 1e-6) {
+                // Spec 0385 R5 / Spec 0391 D4 (P2-4): buried origin or zero-support frame preserves history
+                // without advancing valid-sample age and withdraws weight (finalConf = 0 -> WorldProbe fallback).
                 finalIrr = histIrr;
                 meanLum = histLum.x;
                 meanLumSq = histLum.y;

@@ -418,6 +418,8 @@ struct SurfelPatchEdit {
   std::uint32_t lastLitFrame = 0U;
   bool patchMoments = false;
   std::uint32_t momentsHalf = 0U;
+  bool patchBentAndConf = false;
+  std::uint32_t bentAndConf = 0U;
 };
 
 void patchSurfelPoolMomentsAndStates(Device& device, Buffer& poolBuf, std::uint32_t count,
@@ -452,6 +454,7 @@ void patchSurfelPoolMomentsAndStates(Device& device, Buffer& poolBuf, std::uint3
     std::memcpy(base + 20U, &e.state, 4U);
     std::memcpy(base + 28U, &e.lastLitFrame, 4U);
     if (e.patchMoments) std::memcpy(base + 40U, &e.momentsHalf, 4U);
+    if (e.patchBentAndConf) std::memcpy(base + 44U, &e.bentAndConf, 4U);
   }
   std::memcpy(stg.value()->mappedData(), buf.data(), bytes);
   {
@@ -688,27 +691,35 @@ std::vector<std::array<float, 4>> readbackLinearHdr(Device& device, ComputePipel
   return out;
 }
 
-std::array<std::uint32_t, 16> readbackSurfelMetaHeader(Device& device, Buffer& metaBuf) {
-  constexpr std::size_t kBytes = 16U * sizeof(std::uint32_t);
-  auto rb = device.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = kBytes});
+std::vector<std::uint8_t> readbackBufferBytes(Device& device, Buffer& srcBuf, std::size_t bytes = 0U,
+                                              ResourceState state = ResourceState::ComputeShaderRead) {
+  const std::size_t copyBytes = (bytes == 0U) ? srcBuf.sizeBytes() : bytes;
+  auto rb = device.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = copyBytes});
   auto cmd = device.createCommandList();
   REQUIRE((rb.isOk() && cmd.isOk()));
   RenderGraphBuilder g;
-  const auto rMeta = g.declareResource("meta_src");
-  const auto pCopy = g.declarePass("meta_copy");
-  g.reads(pCopy, rMeta, ResourceState::TransferSource);
-  g.setExecute(pCopy, [&](CommandList& c) { c.copyBuffer(metaBuf, *rb.value(), kBytes, 0U, 0U); });
+  const auto rSrc = g.declareResource("buf_src");
+  const auto pCopy = g.declarePass("buf_copy");
+  g.reads(pCopy, rSrc, ResourceState::TransferSource);
+  g.setExecute(pCopy, [&](CommandList& c) { c.copyBuffer(srcBuf, *rb.value(), copyBytes, 0U, 0U); });
   const auto compiled = g.compile();
   REQUIRE(compiled.isOk());
   execute(compiled.value(),
           {{.resource = compiled.value().resourceAt(0),
-            .incomingState = ResourceState::ComputeShaderRead,
-            .finalState = ResourceState::ComputeShaderRead,
-            .buffer = &metaBuf}},
+            .incomingState = state,
+            .finalState = state,
+            .buffer = &srcBuf}},
           *cmd.value());
   REQUIRE((device.submitCompute(std::move(cmd.value())).isOk() && device.waitIdle().isOk()));
+  std::vector<std::uint8_t> out(copyBytes);
+  std::memcpy(out.data(), rb.value()->mappedData(), copyBytes);
+  return out;
+}
+
+std::array<std::uint32_t, 16> readbackSurfelMetaHeader(Device& device, Buffer& metaBuf) {
+  const auto bytes = readbackBufferBytes(device, metaBuf, 16U * sizeof(std::uint32_t));
   std::array<std::uint32_t, 16> header{};
-  std::memcpy(header.data(), rb.value()->mappedData(), kBytes);
+  std::memcpy(header.data(), bytes.data(), bytes.size());
   return header;
 }
 
@@ -973,12 +984,33 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   warmLit.ptColor = {0.1f, 1.0f, 0.1f};
   warmLit.ptIntensity = 12.0f;
 
-  // Reset pool for clean real-light run via sceneGen=2 (16 frames = 1 full static 256/256 surfel_spawn cycle so ws=1.0).
-  const auto surfelGi =
-      runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 16, warmLit, WorldProbeDebugMode::ScreenOnlyGi,
+  // Reset pool for clean real-light run via sceneGen=2: log f8 cold state, then freeze f16 for same-state GI & weight.
+  const auto surfelGiF8 =
+      runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 8, warmLit, WorldProbeDebugMode::ScreenOnlyGi,
                       -1.0f, true);
-  const auto surfelWeight =
-      runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 1, warmLit, WorldProbeDebugMode::ScreenWeight);
+  {
+    auto& pw = view.deferredLive.probeWorld;
+    ProbeWorldGiResources::ScopedReadOnlyDebugFreeze f8Freeze(pw);
+    REQUIRE(f8Freeze.active());
+    const auto surfelWF8 =
+        runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 1, warmLit, WorldProbeDebugMode::ScreenWeight);
+    const auto f8BackW = regionMean(surfelWF8, kExt, 38, 45, 62, 75);
+    const auto f8BackGi = regionMean(surfelGiF8, kExt, 38, 45, 62, 75);
+    INFO("Step 3 cold f8: backLeftW=" << f8BackW[0] << " backLeftGi=(" << f8BackGi[0] << "," << f8BackGi[1] << ","
+                                      << f8BackGi[2] << ")");
+    CHECK(f8BackW[0] > 0.05f);
+  }
+  const auto surfelGi =
+      runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 8, warmLit, WorldProbeDebugMode::ScreenOnlyGi,
+                      -1.0f, false);
+  std::vector<std::array<float, 4>> surfelWeight;
+  {
+    auto& pw = view.deferredLive.probeWorld;
+    ProbeWorldGiResources::ScopedReadOnlyDebugFreeze f16Freeze(pw);
+    REQUIRE(f16Freeze.active());
+    surfelWeight =
+        runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 1, warmLit, WorldProbeDebugMode::ScreenWeight);
+  }
 
   // Back-left wall patch (pixels x=[38..62], y=[45..75]) vs foreground narrow baffle (pixels x=[92..106], y=[48..78]).
   const auto backLeftW = regionMean(surfelWeight, kExt, 38, 45, 62, 75);
@@ -1121,10 +1153,11 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     CHECK(sweepMeta[0] + sweepMeta[5] == kSurfelMaxCount);
     CHECK(sweepMeta[12] == 0U);
 
-    // 7. Anti-starvation regression: under tight bounded rotation budget (64/frame, rotateBudget=16),
-    // verify workgroup-coalesced bijection re-lights both low-ID and high-ID (>= 64) active visible surfels.
+    // 7. Anti-starvation regression (Spec 0391 B14): under tight bounded rotation budget (64/frame, rotateBudget=16),
+    // inspect the full 32768 pool, meta[13] persistent cursor advancement, and updateQueue uniqueness.
     const std::uint32_t savedUpdates = view.deferredLive.probeWorld.surfelMaxUpdates;
     const std::uint32_t rotateStartFrame = view.deferredLive.probeWorld.frameIndex;
+    const auto preRotateMeta = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
     view.deferredLive.probeWorld.surfelMaxUpdates = 64U;
     view.deferredLive.probeWorld.surfelFreezeSpawn = true;
     static_cast<void>(runSurfelFrames(neutralUpload, drawsNoBaffle, camFront, 4U, 32, sweep,
@@ -1132,34 +1165,32 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     view.deferredLive.probeWorld.surfelFreezeSpawn = false;
     view.deferredLive.probeWorld.surfelMaxUpdates = savedUpdates;
 
-    constexpr std::uint32_t kInspectSurfels = 512U;
-    constexpr std::size_t kPoolBytes = std::size_t{kInspectSurfels} * 64U;
-    auto poolRb = gpu.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = kPoolBytes});
-    auto poolCmd = gpu.createCommandList();
-    REQUIRE((poolRb.isOk() && poolCmd.isOk()));
-    RenderGraphBuilder pg;
-    const auto rPool = pg.declareResource("pool_src");
-    const auto pPoolCopy = pg.declarePass("pool_copy");
-    pg.reads(pPoolCopy, rPool, ResourceState::TransferSource);
-    pg.setExecute(pPoolCopy, [&](CommandList& c) {
-      c.copyBuffer(*view.deferredLive.probeWorld.surfelPoolBuffer, *poolRb.value(), kPoolBytes, 0U, 0U);
-    });
-    const auto poolCompiled = pg.compile();
-    REQUIRE(poolCompiled.isOk());
-    execute(poolCompiled.value(),
-            {{.resource = poolCompiled.value().resourceAt(0),
-              .incomingState = ResourceState::ComputeShaderRead,
-              .finalState = ResourceState::ComputeShaderRead,
-              .buffer = view.deferredLive.probeWorld.surfelPoolBuffer.get()}},
-            *poolCmd.value());
-    REQUIRE((gpu.submitCompute(std::move(poolCmd.value())).isOk() && gpu.waitIdle().isOk()));
+    const auto fullMetaBytes = readbackBufferBytes(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
+    std::array<std::uint32_t, 16> postRotateMeta{};
+    std::memcpy(postRotateMeta.data(), fullMetaBytes.data(), sizeof(postRotateMeta));
+    CHECK(postRotateMeta[13] < kSurfelMaxCount);
+    CHECK(postRotateMeta[13] != preRotateMeta[13]);
+    const std::uint32_t lastRotateCount = postRotateMeta[10];
+    CHECK(lastRotateCount <= 16U);
+    if (lastRotateCount > 0U) {
+      constexpr std::size_t kQueueByteBase = (16U + kSurfelMaxCount + 48U) * sizeof(std::uint32_t);
+      std::vector<std::uint32_t> qIds(lastRotateCount, 0U);
+      std::memcpy(qIds.data(), fullMetaBytes.data() + kQueueByteBase, qIds.size() * sizeof(std::uint32_t));
+      std::sort(qIds.begin(), qIds.end());
+      for (std::uint32_t k = 0U; k < lastRotateCount; ++k) {
+        CHECK(qIds[k] < kSurfelMaxCount);
+        if (k > 0U) CHECK(qIds[k] != qIds[k - 1U]);
+      }
+    }
 
-    const auto* rawBytes = static_cast<const std::uint8_t*>(poolRb.value()->mappedData());
+    const auto fullPoolBytes =
+        readbackBufferBytes(gpu, *view.deferredLive.probeWorld.surfelPoolBuffer, std::size_t{kSurfelMaxCount} * 64U);
+    const auto* rawBytes = fullPoolBytes.data();
     std::uint32_t activeVis = 0U;
     std::uint32_t relit = 0U;
     std::uint32_t activeVisHigh = 0U;
     std::uint32_t relitHigh = 0U;
-    for (std::uint32_t i = 0U; i < kInspectSurfels; ++i) {
+    for (std::uint32_t i = 0U; i < kSurfelMaxCount; ++i) {
       float rad = 0.0f;
       std::uint32_t state = 0U;
       std::uint32_t lastLitFrame = 0U;
@@ -1177,8 +1208,8 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     }
     REQUIRE(activeVis >= 32U);
     REQUIRE(activeVisHigh >= 32U);
-    CHECK(double(relit) / double(activeVis) >= 0.75);
-    CHECK(double(relitHigh) / double(activeVisHigh) >= 0.65);
+    CHECK(double(relit) / double(activeVis) >= 0.90);
+    CHECK(double(relitHigh) / double(activeVisHigh) >= 0.90);
   }
 
   // 8. Spec 0326 R1-R4: Dynamic rigid-body Surfel attachment, rigid reprojection, despawn & empty-air eviction.
@@ -1735,9 +1766,9 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
                                           << " dropped=" << strictlyLowerCnt << "/" << pairedCnt
                                           << " (" << (dropFrac * 100.0) << "%)"
                                           << " medDelta=" << medianDelta << " p90Delta=" << p90Delta
-                                          << " highRad=" << highRadDrops << "/" << highRadCnt
+                                          << " highIrrProxy=" << highRadDrops << "/" << highRadCnt
                                           << " (meanD=" << (highRadCnt > 0 ? highRadDeltaSum / double(highRadCnt) : 0.0)
-                                          << ") lowRad=" << lowRadDrops << "/" << lowRadCnt
+                                          << ") lowIrrProxy=" << lowRadDrops << "/" << lowRadCnt
                                           << " (meanD=" << (lowRadCnt > 0 ? lowRadDeltaSum / double(lowRadCnt) : 0.0)
                                           << ")");
     // Spec 0377 / Spec 0386 R2: verify direction, drop floor, and bucketed quantile monotonicity.
@@ -1747,45 +1778,48 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     CHECK(unstableMeanRel < cleanMeanRel - 0.005);
     CHECK(p90Delta >= medianDelta - 1e-6);
 
-    // 11b-cold/warm (Spec 0386 R2): cold-startup surfels (age < 4) mature cleanly into higher settled reliability (age >= 8).
+    // 11b-cold/warm (Spec 0386 R2 / Spec 0391 B4): cold-startup surfels (age < 4) mature cleanly into settled (age >= 8).
     {
       pw.surfelFreezeSpawn = false;
       static_cast<void>(
           runSurfelFrames(roomEmissive, drawsNoBaffle, camFront, 16U, 2, lightsOff, WorldProbeDebugMode::GiOnly));
       const auto coldPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
-      double coldSum = 0.0;
-      int coldCnt = 0;
+      std::vector<double> coldRels;
       for (const auto& sf : coldPool) {
         if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
         if (((sf.bentAndConf >> 24U) & 0xFFU) < 230U) continue;
-        const std::uint32_t age = (sf.state >> 8U) & 0x7FU;
-        if (age < 4U) {
-          coldSum += unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U));
-          ++coldCnt;
+        if (((sf.state >> 8U) & 0x7FU) < 4U) {
+          coldRels.push_back(unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U)));
         }
       }
       static_cast<void>(
           runSurfelFrames(roomEmissive, drawsNoBaffle, camFront, 16U, 10, lightsOff, WorldProbeDebugMode::GiOnly));
       const auto warmPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
-      double warmSum = 0.0;
-      int warmCnt = 0;
+      std::vector<double> warmRels;
       for (const auto& sf : warmPool) {
         if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
         if (((sf.bentAndConf >> 24U) & 0xFFU) < 230U) continue;
-        const std::uint32_t age = (sf.state >> 8U) & 0x7FU;
-        if (age >= 8U) {
-          warmSum += unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U));
-          ++warmCnt;
+        if (((sf.state >> 8U) & 0x7FU) >= 8U) {
+          warmRels.push_back(unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U)));
         }
       }
-      REQUIRE(coldCnt >= 8);
-      REQUIRE(warmCnt >= 8);
-      const double coldMean = coldSum / double(coldCnt);
-      const double warmMean = warmSum / double(warmCnt);
-      INFO("Wave 17B maturity progression: coldMean(age<4)=" << coldMean << " (n=" << coldCnt
-                                                            << ") warmMean(age>=8)=" << warmMean << " (n=" << warmCnt
-                                                            << ")");
+      REQUIRE(coldRels.size() >= 8U);
+      REQUIRE(warmRels.size() >= 8U);
+      std::sort(coldRels.begin(), coldRels.end());
+      std::sort(warmRels.begin(), warmRels.end());
+      double coldSum = 0.0, warmSum = 0.0;
+      for (double v : coldRels) coldSum += v;
+      for (double v : warmRels) warmSum += v;
+      const double coldMean = coldSum / double(coldRels.size());
+      const double warmMean = warmSum / double(warmRels.size());
+      const double coldP50 = coldRels[coldRels.size() / 2U];
+      const double warmP50 = warmRels[warmRels.size() / 2U];
+      INFO("Wave 17B maturity progression: coldMean(age<4)=" << coldMean << " coldP50=" << coldP50
+                                                            << " (n=" << coldRels.size() << ") warmMean(age>=8)="
+                                                            << warmMean << " warmP50=" << warmP50
+                                                            << " (n=" << warmRels.size() << ")");
       CHECK(warmMean > coldMean + 0.05);
+      CHECK(warmP50 >= coldP50 + 0.04);
     }
 
     // 11c: Confirmed-black closed room (0 lights, 0 emissive, black sky) keeps valid finite reliability >= 0.80
@@ -1960,7 +1994,275 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   REQUIRE(gpu.waitIdle().isOk());
 }
 
-TEST_CASE("Spec 0386 R2 (P2-3): Wave 17B 128-frame temporal jitter, post-motion ghosting & light-step response",
+namespace {
+
+// Spec 0391 B4 (P1-4): Pure Wave 17B temporal/motion/light-step evaluators shared by live GPU runs & B41-B45 fault tests.
+struct Wave17BFixedCamEval {
+  bool passed = false;
+  bool allFinite = true;
+  std::uint32_t maxOverflow = 0U;
+  double grandMeanY = 0.0;
+  double meanStdW = 0.0;
+  double p95StdW = 0.0;
+  double p99StdW = 0.0;
+  double maxPixStdW = 0.0;
+  double worstTileStdW = 0.0;
+  double borderMeanStdW = 0.0;
+  std::vector<std::string> failures;
+};
+
+Wave17BFixedCamEval evaluateFixedCameraTemporal128(Extent2D ext,
+                                                   const std::vector<std::vector<std::array<float, 4>>>& frames,
+                                                   const std::vector<std::uint32_t>& perFrameOverflow,
+                                                   double refAnchorW) {
+  Wave17BFixedCamEval out{};
+  constexpr int kX0 = 16, kX1 = 80, kY0 = 16, kY1 = 64;
+  constexpr int kW = kX1 - kX0;
+  constexpr int kH = kY1 - kY0;
+  constexpr std::size_t kPix = std::size_t(kW) * std::size_t(kH);
+  const std::size_t totalPix = std::size_t(ext.width) * std::size_t(ext.height);
+  if (frames.size() != 128U || ext.width < 96U || ext.height < 72U) {
+    out.failures.push_back("invalid_input");
+    return out;
+  }
+  for (std::uint32_t ov : perFrameOverflow) out.maxOverflow = std::max(out.maxOverflow, ov);
+  if (out.maxOverflow > 0U) out.failures.push_back("tile_overflow");
+  if (!std::isfinite(refAnchorW) || refAnchorW <= 0.02) out.failures.push_back("anchor_invalid");
+
+  std::vector<double> sumAll(totalPix, 0.0), sumAll2(totalPix, 0.0);
+  for (const auto& img : frames) {
+    if (img.size() != totalPix) {
+      out.allFinite = false;
+      continue;
+    }
+    for (std::size_t i = 0U; i < totalPix; ++i) {
+      const auto& p = img[i];
+      if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
+        out.allFinite = false;
+        continue;
+      }
+      const double l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+      sumAll[i] += l;
+      sumAll2[i] += l * l;
+    }
+  }
+  if (!out.allFinite) out.failures.push_back("non_finite");
+  if (!out.failures.empty()) return out;
+
+  const double invN = 1.0 / double(frames.size());
+  std::vector<double> stdOverW(kPix, 0.0);
+  double interiorMeanSum = 0.0;
+  double interiorStdSum = 0.0;
+  double borderStdSum = 0.0;
+  std::size_t borderCnt = 0U;
+  for (int y = 0; y < int(ext.height); ++y) {
+    for (int x = 0; x < int(ext.width); ++x) {
+      const std::size_t gi = std::size_t(y) * ext.width + std::size_t(x);
+      const double m = sumAll[gi] * invN;
+      const double s = std::sqrt(std::max(sumAll2[gi] * invN - m * m, 0.0));
+      const double sw = s / refAnchorW;
+      if (x >= kX0 && x < kX1 && y >= kY0 && y < kY1) {
+        const std::size_t ri = std::size_t(y - kY0) * std::size_t(kW) + std::size_t(x - kX0);
+        stdOverW[ri] = sw;
+        interiorMeanSum += m;
+        interiorStdSum += sw;
+        out.maxPixStdW = std::max(out.maxPixStdW, sw);
+      } else {
+        borderStdSum += sw;
+        ++borderCnt;
+      }
+    }
+  }
+  out.grandMeanY = interiorMeanSum / double(kPix);
+  out.meanStdW = interiorStdSum / double(kPix);
+  out.borderMeanStdW = borderCnt > 0U ? (borderStdSum / double(borderCnt)) : 0.0;
+
+  for (int ty = 0; ty < kH / 16; ++ty) {
+    for (int tx = 0; tx < kW / 16; ++tx) {
+      double tSum = 0.0;
+      for (int dy = 0; dy < 16; ++dy) {
+        for (int dx = 0; dx < 16; ++dx) {
+          tSum += stdOverW[std::size_t(ty * 16 + dy) * std::size_t(kW) + std::size_t(tx * 16 + dx)];
+        }
+      }
+      out.worstTileStdW = std::max(out.worstTileStdW, tSum / 256.0);
+    }
+  }
+  std::sort(stdOverW.begin(), stdOverW.end());
+  out.p95StdW = stdOverW[(kPix * 95U) / 100U];
+  out.p99StdW = stdOverW[(kPix * 99U) / 100U];
+
+  if (out.grandMeanY < 0.25 * refAnchorW || out.grandMeanY > 4.0 * refAnchorW) out.failures.push_back("brightness_drift");
+  if (out.meanStdW >= 0.045) out.failures.push_back("mean_std");
+  if (out.p95StdW >= 0.10) out.failures.push_back("p95_std");
+  if (out.p99StdW >= 0.15) out.failures.push_back("p99_std");
+  if (out.maxPixStdW >= 0.45) out.failures.push_back("peak_flicker");
+  if (out.worstTileStdW >= 0.075) out.failures.push_back("worst_tile");
+  if (out.borderMeanStdW >= 0.08) out.failures.push_back("border_flicker");
+  out.passed = out.failures.empty();
+  return out;
+}
+
+struct Wave17BPostMotionEval {
+  bool passed = false;
+  std::uint32_t maxOverflow = 0U;
+  std::array<double, 8> errs{};
+  double worstErr = 0.0;
+  double energyRatio8 = 0.0;
+  std::vector<std::string> failures;
+};
+
+Wave17BPostMotionEval evaluatePostMotionGhosting(Extent2D ext,
+                                                 const std::vector<std::vector<std::array<float, 4>>>& frames1to8,
+                                                 const std::vector<std::array<float, 4>>& steadyPanRef,
+                                                 const std::vector<std::uint32_t>& perFrameOverflow) {
+  Wave17BPostMotionEval out{};
+  const std::size_t totalPix = std::size_t(ext.width) * std::size_t(ext.height);
+  if (frames1to8.size() != 8U || steadyPanRef.size() != totalPix) {
+    out.failures.push_back("invalid_input");
+    return out;
+  }
+  for (std::uint32_t ov : perFrameOverflow) out.maxOverflow = std::max(out.maxOverflow, ov);
+  if (out.maxOverflow > 0U) out.failures.push_back("tile_overflow");
+
+  double refSum = 0.0;
+  bool allFin = true;
+  for (int y = 20; y < 52; ++y) {
+    for (int x = 24; x < 72; ++x) {
+      const auto& b = steadyPanRef[std::size_t(y) * ext.width + std::size_t(x)];
+      if (!std::isfinite(b[0]) || !std::isfinite(b[1]) || !std::isfinite(b[2])) allFin = false;
+      refSum += 0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2];
+    }
+  }
+  double lumSum8 = 0.0;
+  for (std::size_t f = 0U; f < 8U; ++f) {
+    const auto& img = frames1to8[f];
+    if (img.size() != totalPix) {
+      allFin = false;
+      continue;
+    }
+    double errSum = 0.0, lumSum = 0.0;
+    for (int y = 20; y < 52; ++y) {
+      for (int x = 24; x < 72; ++x) {
+        const auto& a = img[std::size_t(y) * ext.width + std::size_t(x)];
+        const auto& b = steadyPanRef[std::size_t(y) * ext.width + std::size_t(x)];
+        if (!std::isfinite(a[0]) || !std::isfinite(a[1]) || !std::isfinite(a[2])) allFin = false;
+        const double la = 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+        const double lb = 0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2];
+        errSum += std::abs(la - lb);
+        lumSum += la;
+      }
+    }
+    out.errs[f] = errSum / std::max(refSum, 1e-6);
+    out.worstErr = std::max(out.worstErr, out.errs[f]);
+    if (f == 7U) lumSum8 = lumSum;
+  }
+  if (!allFin) out.failures.push_back("non_finite");
+  out.energyRatio8 = lumSum8 / std::max(refSum, 1e-6);
+  const double err1 = out.errs[0];
+  const double err4 = out.errs[3];
+  const double err8 = out.errs[7];
+  if (err4 >= 0.14) out.failures.push_back("err4_high");
+  if (err8 >= 0.08) out.failures.push_back("err8_high");
+  if (err8 > err1 + 0.03) out.failures.push_back("err8_regress");
+  if (out.worstErr >= 0.35 || err4 > err1 + 0.06) out.failures.push_back("mid_window_ghost");
+  if (out.energyRatio8 < 0.70 || out.energyRatio8 > 1.35) out.failures.push_back("energy_loss");
+  out.passed = out.failures.empty();
+  return out;
+}
+
+struct Wave17BLightStepEval {
+  bool passed = false;
+  int t90 = 99;
+  double maxProgress = 0.0;
+  double postStepMeanY = 0.0;
+  double postStepMeanStdW = 0.0;
+  std::uint32_t maxOverflow = 0U;
+  std::vector<std::string> failures;
+};
+
+Wave17BLightStepEval evaluateLightStepResponse(double y0, double y1Steady, double steadyRightMeanY,
+                                               const std::array<double, 12>& stepSignal,
+                                               const std::vector<std::vector<std::array<float, 4>>>& postStep16,
+                                               Extent2D ext, const std::vector<std::uint32_t>& perFrameOverflow) {
+  Wave17BLightStepEval out{};
+  constexpr int kX0 = 16, kX1 = 80, kY0 = 16, kY1 = 64;
+  constexpr int kW = kX1 - kX0;
+  constexpr int kH = kY1 - kY0;
+  constexpr std::size_t kPix = std::size_t(kW) * std::size_t(kH);
+  const std::size_t totalPix = std::size_t(ext.width) * std::size_t(ext.height);
+  for (std::uint32_t ov : perFrameOverflow) out.maxOverflow = std::max(out.maxOverflow, ov);
+  if (out.maxOverflow > 0U) out.failures.push_back("tile_overflow");
+  if (!std::isfinite(y0) || !std::isfinite(y1Steady) || y1Steady <= y0 + 0.02 || !std::isfinite(steadyRightMeanY) ||
+      steadyRightMeanY <= 0.01 || postStep16.size() != 16U) {
+    out.failures.push_back("invalid_step");
+    return out;
+  }
+
+  const double denom = y1Steady - y0;
+  std::array<double, 12> prog{};
+  for (std::size_t f = 0U; f < 12U; ++f) {
+    if (!std::isfinite(stepSignal[f])) {
+      out.failures.push_back("non_finite");
+      return out;
+    }
+    prog[f] = (stepSignal[f] - y0) / denom;
+    out.maxProgress = std::max(out.maxProgress, prog[f]);
+  }
+  auto inBand = [&](std::size_t i) { return prog[i] >= 0.90 && prog[i] <= 1.10; };
+  for (std::size_t f = 0U; f <= 9U; ++f) {
+    if (inBand(f) && inBand(f + 1U) && inBand(f + 2U)) {
+      out.t90 = static_cast<int>(f + 1U);
+      break;
+    }
+  }
+  if (out.t90 > 6) out.failures.push_back("t90_out_of_band");
+  if (out.maxProgress > 1.35) out.failures.push_back("overshoot");
+  if (prog[9] < 0.85 || prog[10] < 0.85 || prog[11] < 0.85 || prog[9] > 1.15 || prog[10] > 1.15 || prog[11] > 1.15) {
+    out.failures.push_back("tail_collapse");
+  }
+
+  std::vector<double> psSum(kPix, 0.0), psSum2(kPix, 0.0);
+  bool allFin = true;
+  for (const auto& img : postStep16) {
+    if (img.size() != totalPix) {
+      allFin = false;
+      continue;
+    }
+    for (int y = kY0; y < kY1; ++y) {
+      for (int x = kX0; x < kX1; ++x) {
+        const auto& p = img[std::size_t(y) * ext.width + std::size_t(x)];
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
+          allFin = false;
+          continue;
+        }
+        const double l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        const std::size_t idx = std::size_t(y - kY0) * std::size_t(kW) + std::size_t(x - kX0);
+        psSum[idx] += l;
+        psSum2[idx] += l * l;
+      }
+    }
+  }
+  if (!allFin) out.failures.push_back("non_finite");
+  double psMeanY = 0.0, psStdSum = 0.0;
+  for (std::size_t i = 0U; i < kPix; ++i) {
+    const double m = psSum[i] / 16.0;
+    psMeanY += m;
+    psStdSum += std::sqrt(std::max(psSum2[i] / 16.0 - m * m, 0.0));
+  }
+  out.postStepMeanY = psMeanY / double(kPix);
+  out.postStepMeanStdW = (psStdSum / double(kPix)) / steadyRightMeanY;
+  if (out.postStepMeanY < 0.35 * steadyRightMeanY || out.postStepMeanY <= 0.01) {
+    out.failures.push_back("post_step_blackout");
+  }
+  if (out.postStepMeanStdW >= 0.12) out.failures.push_back("post_step_std");
+  out.passed = out.failures.empty();
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0386 R2 / Spec 0391 B4 (P1-4): Wave 17B 128-frame temporal jitter, post-motion ghosting & light-step response",
           "[vulkan_backend][diffuse_gi][surfel][temporal][gpu]") {
   auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
   REQUIRE(manifestRes.isOk());
@@ -2116,79 +2418,44 @@ TEST_CASE("Spec 0386 R2 (P2-3): Wave 17B 128-frame temporal jitter, post-motion 
   steadyLit.ptColor = {0.1f, 1.0f, 0.1f};
   steadyLit.ptIntensity = 12.0f;
 
-  // 1. Fixed-camera 128-frame steady-state luminance std/W, P95, P99 & worst 16x16 tile.
-  constexpr int kX0 = 16, kX1 = 80, kY0 = 16, kY1 = 64;  // Exact 4x3 interior 16x16 tiles (3,072 pixels)
-  constexpr int kW = kX1 - kX0;
-  constexpr int kH = kY1 - kY0;
-  constexpr std::size_t kPix = std::size_t(kW) * std::size_t(kH);
-  constexpr int kFrames128 = 128;
-
-  for (int w = 0; w < 32; ++w) {
+  // 1. Fixed-camera 128-frame steady-state luminance std/W, P95, P99, border-ring, peak & per-frame meta[12].
+  constexpr int kX0 = 16, kX1 = 80, kY0 = 16, kY1 = 64;
+  for (int w = 0; w < 31; ++w) {
     static_cast<void>(stepOne(emissiveUpload, camFront, 1U, steadyLit, DiffuseGiLightingChange::None, false));
   }
-  std::vector<double> sumY(kPix, 0.0);
-  std::vector<double> sumY2(kPix, 0.0);
-  bool allFinite128 = true;
-  for (int f = 0; f < kFrames128; ++f) {
-    const auto img = stepOne(emissiveUpload, camFront, 1U, steadyLit, DiffuseGiLightingChange::None, true);
-    for (int y = kY0; y < kY1; ++y) {
-      for (int x = kX0; x < kX1; ++x) {
-        const auto& p = img[std::size_t(y) * kExt.width + std::size_t(x)];
-        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) allFinite128 = false;
-        const double l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
-        const std::size_t idx = std::size_t(y - kY0) * std::size_t(kW) + std::size_t(x - kX0);
-        sumY[idx] += l;
-        sumY2[idx] += l * l;
-      }
+  const auto anchorImg = stepOne(emissiveUpload, camFront, 1U, steadyLit, DiffuseGiLightingChange::None, true);
+  double refAnchorW = 0.0;
+  for (int y = kY0; y < kY1; ++y) {
+    for (int x = kX0; x < kX1; ++x) {
+      const auto& p = anchorImg[std::size_t(y) * kExt.width + std::size_t(x)];
+      refAnchorW += 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
     }
   }
-  REQUIRE(allFinite128);
+  refAnchorW /= double((kX1 - kX0) * (kY1 - kY0));
+  REQUIRE(refAnchorW > 0.02);
+
+  std::vector<std::vector<std::array<float, 4>>> frames128;
+  frames128.reserve(128U);
+  std::vector<std::uint32_t> overflow128;
+  overflow128.reserve(128U);
+  for (int f = 0; f < 128; ++f) {
+    frames128.push_back(stepOne(emissiveUpload, camFront, 1U, steadyLit, DiffuseGiLightingChange::None, true));
+    overflow128.push_back(readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer)[12]);
+  }
   const auto meta128 = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
-  CHECK(meta128[12] == 0U);  // Zero tile overflow across 160 frames
   CHECK(meta128[0] + meta128[5] == kSurfelMaxCount);
 
-  double grandMeanY = 0.0;
-  std::vector<double> pixStd(kPix, 0.0);
-  for (std::size_t i = 0; i < kPix; ++i) {
-    const double m = sumY[i] / double(kFrames128);
-    grandMeanY += m;
-    pixStd[i] = std::sqrt(std::max(sumY2[i] / double(kFrames128) - m * m, 0.0));
-  }
-  grandMeanY /= double(kPix);
-  REQUIRE(grandMeanY > 0.02);
+  const auto fixedEval = evaluateFixedCameraTemporal128(kExt, frames128, overflow128, refAnchorW);
+  INFO("Spec 0391 128f temporal: anchorW=" << refAnchorW << " grandMeanY=" << fixedEval.grandMeanY
+                                          << " meanStd/W=" << fixedEval.meanStdW << " p95/W=" << fixedEval.p95StdW
+                                          << " p99/W=" << fixedEval.p99StdW << " peak/W=" << fixedEval.maxPixStdW
+                                          << " worstTile/W=" << fixedEval.worstTileStdW
+                                          << " border/W=" << fixedEval.borderMeanStdW
+                                          << " maxOverflow=" << fixedEval.maxOverflow);
+  for (const auto& reason : fixedEval.failures) INFO("fixedEval failure: " << reason);
+  CHECK(fixedEval.passed);
 
-  std::vector<double> stdOverW(kPix, 0.0);
-  double meanStdW = 0.0;
-  for (std::size_t i = 0; i < kPix; ++i) {
-    stdOverW[i] = pixStd[i] / grandMeanY;
-    meanStdW += stdOverW[i];
-  }
-  meanStdW /= double(kPix);
-
-  double worstTileStdW = 0.0;
-  for (int ty = 0; ty < kH / 16; ++ty) {
-    for (int tx = 0; tx < kW / 16; ++tx) {
-      double tSum = 0.0;
-      for (int dy = 0; dy < 16; ++dy) {
-        for (int dx = 0; dx < 16; ++dx) {
-          tSum += stdOverW[std::size_t(ty * 16 + dy) * std::size_t(kW) + std::size_t(tx * 16 + dx)];
-        }
-      }
-      worstTileStdW = std::max(worstTileStdW, tSum / 256.0);
-    }
-  }
-  std::sort(stdOverW.begin(), stdOverW.end());
-  const double p95StdW = stdOverW[(kPix * 95U) / 100U];
-  const double p99StdW = stdOverW[(kPix * 99U) / 100U];
-  INFO("Spec 0386 128f temporal: W=" << grandMeanY << " meanStd/W=" << meanStdW << " p95/W=" << p95StdW
-                                      << " p99/W=" << p99StdW << " worstTile/W=" << worstTileStdW);
-  // Calibrated from 5x empirical RX 7900 XT runs (~0.0215 mean, ~0.050 p95, ~0.068 p99, ~0.038 worstTile) with ~2x headroom.
-  CHECK(meanStdW < 0.045);
-  CHECK(p95StdW < 0.10);
-  CHECK(p99StdW < 0.15);
-  CHECK(worstTileStdW < 0.075);
-
-  // 2. Post-motion ghosting check: pan 0.35 m over 8 frames, stop, and verify convergence to steady camPan reference.
+  // 2. Post-motion ghosting check: read back ALL 8 post-motion frames 1..8 + per-frame meta[12].
   for (int i = 0; i < 15; ++i) {
     static_cast<void>(stepOne(emissiveUpload, camPan, 1U, steadyLit, DiffuseGiLightingChange::None, false));
   }
@@ -2201,35 +2468,23 @@ TEST_CASE("Spec 0386 R2 (P2-3): Wave 17B 128-frame temporal jitter, post-motion 
     const CornellCamera camStep{{x, 0.0, 3.6}, {x, -0.1, -2.0}, {0, 1, 0}, 1.04719755};
     static_cast<void>(stepOne(emissiveUpload, camStep, 1U, steadyLit, DiffuseGiLightingChange::None, false));
   }
-  auto relErrVsRef = [&](const std::vector<std::array<float, 4>>& img) {
-    double errSum = 0.0, refSum = 0.0;
-    for (int y = 20; y < 52; ++y) {
-      for (int x = 24; x < 72; ++x) {
-        const auto& a = img[std::size_t(y) * kExt.width + std::size_t(x)];
-        const auto& b = steadyPanRef[std::size_t(y) * kExt.width + std::size_t(x)];
-        const double la = 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
-        const double lb = 0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2];
-        errSum += std::abs(la - lb);
-        refSum += lb;
-      }
-    }
-    return errSum / std::max(refSum, 1e-6);
-  };
-  double err1 = 0.0, err4 = 0.0, err8 = 0.0;
+  std::vector<std::vector<std::array<float, 4>>> motionFrames;
+  motionFrames.reserve(8U);
+  std::vector<std::uint32_t> motionOverflow;
+  motionOverflow.reserve(8U);
   for (int f = 1; f <= 8; ++f) {
-    const auto img = stepOne(emissiveUpload, camPan, 1U, steadyLit, DiffuseGiLightingChange::None,
-                             (f == 1 || f == 4 || f == 8));
-    if (f == 1) err1 = relErrVsRef(img);
-    if (f == 4) err4 = relErrVsRef(img);
-    if (f == 8) err8 = relErrVsRef(img);
+    motionFrames.push_back(stepOne(emissiveUpload, camPan, 1U, steadyLit, DiffuseGiLightingChange::None, true));
+    motionOverflow.push_back(readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer)[12]);
   }
-  const auto metaPan = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
-  INFO("Spec 0386 post-motion ghosting relErr: f+1=" << err1 << " f+4=" << err4 << " f+8=" << err8);
-  CHECK(metaPan[12] == 0U);
-  CHECK(err8 < 0.08);
-  CHECK(err8 <= err1 + 0.03);
+  const auto motionEval = evaluatePostMotionGhosting(kExt, motionFrames, steadyPanRef, motionOverflow);
+  INFO("Spec 0391 post-motion ghosting relErr: f+1=" << motionEval.errs[0] << " f+4=" << motionEval.errs[3]
+                                                     << " f+8=" << motionEval.errs[7]
+                                                     << " worst=" << motionEval.worstErr
+                                                     << " energyRatio8=" << motionEval.energyRatio8);
+  for (const auto& reason : motionEval.failures) INFO("motionEval failure: " << reason);
+  CHECK(motionEval.passed);
 
-  // 3. Light-step response (T90 <= 6 frames) and 16-frame post-step temporal stability.
+  // 3. Light-step response against independent pre-warmed steady Y1, two-sided +-10% band & blackout check.
   LightSetup spotLeft{};
   spotLeft.ptEnabled = true;
   spotLeft.ptPosition = {0.0f, 0.2f, 0.0f};
@@ -2240,60 +2495,1221 @@ TEST_CASE("Spec 0386 R2 (P2-3): Wave 17B 128-frame temporal jitter, post-motion 
   spotLeft.spotDirection = {-1.0f, 0.0f, 0.0f};
   spotLeft.packedSpotCones = packSpotCone(0.35f, 0.65f);
 
-  for (int w = 0; w < 11; ++w) {
+  LightSetup spotRight = spotLeft;
+  spotRight.spotDirection = {1.0f, 0.0f, 0.0f};
+
+  // Measure independent pre-warmed steady Y1 & steadyRightMeanY on clean sceneGen=3 before stepping on sceneGen=2.
+  for (int w = 0; w < 15; ++w) {
+    static_cast<void>(stepOne(neutralUpload, camFront, 3U, spotRight, DiffuseGiLightingChange::None, false));
+  }
+  double y1SteadySum = 0.0;
+  double steadyRightMeanY = 0.0;
+  for (int k = 0; k < 4; ++k) {
+    const auto sImg = stepOne(neutralUpload, camFront, 3U, spotRight, DiffuseGiLightingChange::None, true);
+    const auto sm = regionMean(sImg, kExt, 24, 24, 72, 52);
+    y1SteadySum += double(sm[1]) - double(sm[0]);
+    for (int y = kY0; y < kY1; ++y) {
+      for (int x = kX0; x < kX1; ++x) {
+        const auto& p = sImg[std::size_t(y) * kExt.width + std::size_t(x)];
+        steadyRightMeanY += 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+      }
+    }
+  }
+  const double y1Steady = y1SteadySum / 4.0;
+  steadyRightMeanY /= (4.0 * double((kX1 - kX0) * (kY1 - kY0)));
+
+  for (int w = 0; w < 15; ++w) {
     static_cast<void>(stepOne(neutralUpload, camFront, 2U, spotLeft, DiffuseGiLightingChange::None, false));
   }
   const auto preStepImg = stepOne(neutralUpload, camFront, 2U, spotLeft, DiffuseGiLightingChange::None, true);
   const auto preMean = regionMean(preStepImg, kExt, 24, 24, 72, 52);
-  const double y0 = double(preMean[1]) - double(preMean[0]);  // Green-minus-red channel contrast (negative on red wall)
+  const double y0 = double(preMean[1]) - double(preMean[0]);
 
-  LightSetup spotRight = spotLeft;
-  spotRight.spotDirection = {1.0f, 0.0f, 0.0f};
   std::array<double, 12> stepSignal{};
+  std::vector<std::uint32_t> stepOverflow;
+  stepOverflow.reserve(28U);
   for (int f = 0; f < 12; ++f) {
     const auto img = stepOne(neutralUpload, camFront, 2U, spotRight,
                              (f == 0) ? DiffuseGiLightingChange::Step : DiffuseGiLightingChange::None, true);
     const auto m = regionMean(img, kExt, 24, 24, 72, 52);
     stepSignal[std::size_t(f)] = double(m[1]) - double(m[0]);
+    stepOverflow.push_back(readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer)[12]);
   }
-  const double y1 = (stepSignal[9] + stepSignal[10] + stepSignal[11]) / 3.0;
-  REQUIRE(y1 > y0 + 0.02);
-  int t90 = 99;
-  for (int f = 0; f <= 9; ++f) {
-    auto reached = [&](int idx) { return (stepSignal[std::size_t(idx)] - y0) / (y1 - y0) >= 0.90; };
-    if (reached(f) && reached(f + 1) && reached(f + 2)) {
-      t90 = f + 1;
-      break;
-    }
-  }
-
-  std::vector<double> psSum(kPix, 0.0), psSum2(kPix, 0.0);
+  std::vector<std::vector<std::array<float, 4>>> postStep16;
+  postStep16.reserve(16U);
   for (int f = 0; f < 16; ++f) {
-    const auto img = stepOne(neutralUpload, camFront, 2U, spotRight, DiffuseGiLightingChange::None, true);
-    for (int y = kY0; y < kY1; ++y) {
-      for (int x = kX0; x < kX1; ++x) {
-        const auto& p = img[std::size_t(y) * kExt.width + std::size_t(x)];
-        const double l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
-        const std::size_t idx = std::size_t(y - kY0) * std::size_t(kW) + std::size_t(x - kX0);
-        psSum[idx] += l;
-        psSum2[idx] += l * l;
-      }
-    }
+    postStep16.push_back(stepOne(neutralUpload, camFront, 2U, spotRight, DiffuseGiLightingChange::None, true));
+    stepOverflow.push_back(readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer)[12]);
   }
-  double psMeanY = 0.0, psStdSum = 0.0;
-  for (std::size_t i = 0; i < kPix; ++i) {
-    const double m = psSum[i] / 16.0;
-    psMeanY += m;
-    psStdSum += std::sqrt(std::max(psSum2[i] / 16.0 - m * m, 0.0));
-  }
-  psMeanY /= double(kPix);
-  const double postStepMeanStdW = (psStdSum / double(kPix)) / std::max(psMeanY, 1e-6);
-  INFO("Spec 0386 light-step: y0=" << y0 << " y1=" << y1 << " T90=" << t90
-                                   << " postStepMeanStd/W=" << postStepMeanStdW);
-  // Calibrated from 5x empirical runs (T90=1, post-step frames 13..28 std/W ~0.064) with ~1.9x cross-vendor headroom.
-  CHECK(t90 <= 6);
-  CHECK(postStepMeanStdW < 0.12);
+  const auto stepEval =
+      evaluateLightStepResponse(y0, y1Steady, steadyRightMeanY, stepSignal, postStep16, kExt, stepOverflow);
+  INFO("Spec 0391 light-step: y0=" << y0 << " y1Steady=" << y1Steady << " T90=" << stepEval.t90
+                                   << " maxProg=" << stepEval.maxProgress
+                                   << " postStepMeanY=" << stepEval.postStepMeanY
+                                   << " steadyRightMeanY=" << steadyRightMeanY
+                                   << " postStepMeanStd/W=" << stepEval.postStepMeanStdW);
+  for (const auto& reason : stepEval.failures) INFO("stepEval failure: " << reason);
+  CHECK(stepEval.passed);
 
   view = {};
+  REQUIRE(gpu.waitIdle().isOk());
+}
+
+TEST_CASE("Spec 0391 B41-B45: Wave 17B temporal evaluators reject injected border, overflow, ghost, overshoot & blackout faults",
+          "[vulkan_backend][diffuse_gi][surfel][temporal]") {
+  constexpr Extent2D kExt{96, 72};
+  const std::size_t kTotal = std::size_t(kExt.width) * std::size_t(kExt.height);
+  auto makeSolid = [&](float r, float g, float b) {
+    return std::vector<std::array<float, 4>>(kTotal, {r, g, b, 1.0f});
+  };
+  auto hasReason = [](const std::vector<std::string>& v, const char* tag) {
+    return std::find(v.begin(), v.end(), tag) != v.end();
+  };
+
+  // Clean synthetic baseline passes all 3 evaluators.
+  std::vector<std::vector<std::array<float, 4>>> clean128(128U, makeSolid(0.25f, 0.25f, 0.25f));
+  std::vector<std::uint32_t> cleanOv128(128U, 0U);
+  REQUIRE(evaluateFixedCameraTemporal128(kExt, clean128, cleanOv128, 0.25).passed);
+
+  // B41a: Border-only flicker outside inner 64x48 ROI must fail with "border_flicker".
+  {
+    auto borderBad = clean128;
+    for (std::size_t f = 0U; f < 128U; ++f) {
+      const float v = (f & 1U) ? 0.50f : 0.05f;
+      for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < int(kExt.width); ++x) {
+          borderBad[f][std::size_t(y) * kExt.width + std::size_t(x)] = {v, v, v, 1.0f};
+        }
+      }
+    }
+    const auto res = evaluateFixedCameraTemporal128(kExt, borderBad, cleanOv128, 0.25);
+    CHECK_FALSE(res.passed);
+    CHECK(hasReason(res.failures, "border_flicker"));
+  }
+  // B41b: Single-frame meta[12]=1 overflow on frame 42 (cleared by frame 128) must fail with "tile_overflow".
+  {
+    auto ovBad = cleanOv128;
+    ovBad[42] = 1U;
+    const auto res = evaluateFixedCameraTemporal128(kExt, clean128, ovBad, 0.25);
+    CHECK_FALSE(res.passed);
+    CHECK(hasReason(res.failures, "tile_overflow"));
+  }
+
+  // B42: Post-motion ghost spike at frame +4 (while f+1 and f+8 match reference) must fail with "err4_high" / "mid_window_ghost".
+  {
+    const auto ref = makeSolid(0.30f, 0.30f, 0.30f);
+    std::vector<std::vector<std::array<float, 4>>> mFrames(8U, ref);
+    const std::vector<std::uint32_t> mOv(8U, 0U);
+    REQUIRE(evaluatePostMotionGhosting(kExt, mFrames, ref, mOv).passed);
+    mFrames[3] = makeSolid(0.45f, 0.45f, 0.45f);  // +50% spike on frame +4
+    const auto res = evaluatePostMotionGhosting(kExt, mFrames, ref, mOv);
+    CHECK_FALSE(res.passed);
+    CHECK(hasReason(res.failures, "err4_high"));
+    CHECK(hasReason(res.failures, "mid_window_ghost"));
+  }
+
+  // Light-step clean baseline & B43 (10x overshoot), B44 (fast reach then collapse), B45 (post-step blackout std=0).
+  {
+    const double y0 = -0.10;
+    const double y1 = +0.20;
+    const std::vector<std::vector<std::array<float, 4>>> cleanPost16(16U, makeSolid(0.20f, 0.40f, 0.20f));
+    const double steadyY = 0.2126 * 0.20 + 0.7152 * 0.40 + 0.0722 * 0.20;
+    const std::vector<std::uint32_t> sOv(28U, 0U);
+    const std::array<double, 12> cleanSig{0.10, 0.18, 0.19, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20};
+    REQUIRE(evaluateLightStepResponse(y0, y1, steadyY, cleanSig, cleanPost16, kExt, sOv).passed);
+
+    // B43: 10x overshoot fails two-sided +-10% band & overshoot check.
+    std::array<double, 12> overSig{};
+    overSig.fill(y0 + 10.0 * (y1 - y0));
+    const auto r43 = evaluateLightStepResponse(y0, y1, steadyY, overSig, cleanPost16, kExt, sOv);
+    CHECK_FALSE(r43.passed);
+    CHECK(hasReason(r43.failures, "t90_out_of_band"));
+    CHECK(hasReason(r43.failures, "overshoot"));
+
+    // B44: Fast reach on frames 0..2 followed by tail collapse to 0.2x on frames 9..11 fails "tail_collapse".
+    const std::array<double, 12> colSig{0.20, 0.20, 0.20, 0.15, 0.10, 0.05, 0.02, 0.0, -0.02, -0.04, -0.04, -0.04};
+    const auto r44 = evaluateLightStepResponse(y0, y1, steadyY, colSig, cleanPost16, kExt, sOv);
+    CHECK_FALSE(r44.passed);
+    CHECK(hasReason(r44.failures, "tail_collapse"));
+
+    // B45: Post-step blackout (all zeros -> std==0) fails "post_step_blackout".
+    const std::vector<std::vector<std::array<float, 4>>> blackPost16(16U, makeSolid(0.0f, 0.0f, 0.0f));
+    const auto r45 = evaluateLightStepResponse(y0, y1, steadyY, cleanSig, blackPost16, kExt, sOv);
+    CHECK_FALSE(r45.passed);
+    CHECK(hasReason(r45.failures, "post_step_blackout"));
+  }
+}
+
+TEST_CASE("Spec 0391 B13-B14: GPU surfel_tile_depth stride-clear, surfel_tile_prefix stage 1 bitmap-cursor & tail aliasing",
+          "[vulkan_backend][diffuse_gi][surfel][gpu]") {
+  auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestRes.isOk());
+  const auto& manifest = manifestRes.value();
+
+  auto devRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Surfel Rotation B13-B14 test", .enableValidationLayers = true});
+  REQUIRE(devRes.isOk());
+  Device& gpu = *devRes.value();
+
+  const auto depthSpv = readSpirvFile(*manifest.resolveComputeSpirv("diffuse_gi/surfel_tile_depth"));
+  const auto prefixSpv = readSpirvFile(*manifest.resolveComputeSpirv("diffuse_gi/surfel_tile_prefix"));
+  const std::array<ComputeBindingDesc, 4> depthBindings{{
+      {.binding = 0, .type = ComputeDescriptorType::SampledTexture},
+      {.binding = 1, .type = ComputeDescriptorType::StorageBuffer},
+      {.binding = 2, .type = ComputeDescriptorType::StorageBuffer},
+      {.binding = 3, .type = ComputeDescriptorType::StorageBuffer},
+  }};
+  const std::array<ComputeBindingDesc, 4> prefixBindings{{
+      {.binding = 0, .type = ComputeDescriptorType::StorageBuffer},
+      {.binding = 1, .type = ComputeDescriptorType::StorageBuffer},
+      {.binding = 2, .type = ComputeDescriptorType::StorageBuffer},
+      {.binding = 3, .type = ComputeDescriptorType::StorageBuffer},
+  }};
+  auto depthPipe = gpu.createComputePipeline(
+      {.computeShader = {depthSpv.data(), depthSpv.size()}, .bindings = depthBindings});
+  auto prefixPipe = gpu.createComputePipeline({.computeShader = {prefixSpv.data(), prefixSpv.size()},
+                                               .bindings = prefixBindings,
+                                               .pushConstantSizeBytes = sizeof(SurfelPrefixPush)});
+  auto sampler = gpu.createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
+  auto depthTex = gpu.createTexture({.extent = {16, 16}, .sampled = true});
+  auto colorOut = gpu.createOffscreenTarget({.extent = {16, 16}, .format = Format::Rgba8Unorm});
+  REQUIRE((depthPipe.isOk() && prefixPipe.isOk() && sampler.isOk() && depthTex.isOk() && colorOut.isOk()));
+
+  constexpr std::uint32_t kMetaUints = 16U + kSurfelMaxCount + kSurfelMaxUpdates;
+  constexpr std::uint32_t kQueueBase = 16U + kSurfelMaxCount;
+  constexpr std::uint32_t kBitmapUints = kSurfelMaxCount / 32U;
+  constexpr std::uint32_t kBitmapBase = kQueueBase + (kSurfelMaxUpdates - kBitmapUints);
+  auto paramsBuf = gpu.createBuffer({.purpose = BufferPurpose::StorageReadWrite,
+                                     .sizeBytes = sizeof(SurfelParamsGpu),
+                                     .memoryUsage = BufferMemoryUsage::HostVisible});
+  auto metaBuf = gpu.createBuffer({.purpose = BufferPurpose::StorageReadWrite,
+                                   .sizeBytes = std::size_t{kMetaUints} * sizeof(std::uint32_t),
+                                   .memoryUsage = BufferMemoryUsage::HostVisible});
+  auto scratchBuf = gpu.createBuffer({.purpose = BufferPurpose::StorageReadWrite,
+                                      .sizeBytes = 4096U * sizeof(std::uint32_t),
+                                      .memoryUsage = BufferMemoryUsage::HostVisible});
+  auto indexBuf = gpu.createBuffer({.purpose = BufferPurpose::StorageReadWrite,
+                                    .sizeBytes = 4096U * sizeof(std::uint32_t),
+                                    .memoryUsage = BufferMemoryUsage::HostVisible});
+  REQUIRE((paramsBuf.isOk() && metaBuf.isOk() && scratchBuf.isOk() && indexBuf.isOk()));
+
+  auto makeParams = [](std::uint32_t maxSurfels, std::uint32_t maxUpdates, std::uint32_t priorityBudget,
+                       std::uint32_t flags) {
+    SurfelParamsGpu sp{};
+    sp.screenAndTiles = {16U, 16U, 1U, 1U};  // Single 1x1 tile exercises full 1024-uint stride clear with 64 threads!
+    sp.poolAndBudget = {maxSurfels, 256U, maxUpdates, priorityBudget};
+    sp.frameAndFlags = {10U, 1U, 1U, flags};
+    sp.projection = {1.0f, 1.0f, 0.0f, 1.0f};
+    return sp;
+  };
+
+  auto runDepthPass = [&](const SurfelParamsGpu& sp) {
+    std::memcpy(paramsBuf.value()->mappedData(), &sp, sizeof(sp));
+    auto tgt = colorOut.value()->acquireTarget();
+    auto cmd = gpu.createCommandList();
+    REQUIRE((tgt.isOk() && cmd.isOk()));
+    RenderGraphBuilder g;
+    const auto rCol = g.declareResource("col");
+    const auto rDep = g.declareResource("dep");
+    const auto rScr = g.declareResource("scr");
+    const auto rMeta = g.declareResource("meta");
+    const auto pClr = g.declarePass("clear_depth");
+    g.writes(pClr, rCol, ResourceState::ColorAttachmentOutput);
+    g.writes(pClr, rDep, ResourceState::DepthAttachmentReadWrite);
+    g.setExecute(pClr, [](CommandList&) {});
+    const auto p = g.declarePass("tile_depth");
+    g.reads(p, rDep, ResourceState::ComputeShaderSampledRead);
+    g.writes(p, rScr, ResourceState::ComputeShaderWrite);
+    g.writes(p, rMeta, ResourceState::ComputeShaderWrite);
+    g.setExecute(p, [&](CommandList& c) {
+      c.bindComputePipeline(*depthPipe.value());
+      c.bindComputeDepthTexture(0, *depthTex.value(), *sampler.value());
+      c.bindComputeStorageBuffer(1, *paramsBuf.value());
+      c.bindComputeStorageBuffer(2, *scratchBuf.value());
+      c.bindComputeStorageBuffer(3, *metaBuf.value());
+      c.dispatch(1U, 1U, 1U);
+    });
+    const auto compiled = g.compile();
+    REQUIRE(compiled.isOk());
+    execute(compiled.value(),
+            {{.resource = compiled.value().resourceAt(0),
+              .target = tgt.value().get(),
+              .colorClear = {0.0f, 0.0f, 0.0f, 1.0f},
+              .finalState = ResourceState::TransferSource},
+             {.resource = compiled.value().resourceAt(1),
+              .depthTexture = depthTex.value().get(),
+              .depthClear = 1.0f},
+             {.resource = compiled.value().resourceAt(2),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = scratchBuf.value().get()},
+             {.resource = compiled.value().resourceAt(3),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = metaBuf.value().get()}},
+            *cmd.value());
+    REQUIRE((gpu.submit(std::move(cmd.value()), *tgt.value()).isOk() && gpu.waitIdle().isOk()));
+  };
+
+  auto runPrefixPass = [&](const SurfelParamsGpu& sp) {
+    std::memcpy(paramsBuf.value()->mappedData(), &sp, sizeof(sp));
+    auto cmd = gpu.createCommandList();
+    REQUIRE(cmd.isOk());
+    RenderGraphBuilder g;
+    const auto rMeta = g.declareResource("meta");
+    const auto rScr = g.declareResource("scr");
+    const auto rIdx = g.declareResource("idx");
+    const auto p = g.declarePass("tile_prefix");
+    g.writes(p, rMeta, ResourceState::ComputeShaderWrite);
+    g.writes(p, rScr, ResourceState::ComputeShaderWrite);
+    g.writes(p, rIdx, ResourceState::ComputeShaderWrite);
+    g.setExecute(p, [&](CommandList& c) {
+      auto dispatchStage = [&](std::uint32_t stage) {
+        c.bindComputePipeline(*prefixPipe.value());
+        c.bindComputeStorageBuffer(0, *paramsBuf.value());
+        c.bindComputeStorageBuffer(1, *metaBuf.value());
+        c.bindComputeStorageBuffer(2, *scratchBuf.value());
+        c.bindComputeStorageBuffer(3, *indexBuf.value());
+        const SurfelPrefixPush push{.stage = stage};
+        c.pushComputeConstant(&push, sizeof(push));
+        c.dispatch(1U, 1U, 1U);
+      };
+      dispatchStage(0U);
+      c.transitionResource(*metaBuf.value(), ResourceState::ComputeShaderWrite, ResourceState::ComputeShaderWrite);
+      c.transitionResource(*scratchBuf.value(), ResourceState::ComputeShaderWrite, ResourceState::ComputeShaderWrite);
+      dispatchStage(1U);
+      c.transitionResource(*scratchBuf.value(), ResourceState::ComputeShaderWrite, ResourceState::ComputeShaderWrite);
+      c.transitionResource(*indexBuf.value(), ResourceState::ComputeShaderWrite, ResourceState::ComputeShaderWrite);
+      dispatchStage(2U);
+    });
+    const auto compiled = g.compile();
+    REQUIRE(compiled.isOk());
+    execute(compiled.value(),
+            {{.resource = compiled.value().resourceAt(0),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = metaBuf.value().get()},
+             {.resource = compiled.value().resourceAt(1),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = scratchBuf.value().get()},
+             {.resource = compiled.value().resourceAt(2),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = indexBuf.value().get()}},
+            *cmd.value());
+    REQUIRE((gpu.submitCompute(std::move(cmd.value())).isOk() && gpu.waitIdle().isOk()));
+  };
+
+  auto* metaHost = static_cast<std::uint32_t*>(metaBuf.value()->mappedData());
+  auto* scratchHost = static_cast<std::uint32_t*>(scratchBuf.value()->mappedData());
+
+  // Case 1: Single-tile 1x1 surfel_tile_depth stride-clears all 1024 bitmap words, clears meta[4..12], preserves meta[13].
+  std::memset(metaHost, 0, std::size_t{kMetaUints} * sizeof(std::uint32_t));
+  std::memset(scratchHost, 0, 4096U * sizeof(std::uint32_t));
+  metaHost[3] = 5U;    // kMetaLastSceneGen
+  metaHost[13] = 777U; // kMetaRotateCursor
+  for (std::uint32_t i = 4U; i <= 12U; ++i) metaHost[i] = 99U;
+  for (std::uint32_t i = 0U; i < kBitmapUints; ++i) metaHost[kBitmapBase + i] = 0xFFFFFFFFU;
+  runDepthPass(makeParams(kSurfelMaxCount, 2048U, 512U, 5U << 8U));
+  for (std::uint32_t i = 4U; i <= 12U; ++i) CHECK(metaHost[i] == 0U);
+  CHECK(metaHost[13] == 777U);
+  for (std::uint32_t i = 0U; i < kBitmapUints; ++i) REQUIRE(metaHost[kBitmapBase + i] == 0U);
+
+  // Scene-generation change or resetPool resets meta[13] to 0.
+  runDepthPass(makeParams(kSurfelMaxCount, 2048U, 512U, 6U << 8U));
+  CHECK(metaHost[13] == 0U);
+  metaHost[13] = 555U;
+  runDepthPass(makeParams(kSurfelMaxCount, 2048U, 512U, (5U << 8U) | 1U));
+  CHECK(metaHost[13] == 0U);
+
+  // Case 2: Warmup B=0 (priorityBudget == maxUpdates == 8192) leaves [7168..8192) sentinels and meta[13] untouched.
+  metaHost[3] = 5U;
+  metaHost[13] = 4321U;
+  for (std::uint32_t i = 0U; i < kBitmapUints; ++i) metaHost[kBitmapBase + i] = 0xA5000000U | i;
+  const auto warmupSp = makeParams(kSurfelMaxCount, kSurfelMaxUpdates, kSurfelMaxUpdates, 5U << 8U);
+  runDepthPass(warmupSp);
+  runPrefixPass(warmupSp);
+  CHECK(metaHost[10] == 0U);
+  CHECK(metaHost[13] == 4321U);
+  for (std::uint32_t i = 0U; i < kBitmapUints; ++i) REQUIRE(metaHost[kBitmapBase + i] == (0xA5000000U | i));
+
+  // Case 3: 64+64+1 sparse/tail counterexample at B=129, cursor=65 -> exact 129 unique IDs in cyclic order.
+  std::memset(metaHost, 0, std::size_t{kMetaUints} * sizeof(std::uint32_t));
+  metaHost[3] = 5U;
+  metaHost[13] = 65U;
+  for (std::uint32_t id = 0U; id < 129U; ++id) metaHost[kBitmapBase + (id >> 5U)] |= (1U << (id & 31U));
+  runPrefixPass(makeParams(129U, 512U + 129U, 512U, 5U << 8U));
+  REQUIRE(metaHost[10] == 129U);
+  CHECK(metaHost[13] == 65U);
+  for (std::uint32_t k = 0U; k < 129U; ++k) {
+    REQUIRE(metaHost[kQueueBase + 512U + k] == ((65U + k) % 129U));
+  }
+
+  // Case 4: Full-budget tail aliasing (maxUpdates=8192, priorityBudget=6144, B=2048 -> overwrites [7168..8191]).
+  std::memset(metaHost, 0, std::size_t{kMetaUints} * sizeof(std::uint32_t));
+  metaHost[3] = 5U;
+  metaHost[13] = 15000U;
+  std::vector<std::uint32_t> eligible;
+  eligible.reserve(4096U);
+  for (std::uint32_t id = 3U; id < kSurfelMaxCount; id += 8U) {
+    eligible.push_back(id);
+    metaHost[kBitmapBase + (id >> 5U)] |= (1U << (id & 31U));
+  }
+  runPrefixPass(makeParams(kSurfelMaxCount, kSurfelMaxUpdates, 6144U, 5U << 8U));
+  REQUIRE(metaHost[10] == 2048U);
+  const auto itStart = std::lower_bound(eligible.begin(), eligible.end(), 15000U);
+  const std::size_t startIdx = static_cast<std::size_t>(itStart - eligible.begin());
+  for (std::uint32_t k = 0U; k < 2048U; ++k) {
+    const std::uint32_t expectedId = eligible[(startIdx + k) % eligible.size()];
+    REQUIRE(metaHost[kQueueBase + 6144U + k] == expectedId);
+  }
+  const std::uint32_t lastExpected = eligible[(startIdx + 2047U) % eligible.size()];
+  CHECK(metaHost[13] == ((lastExpected + 1U) % kSurfelMaxCount));
+
+  REQUIRE(gpu.waitIdle().isOk());
+}
+
+TEST_CASE("Spec 0391 B21-B26 & B32: GPU production roma_trace.slang exact BOM-DDA vs FP64 oracle & surfelStableKey parity",
+          "[vulkan_backend][diffuse_gi][surfel][gpu]") {
+  auto devRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis BOM-DDA B21-B26 Differential test", .enableValidationLayers = true});
+  REQUIRE(devRes.isOk());
+  Device& gpu = *devRes.value();
+
+  const auto testSpv =
+      readSpirvFile(std::filesystem::path(ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR) / "roma_trace_test.comp.spv");
+  const std::array<ComputeBindingDesc, 3> bindings{{
+      {.binding = 0, .type = ComputeDescriptorType::StorageBuffer},
+      {.binding = 1, .type = ComputeDescriptorType::StorageBuffer},
+      {.binding = 2, .type = ComputeDescriptorType::StorageBuffer},
+  }};
+  auto pipe = gpu.createComputePipeline(
+      {.computeShader = {testSpv.data(), testSpv.size()}, .bindings = bindings, .pushConstantSizeBytes = 16});
+  REQUIRE(pipe.isOk());
+
+  struct GpuRay {
+    float origin[3];
+    float tMaxLimit;
+    float dir[3];
+    float voxelH;
+    float center[3];
+    std::uint32_t mode;
+    float halfExtents[3];
+    std::uint32_t meta;
+  };
+  struct GpuOut {
+    std::uint32_t status;
+    float tWorld;
+    std::uint32_t originOccupied;
+    float shadowVis;
+    std::int32_t cell[3];
+    std::uint32_t pad;
+  };
+  static_assert(sizeof(GpuRay) == 64);
+  static_assert(sizeof(GpuOut) == 32);
+
+  auto runBatch = [&](std::uint32_t n, std::uint32_t wpc, const std::vector<std::uint32_t>& bomWords,
+                      const std::vector<GpuRay>& rays) {
+    auto bomBuf = gpu.createBuffer({.purpose = BufferPurpose::StorageReadWrite,
+                                    .sizeBytes = std::max<std::size_t>(bomWords.size() * 4U, 4U),
+                                    .memoryUsage = BufferMemoryUsage::HostVisible});
+    auto rayBuf = gpu.createBuffer({.purpose = BufferPurpose::StorageReadWrite,
+                                    .sizeBytes = rays.size() * sizeof(GpuRay),
+                                    .memoryUsage = BufferMemoryUsage::HostVisible});
+    auto outBuf = gpu.createBuffer({.purpose = BufferPurpose::StorageReadWrite,
+                                    .sizeBytes = rays.size() * sizeof(GpuOut),
+                                    .memoryUsage = BufferMemoryUsage::HostVisible});
+    auto cmd = gpu.createCommandList();
+    REQUIRE((bomBuf.isOk() && rayBuf.isOk() && outBuf.isOk() && cmd.isOk()));
+    if (!bomWords.empty()) std::memcpy(bomBuf.value()->mappedData(), bomWords.data(), bomWords.size() * 4U);
+    std::memcpy(rayBuf.value()->mappedData(), rays.data(), rays.size() * sizeof(GpuRay));
+
+    RenderGraphBuilder g;
+    const auto rOut = g.declareResource("trace_out");
+    const auto p = g.declarePass("roma_trace_test");
+    g.writes(p, rOut, ResourceState::ComputeShaderWrite);
+    g.setExecute(p, [&](CommandList& c) {
+      const std::array<std::uint32_t, 4> push{static_cast<std::uint32_t>(rays.size()), n, wpc, 0U};
+      c.bindComputePipeline(*pipe.value());
+      c.bindComputeStorageBuffer(0, *bomBuf.value());
+      c.bindComputeStorageBuffer(1, *rayBuf.value());
+      c.bindComputeStorageBuffer(2, *outBuf.value());
+      c.pushComputeConstant(push.data(), sizeof(push));
+      c.dispatch((static_cast<std::uint32_t>(rays.size()) + 63U) / 64U, 1U, 1U);
+    });
+    const auto compiled = g.compile();
+    REQUIRE(compiled.isOk());
+    execute(compiled.value(),
+            {{.resource = compiled.value().resourceAt(0),
+              .incomingState = ResourceState::Undefined,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = outBuf.value().get()}},
+            *cmd.value());
+    REQUIRE((gpu.submitCompute(std::move(cmd.value())).isOk() && gpu.waitIdle().isOk()));
+
+    std::vector<GpuOut> results(rays.size());
+    std::memcpy(results.data(), outBuf.value()->mappedData(), results.size() * sizeof(GpuOut));
+    return results;
+  };
+
+  // Independent FP64 ray-AABB oracle (zero shared DDA code).
+  struct Fp64OracleResult {
+    std::uint32_t status = 0U;  // 0=Escape, 1=Hit, 2=Outside
+    double tWorld = 1e30;
+    std::array<int, 3> cell{0, 0, 0};
+    bool originOccupied = false;
+    bool grazingAmbiguous = false;
+  };
+  auto runFp64Oracle = [](std::uint32_t n, std::array<float, 3> centerF, std::array<float, 3> halfF,
+                          const std::vector<std::array<int, 3>>& occupiedCells, std::array<float, 3> origF,
+                          std::array<float, 3> dirF, float tMaxLimitF) -> Fp64OracleResult {
+    Fp64OracleResult out{};
+    if (n == 0U || halfF[0] <= 0.0f || halfF[1] <= 0.0f || halfF[2] <= 0.0f) {
+      out.status = 2U;
+      return out;
+    }
+    const double dLen2 = double(dirF[0]) * dirF[0] + double(dirF[1]) * dirF[1] + double(dirF[2]) * dirF[2];
+    if (!std::isfinite(dLen2) || dLen2 <= 1e-24) {
+      out.status = 2U;
+      return out;
+    }
+    const double invLen = 1.0 / std::sqrt(dLen2);
+    const std::array<double, 3> o{origF[0], origF[1], origF[2]};
+    const std::array<double, 3> d{dirF[0] * invLen, dirF[1] * invLen, dirF[2] * invLen};
+    std::array<double, 3> bMin{}, bMax{}, h{};
+    double tEnter = 0.0;
+    double tExit = 1e30;
+    for (int a = 0; a < 3; ++a) {
+      bMin[a] = double(centerF[a]) - double(halfF[a]);
+      bMax[a] = double(centerF[a]) + double(halfF[a]);
+      h[a] = (2.0 * double(halfF[a])) / double(n);
+      if (std::abs(d[a]) <= 1e-12) {
+        if (o[a] <= bMin[a] || o[a] >= bMax[a]) {
+          out.status = 2U;
+          return out;
+        }
+      } else {
+        const double t0 = (bMin[a] - o[a]) / d[a];
+        const double t1 = (bMax[a] - o[a]) / d[a];
+        tEnter = std::max(tEnter, std::min(t0, t1));
+        tExit = std::min(tExit, std::max(t0, t1));
+      }
+    }
+    if (tExit <= tEnter) {
+      out.status = 2U;
+      return out;
+    }
+    const double tStop = std::min(tExit, double(tMaxLimitF));
+    if (tStop <= tEnter) return out;
+
+    double bestT = 1e30;
+    bool found = false;
+    std::array<int, 3> bestCell{0, 0, 0};
+    bool bestOrigOcc = false;
+    double minPositiveDtBeforeHit = 1e30;
+    for (const auto& v : occupiedCells) {
+      double vt0 = tEnter;
+      double vt1 = tStop;
+      bool miss = false;
+      for (int a = 0; a < 3; ++a) {
+        const double cMin = bMin[a] + double(v[a]) * h[a];
+        const double cMax = cMin + h[a];
+        if (std::abs(d[a]) <= 1e-12) {
+          if (o[a] < cMin || o[a] >= cMax) {
+            miss = true;
+            break;
+          }
+        } else {
+          const double t0 = (cMin - o[a]) / d[a];
+          const double t1 = (cMax - o[a]) / d[a];
+          vt0 = std::max(vt0, std::min(t0, t1));
+          vt1 = std::min(vt1, std::max(t0, t1));
+        }
+      }
+      if (miss || vt1 <= vt0) continue;
+      const double dt = vt1 - vt0;
+      if (dt < 5e-5 && vt0 <= bestT + 5e-5) minPositiveDtBeforeHit = std::min(minPositiveDtBeforeHit, dt);
+      if (vt0 < bestT) {
+        bestT = vt0;
+        bestCell = v;
+        found = true;
+        bool strictInside = (tEnter == 0.0);
+        for (int a = 0; a < 3; ++a) {
+          const double cMin = bMin[a] + double(v[a]) * h[a];
+          const double cMax = cMin + h[a];
+          const double eps = 1.2e-7 * std::max(1.0, std::abs(o[a]));
+          if (!(o[a] > cMin + eps && o[a] < cMax - eps)) strictInside = false;
+        }
+        bestOrigOcc = strictInside;
+      }
+    }
+    out.grazingAmbiguous = (minPositiveDtBeforeHit < 5e-5);
+    if (found) {
+      out.status = 1U;
+      out.tWorld = std::max(0.0, bestT);
+      out.cell = bestCell;
+      out.originOccupied = bestOrigOcc;
+    }
+    return out;
+  };
+
+  auto setBomBit = [](std::vector<std::uint32_t>& words, std::uint32_t n, std::uint32_t wpc, int x, int y, int z) {
+    const std::size_t base = (std::size_t(x) + std::size_t(n) * std::size_t(y)) * std::size_t(wpc);
+    words[base + (std::size_t(z) >> 5U)] |= (1U << (std::uint32_t(z) & 31U));
+  };
+
+  // Fixed counterexamples B21-B26 on 96^3 grid with bMin=(-4.8,-4.8,-4.8), h=0.1m.
+  {
+    constexpr std::uint32_t kN = 96U;
+    constexpr std::uint32_t kWpc = 3U;
+    const std::array<float, 3> center{0.0f, 0.0f, 0.0f};
+    const std::array<float, 3> half{4.8f, 4.8f, 4.8f};
+    std::vector<std::uint32_t> bom(kN * kN * kWpc, 0U);
+    auto addCell = [&](int x, int y, int z) { setBomBit(bom, kN, kWpc, x, y, z); };
+    // B21 target on dedicated row y=44 (disjoint from B24 wall at (5,48,48)): (60, 44, 48)
+    addCell(60, 44, 48);
+    // B22 external entry voxel: (0, 10, 10)
+    addCell(0, 10, 10);
+    // B23 2D/3D diagonal corner blockers adjacent to diagonal path from (20,20,20) to (25,25,25):
+    addCell(21, 20, 20);
+    addCell(20, 21, 20);
+    addCell(20, 20, 21);
+    addCell(22, 21, 21);
+    addCell(21, 22, 21);
+    addCell(21, 21, 22);
+    // B24 wall cell at (5, 48, 48) -> face x = -4.3
+    addCell(5, 48, 48);
+    // B25 exact 64-step seam cell at (65, 60, 48) from (1, 60, 48)
+    addCell(65, 60, 48);
+    // B26 3D diagonal occluder past 1.5n (144) steps: (70, 70, 70) from (1, 1, 1) (~207 steps)
+    addCell(70, 70, 70);
+
+    auto mkRay = [&](std::array<float, 3> o, std::array<float, 3> d, std::uint32_t maxSteps, float tMax = 1e30f,
+                     std::uint32_t mode = 0U, float voxH = 0.1f) {
+      return GpuRay{.origin = {o[0], o[1], o[2]},
+                    .tMaxLimit = tMax,
+                    .dir = {d[0], d[1], d[2]},
+                    .voxelH = voxH,
+                    .center = {center[0], center[1], center[2]},
+                    .mode = mode,
+                    .halfExtents = {half[0], half[1], half[2]},
+                    .meta = maxSteps};
+    };
+
+    const float invS2 = 1.0f / std::sqrt(2.0f);
+    const float invS3 = 1.0f / std::sqrt(3.0f);
+    std::vector<GpuRay> rays{
+        // [0] B21: tiny negative dir.y = -9e-8 (old +1e20 sign bug missed/corrupted slab).
+        mkRay({-4.65f, -0.35f, 0.05f}, {1.0f, -9e-8f, 0.0f}, 288U),
+        // [1] B21b: strictly parallel dir=(1,0,0) outside slab y=-5.0 -> kTraceOutside.
+        mkRay({-5.5f, -5.0f, 0.05f}, {1.0f, 0.0f, 0.0f}, 288U),
+        // [2] B22a: external entry into (0,10,10) with tMaxLimit = tEnter + 1e-5 (10 um penetration, old +1e-4 missed).
+        mkRay({-5.3f, -3.75f, -3.75f}, {1.0f, 0.0f, 0.0f}, 288U, 0.5f + 1e-5f),
+        // [3] B22b: external entry into (0,10,10) stopping strictly at entry face tMaxLimit = tEnter = 0.5 -> Escape.
+        mkRay({-5.3f, -3.75f, -3.75f}, {1.0f, 0.0f, 0.0f}, 288U, 0.5f),
+        // [4] B23a: 2D exact diagonal corner graze from center of (20,20,20) past occupied (21,20,20) & (20,21,20).
+        mkRay({-2.75f, -2.75f, -2.75f}, {invS2, invS2, 0.0f}, 16U),
+        // [5] B23b: 3D exact diagonal corner graze from center of (20,20,20) past all 6 corner-adjacent blockers.
+        mkRay({-2.75f, -2.75f, -2.75f}, {invS3, invS3, invS3}, 16U),
+        // [6] B24a: origin on face x=-4.3 leaving occupied (5,48,48) toward empty (4,48,48) -> Escape (never hits behind).
+        mkRay({-4.3f, 0.05f, 0.05f}, {-1.0f, 0.0f, 0.0f}, 64U),
+        // [7] B24b: origin on face x=-4.3 entering occupied (5,48,48) -> Hit, tWorld=0, originOccupied=false.
+        mkRay({-4.3f, 0.05f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U),
+        // [8] B24c: 1 um inside empty cell 4 before occupied wall 5 -> Hit (5,48,48), tWorld~1e-6, originOccupied=false.
+        mkRay({-4.300001f, 0.05f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U),
+        // [9] B24d: 99 um inside empty cell 4 before occupied wall 5 -> Hit (5,48,48), tWorld~9.9e-5, originOccupied=false.
+        mkRay({-4.300099f, 0.05f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U),
+        // [10] B24e: 1 um inside occupied wall 5 -> Hit (5,48,48), tWorld=0, originOccupied=true.
+        mkRay({-4.299999f, 0.05f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U),
+        // [11] B24f: invalid zero direction -> kTraceOutside.
+        mkRay({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 64U),
+        // [12] B25a: exact 64-step seam cell (65,60,48) hit with tMaxLimit=1e30 -> Hit (65,60,48), originOccupied=false.
+        mkRay({-4.65f, 1.25f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U, 1e30f),
+        // [13] B25b: exact 64-step seam cell (65,60,48) clipped by tMaxLimit=6.35 (exact entry face) -> Escape!
+        mkRay({-4.65f, 1.25f, 0.05f}, {1.0f, 0.0f, 0.0f}, 64U, 6.35f),
+        // [14] B26a: 3n=288 diagonal hit on (70,70,70) vs short tMaxLimit=1.0 Escape.
+        mkRay({-4.65f, -4.65f, -4.65f}, {invS3, invS3, invS3}, kN * 3U, 1e30f),
+        // [15] B26b: same ray with tMaxLimit=1.0 -> Escape.
+        mkRay({-4.65f, -4.65f, -4.65f}, {invS3, invS3, invS3}, kN * 3U, 1.0f),
+        // [16] B26c: traceAreaLightBomShadow (mode=1) occluded by (70,70,70) at 3n=288.
+        mkRay({-4.65f, -4.65f, -4.65f}, {3.0f, 3.0f, 3.0f}, kN * 3U, 1e30f, 1U, 0.1f),
+        // [17] B26d: traceAreaLightBomShadow (mode=1) unoccluded target in front of (70,70,70).
+        mkRay({-4.65f, -4.65f, -4.65f}, {1.5f, 1.5f, 1.5f}, kN * 3U, 1e30f, 1U, 0.1f),
+    };
+    const auto out = runBatch(kN, kWpc, bom, rays);
+    // B21
+    CHECK(out[0].status == 1U);
+    CHECK((out[0].cell[0] == 60 && out[0].cell[1] == 44 && out[0].cell[2] == 48));
+    CHECK(out[0].originOccupied == 0U);
+    CHECK(out[1].status == 2U);
+    // B22
+    CHECK(out[2].status == 1U);
+    CHECK((out[2].cell[0] == 0 && out[2].cell[1] == 10 && out[2].cell[2] == 10));
+    CHECK(std::abs(out[2].tWorld - 0.5f) < 1e-5f);
+    CHECK(out[2].originOccupied == 0U);
+    CHECK(out[3].status == 0U);
+    // B23
+    CHECK(out[4].status == 4U);  // 16 steps exhausted without false-hitting (21,20,20) or (20,21,20)
+    CHECK(out[5].status == 4U);  // 16 steps exhausted without false-hitting any 3D corner blocker
+    // B24
+    CHECK(out[6].status == 0U);
+    CHECK((out[7].status == 1U && out[7].tWorld == 0.0f && out[7].originOccupied == 0U && out[7].cell[0] == 5));
+    CHECK((out[8].status == 1U && out[8].originOccupied == 0U && out[8].cell[0] == 5 && out[8].tWorld < 5e-6f));
+    CHECK((out[9].status == 1U && out[9].originOccupied == 0U && out[9].cell[0] == 5 &&
+           std::abs(out[9].tWorld - 9.9e-5f) < 3e-6f));
+    CHECK((out[10].status == 1U && out[10].originOccupied == 1U && out[10].tWorld == 0.0f && out[10].cell[0] == 5));
+    CHECK(out[11].status == 2U);
+    // B25
+    CHECK((out[12].status == 1U && out[12].cell[0] == 65 && out[12].cell[1] == 60 && out[12].originOccupied == 0U));
+    CHECK(out[13].status == 0U);
+    // B26
+    CHECK((out[14].status == 1U && out[14].cell[0] == 70 && out[14].cell[1] == 70 && out[14].cell[2] == 70));
+    CHECK(out[15].status == 0U);
+    CHECK(out[16].shadowVis == 0.0f);
+    CHECK(out[17].shadowVis == 1.0f);
+  }
+
+  // Seeded random differential sweeps across 64/96/128 (cubic + anisotropic) and all 8 octants vs FP64 oracle.
+  {
+    std::uint64_t rng = 0x5EED23B2001ULL;
+    auto nextU32 = [&]() -> std::uint32_t {
+      rng ^= rng >> 12U;
+      rng ^= rng << 25U;
+      rng ^= rng >> 27U;
+      return static_cast<std::uint32_t>((rng * 0x2545F4914F6CDD1DULL) >> 32U);
+    };
+    auto nextF = [&](float lo, float hi) -> float {
+      return lo + (hi - lo) * (static_cast<float>(nextU32() & 0xFFFFFFU) / 16777216.0f);
+    };
+
+    const std::array<std::pair<std::uint32_t, std::array<float, 3>>, 3> configs{{
+        {64U, {3.2f, 3.2f, 3.2f}},
+        {96U, {4.8f, 3.6f, 2.4f}},   // Anisotropic grid
+        {128U, {6.4f, 6.4f, 6.4f}},
+    }};
+    std::uint32_t totalChecked = 0U;
+    for (const auto& [n, half] : configs) {
+      const std::uint32_t wpc = (n + 31U) / 32U;
+      std::vector<std::uint32_t> bom(n * n * wpc, 0U);
+      std::vector<std::array<int, 3>> occCells;
+      occCells.reserve(256U);
+      for (int k = 0; k < 240; ++k) {
+        const int vx = static_cast<int>(nextU32() % n);
+        const int vy = static_cast<int>(nextU32() % n);
+        const int vz = static_cast<int>(nextU32() % n);
+        const std::size_t base = (std::size_t(vx) + std::size_t(n) * std::size_t(vy)) * std::size_t(wpc);
+        if (((bom[base + (std::size_t(vz) >> 5U)] >> (std::uint32_t(vz) & 31U)) & 1U) == 0U) {
+          setBomBit(bom, n, wpc, vx, vy, vz);
+          occCells.push_back({vx, vy, vz});
+        }
+      }
+      constexpr std::uint32_t kRaysPerGrid = 512U;
+      std::vector<GpuRay> rays;
+      rays.reserve(kRaysPerGrid);
+      for (std::uint32_t r = 0U; r < kRaysPerGrid; ++r) {
+        const std::uint32_t oct = r & 7U;
+        const bool external = ((r & 15U) < 4U);
+        const float sx = (oct & 1U) ? 1.0f : -1.0f;
+        const float sy = (oct & 2U) ? 1.0f : -1.0f;
+        const float sz = (oct & 4U) ? 1.0f : -1.0f;
+        const float scale = external ? 1.35f : 0.92f;
+        std::array<float, 3> o{nextF(-half[0] * scale, half[0] * scale), nextF(-half[1] * scale, half[1] * scale),
+                               nextF(-half[2] * scale, half[2] * scale)};
+        std::array<float, 3> d{sx * nextF(0.05f, 1.0f), sy * nextF(0.05f, 1.0f), sz * nextF(0.05f, 1.0f)};
+        const float tMaxLim = ((r % 5U) == 0U) ? nextF(0.25f, 6.0f) : 1e30f;
+        rays.push_back(GpuRay{.origin = {o[0], o[1], o[2]},
+                              .tMaxLimit = tMaxLim,
+                              .dir = {d[0], d[1], d[2]},
+                              .voxelH = 0.0f,
+                              .center = {0.0f, 0.0f, 0.0f},
+                              .mode = 0U,
+                              .halfExtents = {half[0], half[1], half[2]},
+                              .meta = n * 3U});
+      }
+      const auto gpuRes = runBatch(n, wpc, bom, rays);
+      for (std::uint32_t r = 0U; r < kRaysPerGrid; ++r) {
+        const auto& ray = rays[r];
+        const auto oracle = runFp64Oracle(n, {0.0f, 0.0f, 0.0f}, half, occCells,
+                                          {ray.origin[0], ray.origin[1], ray.origin[2]},
+                                          {ray.dir[0], ray.dir[1], ray.dir[2]}, ray.tMaxLimit);
+        if (oracle.grazingAmbiguous) continue;
+        ++totalChecked;
+        REQUIRE(gpuRes[r].status == oracle.status);
+        if (oracle.status == 1U) {
+          REQUIRE((gpuRes[r].cell[0] == oracle.cell[0] && gpuRes[r].cell[1] == oracle.cell[1] &&
+                   gpuRes[r].cell[2] == oracle.cell[2]));
+          REQUIRE((gpuRes[r].originOccupied != 0U) == oracle.originOccupied);
+          REQUIRE(std::abs(double(gpuRes[r].tWorld) - oracle.tWorld) <= 3e-4 * std::max(1.0, oracle.tWorld));
+        }
+      }
+    }
+    REQUIRE(totalChecked >= 1450U);
+  }
+
+  // B32 GPU-vs-CPU exact parity for production surfelStableKey (mode == 2).
+  {
+    auto mix32 = [](std::uint32_t h, std::uint32_t v) noexcept -> std::uint32_t {
+      h ^= v + 0x9E3779B9U + (h << 6U) + (h >> 2U);
+      h ^= h >> 16U;
+      h *= 0x7FEB352DU;
+      h ^= h >> 15U;
+      h *= 0x846CA68BU;
+      return h ^ (h >> 16U);
+    };
+    auto stableKeyCpu = [&](std::array<float, 3> pos, std::uint32_t packedN) noexcept -> std::uint32_t {
+      const auto qx = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(pos[0] * 100.0f)));
+      const auto qy = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(pos[1] * 100.0f)));
+      const auto qz = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(pos[2] * 100.0f)));
+      std::uint32_t h = mix32(0xA511E9B3U, qx);
+      h = mix32(h, qy);
+      h = mix32(h, qz);
+      return mix32(h, packedN);
+    };
+    std::vector<GpuRay> keyRays;
+    const std::array<std::array<float, 3>, 8> specialPos{{
+        {1.0f, 0.0f, 1.0f}, {-1.0f, 0.0f, -1.0f}, {0.01f, 0.0f, 0.01f}, {-0.01f, 0.0f, -0.01f},
+        {1.23f, -4.56f, 7.89f}, {7.89f, -4.56f, 1.23f}, {0.0f, 0.0f, 0.0f}, {-12.34f, 5.67f, -8.90f},
+    }};
+    for (const auto& p : specialPos) {
+      keyRays.push_back(GpuRay{.origin = {p[0], p[1], p[2]}, .mode = 2U, .meta = 0x80008000U});
+      keyRays.push_back(GpuRay{.origin = {p[0], p[1], p[2]}, .mode = 2U, .meta = 0x12345678U});
+    }
+    const std::vector<std::uint32_t> dummyBom(1U, 0U);
+    const auto keyOut = runBatch(1U, 1U, dummyBom, keyRays);
+    for (std::size_t i = 0U; i < keyRays.size(); ++i) {
+      const std::uint32_t cpuHash =
+          stableKeyCpu({keyRays[i].origin[0], keyRays[i].origin[1], keyRays[i].origin[2]}, keyRays[i].meta);
+      REQUIRE(keyOut[i].status == cpuHash);
+    }
+    CHECK(keyOut[0].status != keyOut[2].status);  // (1,0,1) vs (-1,0,-1)
+    CHECK(keyOut[4].status != keyOut[6].status);  // (0.01,0,0.01) vs (-0.01,0,-0.01)
+  }
+
+  REQUIRE(gpu.waitIdle().isOk());
+}
+
+TEST_CASE("Spec 0391 B51-B52: Frozen diagnostics zero-byte GI buffer diff, Hybrid refusal, and zero-support vs valid-black",
+          "[vulkan_backend][diffuse_gi][surfel][gpu]") {
+  // Uninitialized ProbeWorldGiResources must refuse readOnlyDebugFreeze cleanly without mutating state.
+  {
+    ProbeWorldGiResources uninit{};
+    CHECK_FALSE(uninit.canEnterReadOnlyDebugFreeze());
+    {
+      ProbeWorldGiResources::ScopedReadOnlyDebugFreeze guard(uninit);
+      CHECK_FALSE(guard.active());
+      CHECK_FALSE(uninit.readOnlyDebugFreeze);
+    }
+    CHECK_FALSE(uninit.readOnlyDebugFreeze);
+  }
+
+  auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestRes.isOk());
+  const RenderPipelineShaderSet shaders = buildShaderSet(manifestRes.value());
+
+  auto devRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis GI Freeze & ZeroSupport B51-B52 test", .enableValidationLayers = true});
+  REQUIRE(devRes.isOk());
+  Device& gpu = *devRes.value();
+
+  auto pipeRes = SceneRenderPipeline::create(gpu, shaders, false);
+  REQUIRE(pipeRes.isOk());
+  SceneRenderPipeline pipeline = std::move(pipeRes.value());
+  auto outPipe = pipeline.createOutputTransformPipeline(Format::Rgba8Unorm);
+  REQUIRE(outPipe != nullptr);
+  Pipeline* outPipePtr = outPipe.get();
+  pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
+
+  const auto readbackSpv =
+      readSpirvFile(std::filesystem::path(ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR) / "hdr_linear_readback.comp.spv");
+  const std::array<ComputeBindingDesc, 2> rbBindings{{
+      {.binding = 0, .type = ComputeDescriptorType::SampledTexture},
+      {.binding = 1, .type = ComputeDescriptorType::StorageBuffer},
+  }};
+  auto rbPipe = gpu.createComputePipeline(
+      {.computeShader = {readbackSpv.data(), readbackSpv.size()}, .bindings = rbBindings, .pushConstantSizeBytes = 8});
+  REQUIRE(rbPipe.isOk());
+
+  constexpr Extent2D kExt{96, 72};
+  const double aspect = double(kExt.width) / double(kExt.height);
+  const auto cfg = WorldProbeGridConfig::bistroLocal96();
+  auto whiteTex = uploadSolid2d(gpu, {255, 255, 255, 255});
+  auto blackTex = uploadSolid2d(gpu, {0, 0, 0, 255});
+  auto matSampler = gpu.createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
+  REQUIRE(matSampler.isOk());
+
+  auto makeMat = [&](std::array<float, 3> albedo) {
+    auto p = gpu.createPipeline({
+        .vertexShader = {shaders.pbrDirectLit.vertexSpirv.data(), shaders.pbrDirectLit.vertexSpirv.size()},
+        .fragmentShader = {shaders.pbrDirectLit.fragmentSpirv.data(), shaders.pbrDirectLit.fragmentSpirv.size()},
+        .vertexInputLayout = pbrLayout60(),
+        .colorFormat = HdrFormat::Rgba16Float,
+        .depthFormat = DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = 128,
+        .sampledTextureBindingCount = 3,
+    });
+    REQUIRE(p.isOk());
+    return Material(std::move(p.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
+                    matSampler.value().get(), {albedo[0], albedo[1], albedo[2], 1.0f}, 0.0f, 1.0f,
+                    MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f,
+                    {0.0f, 0.0f, 0.0f}, MaterialAlphaMode::Opaque, 0.0f, blackTex.get());
+  };
+
+  Material whiteMat = makeMat({0.75f, 0.75f, 0.75f});
+  Material redMat = makeMat({0.90f, 0.04f, 0.04f});
+  Material greenMat = makeMat({0.04f, 0.90f, 0.04f});
+  Mesh floorMesh = buildQuadMesh(gpu, {-3, -2, 3}, {3, -2, 3}, {3, -2, -3}, {-3, -2, -3}, {0, 1, 0}, {1, 0, 0});
+  Mesh backMesh = buildQuadMesh(gpu, {-3, -2, -3}, {3, -2, -3}, {3, 2, -3}, {-3, 2, -3}, {0, 0, 1}, {1, 0, 0});
+  Mesh leftMesh = buildQuadMesh(gpu, {-3, -2, 3}, {-3, -2, -3}, {-3, 2, -3}, {-3, 2, 3}, {1, 0, 0}, {0, 0, -1});
+  Mesh rightMesh = buildQuadMesh(gpu, {3, -2, -3}, {3, -2, 3}, {3, 2, 3}, {3, 2, -3}, {-1, 0, 0}, {0, 0, 1});
+  const std::array<float, 16> idMat{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  std::vector<DrawItem> roomDraws = {
+      {.mesh = &floorMesh, .material = &whiteMat, .objectToWorld = idMat},
+      {.mesh = &backMesh, .material = &whiteMat, .objectToWorld = idMat},
+      {.mesh = &leftMesh, .material = &redMat, .objectToWorld = idMat},
+      {.mesh = &rightMesh, .material = &greenMat, .objectToWorld = idMat},
+  };
+
+  const std::array<RoomBox, 5> roomSlabs{{
+      {.bmin = {-3.1f, -2.15f, -3.1f}, .bmax = {3.1f, -1.95f, 3.1f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {-3.1f, -2.0f, -3.15f}, .bmax = {3.1f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+      {.bmin = {-3.15f, -2.0f, -3.1f}, .bmax = {-2.95f, 2.0f, 3.1f}, .normal = {1, 0, 0}, .albedo = {0.90f, 0.04f, 0.04f}},
+      {.bmin = {2.95f, -2.0f, -3.1f}, .bmax = {3.15f, 2.0f, 3.1f}, .normal = {-1, 0, 0}, .albedo = {0.04f, 0.90f, 0.04f}},
+      {.bmin = {-3.15f, -1.0f, -2.8f}, .bmax = {-2.90f, 1.0f, -1.2f}, .normal = {1, 0, 0},
+       .albedo = {0.90f, 0.04f, 0.04f}, .emissive = {3.5f, 0.05f, 0.05f}},
+  }};
+  const auto emissiveUpload = buildRoomSurfaceCache(cfg, roomSlabs, 1U, 1U);
+  const auto darkUpload = buildRoomSurfaceCache(cfg, std::span(roomSlabs).first(4), 1U, 2U);
+  const auto emissiveUploadRev3 = buildRoomSurfaceCache(cfg, roomSlabs, 1U, 3U);
+  const auto darkUploadRev4 = buildRoomSurfaceCache(cfg, std::span(roomSlabs).first(4), 1U, 4U);
+  // Fully solid BOM (every voxel occupied -> ray origin buried -> zero-support on every screen probe).
+  SceneSurfaceCacheUpload solidBomUpload = emissiveUpload;
+  solidBomUpload.uploadRevision = 2U;
+  std::fill(solidBomUpload.bomWords.begin(), solidBomUpload.bomWords.end(), 0xFFFFFFFFU);
+
+  auto camBuf = gpu.createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  auto offscreen = gpu.createOffscreenTarget({.extent = kExt, .format = Format::Rgba8Unorm});
+  REQUIRE((camBuf.isOk() && offscreen.isOk()));
+  const CornellCamera camFront{{0.0, 0.0, 3.6}, {0.0, -0.1, -2.0}, {0, 1, 0}, 1.04719755};
+  const LightSetup noLights{};
+
+  // B51 + B52a: ProbeSurfel zero-byte frozen diff + zero-support vs valid-black separation.
+  {
+    SceneRenderView view;
+    pipeline.ensureLiveAttachments(view, kExt, false, RenderPath::Deferred, true);
+    bool matAdded = true;
+    const auto viewM = camFront.viewMatrix();
+    const auto projM = camFront.projectionMatrix(aspect);
+    const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, camFront.eye),
+                                   {float(camFront.eye.x), float(camFront.eye.y), float(camFront.eye.z)}};
+    writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), camFront, aspect, noLights);
+
+    auto runStep = [&](const SceneSurfaceCacheUpload& up, WorldProbeDebugMode mode, bool readBack) {
+      ViewEffectsSettings fx{};
+      fx.diffuseGiMode = DiffuseGiMode::ProbeSurfel;
+      fx.blackSkyBackground = true;
+      auto prep = pipeline.prepareLiveView(view, LiveViewPrepareInput{
+                                                     .extent = kExt,
+                                                     .targetFormat = Format::Rgba8Unorm,
+                                                     .renderPathRequest = RenderPath::Deferred,
+                                                     .camera = camState,
+                                                     .effects = fx,
+                                                     .hasEnvironment = false,
+                                                     .hasDirectionalLight = false,
+                                                     .drawItems = roomDraws,
+                                                     .materialsAddedThisFrame = matAdded,
+                                                     .sceneGeneration = up.sceneGeneration,
+                                                     .cameraIdentity = 1U,
+                                                     .diffuseGiSurfaceCache = &up,
+                                                 });
+      matAdded = false;
+      REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi));
+      auto& pw = view.deferredLive.probeWorld;
+      pw.staggeredStride = 1U;
+      pw.multiBounceBeta = 0.0f;
+      if (!pw.readOnlyDebugFreeze) {
+        pw.writeParams(pw.makeSceneParams(false, 0.75f, -1.0f));
+        pw.writeSurfelParams(pw.makeSurfelParams(viewM, projM, camState.worldPosition, up.sceneGeneration, -1.0f, 1.0f));
+      }
+      prep.probeWorldDebugMode = mode;
+      {
+        auto target = offscreen.value()->acquireTarget();
+        auto cmd = gpu.createCommandList();
+        REQUIRE((target.isOk() && cmd.isOk()));
+        static_cast<void>(pipeline.recordLiveView(
+            view, prep, *cmd.value(), *target.value(),
+            LiveViewRecordBindings{
+                .cameraUniformBuffer = *camBuf.value(),
+                .outputTransformPipeline = *outPipePtr,
+                .drawItems = roomDraws,
+                .shadowCasterDrawItems = roomDraws,
+                .finalColorState = ResourceState::TransferSource,
+            }));
+        REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+      }
+      pipeline.commitLiveView(view, prep, true);
+      return readBack ? readbackLinearHdr(gpu, *rbPipe.value(), *view.hdrColorTarget, *view.deferredLive.sampler, kExt)
+                      : std::vector<std::array<float, 4>>{};
+    };
+
+    for (int f = 0; f < 16; ++f) static_cast<void>(runStep(emissiveUpload, WorldProbeDebugMode::GiOnly, false));
+    auto& pw = view.deferredLive.probeWorld;
+    REQUIRE(pw.canEnterReadOnlyDebugFreeze());
+
+    // B51a: Snapshot EVERY GI buffer byte-for-byte before frozen debug replays.
+    const std::uint32_t frameBefore = pw.frameIndex;
+    const std::uint32_t nextBefore = pw.next;
+    const auto p0Before = readbackBufferBytes(gpu, *pw.probeBuffers[0]);
+    const auto p1Before = readbackBufferBytes(gpu, *pw.probeBuffers[1]);
+    const auto litBefore = readbackBufferBytes(gpu, *pw.surfaceLitBuffer);
+    const auto romaBefore = readbackBufferBytes(gpu, *pw.romaBuffer);
+    const auto bomBefore = readbackBufferBytes(gpu, *pw.bomBuffer);
+    const auto metaBefore = readbackBufferBytes(gpu, *pw.surfelMetaBuffer);
+    const auto poolBefore = readbackBufferBytes(gpu, *pw.surfelPoolBuffer);
+    const auto idxBefore = readbackBufferBytes(gpu, *pw.surfelTileIndexBuffer);
+    const auto rawBefore = readbackBufferBytes(gpu, *pw.surfelRawIrrBuffer);
+    const auto scrBefore = readbackBufferBytes(gpu, *pw.surfelTileScratchBuffer);
+
+    std::vector<std::array<float, 4>> wwA, wsA, sgA, giA;
+    std::vector<std::array<float, 4>> wwB, wsB, sgB, giB;
+    {
+      ProbeWorldGiResources::ScopedReadOnlyDebugFreeze guard(pw);
+      REQUIRE(guard.active());
+      REQUIRE(pw.readOnlyDebugFreeze);
+      wwA = runStep(emissiveUpload, WorldProbeDebugMode::WorldWeight, true);
+      wsA = runStep(emissiveUpload, WorldProbeDebugMode::ScreenWeight, true);
+      sgA = runStep(emissiveUpload, WorldProbeDebugMode::ScreenOnlyGi, true);
+      giA = runStep(emissiveUpload, WorldProbeDebugMode::GiOnly, true);
+      // Reordered frozen pass sequence must yield bit-for-bit identical readbacks.
+      sgB = runStep(emissiveUpload, WorldProbeDebugMode::ScreenOnlyGi, true);
+      wwB = runStep(emissiveUpload, WorldProbeDebugMode::WorldWeight, true);
+      giB = runStep(emissiveUpload, WorldProbeDebugMode::GiOnly, true);
+      wsB = runStep(emissiveUpload, WorldProbeDebugMode::ScreenWeight, true);
+    }
+    CHECK_FALSE(pw.readOnlyDebugFreeze);  // RAII restored cleanly
+    CHECK(pw.frameIndex == frameBefore);
+    CHECK(pw.next == nextBefore);
+    CHECK(wwA == wwB);
+    CHECK(wsA == wsB);
+    CHECK(sgA == sgB);
+    CHECK(giA == giB);
+    CHECK(readbackBufferBytes(gpu, *pw.probeBuffers[0]) == p0Before);
+    CHECK(readbackBufferBytes(gpu, *pw.probeBuffers[1]) == p1Before);
+    CHECK(readbackBufferBytes(gpu, *pw.surfaceLitBuffer) == litBefore);
+    CHECK(readbackBufferBytes(gpu, *pw.romaBuffer) == romaBefore);
+    CHECK(readbackBufferBytes(gpu, *pw.bomBuffer) == bomBefore);
+    CHECK(readbackBufferBytes(gpu, *pw.surfelMetaBuffer) == metaBefore);
+    CHECK(readbackBufferBytes(gpu, *pw.surfelPoolBuffer) == poolBefore);
+    CHECK(readbackBufferBytes(gpu, *pw.surfelTileIndexBuffer) == idxBefore);
+    CHECK(readbackBufferBytes(gpu, *pw.surfelRawIrrBuffer) == rawBefore);
+    CHECK(readbackBufferBytes(gpu, *pw.surfelTileScratchBuffer) == scrBefore);
+
+    // B52a: Surfel zero-support/unsafeOrigin withdraws reliability to 0 while preserving raw RGB/age & recovering cleanly.
+    pw.surfelFreezeSpawn = true;
+    const auto basePool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+    const auto baseRaw = readbackBufferBytes(gpu, *pw.surfelRawIrrBuffer, 2048U * 8U);
+    struct TrackedSf {
+      std::uint32_t id;
+      std::uint32_t origBentAndConf;
+      std::uint32_t origAge;
+      float origRawR;
+    };
+    std::vector<TrackedSf> tracked;
+    std::vector<SurfelPatchEdit> zeroSuppEdits;
+    for (std::uint32_t i = 0U; i < 2048U && tracked.size() < 16U; ++i) {
+      const auto& sf = basePool[i];
+      if (sf.radius <= 0.0f || (sf.state & (1U | 4U | 8U)) != (1U | 4U | 8U)) continue;
+      const std::uint32_t age = (sf.state >> 8U) & 0x7FU;
+      std::uint32_t preRawXY = 0U;
+      std::memcpy(&preRawXY, baseRaw.data() + std::size_t{i} * 8U, 4U);
+      const float preRawR = unpackHalf16Cpu(static_cast<std::uint16_t>(preRawXY & 0xFFFFU));
+      const float rel = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U));
+      if (age >= 4U && preRawR > 0.05f && rel > 0.50f && ((sf.bentAndConf >> 24U) & 0xFFU) >= 230U) {
+        tracked.push_back({i, sf.bentAndConf, age, preRawR});
+        zeroSuppEdits.push_back({.index = i,
+                                 .state = sf.state | 2U,  // kSurfelFlagDirty -> priority queue this frame
+                                 .lastLitFrame = 0U,
+                                 .patchBentAndConf = true,
+                                 .bentAndConf = sf.bentAndConf & 0x00FFFFFFU});  // safeOriginConf = 0 -> unsafeOrigin
+      }
+    }
+    REQUIRE(tracked.size() >= 6U);
+    patchSurfelPoolMomentsAndStates(gpu, *pw.surfelPoolBuffer, 2048U, zeroSuppEdits);
+    static_cast<void>(runStep(emissiveUpload, WorldProbeDebugMode::GiOnly, false));
+    const auto afterZeroPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+    const auto afterZeroRaw = readbackBufferBytes(gpu, *pw.surfelRawIrrBuffer, 2048U * 8U);
+    std::vector<SurfelPatchEdit> restoreEdits;
+    for (const auto& t : tracked) {
+      const auto& sf = afterZeroPool[t.id];
+      const float relPool = unpackHalf16Cpu(static_cast<std::uint16_t>(sf.irrZW >> 16U));
+      std::uint32_t rawXY = 0U, rawZW = 0U;
+      std::memcpy(&rawXY, afterZeroRaw.data() + std::size_t{t.id} * 8U, 4U);
+      std::memcpy(&rawZW, afterZeroRaw.data() + std::size_t{t.id} * 8U + 4U, 4U);
+      const float rawR = unpackHalf16Cpu(static_cast<std::uint16_t>(rawXY & 0xFFFFU));
+      const float relRaw = unpackHalf16Cpu(static_cast<std::uint16_t>(rawZW >> 16U));
+      CHECK(relPool == 0.0f);                           // Withdrawn from DeferredResolve -> WorldProbe fallback
+      CHECK(relRaw == 0.0f);                            // Withdrawn from spatial filter neighbors
+      CHECK(std::abs(rawR - t.origRawR) < 1e-4f);       // Stored history RGB preserved bit-accurately for recovery
+      CHECK(((sf.state >> 8U) & 0x7FU) == t.origAge);   // Valid-sample age NOT incremented
+      restoreEdits.push_back({.index = t.id,
+                              .state = sf.state | 2U,
+                              .lastLitFrame = 0U,
+                              .patchBentAndConf = true,
+                              .bentAndConf = t.origBentAndConf});
+    }
+    patchSurfelPoolMomentsAndStates(gpu, *pw.surfelPoolBuffer, 2048U, restoreEdits);
+    static_cast<void>(runStep(emissiveUpload, WorldProbeDebugMode::GiOnly, false));
+    const auto recoveredPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+    int recoveredOk = 0;
+    for (const auto& t : tracked) {
+      const float relRec = unpackHalf16Cpu(static_cast<std::uint16_t>(recoveredPool[t.id].irrZW >> 16U));
+      if (relRec > 0.50f) ++recoveredOk;
+    }
+    CHECK(recoveredOk >= static_cast<int>(tracked.size()) - 1);
+
+    // Valid-black observation on ProbeSurfel: dark closed room decays irradiance while keeping reliability > 0.5.
+    for (int f = 0; f < 8; ++f) static_cast<void>(runStep(darkUpload, WorldProbeDebugMode::GiOnly, false));
+    const auto darkPool = readbackSurfelPool(gpu, *pw.surfelPoolBuffer, 2048U);
+    int decayedOk = 0;
+    for (const auto& t : tracked) {
+      const float dR = unpackHalf16Cpu(static_cast<std::uint16_t>(darkPool[t.id].irrXY & 0xFFFFU));
+      const float dRel = unpackHalf16Cpu(static_cast<std::uint16_t>(darkPool[t.id].irrZW >> 16U));
+      if (dR < t.origRawR * 0.50f && dRel > 0.50f) ++decayedOk;
+    }
+    CHECK(decayedOk >= static_cast<int>(tracked.size()) / 2);
+
+    pw.surfelFreezeSpawn = false;
+    view = {};
+  }
+
+  // B51b + B52b: ProbeHybrid explicitly refuses readOnlyDebugFreeze, and separates zero-support vs valid-black.
+  {
+    SceneRenderView hybridView;
+    pipeline.ensureLiveAttachments(hybridView, kExt, false, RenderPath::Deferred, true);
+    bool matAdded = true;
+    const auto viewM = camFront.viewMatrix();
+    const auto projM = camFront.projectionMatrix(aspect);
+    const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, camFront.eye),
+                                   {float(camFront.eye.x), float(camFront.eye.y), float(camFront.eye.z)}};
+    writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), camFront, aspect, noLights);
+
+    auto runHybridStep = [&](const SceneSurfaceCacheUpload& up) {
+      ViewEffectsSettings fx{};
+      fx.diffuseGiMode = DiffuseGiMode::ProbeHybrid;
+      fx.blackSkyBackground = true;
+      auto prep = pipeline.prepareLiveView(hybridView, LiveViewPrepareInput{
+                                                           .extent = kExt,
+                                                           .targetFormat = Format::Rgba8Unorm,
+                                                           .renderPathRequest = RenderPath::Deferred,
+                                                           .camera = camState,
+                                                           .effects = fx,
+                                                           .hasEnvironment = false,
+                                                           .hasDirectionalLight = false,
+                                                           .drawItems = roomDraws,
+                                                           .materialsAddedThisFrame = matAdded,
+                                                           .sceneGeneration = up.sceneGeneration,
+                                                           .cameraIdentity = 1U,
+                                                           .diffuseGiSurfaceCache = &up,
+                                                       });
+      matAdded = false;
+      REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi));
+      auto& pw = hybridView.deferredLive.probeWorld;
+      REQUIRE(pw.screenProbeEnabled);
+      pw.staggeredStride = 1U;
+      pw.multiBounceBeta = 0.0f;
+      pw.writeParams(pw.makeSceneParams(false, 0.75f, -1.0f));
+      pw.writeScreenParams(pw.makeScreenParams(viewM, projM, camState.worldPosition, true, 16U, 0.75f, -1.0f, 1.0f));
+      prep.probeWorldDebugMode = WorldProbeDebugMode::GiOnly;
+      {
+        auto target = offscreen.value()->acquireTarget();
+        auto cmd = gpu.createCommandList();
+        REQUIRE((target.isOk() && cmd.isOk()));
+        static_cast<void>(pipeline.recordLiveView(
+            hybridView, prep, *cmd.value(), *target.value(),
+            LiveViewRecordBindings{
+                .cameraUniformBuffer = *camBuf.value(),
+                .outputTransformPipeline = *outPipePtr,
+                .drawItems = roomDraws,
+                .shadowCasterDrawItems = roomDraws,
+                .finalColorState = ResourceState::TransferSource,
+            }));
+        REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+      }
+      pipeline.commitLiveView(hybridView, prep, true);
+    };
+
+    for (int f = 0; f < 8; ++f) runHybridStep(emissiveUpload);
+    auto& hpw = hybridView.deferredLive.probeWorld;
+
+    // B51b: ProbeHybrid must explicitly refuse readOnlyDebugFreeze before mutating any state.
+    CHECK_FALSE(hpw.canEnterReadOnlyDebugFreeze());
+    {
+      ProbeWorldGiResources::ScopedReadOnlyDebugFreeze hybridGuard(hpw);
+      CHECK_FALSE(hybridGuard.active());
+      CHECK_FALSE(hpw.readOnlyDebugFreeze);
+    }
+
+    // B52b: Read converged ScreenProbe anchors before solid-BOM zero-support frame.
+    auto readAnchors = [&]() {
+      const std::uint32_t lastSlot = 1U - hpw.next;
+      const auto bytes = readbackBufferBytes(gpu, *hpw.screenProbeBuffers[lastSlot]);
+      std::vector<ScreenProbeAnchorGpu> out(bytes.size() / sizeof(ScreenProbeAnchorGpu));
+      std::memcpy(out.data(), bytes.data(), out.size() * sizeof(ScreenProbeAnchorGpu));
+      return out;
+    };
+    const auto preAnchors = readAnchors();
+    std::vector<std::size_t> validTiles;
+    for (std::size_t i = 0U; i < preAnchors.size(); ++i) {
+      const auto& a = preAnchors[i];
+      if ((a.normalAndSurface[1] & 0x10000U) == 0U) continue;
+      const float r = unpackHalf16Cpu(static_cast<std::uint16_t>(a.irradianceAndConf[0] & 0xFFFFU));
+      const float conf = unpackHalf16Cpu(static_cast<std::uint16_t>(a.irradianceAndConf[1] >> 16U));
+      if (a.ageAndVersion[0] >= 4U && r > 0.03f && conf >= 0.50f) validTiles.push_back(i);
+    }
+    REQUIRE(validTiles.size() >= 6U);
+
+    // Zero-support frame (solid BOM buries all anchor ray origins -> coverage=0): conf drops to 0, age frozen, RGB kept.
+    runHybridStep(solidBomUpload);
+    const auto zeroAnchors = readAnchors();
+    int zeroPreservedCnt = 0;
+    for (std::size_t ti : validTiles) {
+      const auto& p = preAnchors[ti];
+      const auto& z = zeroAnchors[ti];
+      const float rPre = unpackHalf16Cpu(static_cast<std::uint16_t>(p.irradianceAndConf[0] & 0xFFFFU));
+      const float rZero = unpackHalf16Cpu(static_cast<std::uint16_t>(z.irradianceAndConf[0] & 0xFFFFU));
+      const float confZero = unpackHalf16Cpu(static_cast<std::uint16_t>(z.irradianceAndConf[1] >> 16U));
+      CHECK(confZero == 0.0f);
+      CHECK(z.ageAndVersion[0] <= p.ageAndVersion[0]);
+      if (rZero > rPre * 0.50f) ++zeroPreservedCnt;
+    }
+    CHECK(zeroPreservedCnt >= static_cast<int>(validTiles.size()) - 1);
+
+    // Recovery frame (valid BOM restored): conf recovers >= 0.5 and age resumes incrementing.
+    runHybridStep(emissiveUploadRev3);
+    const auto recAnchors = readAnchors();
+    int recOk = 0;
+    for (std::size_t ti : validTiles) {
+      const float confRec = unpackHalf16Cpu(static_cast<std::uint16_t>(recAnchors[ti].irradianceAndConf[1] >> 16U));
+      if (confRec >= 0.50f && recAnchors[ti].ageAndVersion[0] > zeroAnchors[ti].ageAndVersion[0]) ++recOk;
+    }
+    CHECK(recOk >= static_cast<int>(validTiles.size()) - 1);
+
+    // Valid-black frames (dark room, coverage > 0, currIrr == 0): irradiance decays while conf stays >= 0.5 & age grows.
+    for (int f = 0; f < 6; ++f) runHybridStep(darkUploadRev4);
+    const auto darkAnchors = readAnchors();
+    int validBlackOk = 0;
+    for (std::size_t ti : validTiles) {
+      const float rRec = unpackHalf16Cpu(static_cast<std::uint16_t>(recAnchors[ti].irradianceAndConf[0] & 0xFFFFU));
+      const float rDark = unpackHalf16Cpu(static_cast<std::uint16_t>(darkAnchors[ti].irradianceAndConf[0] & 0xFFFFU));
+      const float confDark = unpackHalf16Cpu(static_cast<std::uint16_t>(darkAnchors[ti].irradianceAndConf[1] >> 16U));
+      if (rDark < rRec * 0.65f && confDark >= 0.50f && darkAnchors[ti].ageAndVersion[0] > recAnchors[ti].ageAndVersion[0]) {
+        ++validBlackOk;
+      }
+    }
+    CHECK(validBlackOk >= static_cast<int>(validTiles.size()) / 2);
+
+    hybridView = {};
+  }
+
   REQUIRE(gpu.waitIdle().isOk());
 }
