@@ -25,6 +25,7 @@ from compare import (  # noqa: E402
     load_manifest,
     lum,
     read_checked_array,
+    write_text_atomic,
 )
 
 MASK_BG_RGB = (30, 34, 42)
@@ -427,12 +428,15 @@ def generate_report(
   code {{ background:#11151d; padding:2px 6px; border-radius:4px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }}
   pre {{ background:#11151d; padding:10px; border-radius:6px; overflow:auto; font-size:12px; color:#cbd5e1; }}
   .note {{ color:var(--muted); font-size:12px; }}
+  .banner-warn {{ margin-top:10px; padding:10px 12px; border-radius:6px; font-size:13px; font-weight:600; background:#3b1820; border:1px solid #dc2626; color:#fecaca; }}
+  .banner-info {{ margin-top:10px; padding:10px 12px; border-radius:6px; font-size:13px; background:#232838; border:1px solid #f59e0b; color:#fde68a; }}
 </style>
 </head>
 <body>
 <div class="panel">
   <h1>Atlantis GI Algorithm Reference Report</h1>
   <div id="header-badges" class="badges"></div>
+  <div id="header-banner" style="display:none"></div>
   <div id="header-meta" class="note"></div>
 </div>
 
@@ -501,12 +505,25 @@ def generate_report(
     const cls = "badge b-" + String(val).replace(/[^a-zA-Z0-9_-]/g, "_");
     return `<span class="${{cls}}">${{label}}: ${{val}}</span>`;
   }}
+  const signoff = s.signoff_status || (s.exit_code === 0 ? "diagnostic_only" : "fail");
   document.getElementById("header-badges").innerHTML =
+    badge("Sign-off", signoff) +
     badge("Profile", s.profile) +
     badge("Tool", s.tool_status) +
     badge("Reference", s.reference_status) +
     badge("Quality", s.quality_status) +
+    (s.baseline_approved !== undefined && s.baseline_approved !== null ? badge("Approved Baseline", s.baseline_approved) : "") +
     badge("Exit", s.exit_code);
+  const banner = document.getElementById("header-banner");
+  if (s.exit_code !== 0) {{
+    banner.className = "banner-warn";
+    banner.textContent = `NON-PASS RUN (exit=${{s.exit_code}}, signoff=${{signoff}}): Do not treat partial/local green badges as sign-off; inspect failures below.`;
+    banner.style.display = "";
+  }} else if (signoff !== "pass") {{
+    banner.className = "banner-info";
+    banner.textContent = `DIAGNOSTIC / NON-SIGNOFF RUN (profile=${{s.profile}}, signoff=${{signoff}}, approved_baseline=${{s.baseline_approved}}): Valid diagnostic output, not an approved full hardware sign-off.`;
+    banner.style.display = "";
+  }}
   const worstTxt = data.worst && data.worst.nrmse !== null
     ? `${{data.worst.label}} NRMSE=${{(data.worst.nrmse * 100).toFixed(2)}}%` : "N/A";
   document.getElementById("header-meta").innerHTML =
@@ -724,7 +741,7 @@ def generate_report(
 </html>
 """
     index_path = out_dir / "index.html"
-    index_path.write_text(html_text, encoding="utf-8")
+    write_text_atomic(index_path, html_text)
     return index_path
 
 

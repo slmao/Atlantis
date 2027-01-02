@@ -265,6 +265,8 @@ def _build_synthetic_bundle(
             "total_frames": max(f_list),
             "primary_semantic": primary_semantic,
         }
+        if len(gfiles) > 1:
+            g_ovr["diagnostics_replay"] = "same_state_frozen"
         if is_surfel:
             g_ovr.update(
                 {
@@ -758,13 +760,16 @@ class GiCompareWave21Tests(unittest.TestCase):
             self.assertIn("| BOM |", md_w)
             self.assertNotIn("## Known Limitations", md_w)
 
-            # Missing probe_dims degrades to a null voxel size in unbaselined runs, never a data error.
+            # Missing probe_dims is rejected as a data error by Spec 0389 R1, while bom_info() stays null-safe.
+            from compare import bom_info, bom_label
+
+            bom_nd = bom_info({"roma_resolution": 96, "probe_dims": None, "probe_spacing": 0.56})
+            self.assertEqual(bom_nd, {"roma_resolution": 96, "nominal_voxel_m": None})
+            self.assertEqual(bom_label(bom_nd), "96^3")
             r_nodims = base / "nodims"
             _build_synthetic_bundle(r_nodims, variant="S-ADAPT", gen_overrides={"probe_dims": None})
-            s_nd, rc_nd = evaluate_root(r_nodims, r_nodims / "out", quiet=True)
-            self.assertEqual(rc_nd, 0)
-            self.assertEqual(s_nd["cases"][0]["bom"], {"roma_resolution": 96, "nominal_voxel_m": None})
-            self.assertIn("`96^3`", (r_nodims / "out" / "summary.md").read_text(encoding="utf-8"))
+            _, rc_nd = evaluate_root(r_nodims, r_nodims / "out", quiet=True)
+            self.assertEqual(rc_nd, 2)
 
             # Exact volume_half_extents / voxel_size_xyz export and PBR W-ROMA KL-1 annotation (Spec 0383 R3).
             r_pbr = base / "pbr_w"
@@ -881,38 +886,483 @@ class GiCompareWave21Tests(unittest.TestCase):
         self.assertGreater(sum(coarse.values()), sum(shipped.values()))
 
     def test_g01_committed_gi_reference_baselines_valid(self) -> None:
-        """Spec 0387 R2: every committed GI Reference baseline JSON is strict, host-path-free, and self-consistent."""
-        from compare import COMPARE_SCHEMA, compare_against_baseline, load_json_strict
+        """Spec 0387/0389 R2: committed GI Reference baselines pass standalone validator, SHA-256 registry, and self-compare."""
+        from compare import (
+            APPROVED_BASELINES,
+            COMPARE_SCHEMA,
+            compare_against_baseline_detailed,
+            load_json_strict,
+            validate_full_baseline,
+            verify_approved_baseline_file,
+        )
 
         baselines_dir = SCRIPT_DIR.parents[2] / "tests" / "performance" / "gi_reference_baselines"
         baselines = sorted(baselines_dir.glob("*.json"))
         self.assertGreaterEqual(len(baselines), 1, f"No baseline JSON found under {baselines_dir}")
-        host_tokens = ("C:/", "C:\\", "D:/", "D:\\", "/home/", "/Users/")
         for bpath in baselines:
-            raw_text = bpath.read_text(encoding="utf-8")
-            for tok in host_tokens:
-                self.assertNotIn(tok, raw_text, f"Host path token {tok!r} leaked into {bpath.name}")
+            self.assertIn(bpath.name, APPROVED_BASELINES, f"Unregistered committed baseline {bpath.name}")
+            approved_ok, approved_errs, expected_prof = verify_approved_baseline_file(bpath)
+            self.assertTrue(approved_ok, f"{bpath.name}: {approved_errs}")
+            self.assertEqual(approved_errs, [])
+
             doc, err = load_json_strict(bpath)
             self.assertIsNone(err, f"{bpath.name}: {err}")
             assert isinstance(doc, dict)
             self.assertEqual(doc.get("schema"), COMPARE_SCHEMA)
-            self.assertEqual(doc.get("profile"), "full")
-            self.assertEqual(doc.get("tool_status"), "pass")
-            self.assertEqual(doc.get("reference_status"), "ok")
-            self.assertEqual(doc.get("exit_code"), 0)
-            cases = doc.get("cases")
-            t90 = doc.get("t90_experiments")
-            self.assertIsInstance(cases, list)
-            self.assertEqual(len(cases), 20)
-            self.assertIsInstance(t90, list)
-            self.assertGreaterEqual(len(t90), 1)
-            q_st, d_err, r_err, c_err = compare_against_baseline(
-                json.loads(json.dumps(cases)), json.loads(json.dumps(t90)), bpath, True
+
+            vf_d, vf_c = validate_full_baseline(doc, expected_profile=expected_prof, allow_unbaselined_initial=True)
+            self.assertEqual(vf_d, [], f"{bpath.name} structural errors: {vf_d}")
+            self.assertEqual(vf_c, [], f"{bpath.name} compat errors: {vf_c}")
+
+            cases = doc["cases"]
+            t90 = doc["t90_experiments"]
+            q_st, d_err, r_err, c_err, b_ok = compare_against_baseline_detailed(
+                json.loads(json.dumps(cases)), json.loads(json.dumps(t90)), bpath, True, current_profile="full"
             )
             self.assertEqual(q_st, "pass", f"{bpath.name}: data={d_err} reg={r_err} compat={c_err}")
+            self.assertTrue(b_ok)
             self.assertEqual(d_err, [])
             self.assertEqual(r_err, [])
             self.assertEqual(c_err, [])
+
+    def test_h01_a01_intermediate_frame_provenance_and_grid(self) -> None:
+        """Spec 0389 A01: single-field corruption on intermediate frame f0031 exits 2 naming f0031."""
+        frames = list(range(25, 33))
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            clean = base / "clean"
+            _build_synthetic_bundle(clean, frames=frames)
+            _, rc_clean = evaluate_root(clean, base / "clean_out", quiet=True)
+            self.assertEqual(rc_clean, 0)
+
+            mutations = [
+                ("del_probe_dims", lambda g: g.pop("probe_dims", None)),
+                ("null_probe_dims", lambda g: g.__setitem__("probe_dims", None)),
+                ("wrong_probe_dims", lambda g: g.__setitem__("probe_dims", [1, 2, 3])),
+                ("swap_driver", lambda g: g.__setitem__("driver_info", "9.9.9 (0xdeadbeef)")),
+            ]
+            for tag, mut in mutations:
+                r = base / tag
+                _build_synthetic_bundle(r, frames=frames)
+                mp = r / "synth" / "front" / "gpu" / "W-ROMA" / "f0031" / "manifest.json"
+                doc = json.loads(mp.read_text(encoding="utf-8"))
+                mut(doc["generation"])
+                mp.write_text(json.dumps(doc), encoding="utf-8")
+                s, rc = evaluate_root(r, base / f"{tag}_out", quiet=True)
+                self.assertEqual(rc, 2, f"{tag}: expected exit 2, got {rc}")
+                self.assertEqual(s["signoff_status"], "error")
+                joined = " ".join(s["failures"]["data_errors"])
+                self.assertIn("f0031", joined, f"{tag}: f0031 not named in {joined}")
+
+    def test_h02_a02_voxel_size_anchor_and_cross_device(self) -> None:
+        """Spec 0389 A02: raw voxel_size_xyz mismatch, light-step anchor/total_frames mismatch, control GPU mismatch -> 2; cross-device -> 3."""
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+
+            # 1. f32 voxel_size_xyz=[2,3,4] vs volume_half_extents=[3,3,3] -> exit 2.
+            r_vox = base / "bad_vox"
+            _build_synthetic_bundle(
+                r_vox, gen_overrides={"volume_half_extents": [3.0, 3.0, 3.0], "voxel_size_xyz": [2.0, 3.0, 4.0]}
+            )
+            _, rc_vox = evaluate_root(r_vox, base / "bad_vox_out", quiet=True)
+            self.assertEqual(rc_vox, 2)
+
+            # 2. Light-step f50 half_extents=[20,20,20] or total_frames=49 -> exit 2.
+            for tag, mut_key, mut_val in [
+                ("step_vhe", "volume_half_extents", [20.0, 20.0, 20.0]),
+                ("step_tf", "total_frames", 49),
+            ]:
+                r_ls = base / tag
+                _build_synthetic_bundle(
+                    r_ls, case="cornell", variant="S-ADAPT", frames=list(range(25, 33)),
+                    gen_overrides={"volume_half_extents": [3.0, 3.0, 3.0], "voxel_size_xyz": [0.0625, 0.0625, 0.0625]},
+                )
+                step_frames = [16] + list(range(17, 51))
+                _build_synthetic_bundle(
+                    r_ls, case="cornell_light_step", variant="S-ADAPT", frames=step_frames,
+                    frame_scale_fn=lambda f: 0.0 if f == 16 else 1.0,
+                    dual_seed=False, include_default_surfel_diag=False,
+                    gen_overrides={"light_sequence": "light-step", "volume_half_extents": [3.0, 3.0, 3.0],
+                                   "voxel_size_xyz": [0.0625, 0.0625, 0.0625]},
+                )
+                mp = r_ls / "cornell_light_step" / "front" / "gpu" / "S-ADAPT" / "f0050" / "manifest.json"
+                doc = json.loads(mp.read_text(encoding="utf-8"))
+                doc["generation"][mut_key] = mut_val
+                mp.write_text(json.dumps(doc), encoding="utf-8")
+                _, rc_ls = evaluate_root(r_ls, base / f"{tag}_out", quiet=True)
+                self.assertEqual(rc_ls, 2, f"{tag}: expected exit 2, got {rc_ls}")
+
+            # 3. Constant-field control captured on different GPU inside same run -> exit 2.
+            r_ctrl = base / "ctrl_gpu"
+            _build_synthetic_bundle(r_ctrl, case="cornell", variant="W-ROMA", frames=[32])
+            _build_synthetic_bundle(
+                r_ctrl, case="cornell_const_field", variant="W-ROMA", frames=[8], dual_seed=False,
+                gpu_fn=lambda x, y: (1.2775, 1.2775, 1.2775),
+                gen_overrides={"constant_field_override": 1.75, "gpu_name": "Other GPU"},
+            )
+            _, rc_ctrl = evaluate_root(r_ctrl, base / "ctrl_gpu_out", quiet=True)
+            self.assertEqual(rc_ctrl, 2)
+
+            # 4. Whole clean run on different GPU vs committed AMD baseline -> exit 3 (not exit 2).
+            amd = SCRIPT_DIR.parents[2] / "tests" / "performance" / "gi_reference_baselines" / "amd-radeon-rx-7900-xt-win-x64-release.json"
+            r_xdev = base / "xdev"
+            _build_synthetic_bundle(r_xdev, case="cornell", variant="W-ROMA", frames=[32])
+            s_xd, rc_xd = evaluate_root(r_xdev, base / "xdev_out", baseline_path=amd, require_baseline=True, quiet=True)
+            self.assertEqual(rc_xd, 3)
+            self.assertEqual(s_xd["quality_status"], "baseline_missing_or_incompatible")
+            self.assertEqual(s_xd["failures"]["data_errors"], [])
+
+    def test_h03_a03_physics_contract_and_replay_violations(self) -> None:
+        """Spec 0389 A03: S-ADAPT f32 independent_replay / fallback / beta=1 -> exit 1; combined with seq contradiction -> exit 2."""
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            for tag, ovr in [
+                ("indep_replay", {"diagnostics_replay": "independent_replay"}),
+                ("fallback", {"fallback_or_downgrade": True}),
+                ("beta1", {"multi_bounce_beta": 1.0}),
+            ]:
+                r = base / tag
+                _build_synthetic_bundle(r, variant="S-ADAPT", frames=[32], gen_overrides=ovr)
+                s, rc = evaluate_root(r, base / f"{tag}_out", quiet=True)
+                self.assertEqual(rc, 1, f"{tag}: expected exit 1, got {rc}")
+                self.assertTrue(s["failures"]["invariant_failures"])
+
+            # Combined with sequence driver mismatch on f31 -> exit 2 takes priority while retaining reasons.
+            r_both = base / "both"
+            _build_synthetic_bundle(r_both, variant="S-ADAPT", frames=list(range(25, 33)))
+            mp31 = r_both / "synth" / "front" / "gpu" / "S-ADAPT" / "f0031" / "manifest.json"
+            d31 = json.loads(mp31.read_text(encoding="utf-8"))
+            d31["generation"]["driver_info"] = "other-driver"
+            mp31.write_text(json.dumps(d31), encoding="utf-8")
+            mp32 = r_both / "synth" / "front" / "gpu" / "S-ADAPT" / "f0032" / "manifest.json"
+            d32 = json.loads(mp32.read_text(encoding="utf-8"))
+            d32["generation"]["fallback_or_downgrade"] = True
+            mp32.write_text(json.dumps(d32), encoding="utf-8")
+            s_both, rc_both = evaluate_root(r_both, base / "both_out", quiet=True)
+            self.assertEqual(rc_both, 2)
+            self.assertTrue(s_both["failures"]["data_errors"])
+
+    def test_h04_a04_zero_match_and_missing_baseline_guards(self) -> None:
+        """Spec 0389 A04: partial controls-only + AMD baseline or missing baseline under --require-baseline -> exit 3."""
+        amd = SCRIPT_DIR.parents[2] / "tests" / "performance" / "gi_reference_baselines" / "amd-radeon-rx-7900-xt-win-x64-release.json"
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            r0 = base / "zero_only"
+            _build_synthetic_bundle(
+                r0, case="cornell_light0", variant="W-ROMA", frames=[8], dual_seed=False, light_scale=0.0,
+                ref_fn=lambda x, y: (0.0, 0.0, 0.0), gpu_fn=lambda x, y: (0.0, 0.0, 0.0),
+            )
+            s0, rc0 = evaluate_root(r0, base / "zero_out", profile="partial", baseline_path=amd, require_baseline=True, quiet=True)
+            self.assertEqual(rc0, 3)
+            self.assertEqual(s0["quality_status"], "baseline_missing_or_incompatible")
+            self.assertEqual(s0["signoff_status"], "not_qualified")
+
+            r_ok = base / "ok"
+            _build_synthetic_bundle(r_ok)
+            s_none, rc_none = evaluate_root(r_ok, base / "none_out", baseline_path=None, require_baseline=True, quiet=True)
+            self.assertEqual(rc_none, 3)
+            self.assertEqual(s_none["quality_status"], "baseline_missing_or_incompatible")
+
+    def test_h05_a05_forged_full_baseline_and_digest_integrity(self) -> None:
+        """Spec 0389 A05: standalone semantic validator rejects forged full baselines; SHA-256 registry catches tampering."""
+        from compare import compare_against_baseline, validate_full_baseline, verify_approved_baseline_file
+
+        amd = SCRIPT_DIR.parents[2] / "tests" / "performance" / "gi_reference_baselines" / "amd-radeon-rx-7900-xt-win-x64-release.json"
+        amd_doc = json.loads(amd.read_text(encoding="utf-8"))
+
+        def make_mut(fn: Any) -> dict[str, Any]:
+            d = json.loads(json.dumps(amd_doc))
+            fn(d)
+            return d
+
+        def mut_fake_rows(d: dict[str, Any]) -> None:
+            for i, c in enumerate(d["cases"]):
+                c["case"] = f"fake_{i}"
+                c["metrics"] = {}
+
+        def mut_fail_ctrl(d: dict[str, Any]) -> None:
+            d["controls"][0]["status"] = "fail"
+
+        def mut_bad_rev(d: dict[str, Any]) -> None:
+            d["revision"] = "deadbeef"
+
+        def mut_bad_top(d: dict[str, Any]) -> None:
+            d["tool_status"] = "fail"
+            d["exit_code"] = 1
+
+        def mut_nrmse_123(d: dict[str, Any]) -> None:
+            d["cases"][0]["metrics"]["rgb_nrmse"] = 123.0
+            d["cases"][0]["metrics"]["luminance_bias"] = 9.0
+
+        semantic_cases = [
+            ("fake_rows_empty_metrics", mut_fake_rows),
+            ("empty_controls", lambda d: d.__setitem__("controls", [])),
+            ("fail_control", mut_fail_ctrl),
+            ("empty_kl", lambda d: d.__setitem__("known_limitations", [])),
+            ("host_drive_path", lambda d: d["cases"][0]["artifacts"].__setitem__("gpu_dir", "Z:/secret/gpu")),
+            ("unc_path", lambda d: d["cases"][0]["artifacts"].__setitem__("gpu_dir", r"\\host\share\gpu")),
+            ("posix_abs_path", lambda d: d["cases"][0]["artifacts"].__setitem__("gpu_dir", "/tmp/leak/gpu")),
+            ("escape_rel_path", lambda d: d["cases"][0]["artifacts"].__setitem__("gpu_dir", "../escape/gpu")),
+            ("wrong_revision", mut_bad_rev),
+            ("bad_top_level", mut_bad_top),
+            ("inconsistent_metrics", mut_nrmse_123),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            for tag, fn in semantic_cases:
+                mutated = make_mut(fn)
+                d_errs, c_errs = validate_full_baseline(mutated)
+                self.assertTrue(d_errs or c_errs, f"A05 semantic validator failed to reject {tag}")
+                p = base / f"unhashed_{tag}.json"
+                p.write_text(json.dumps(mutated), encoding="utf-8")
+                _, cd, _, cc = compare_against_baseline(
+                    json.loads(json.dumps(mutated["cases"])),
+                    json.loads(json.dumps(mutated["t90_experiments"])),
+                    p,
+                    True,
+                    current_profile="full",
+                )
+                self.assertTrue(cd or cc, f"A05 strict full compare failed to reject {tag}")
+
+            # Approved filename with ONLY rgb_nrmse=123.0 must be caught by canonical LF SHA-256 registry.
+            tampered = make_mut(lambda d: d["cases"][0]["metrics"].__setitem__("rgb_nrmse", 123.0))
+            tpath = base / amd.name
+            tpath.write_text(json.dumps(tampered), encoding="utf-8")
+            ok_sha, sha_errs, _ = verify_approved_baseline_file(tpath)
+            self.assertFalse(ok_sha)
+            self.assertTrue(sha_errs)
+            _, td_errs, _, _ = compare_against_baseline(
+                json.loads(json.dumps(amd_doc["cases"])),
+                json.loads(json.dumps(amd_doc["t90_experiments"])),
+                tpath,
+                True,
+                current_profile="full",
+            )
+            self.assertTrue(any("integrity mismatch" in e for e in td_errs))
+
+    def test_h06_a06_malformed_t90_and_overflow_bounds(self) -> None:
+        """Spec 0389 A06: malformed T90 curves/types and 401-digit int exit 2 cleanly (no traceback); boundary steps 31/32/33."""
+        from compare import compare_against_baseline
+
+        amd = SCRIPT_DIR.parents[2] / "tests" / "performance" / "gi_reference_baselines" / "amd-radeon-rx-7900-xt-win-x64-release.json"
+        amd_doc = json.loads(amd.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+
+            # 1. Malformed baseline T90 mutations -> exit 2 data error (no traceback).
+            t90_muts = [
+                ("empty_series", lambda t: t.__setitem__("step_series", [])),
+                ("missing_step", lambda t: t["step_series"].pop(5)),
+                ("dup_step", lambda t: t["step_series"][5].__setitem__("step", 4)),
+                ("scalar_contradicts_curve", lambda t: t.__setitem__("t90_frames", 32)),
+                ("list_status", lambda t: t.__setitem__("status", [])),
+            ]
+            for tag, mfn in t90_muts:
+                d = json.loads(json.dumps(amd_doc))
+                mfn(d["t90_experiments"][0])
+                p = base / f"t90_{tag}.json"
+                p.write_text(json.dumps(d), encoding="utf-8")
+                _, d_errs, _, _ = compare_against_baseline(
+                    json.loads(json.dumps(amd_doc["cases"])),
+                    json.loads(json.dumps(amd_doc["t90_experiments"])),
+                    p,
+                    True,
+                    current_profile="full",
+                )
+                self.assertTrue(d_errs, f"A06 {tag}: expected data_errors")
+
+            # 2. 401-digit integer in probe_spacing -> clean exit 2 (no OverflowError).
+            r_huge = base / "huge_int"
+            _build_synthetic_bundle(r_huge)
+            mp = r_huge / "synth" / "front" / "gpu" / "W-ROMA" / "f0032" / "manifest.json"
+            mdoc = json.loads(mp.read_text(encoding="utf-8"))
+            mdoc["generation"]["probe_spacing"] = int("1" + "0" * 400)
+            mp.write_text(json.dumps(mdoc), encoding="utf-8")
+            _, rc_huge = evaluate_root(r_huge, base / "huge_out", quiet=True)
+            self.assertEqual(rc_huge, 2)
+
+            # 3. T90 boundary windows: step 31 & 32 converge, step 33 times out (>32).
+            t31 = compute_t90_metric(0.0, 1.0, [(s, float(s >= 31)) for s in range(1, 35)], 1.0, 1.0)
+            t32 = compute_t90_metric(0.0, 1.0, [(s, float(s >= 32)) for s in range(1, 35)], 1.0, 1.0)
+            t33 = compute_t90_metric(0.0, 1.0, [(s, float(s >= 33)) for s in range(1, 35)], 1.0, 1.0)
+            self.assertEqual((t31["status"], t31["t90_frames"]), ("converged", 31))
+            self.assertEqual((t32["status"], t32["t90_frames"]), ("converged", 32))
+            self.assertEqual((t33["status"], t33["t90_frames"], t33["t90_display"]), ("not_converged", None, ">32"))
+
+    def test_h07_a07_same_row_breach_and_exact_threshold_bounds(self) -> None:
+        """Spec 0389 A07: same-row breach + missing metric stays exit 1; all 6 regression limits pass at == and fail at >."""
+        from compare import compare_against_baseline
+
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            r = base / "ref_run"
+            _build_synthetic_bundle(r, frames=list(range(25, 33)))
+            orig, rc = evaluate_root(r, base / "orig_out", quiet=True)
+            self.assertEqual(rc, 0)
+
+            # Build a partial baseline with explicit non-null contact/dark/jitter and a converged T90=1.
+            bdoc = json.loads(json.dumps(orig))
+            bm = bdoc["cases"][0]["metrics"]
+            bm["rgb_nrmse"] = 0.20
+            bm["luminance_bias"] = -0.10
+            bm["contact_mae_over_W"] = 0.08
+            bm["dark_excess_mean"] = 0.04
+            bdoc["cases"][0]["temporal"]["static_jitter_over_W"] = 0.01
+            t90_base = {
+                "case": "cornell_light_step",
+                "base_case": "cornell",
+                "camera": "front",
+                "variant": "S-ADAPT",
+                "resolution": "12x10",
+                "input_id": bdoc["cases"][0]["input_id"],
+                "effective_config": bdoc["cases"][0]["effective_config"],
+                "status": "converged",
+                "t90_frames": 1,
+                "t90_display": "1",
+            }
+            bdoc["t90_experiments"] = [t90_base]
+            bpath = base / "bounds_base.json"
+            bpath.write_text(json.dumps(bdoc), encoding="utf-8")
+
+            # Limits: nrmse=0.20+0.01=0.21, |bias|=0.10+0.02=0.12, contact=0.08+0.008=0.088, dark=0.04+0.005=0.045, jitter=0.01+0.002=0.012, t90=3.
+            def make_cand(nrmse=0.21, bias=-0.12, contact=0.088, dark=0.045, jitter=0.012, t90_f=3):
+                c_row = json.loads(json.dumps(bdoc["cases"][0]))
+                c_row["metrics"]["rgb_nrmse"] = nrmse
+                c_row["metrics"]["luminance_bias"] = bias
+                c_row["metrics"]["contact_mae_over_W"] = contact
+                c_row["metrics"]["dark_excess_mean"] = dark
+                c_row["temporal"]["static_jitter_over_W"] = jitter
+                c_t90 = json.loads(json.dumps(t90_base))
+                c_t90["t90_frames"] = t90_f
+                c_t90["t90_display"] = str(t90_f)
+                return [c_row], [c_t90]
+
+            c_eq, t_eq = make_cand()
+            q_eq, d_eq, r_eq, cm_eq = compare_against_baseline(c_eq, t_eq, bpath, True)
+            self.assertEqual((q_eq, d_eq, r_eq, cm_eq), ("pass", [], [], []))
+
+            for field, kwargs in [
+                ("nrmse", {"nrmse": 0.21 + 1e-9}),
+                ("bias", {"bias": -0.12 - 1e-9}),
+                ("contact", {"contact": 0.088 + 1e-9}),
+                ("dark", {"dark": 0.045 + 1e-9}),
+                ("jitter", {"jitter": 0.012 + 1e-9}),
+                ("t90", {"t90_f": 4}),
+            ]:
+                c_ov, t_ov = make_cand(**kwargs)
+                q_ov, _, r_ov, _ = compare_against_baseline(c_ov, t_ov, bpath, True)
+                self.assertEqual(q_ov, "fail", f"A07 bound {field} failed to trigger regression")
+                self.assertTrue(r_ov)
+
+            # Same-row breach + missing luminance_bias -> fail regardless of require_baseline.
+            b_mix = json.loads(json.dumps(bdoc))
+            b_mix["cases"][0]["metrics"]["luminance_bias"] = None
+            b_mix_p = base / "mix.json"
+            b_mix_p.write_text(json.dumps(b_mix), encoding="utf-8")
+            for req in (False, True):
+                c_ov, t_ov = make_cand(nrmse=0.25)
+                q_m, _, r_m, _ = compare_against_baseline(c_ov, t_ov, b_mix_p, req)
+                self.assertEqual(q_m, "fail")
+                self.assertTrue(r_m)
+
+    def test_h08_a08_output_lock_concurrency_and_atomic_publish(self) -> None:
+        """Spec 0389 A08: exclusive OutputDirLock blocks concurrent same-dir writes, allows distinct dirs, and overwrites stale pass on failure."""
+        from run import OutputDirLock, OutputDirLockError
+
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            dir_a = base / "out_a"
+            dir_b = base / "out_b"
+
+            with OutputDirLock(dir_a, "run-1"):
+                # Second lock on same dir fails immediately; lock on distinct dir succeeds concurrently.
+                with self.assertRaises(OutputDirLockError):
+                    OutputDirLock(dir_a, "run-2").acquire()
+                with OutputDirLock(dir_b, "run-b"):
+                    pass
+                # Subprocess run.py targeting locked dir_a exits 2 without modifying dir_a.
+                proc = subprocess.run(
+                    [sys.executable, str(SCRIPT_DIR / "run.py"), "--build-dir", str(base / "nobuild"),
+                     "--profile", "smoke", "--out", str(dir_a)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("locked", proc.stderr.lower())
+
+            # After release, serial re-acquisition succeeds cleanly.
+            with OutputDirLock(dir_a, "run-3"):
+                pass
+
+            # Prior pass in shared out dir cannot survive a subsequent failing evaluation.
+            r_good = base / "good"
+            _build_synthetic_bundle(r_good)
+            out_shared = base / "shared_out"
+            s_ok, rc_ok = evaluate_root(r_good, out_shared, quiet=True)
+            self.assertEqual(rc_ok, 0)
+            self.assertEqual(s_ok["exit_code"], 0)
+
+            s_fail, rc_fail = evaluate_root(base / "does_not_exist", out_shared, quiet=True)
+            self.assertEqual(rc_fail, 2)
+            self.assertEqual(s_fail["signoff_status"], "error")
+            persisted = json.loads((out_shared / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(persisted["exit_code"], 2)
+            self.assertEqual(persisted["signoff_status"], "error")
+            html_out = generate_report(out_shared / "summary.json", out_shared).read_text(encoding="utf-8")
+            self.assertIn("NON-PASS RUN", html_out)
+
+    def test_h09_a09_positive_signoff_smoke_partial_and_cross_device(self) -> None:
+        """Spec 0389 A09: approved AMD positive sign-off vs unapproved ad-hoc diff, smoke/partial non-signoff, and cross-device exit 3."""
+        from compare import compare_against_baseline_detailed
+
+        amd = SCRIPT_DIR.parents[2] / "tests" / "performance" / "gi_reference_baselines" / "amd-radeon-rx-7900-xt-win-x64-release.json"
+        amd_doc = json.loads(amd.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+
+            # 1. Approved AMD positive match -> approved=True, pass.
+            q1, d1, r1, c1, ok1 = compare_against_baseline_detailed(
+                json.loads(json.dumps(amd_doc["cases"])),
+                json.loads(json.dumps(amd_doc["t90_experiments"])),
+                amd,
+                True,
+                current_profile="full",
+            )
+            self.assertEqual((q1, d1, r1, c1, ok1), ("pass", [], [], [], True))
+
+            # 2. Unregistered filename copy -> passes numerical diff but approved=False (never falsely approved).
+            adhoc = base / "adhoc_copy.json"
+            adhoc.write_text(amd.read_text(encoding="utf-8"), encoding="utf-8")
+            q2, d2, r2, c2, ok2 = compare_against_baseline_detailed(
+                json.loads(json.dumps(amd_doc["cases"])),
+                json.loads(json.dumps(amd_doc["t90_experiments"])),
+                adhoc,
+                True,
+                current_profile="full",
+            )
+            self.assertEqual((q2, d2, r2, c2, ok2), ("pass", [], [], [], False))
+
+            # 3. Cross-device full rows against AMD -> incompatible (exit 3 semantics, zero data/reg errors).
+            x_cases = json.loads(json.dumps(amd_doc["cases"]))
+            x_t90 = json.loads(json.dumps(amd_doc["t90_experiments"]))
+            for row in x_cases:
+                row["effective_config"]["gpu_name"] = "llvmpipe (LLVM 19.1.1, 256 bits)"
+                row["effective_config"]["platform"] = "linux-x64"
+            for t in x_t90:
+                t["effective_config"]["gpu_name"] = "llvmpipe (LLVM 19.1.1, 256 bits)"
+                t["effective_config"]["platform"] = "linux-x64"
+            q3, d3, r3, c3, ok3 = compare_against_baseline_detailed(x_cases, x_t90, amd, True, current_profile="full")
+            self.assertEqual(q3, "baseline_missing_or_incompatible")
+            self.assertEqual(d3, [])
+            self.assertEqual(r3, [])
+            self.assertEqual(len(c3), 21)
+            self.assertTrue(ok3)
+
+            # 4. Partial & smoke runs never emit signoff_status='pass'.
+            r_p = base / "part"
+            _build_synthetic_bundle(r_p)
+            s_p, rc_p = evaluate_root(r_p, base / "part_out", profile="partial", quiet=True)
+            self.assertEqual(rc_p, 0)
+            self.assertEqual(s_p["signoff_status"], "partial_only")
 
 
 if __name__ == "__main__":
