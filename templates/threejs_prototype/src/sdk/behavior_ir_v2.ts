@@ -40,9 +40,10 @@ export interface BehaviorActionRule {
 }
 
 export interface BehaviorPolicyDriver {
-  mode: "none" | "repeat" | "alternate";
+  mode: "none" | "repeat" | "alternate" | "inputStream";
   action?: string;
   actions?: string[];
+  inputStream?: string;
 }
 
 export interface BehaviorTriggerZone {
@@ -89,6 +90,7 @@ export interface BehaviorInputBinding {
   keyHints: string[];
   touchZone?: string | null;
   pointerButton?: string | null;
+  kind?: string | null;
 }
 
 export interface BehaviorInputEvent {
@@ -96,6 +98,7 @@ export interface BehaviorInputEvent {
   sequence: number;
   actionId: string;
   value?: number;
+  phase?: "press" | "hold" | "release" | "pulse";
 }
 
 export interface BehaviorIrDocument {

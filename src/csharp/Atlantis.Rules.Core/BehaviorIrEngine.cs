@@ -91,6 +91,8 @@ public sealed class BehaviorIrEngine
     private readonly List<BehaviorInputEvent> _inputStream = new();
     private readonly bool _useOptimizedKernel;
     private readonly bool _recordTickDigests;
+    private readonly GridActionEngine? _gridEngine;
+    private readonly BehaviorInputEvent[] _singleEventScratch = new BehaviorInputEvent[1];
 
     // O1 zero-alloc hot-path structures: pre-sorted spawn cursor, integer var/action slots & compact active-actor table (Spec 0378 R2).
     private readonly PreparedSpawn[] _sortedSpawns;
@@ -125,16 +127,19 @@ public sealed class BehaviorIrEngine
     private string _lastTickDigest = new('0', 16);
 
     public BehaviorIrDocument Document => _ir;
+    public GridActionEngine? GridAction => _gridEngine;
     public string Policy { get; }
-    public ulong Tick { get; private set; }
-    public ulong RngState => _rngState;
-    public bool IsPaused => _paused;
+    public ulong Tick { get => _gridEngine?.Tick ?? _tickField; private set => _tickField = value; }
+    private ulong _tickField;
+    public ulong RngState => _gridEngine?.RngState ?? _rngState;
+    public bool IsPaused => _gridEngine?.IsPaused ?? _paused;
+    public bool IsTerminal => _gridEngine?.IsTerminal ?? (_tickField >= _ir.TotalTicks);
     public bool UsesOptimizedKernel => _useOptimizedKernel;
     public bool RecordsTickDigests => _recordTickDigests;
-    public string RollingDigest => _rollingDigest;
-    public string LastTickDigest => _lastTickDigest;
-    public IReadOnlyList<string> TickDigests => _tickDigests;
-    public IReadOnlyDictionary<string, long> Variables => _useOptimizedKernel ? _varView : _vars;
+    public string RollingDigest => _gridEngine?.RollingDigest ?? _rollingDigest;
+    public string LastTickDigest => _gridEngine?.LastTickDigest ?? _lastTickDigest;
+    public IReadOnlyList<string> TickDigests => _gridEngine?.TickDigests ?? _tickDigests;
+    public IReadOnlyDictionary<string, long> Variables => _gridEngine is not null ? _gridEngine.CaptureCounters() : (_useOptimizedKernel ? _varView : _vars);
     public IReadOnlyList<BehaviorActor> Actors => _actors;
 
     private readonly struct PreparedSpawn
@@ -257,6 +262,37 @@ public sealed class BehaviorIrEngine
             throw new InvalidDataException($"[BIR_REF] Policy '{policy}' is not declared in Behavior IR.");
 
         _rngState = _ir.Rng?.Seed ?? 0UL;
+
+        if (_ir.IsGridAction)
+        {
+            _gridEngine = new GridActionEngine(_ir, recordTickDigests, useOptimizedKernel);
+            _vars = new Dictionary<string, long>(StringComparer.Ordinal);
+            _sortedVarNames = Array.Empty<string>();
+            _sortedActionIds = Array.Empty<string>();
+            _actionsById = new Dictionary<string, BehaviorActionRule>(StringComparer.Ordinal);
+            _actionNextReady = new Dictionary<string, ulong>(StringComparer.Ordinal);
+            _actors = new List<BehaviorActor>();
+            _emitterPreferredLanes = Array.Empty<HashSet<int>>();
+            _tickDigests = new List<string>();
+            _sortedSpawns = Array.Empty<PreparedSpawn>();
+            _actorPool = Array.Empty<BehaviorActor>();
+            _activeIndices = Array.Empty<int>();
+            _varIndexByName = new Dictionary<string, int>(StringComparer.Ordinal);
+            _varValues = Array.Empty<long>();
+            _varInitials = Array.Empty<long>();
+            _varMins = Array.Empty<long>();
+            _varMaxs = Array.Empty<long>();
+            _varHasMin = Array.Empty<bool>();
+            _varHasMax = Array.Empty<bool>();
+            _varView = new SlotBackedVarView(_varIndexByName, _varValues);
+            _actionIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
+            _preparedActions = Array.Empty<PreparedAction>();
+            _actionNextReadyArr = Array.Empty<ulong>();
+            _policyAlternateIndices = Array.Empty<int>();
+            _preparedEmitters = Array.Empty<PreparedEmitter>();
+            _preparedZones = Array.Empty<PreparedZone>();
+            return;
+        }
 
         _vars = new Dictionary<string, long>(_ir.Variables.Count, StringComparer.Ordinal);
         foreach (var kv in _ir.Variables)
@@ -470,11 +506,24 @@ public sealed class BehaviorIrEngine
         return el.GetBoolean();
     }
 
-    public void SetPaused(bool paused) => _paused = paused;
+    public void SetPaused(bool paused)
+    {
+        if (_gridEngine is not null)
+        {
+            if (paused != _gridEngine.IsPaused) _gridEngine.TryTogglePause();
+            return;
+        }
+        _paused = paused;
+    }
 
     // Resets simulation deterministically back to tick 0 for clean Start/Pause/Restart workflows (Spec 0376 R2/R3).
     public void Reset()
     {
+        if (_gridEngine is not null)
+        {
+            _gridEngine.Reset();
+            return;
+        }
         Tick = 0UL;
         _rngState = _ir.Rng?.Seed ?? 0UL;
         Array.Copy(_varInitials, _varValues, _varInitials.Length);
@@ -652,7 +701,16 @@ public sealed class BehaviorIrEngine
                 || !item.TryGetProperty("actionId", out JsonElement aEl) || aEl.ValueKind != JsonValueKind.String)
                 throw new InvalidDataException("[BIR_INPUT] Each input event requires integer tick/sequence and string actionId.");
             double val = item.TryGetProperty("value", out JsonElement vEl) && vEl.ValueKind == JsonValueKind.Number ? vEl.GetDouble() : 1.0;
-            list.Add(new BehaviorInputEvent(tick, seq, aEl.GetString()!, val));
+            string phase = "pulse";
+            if (item.TryGetProperty("phase", out JsonElement pEl) && pEl.ValueKind != JsonValueKind.Null)
+            {
+                if (pEl.ValueKind != JsonValueKind.String)
+                    throw new InvalidDataException("[BIR_INPUT_INVALID_PHASE] Input event 'phase' must be a string.");
+                phase = pEl.GetString()!;
+                if (phase is not ("press" or "hold" or "release" or "pulse"))
+                    throw new InvalidDataException($"[BIR_INPUT_INVALID_PHASE] Invalid input event phase '{phase}'.");
+            }
+            list.Add(new BehaviorInputEvent(tick, seq, aEl.GetString()!, val, phase));
         }
         return list;
     }
@@ -771,6 +829,7 @@ public sealed class BehaviorIrEngine
         {
             if (seen.Add((ev.Tick, ev.Sequence))) _inputStream.Add(ev);
         }
+        _gridEngine?.SetInputStream(_inputStream);
     }
 
     // Cross-runtime xorshift64* PRNG (exact match with BigInt mask in TS behavior_ir_v2.ts).
@@ -791,8 +850,32 @@ public sealed class BehaviorIrEngine
         return (int)(NextRngU64() % (ulong)maxExclusive);
     }
 
+    public void StepTick(ReadOnlySpan<BehaviorInputEvent> liveEvents)
+    {
+        if (_gridEngine is not null)
+        {
+            _gridEngine.StepTick(liveEvents);
+            return;
+        }
+        string? manual = liveEvents.Length > 0 ? liveEvents[0].ActionId : null;
+        StepTick(manual);
+    }
+
     public void StepTick(string? manualActionId = null)
     {
+        if (_gridEngine is not null)
+        {
+            if (!string.IsNullOrEmpty(manualActionId))
+            {
+                _singleEventScratch[0] = new BehaviorInputEvent(_gridEngine.Tick + 1UL, 0, manualActionId, 1.0, "pulse");
+                _gridEngine.StepTick(_singleEventScratch);
+            }
+            else
+            {
+                _gridEngine.StepTick();
+            }
+            return;
+        }
         if (_paused) return;
         if (_useOptimizedKernel)
         {
@@ -1173,6 +1256,13 @@ public sealed class BehaviorIrEngine
 
     public BehaviorIrCheckpoint CaptureCheckpoint()
     {
+        if (_gridEngine is not null)
+        {
+            Dictionary<string, long> gCounters = _gridEngine.CaptureCounters();
+            var gEntities = new List<BehaviorObservedSnapshot>();
+            string gDigest = ComputeStateDigest(_gridEngine.Tick, gCounters, gEntities, _gridEngine.RollingDigest);
+            return new BehaviorIrCheckpoint(_gridEngine.Tick, gDigest, _gridEngine.RollingDigest, gCounters, gEntities);
+        }
         IReadOnlyDictionary<string, long> vars = Variables;
         var counters = new Dictionary<string, long>(vars.Count, StringComparer.Ordinal);
         for (int i = 0; i < _sortedVarNames.Length; ++i)

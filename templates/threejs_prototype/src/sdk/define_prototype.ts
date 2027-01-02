@@ -16,6 +16,11 @@ import {
   type FixedStepClockState,
 } from "./behavior_ir_v2.js";
 import { serializeThreeSceneToGltf, type GltfExportDiagnostic } from "./gltf_serialize.js";
+import {
+  GridActionRuntime,
+  validateGridActionDocument,
+  type GridActionDocument,
+} from "./grid_action_v3.js";
 
 export type PrototypeEntityRole = "protected" | "writable" | "marker" | "camera" | "light";
 
@@ -46,11 +51,11 @@ export interface PrototypeProtectionDocument {
 export interface PrototypeRulesBundle {
   schedule: BehaviorScheduleDocument;
   protection: PrototypeProtectionDocument;
-  behavior: BehaviorIrDocument;
+  behavior: BehaviorIrDocument | GridActionDocument;
   presentation?: BehaviorPresentationDef | null;
   input?: BehaviorInputBinding[] | null;
   workloads?: Record<string, BehaviorScheduleDocument> | null;
-  inputStreams?: Record<string, Array<{ tick: number; sequence: number; actionId: string; value?: number }>> | null;
+  inputStreams?: Record<string, Array<{ tick: number; sequence: number; actionId: string; value?: number; phase?: "press" | "hold" | "release" | "pulse" }>> | null;
 }
 
 export interface PrototypeValidationReport {
@@ -171,7 +176,15 @@ export class PrototypeBuilder {
       if (this.config.tickRateHz <= 0 || this.config.totalTicks <= 0) {
         errors.push({ code: "SDK_INVALID_TIMING", severity: "error", nodeName: "config", message: "tickRateHz and totalTicks must be > 0." });
       }
-      if (behavior.version >= 2) {
+      if (behavior.version === 3) {
+        try {
+          validateGridActionDocument(behavior as GridActionDocument);
+        } catch (err) {
+          const msg = String(err);
+          const codeMatch = msg.match(/\[(BIR_[A-Z0-9_]+)\]/);
+          errors.push({ code: codeMatch ? codeMatch[1] : "BIR_GRID_INVALID_CONFIG", severity: "error", nodeName: "behavior.grid", message: msg });
+        }
+      } else if (behavior.version >= 2) {
         const bm = behavior.breachMode ?? "goalX";
         if (bm !== "goalX" && bm !== "enterZone") {
           errors.push({ code: "BIR_INVALID_BREACH_MODE", severity: "error", nodeName: "behavior.breachMode", message: `Unsupported breachMode '${bm}'.` });
@@ -229,17 +242,19 @@ export class PrototypeBuilder {
           errors.push({ code: "SDK_UNBOUND_WRITABLE", severity: "error", nodeName: we.label, message: `Writable entity '${we.entityGuid}' missing from bind().` });
         }
       }
-      try {
-        validateScheduleActorBounds(behavior, schedule);
-        if (this.rules.workloads) {
-          for (const wkSched of Object.values(this.rules.workloads)) validateScheduleActorBounds(behavior, wkSched);
+      if (behavior.version !== 3) {
+        try {
+          validateScheduleActorBounds(behavior, schedule);
+          if (this.rules.workloads) {
+            for (const wkSched of Object.values(this.rules.workloads)) validateScheduleActorBounds(behavior, wkSched);
+          }
+        } catch (err) {
+          errors.push({ code: "BIR_OVERFLOW", severity: "error", nodeName: "behavior.actorTypes", message: String(err) });
         }
-      } catch (err) {
-        errors.push({ code: "BIR_OVERFLOW", severity: "error", nodeName: "behavior.actorTypes", message: String(err) });
       }
       try {
         const { matrices } = resolveGltfWorldTransformsByGuid(ser.gltf as { nodes?: Array<Record<string, unknown>> }, bindingList);
-        if (behavior.version >= 2) {
+        if (behavior.version === 2) {
           for (const tz of behavior.triggerZones) {
             if ((tz.triggerKind ?? "passive") === "passive") continue;
             const wm = matrices[tz.entityGuid.toLowerCase()];
@@ -266,11 +281,13 @@ export class PrototypeBuilder {
   // Browser fixed-timestep preview loop completely decoupled from offline exportBundle().
   play(opts: PrototypePlayOptions): { stop: () => void; runtime: BehaviorIrRuntime } {
     if (!this.rules) throw new Error("useRules() must be called before play().");
+    if (this.rules.behavior.version === 3) throw new Error("Use GridActionRuntime directly for v3 gridAction browser preview.");
     const ser = serializeThreeSceneToGltf(opts.scene);
     const bindingList = [...this.bindings.entries()].map(([nodeName, b]) => ({ nodeName, entityGuid: b.entityGuid }));
     const { positions, matrices } = resolveGltfWorldTransformsByGuid(ser.gltf as { nodes?: Array<Record<string, unknown>> }, bindingList);
-    const policy = opts.policy ?? Object.keys(this.rules.behavior.policies)[0];
-    const rt = new BehaviorIrRuntime(this.rules.behavior, this.rules.schedule, positions, policy, {
+    const v2Ir = this.rules.behavior as BehaviorIrDocument;
+    const policy = opts.policy ?? Object.keys(v2Ir.policies)[0];
+    const rt = new BehaviorIrRuntime(v2Ir, this.rules.schedule, positions, policy, {
       worldMatrices: matrices,
       interactiveMode: policy === "Interactive",
       recordTickDigests: opts.recordTickDigests ?? false,
@@ -328,11 +345,16 @@ export class PrototypeBuilder {
     const gltfSha = putJson(gltfRel, ser.gltf);
     const schedSha = putJson(schedRel, rules.schedule);
     const protSha = putJson(protRel, rules.protection);
-    const effectiveIr: BehaviorIrDocument = {
-      ...rules.behavior,
-      presentation: rules.behavior.presentation ?? rules.presentation ?? undefined,
-      inputBindings: rules.behavior.inputBindings ?? rules.input ?? undefined,
-    };
+    const effectiveIr: BehaviorIrDocument | GridActionDocument = rules.behavior.version === 3
+      ? {
+          ...(rules.behavior as GridActionDocument),
+          inputBindings: rules.behavior.inputBindings ?? rules.input ?? undefined,
+        }
+      : {
+          ...(rules.behavior as BehaviorIrDocument),
+          presentation: (rules.behavior as BehaviorIrDocument).presentation ?? rules.presentation ?? undefined,
+          inputBindings: rules.behavior.inputBindings ?? rules.input ?? undefined,
+        };
     const irSha = putJson(irRel, effectiveIr);
     if (presRel && rules.presentation) putJson(presRel, rules.presentation);
     if (inputRel && rules.input) putJson(inputRel, { schema: "atlantis.prototype_input_map/1", bindings: rules.input });
@@ -376,39 +398,93 @@ export class PrototypeBuilder {
 
     const { positions, matrices } = resolveGltfWorldTransformsByGuid(ser.gltf as { nodes?: Array<Record<string, unknown>> }, bindingList);
     const seed = this.config.seed ?? 20270101;
-    for (const policy of policies) {
-      const rt = new BehaviorIrRuntime(effectiveIr, rules.schedule, positions, policy, { worldMatrices: matrices });
-      const checkpoints: Array<{
-        tick: number;
-        stateDigest: string;
-        rollingDigest: string;
-        counters: Record<string, number>;
-        entities: Array<{ entityGuid: string; position: [number, number, number]; active: boolean }>;
-      }> = [];
-      for (let t = 1; t <= effectiveIr.totalTicks; ++t) {
-        rt.stepTick();
-        if (t % effectiveIr.checkpointIntervalTicks === 0 || t === effectiveIr.totalTicks) {
-          const cp = rt.captureCheckpoint();
-          checkpoints.push({ tick: cp.tick, stateDigest: sha256HexUtf8(formatCheckpointDigestInput(cp)), rollingDigest: cp.rollingDigest, counters: cp.counters, entities: cp.entities });
+    if (effectiveIr.version === 3) {
+      const gaDoc = effectiveIr as GridActionDocument;
+      for (const policy of policies) {
+        const polDef = gaDoc.policies[policy];
+        const rt = new GridActionRuntime(gaDoc, true);
+        let inputSha: string | null = null;
+        if (polDef.mode === "inputStream" && polDef.inputStream && rules.inputStreams?.[polDef.inputStream]) {
+          rt.setInputStream(rules.inputStreams[polDef.inputStream]);
+          const streamRel = inputStreamMap[polDef.inputStream];
+          if (streamRel && files.has(streamRel)) inputSha = sha256HexUtf8(files.get(streamRel)!);
         }
+        const checkpoints: Array<{
+          tick: number;
+          stateDigest: string;
+          rollingDigest: string;
+          counters: Record<string, number>;
+          entities: Array<{ entityGuid: string; position: [number, number, number]; active: boolean }>;
+        }> = [];
+        for (let t = 1; t <= gaDoc.maxTicks; ++t) {
+          rt.stepTick();
+          if (t % gaDoc.checkpointIntervalTicks === 0 || rt.isTerminal || t === gaDoc.maxTicks) {
+            const counters = rt.captureCounters();
+            const cpRaw = { tick: rt.tick, rollingDigest: rt.rollingDigest, counters, entities: [] as Array<{ entityGuid: string; position: [number, number, number]; active: boolean }> };
+            checkpoints.push({ tick: rt.tick, stateDigest: sha256HexUtf8(formatCheckpointDigestInput(cpRaw)), rollingDigest: rt.rollingDigest, counters, entities: [] });
+          }
+          if (rt.isTerminal) break;
+        }
+        const finalDigest = sha256HexUtf8(formatFinalDigestInput(checkpoints));
+        const traceObj: Record<string, unknown> = {
+          schema: "atlantis.parity_trace/2",
+          prototypeName: this.config.name,
+          policy,
+          tickRateHz: gaDoc.tickRateHz,
+          totalTicks: gaDoc.maxTicks,
+          terminalTick: rt.tick,
+          outcome: rt.lifecycle,
+          defeatReason: rt.defeatReason,
+          seed,
+          executionSource: "browser_node",
+          scheduleSha256: schedSha,
+          protectionSha256: protSha,
+          sceneSha256: gltfSha,
+          behaviorIrSha256: irSha,
+          tickDigests: rt.tickDigests,
+          checkpoints,
+          finalDigest,
+          assertions: rt.assertionResults,
+        };
+        if (inputSha) traceObj.inputStreamSha256 = inputSha;
+        putJson(`golden_traces/${policy}.trace.json`, traceObj);
       }
-      const finalDigest = sha256HexUtf8(formatFinalDigestInput(checkpoints));
-      putJson(`golden_traces/${policy}.trace.json`, {
-        schema: "atlantis.parity_trace/2",
-        prototypeName: this.config.name,
-        policy,
-        tickRateHz: effectiveIr.tickRateHz,
-        totalTicks: effectiveIr.totalTicks,
-        seed,
-        executionSource: "browser_node",
-        scheduleSha256: schedSha,
-        protectionSha256: protSha,
-        sceneSha256: gltfSha,
-        behaviorIrSha256: irSha,
-        tickDigests: rt.tickDigests,
-        checkpoints,
-        finalDigest,
-      });
+    } else {
+      const v2Ir = effectiveIr as BehaviorIrDocument;
+      for (const policy of policies) {
+        const rt = new BehaviorIrRuntime(v2Ir, rules.schedule, positions, policy, { worldMatrices: matrices });
+        const checkpoints: Array<{
+          tick: number;
+          stateDigest: string;
+          rollingDigest: string;
+          counters: Record<string, number>;
+          entities: Array<{ entityGuid: string; position: [number, number, number]; active: boolean }>;
+        }> = [];
+        for (let t = 1; t <= v2Ir.totalTicks; ++t) {
+          rt.stepTick();
+          if (t % v2Ir.checkpointIntervalTicks === 0 || t === v2Ir.totalTicks) {
+            const cp = rt.captureCheckpoint();
+            checkpoints.push({ tick: cp.tick, stateDigest: sha256HexUtf8(formatCheckpointDigestInput(cp)), rollingDigest: cp.rollingDigest, counters: cp.counters, entities: cp.entities });
+          }
+        }
+        const finalDigest = sha256HexUtf8(formatFinalDigestInput(checkpoints));
+        putJson(`golden_traces/${policy}.trace.json`, {
+          schema: "atlantis.parity_trace/2",
+          prototypeName: this.config.name,
+          policy,
+          tickRateHz: v2Ir.tickRateHz,
+          totalTicks: v2Ir.totalTicks,
+          seed,
+          executionSource: "browser_node",
+          scheduleSha256: schedSha,
+          protectionSha256: protSha,
+          sceneSha256: gltfSha,
+          behaviorIrSha256: irSha,
+          tickDigests: rt.tickDigests,
+          checkpoints,
+          finalDigest,
+        });
+      }
     }
 
     const fileRecords = [...files.entries()]
