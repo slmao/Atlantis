@@ -880,6 +880,40 @@ class GiCompareWave21Tests(unittest.TestCase):
             self.assertLess(shipped[sid], 1.5)
         self.assertGreater(sum(coarse.values()), sum(shipped.values()))
 
+    def test_g01_committed_gi_reference_baselines_valid(self) -> None:
+        """Spec 0387 R2: every committed GI Reference baseline JSON is strict, host-path-free, and self-consistent."""
+        from compare import COMPARE_SCHEMA, compare_against_baseline, load_json_strict
+
+        baselines_dir = SCRIPT_DIR.parents[2] / "tests" / "performance" / "gi_reference_baselines"
+        baselines = sorted(baselines_dir.glob("*.json"))
+        self.assertGreaterEqual(len(baselines), 1, f"No baseline JSON found under {baselines_dir}")
+        host_tokens = ("C:/", "C:\\", "D:/", "D:\\", "/home/", "/Users/")
+        for bpath in baselines:
+            raw_text = bpath.read_text(encoding="utf-8")
+            for tok in host_tokens:
+                self.assertNotIn(tok, raw_text, f"Host path token {tok!r} leaked into {bpath.name}")
+            doc, err = load_json_strict(bpath)
+            self.assertIsNone(err, f"{bpath.name}: {err}")
+            assert isinstance(doc, dict)
+            self.assertEqual(doc.get("schema"), COMPARE_SCHEMA)
+            self.assertEqual(doc.get("profile"), "full")
+            self.assertEqual(doc.get("tool_status"), "pass")
+            self.assertEqual(doc.get("reference_status"), "ok")
+            self.assertEqual(doc.get("exit_code"), 0)
+            cases = doc.get("cases")
+            t90 = doc.get("t90_experiments")
+            self.assertIsInstance(cases, list)
+            self.assertEqual(len(cases), 20)
+            self.assertIsInstance(t90, list)
+            self.assertGreaterEqual(len(t90), 1)
+            q_st, d_err, r_err, c_err = compare_against_baseline(
+                json.loads(json.dumps(cases)), json.loads(json.dumps(t90)), bpath, True
+            )
+            self.assertEqual(q_st, "pass", f"{bpath.name}: data={d_err} reg={r_err} compat={c_err}")
+            self.assertEqual(d_err, [])
+            self.assertEqual(r_err, [])
+            self.assertEqual(c_err, [])
+
 
 if __name__ == "__main__":
     unittest.main()
