@@ -973,9 +973,9 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   warmLit.ptColor = {0.1f, 1.0f, 0.1f};
   warmLit.ptIntensity = 12.0f;
 
-  // Reset pool for clean real-light run via sceneGen=2.
+  // Reset pool for clean real-light run via sceneGen=2 (16 frames = 1 full static 256/256 surfel_spawn cycle so ws=1.0).
   const auto surfelGi =
-      runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 8, warmLit, WorldProbeDebugMode::ScreenOnlyGi,
+      runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 16, warmLit, WorldProbeDebugMode::ScreenOnlyGi,
                       -1.0f, true);
   const auto surfelWeight =
       runSurfelFrames(uploadWithBaffle, drawsWithBaffle, camFront, 2U, 1, warmLit, WorldProbeDebugMode::ScreenWeight);
