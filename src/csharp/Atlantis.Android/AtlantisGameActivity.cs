@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -18,13 +19,14 @@ using Atlantis.Gameplay;
 
 namespace Atlantis.Android;
 
-// Managed .NET for Android Activity hosting GameHost + unmodified GameLogic.dll over C ABI v1.8 (Spec 0235 R3).
+// Managed .NET for Android Activity hosting GameHost + unmodified GameLogic.dll over C ABI v1.8 with path-contained Intent automation (Specs 0235 R3 / 0388 R1).
 public abstract class AtlantisGameActivity : Activity, ISurfaceHolderCallback
 {
     private const string LogTag = "AtlantisAndroidHost";
     private SurfaceView? _surfaceView;
     private Thread? _gameThread;
     private volatile bool _destroyed;
+    private volatile bool _headlessMode;
 
     private Type? _resolvedModuleType;
 
@@ -95,35 +97,102 @@ public abstract class AtlantisGameActivity : Activity, ISurfaceHolderCallback
         return null;
     }
 
+    protected virtual IGameModule CreateGameModule(string dataRoot, AndroidLaunchConfig launchConfig, GameHostOptions options)
+    {
+        if (launchConfig.HasModuleOverrides)
+        {
+            Type? modType = ResolveModuleType();
+            MethodInfo? factory = modType?.GetMethod(
+                "CreateFromLaunchArgs",
+                BindingFlags.Public | BindingFlags.Static,
+                binder: null,
+                types: new[] { typeof(string), typeof(IReadOnlyDictionary<string, string>) },
+                modifiers: null);
+            if (factory is not null)
+            {
+                object? created = factory.Invoke(null, new object[] { dataRoot, launchConfig.BuildModuleArgs(options) });
+                if (created is IGameModule mod)
+                    return mod;
+                throw new InvalidOperationException($"CreateFromLaunchArgs on {modType!.FullName} returned null or non-IGameModule.");
+            }
+        }
+        return CreateGameModule();
+    }
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
         RequestWindowFeature(WindowFeatures.NoTitle);
 
-        _surfaceView = new SurfaceView(this);
-        _surfaceView.Holder?.AddCallback(this);
-        SetContentView(_surfaceView);
-
         string dataRoot = FilesDir?.AbsolutePath ?? throw new InvalidOperationException("Android FilesDir unavailable.");
+        string? externalFilesDir = GetExternalFilesDir(null)?.AbsolutePath;
         ExtractPackagedAssets(Assets!, dataRoot);
         Directory.SetCurrentDirectory(dataRoot);
 
+        AndroidLaunchConfig launchConfig;
+        try
+        {
+            launchConfig = ParseIntentLaunchConfig(dataRoot, externalFilesDir);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(LogTag, $"Invalid Android launch config: {ex}");
+            Finish();
+            return;
+        }
+
         var options = BuildHostOptions(dataRoot);
         ConfigureHostOptions(options);
+        launchConfig.ApplyToHostOptions(options);
+        _headlessMode = options.Headless;
+
+        if (launchConfig.IsAutomated)
+        {
+            Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+            SetShowWhenLocked(true);
+            SetTurnScreenOn(true);
+        }
+
+        if (!_headlessMode)
+        {
+            _surfaceView = new SurfaceView(this);
+            _surfaceView.Holder?.AddCallback(this);
+            SetContentView(_surfaceView);
+        }
+        else
+        {
+            SetContentView(new View(this));
+        }
 
         _gameThread = new Thread(() =>
         {
+            long startedTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            int rc = GameHost.ExitGameplayError;
+            string? errMsg = null;
             try
             {
-                int rc = GameHost.Run(CreateGameModule(), options);
-                Log.Info(LogTag, $"GameHost exited with code {rc}");
+                if (string.Equals(launchConfig.Mode, "o1_bench", StringComparison.Ordinal))
+                {
+                    rc = InvokeLaunchUtility(dataRoot, launchConfig, options);
+                    Log.Info(LogTag, $"Launch utility '{launchConfig.Mode}' exited with code {rc}");
+                }
+                else
+                {
+                    IGameModule mod = CreateGameModule(dataRoot, launchConfig, options);
+                    rc = GameHost.Run(mod, options);
+                    Log.Info(LogTag, $"GameHost exited with code {rc}");
+                }
             }
             catch (Exception ex)
             {
+                errMsg = ex.ToString();
                 Log.Error(LogTag, $"Unhandled exception in GameHost thread: {ex}");
             }
             finally
             {
+                double elapsedSec = (System.Diagnostics.Stopwatch.GetTimestamp() - startedTs) / (double)System.Diagnostics.Stopwatch.Frequency;
+                MakeAutomationOutputsPullable(launchConfig);
+                WriteDoneMarker(launchConfig.DoneMarkerPath, rc, launchConfig.Mode, elapsedSec, errMsg);
                 if (!_destroyed) RunOnUiThread(Finish);
             }
         })
@@ -134,8 +203,101 @@ public abstract class AtlantisGameActivity : Activity, ISurfaceHolderCallback
         _gameThread.Start();
     }
 
+    private AndroidLaunchConfig ParseIntentLaunchConfig(string dataRoot, string? externalFilesDir)
+    {
+        var extras = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (Intent is not null)
+        {
+            for (int i = 0; i < AndroidLaunchConfig.KnownExtraKeys.Length; ++i)
+            {
+                string key = AndroidLaunchConfig.KnownExtraKeys[i];
+                string? val = Intent.GetStringExtra(key);
+                if (!string.IsNullOrWhiteSpace(val))
+                    extras[key] = val;
+            }
+        }
+        return AndroidLaunchConfig.Parse(extras, dataRoot, externalFilesDir);
+    }
+
+    private int InvokeLaunchUtility(string dataRoot, AndroidLaunchConfig launchConfig, GameHostOptions options)
+    {
+        Type? modType = ResolveModuleType()
+            ?? throw new InvalidOperationException("No IGameModule found for RunLaunchUtility.");
+        MethodInfo? utility = modType.GetMethod(
+            "RunLaunchUtility",
+            BindingFlags.Public | BindingFlags.Static,
+            binder: null,
+            types: new[] { typeof(string), typeof(IReadOnlyDictionary<string, string>) },
+            modifiers: null)
+            ?? throw new InvalidOperationException($"RunLaunchUtility not implemented on {modType.FullName}.");
+        object? res = utility.Invoke(null, new object[] { dataRoot, launchConfig.BuildModuleArgs(options) });
+        return res is int code ? code : GameHost.ExitGameplayError;
+    }
+
+    private static void WriteDoneMarker(string? markerPath, int exitCode, string mode, double elapsedSec, string? error)
+    {
+        if (string.IsNullOrWhiteSpace(markerPath)) return;
+        try
+        {
+            string full = System.IO.Path.GetFullPath(markerPath);
+            string? dir = System.IO.Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = full + ".tmp";
+            using (var ms = new MemoryStream())
+            {
+                using (var w = new Utf8JsonWriter(ms))
+                {
+                    w.WriteStartObject();
+                    w.WriteString("schema", "atlantis.android_done_marker/1");
+                    w.WriteNumber("exitCode", exitCode);
+                    w.WriteNumber("pid", System.Environment.ProcessId);
+                    w.WriteString("mode", mode);
+                    w.WriteNumber("elapsedSec", Math.Round(elapsedSec, 4));
+                    w.WriteString("deviceModel", Build.Model ?? "unknown");
+                    if (error is null) w.WriteNull("error");
+                    else w.WriteString("error", error);
+                    w.WriteEndObject();
+                }
+                File.WriteAllBytes(tmp, ms.ToArray());
+            }
+            File.Move(tmp, full, overwrite: true);
+            MakeFilePullable(full);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(LogTag, $"Failed writing done marker '{markerPath}': {ex}");
+        }
+    }
+
+    // Grants group/world read on app-scoped external outputs so non-rooted adb pull can read them on Android 17+ (Spec 0388 R1).
+    private static void MakeAutomationOutputsPullable(AndroidLaunchConfig cfg)
+    {
+        MakeFilePullable(cfg.TraceOutPath);
+        MakeFilePullable(cfg.WorkloadReportPath);
+        MakeFilePullable(cfg.TimingJsonPath);
+        MakeFilePullable(cfg.SoakReportPath);
+        MakeFilePullable(cfg.O1BenchOutPath);
+        foreach (string capPath in cfg.Captures.Values)
+            MakeFilePullable(capPath);
+    }
+
+    private static void MakeFilePullable(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        try
+        {
+            File.SetUnixFileMode(
+                path,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite |
+                UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
+                UnixFileMode.OtherRead);
+        }
+        catch { }
+    }
+
     public void SurfaceCreated(ISurfaceHolder holder)
     {
+        if (_headlessMode) return;
         Surface? surface = holder.Surface;
         if (surface is not null && surface.IsValid)
         {
@@ -145,31 +307,36 @@ public abstract class AtlantisGameActivity : Activity, ISurfaceHolderCallback
 
     public void SurfaceChanged(ISurfaceHolder holder, [GeneratedEnum] Format format, int width, int height)
     {
+        if (_headlessMode) return;
         if (width > 0 && height > 0)
         {
             AndroidRuntimeHostBridge.NotifySurfaceChanged((uint)width, (uint)height);
         }
     }
 
-    public void SurfaceDestroyed(ISurfaceHolder holder) =>
+    public void SurfaceDestroyed(ISurfaceHolder holder)
+    {
+        if (_headlessMode) return;
         AndroidRuntimeHostBridge.DetachSurface();
+    }
 
     protected override void OnPause()
     {
-        AndroidRuntimeHostBridge.NotifyLifecycle(HostLifecycleEvent.Pause);
+        if (!_headlessMode) AndroidRuntimeHostBridge.NotifyLifecycle(HostLifecycleEvent.Pause);
         base.OnPause();
     }
 
     protected override void OnResume()
     {
         base.OnResume();
-        AndroidRuntimeHostBridge.NotifyLifecycle(HostLifecycleEvent.Resume);
+        if (!_headlessMode) AndroidRuntimeHostBridge.NotifyLifecycle(HostLifecycleEvent.Resume);
     }
 
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);
-        AndroidRuntimeHostBridge.NotifyLifecycle(hasFocus ? HostLifecycleEvent.FocusGained : HostLifecycleEvent.FocusLost);
+        if (!_headlessMode)
+            AndroidRuntimeHostBridge.NotifyLifecycle(hasFocus ? HostLifecycleEvent.FocusGained : HostLifecycleEvent.FocusLost);
     }
 
     public override bool OnTouchEvent(MotionEvent? e)
