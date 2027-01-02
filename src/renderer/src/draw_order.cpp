@@ -76,7 +76,8 @@ std::vector<std::uint32_t> computeShadowCasterOrder(std::span<const ShadowCaster
     if (items[i].visible) order.push_back(static_cast<std::uint32_t>(i));
   }
   std::stable_sort(order.begin(), order.end(), [&](std::uint32_t lhs, std::uint32_t rhs) {
-    return items[lhs].meshRank < items[rhs].meshRank;
+    return std::tie(items[lhs].pipelineRank, items[lhs].meshRank) <
+           std::tie(items[rhs].pipelineRank, items[rhs].meshRank);
   });
   return order;
 }
