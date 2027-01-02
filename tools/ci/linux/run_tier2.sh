@@ -114,9 +114,8 @@ echo "=== 8. Atlantis.Mcp live integration on integrated_showcase_demo ==="
 ctest --test-dir "${BUILD_DIR}" --output-on-failure \
   -R "^mcp: live integration on integrated_showcase_demo$"
 
-echo "=== 9. GI Algorithm Reference smoke (Fatal VVL on lavapipe, Spec 0371/0383) ==="
-GI_REF_DIR="${ARTIFACT_DIR}/gi-reference"
-rm -rf "${GI_REF_DIR}"
+echo "=== 9. GI Algorithm Reference smoke (Fatal VVL on lavapipe, Spec 0371/0383/0389) ==="
+GI_REF_DIR="$(mktemp -d "${ARTIFACT_DIR}/gi-reference.XXXXXX")"
 python3 "${REPO_ROOT}/tools/perf/gi_reference/run.py" \
   --build-dir "${BUILD_DIR}" --config "" --profile smoke \
   --out "${GI_REF_DIR}"

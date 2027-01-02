@@ -4,9 +4,9 @@ Committed `atlantis.gi_compare/1` hardware quality baselines for gated GI Algori
 
 ## Committed Profiles
 
-| File | GPU | Driver | Platform / Config | Source Rev |
-|---|---|---|---|---|
-| `amd-radeon-rx-7900-xt-win-x64-release.json` | AMD Radeon RX 7900 XT | `2.0.424 (0x008001a8)` | `win-x64` / `Release` | `6a339126` |
+| File | GPU | Driver | Platform / Config | Source Rev | Canonical LF SHA-256 |
+|---|---|---|---|---|---|
+| `amd-radeon-rx-7900-xt-win-x64-release.json` | AMD Radeon RX 7900 XT | `2.0.424 (0x008001a8)` | `win-x64` / `Release` | `6a339126` | `8873777e7e019f326b5c64da6a3911c498ae342890c7c63a888a7829a3b242fe` (208,227 B) |
 
 ## Gated Invocation
 
@@ -28,4 +28,4 @@ Never overwrite a committed baseline silently. Refresh or add a profile only in 
 2. A hardware or GPU driver upgrade changes the matched `(gpu_name, driver_info)` tuple (record clean `3/3` consecutive `Quality: pass` runs on the new driver).
 3. An approved reference-scene or `full`-profile case-matrix update changes scene inputs.
 
-All `*.json` files in this directory are validated in Tier 1 CI by `test_g01_committed_gi_reference_baselines_valid` in `tools/perf/gi_reference/test_compare.py` (strict JSON, `atlantis.gi_compare/1`, `full` profile, `tool_status=pass`, `reference_status=ok`, `exit_code=0`, zero host paths, and clean self-comparison under `require_baseline=True`).
+All `*.json` files in this directory are validated in Tier 1 CI by `test_g01_committed_gi_reference_baselines_valid` in `tools/perf/gi_reference/test_compare.py` using `validate_full_baseline` + `APPROVED_BASELINES` canonical-LF SHA-256 verification (Spec 0387/0389: strict JSON, `atlantis.gi_compare/1`, exact 20-row `full` matrix + 3 controls + recomputed T90 curve, zero host/escaping paths, byte-integrity check, and clean self-comparison under `require_baseline=True`). Any new or refreshed baseline PR must register its canonical-LF SHA-256 in `APPROVED_BASELINES` (`tools/perf/gi_reference/compare.py`) in the same reviewed PR.

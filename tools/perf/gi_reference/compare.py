@@ -5,12 +5,15 @@ from __future__ import annotations
 import argparse
 import array
 import datetime
+import hashlib
 import json
 import math
 import os
 import pathlib
+import re
 import struct
 import sys
+import time
 from typing import Any
 
 CAPTURE_SCHEMA = "atlantis.gi_capture/1"
@@ -114,12 +117,152 @@ def is_strict_int(v: Any) -> bool:
     return type(v) is int
 
 
+def safe_float(v: Any) -> float | None:
+    if type(v) not in (int, float):
+        return None
+    try:
+        f = float(v)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    return f if math.isfinite(f) else None
+
+
 def is_strict_num(v: Any) -> bool:
-    return type(v) in (int, float) and math.isfinite(float(v))
+    return safe_float(v) is not None
 
 
 def is_nonempty_str(v: Any) -> bool:
     return isinstance(v, str) and len(v.strip()) > 0
+
+
+# Approved committed baseline snapshots verified by canonical LF SHA-256 (Spec 0387/0389 R2).
+APPROVED_BASELINES: dict[str, dict[str, Any]] = {
+    "amd-radeon-rx-7900-xt-win-x64-release.json": {
+        "sha256_lf": "8873777e7e019f326b5c64da6a3911c498ae342890c7c63a888a7829a3b242fe",
+        "bytes_lf": 208227,
+        "revision": "6a339126",
+        "gpu_name": "AMD Radeon RX 7900 XT",
+        "driver_info": "2.0.424 (0x008001a8)",
+        "platform": "win-x64",
+        "build_config": "Release",
+    },
+}
+
+RUN_IDENTITY_KEYS: tuple[str, ...] = (
+    "gpu_name",
+    "driver_info",
+    "platform",
+    "build_config",
+    "compiler",
+    "backend",
+    "git_sha",
+)
+
+SEQ_INVARIANT_KEYS: tuple[str, ...] = (
+    "variant",
+    "total_frames",
+    "light_sequence",
+    "reset_policy",
+    "diffuse_gi_mode",
+    "use_surface_cache",
+    "trace_mode",
+    "surfel_enabled",
+    "screen_probe_enabled",
+    "surfel_cosine_supplement",
+    "surfel_capacity",
+    "roma_resolution",
+    "staggered_stride",
+    "multi_bounce_beta",
+    "probe_dims",
+    "probe_spacing",
+    "volume_half_extents",
+    "voxel_size_xyz",
+    "light_shadow_pairing",
+    *RUN_IDENTITY_KEYS,
+)
+
+GRID_KEYS: tuple[str, ...] = (
+    "roma_resolution",
+    "probe_dims",
+    "probe_spacing",
+    "volume_half_extents",
+    "voxel_size_xyz",
+)
+
+_DRIVE_PATH_RE = re.compile(r"(?:^|[\s\"'(=])[A-Za-z]:[/\\]")
+_POSIX_ABS_RE = re.compile(r"(?:^|[\s\"'(=])/(?:home|Users|tmp|var|etc|root|opt|mnt|Volumes)/")
+_PATH_FIELD_KEYS = {"gpu_dir", "alignment_dir", "ref_dirs", "gpu_frame_dirs", "artifacts"}
+
+
+def write_text_atomic(path: pathlib.Path, text: str) -> None:
+    """Publishes text atomically on the same filesystem via temp file + os.replace (Spec 0389 R3)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.tmp.{os.getpid()}.{time.time_ns()}"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def canonical_lf_sha256(path: pathlib.Path) -> tuple[str, int]:
+    """Computes SHA-256 over canonical LF bytes so CRLF Windows checkouts match Linux CI."""
+    norm = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(norm).hexdigest(), len(norm)
+
+
+def verify_approved_baseline_file(path: pathlib.Path) -> tuple[bool, list[str], dict[str, Any] | None]:
+    """Verifies canonical LF digest when path matches an approved committed snapshot."""
+    spec = APPROVED_BASELINES.get(path.name)
+    if spec is None:
+        return False, [], None
+    try:
+        digest, nbytes = canonical_lf_sha256(path)
+    except OSError as exc:
+        return False, [f"Failed reading approved baseline {path.name}: {exc}"], spec
+    errs: list[str] = []
+    if digest != spec["sha256_lf"] or nbytes != spec["bytes_lf"]:
+        errs.append(
+            f"Approved baseline {path.name} integrity mismatch: got sha256={digest} ({nbytes} B), "
+            f"expected sha256={spec['sha256_lf']} ({spec['bytes_lf']} B)"
+        )
+    return (len(errs) == 0), errs, spec
+
+
+def find_unsafe_paths(
+    obj: Any, prefix: str = "", in_path_ctx: bool = False, *, reject_parent_escape: bool = True
+) -> list[str]:
+    """Recursively flags host absolute paths, UNC paths, and (on formal baselines) parent-escaping relative paths."""
+    hits: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            ks = str(k)
+            child_ctx = in_path_ctx or (ks in _PATH_FIELD_KEYS)
+            hits.extend(
+                find_unsafe_paths(
+                    v, f"{prefix}.{ks}" if prefix else ks, child_ctx, reject_parent_escape=reject_parent_escape
+                )
+            )
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            hits.extend(
+                find_unsafe_paths(item, f"{prefix}[{idx}]", in_path_ctx, reject_parent_escape=reject_parent_escape)
+            )
+    elif isinstance(obj, str):
+        if _DRIVE_PATH_RE.search(obj) or obj.startswith("\\\\") or _POSIX_ABS_RE.search(obj):
+            hits.append(f"{prefix}: host absolute/UNC path '{obj}'")
+        elif in_path_ctx:
+            norm = obj.replace("\\", "/")
+            if norm.startswith("/") or (reject_parent_escape and ".." in pathlib.PurePosixPath(norm).parts):
+                hits.append(f"{prefix}: absolute or escaping artifact path '{obj}'")
+    return hits
 
 
 def load_json_strict(path: pathlib.Path) -> tuple[Any | None, str | None]:
@@ -965,8 +1108,9 @@ def validate_variant_effective_config(
     gen: dict[str, Any],
     *,
     require_active_surfels: bool = True,
+    require_frozen_diag: bool = False,
 ) -> tuple[list[str], list[str]]:
-    """Returns (data_type_errors, invariant_failures) for strict GPU generation config validation (P1-5, P2-8)."""
+    """Returns (data_type_errors, invariant_failures) for strict GPU generation config validation (Spec 0383/0389 R1)."""
     data_errs: list[str] = []
     inv_errs: list[str] = []
 
@@ -977,24 +1121,45 @@ def validate_variant_effective_config(
     if not is_nonempty_str(gen.get("gpu_name")) or str(gen.get("gpu_name")).strip() in PLACEHOLDER_GPU_NAMES:
         data_errs.append(f"Invalid or placeholder gpu_name='{gen.get('gpu_name')}' (ADR 0404 requires real DeviceInfo)")
 
-    for prov_key in ("driver_info", "build_config", "platform"):
+    for prov_key in ("driver_info", "build_config", "platform", "compiler", "backend", "git_sha"):
         if not is_nonempty_str(gen.get(prov_key)):
-            data_errs.append(f"Missing or invalid {prov_key}={gen.get(prov_key)!r} (Spec 0383 R1 requires non-empty provenance)")
+            data_errs.append(f"Missing or invalid {prov_key}={gen.get(prov_key)!r} (Spec 0389 R1 requires non-empty provenance)")
 
-    ps = gen.get("probe_spacing")
-    if not is_strict_num(ps) or float(ps) <= 0.0:
-        data_errs.append(f"probe_spacing must be positive finite number, got {ps!r}")
+    ps = safe_float(gen.get("probe_spacing"))
+    if ps is None or ps <= 0.0:
+        data_errs.append(f"probe_spacing must be positive finite number, got {gen.get('probe_spacing')!r}")
 
     pdims = gen.get("probe_dims")
-    if pdims is not None:
-        if not (isinstance(pdims, list) and len(pdims) == 3 and all(is_strict_int(x) and x > 0 for x in pdims)):
-            data_errs.append(f"probe_dims must be 3 positive ints, got {pdims!r}")
+    if not (isinstance(pdims, list) and len(pdims) == 3 and all(is_strict_int(x) and x > 0 for x in pdims)):
+        data_errs.append(f"probe_dims must be 3 positive ints, got {pdims!r}")
 
+    frame = gen.get("frame")
+    total_frames = gen.get("total_frames")
+    if total_frames is not None:
+        if not is_strict_int(total_frames) or total_frames <= 0:
+            data_errs.append(f"total_frames must be positive int, got {total_frames!r}")
+        elif is_strict_int(frame) and frame > total_frames:
+            data_errs.append(f"frame={frame} exceeds total_frames={total_frames}")
+    elif is_strict_int(frame):
+        data_errs.append("Missing required total_frames on GPU capture")
+
+    vhe_vals: list[float] | None = None
+    vxyz_vals: list[float] | None = None
     for vec_key in ("volume_half_extents", "voxel_size_xyz"):
         vec_val = gen.get(vec_key)
         if vec_val is not None:
-            if not (isinstance(vec_val, list) and len(vec_val) == 3 and all(is_strict_num(x) and float(x) > 0.0 for x in vec_val)):
+            if not (isinstance(vec_val, list) and len(vec_val) == 3):
                 data_errs.append(f"{vec_key} must be 3 positive finite numbers, got {vec_val!r}")
+            else:
+                parsed = [safe_float(x) for x in vec_val]
+                if any(x is None or x <= 0.0 for x in parsed):
+                    data_errs.append(f"{vec_key} must be 3 positive finite numbers, got {vec_val!r}")
+                else:
+                    vals = [float(x) for x in parsed if x is not None]
+                    if vec_key == "volume_half_extents":
+                        vhe_vals = vals
+                    else:
+                        vxyz_vals = vals
 
     fb = gen.get("fallback_or_downgrade")
     if not is_strict_bool(fb):
@@ -1015,10 +1180,18 @@ def validate_variant_effective_config(
         inv_errs.append("screen_probe_enabled is true (must be false)")
 
     roma = gen.get("roma_resolution")
-    if not is_strict_int(roma):
-        data_errs.append(f"roma_resolution must be int, got {roma!r}")
-    elif roma != 96:
-        inv_errs.append(f"roma_resolution={roma} != 96")
+    if not is_strict_int(roma) or roma <= 0:
+        data_errs.append(f"roma_resolution must be positive int, got {roma!r}")
+    else:
+        if roma != 96:
+            inv_errs.append(f"roma_resolution={roma} != 96")
+        if vhe_vals is not None and vxyz_vals is not None:
+            for axis in range(3):
+                expected_h = (2.0 * vhe_vals[axis]) / float(roma)
+                if abs(vxyz_vals[axis] - expected_h) > max(1e-8, 1e-6 * abs(expected_h)):
+                    data_errs.append(
+                        f"voxel_size_xyz[{axis}]={vxyz_vals[axis]:.8g} != 2*volume_half_extents[{axis}]/{roma}={expected_h:.8g}"
+                    )
 
     stride = gen.get("staggered_stride")
     if not is_strict_int(stride):
@@ -1026,11 +1199,20 @@ def validate_variant_effective_config(
     elif stride != 1:
         inv_errs.append(f"staggered_stride={stride} != 1")
 
-    beta = gen.get("multi_bounce_beta")
-    if not is_strict_num(beta):
-        data_errs.append(f"multi_bounce_beta must be finite number, got {beta!r}")
-    elif abs(float(beta)) > 1e-6:
+    beta = safe_float(gen.get("multi_bounce_beta"))
+    if beta is None:
+        data_errs.append(f"multi_bounce_beta must be finite number, got {gen.get('multi_bounce_beta')!r}")
+    elif abs(beta) > 1e-6:
         inv_errs.append(f"multi_bounce_beta={beta} != 0")
+
+    diag_mode = gen.get("diagnostics_replay")
+    if diag_mode is not None and not isinstance(diag_mode, str):
+        data_errs.append(f"diagnostics_replay must be str, got {type(diag_mode).__name__}")
+    elif require_frozen_diag:
+        if diag_mode is None:
+            inv_errs.append("diagnostics frame missing diagnostics_replay='same_state_frozen'")
+        elif diag_mode != "same_state_frozen":
+            inv_errs.append(f"diagnostics_replay='{diag_mode}' != 'same_state_frozen'")
 
     contract = VARIANT_CONTRACTS[variant]
     for k, expected in contract.items():
@@ -1334,13 +1516,513 @@ def baseline_match_key(row: dict[str, Any]) -> tuple[Any, ...]:
     raise ValueError(derr or cerr or "invalid baseline match key")
 
 
-def compare_against_baseline(
+def _validate_t90_entry_structure(
+    bt: dict[str, Any], label: str, *, require_converged: bool = False, require_full_curve: bool = False
+) -> list[str]:
+    """Validates T90 entry scalar fields and recomputes curve status/t90_frames when step_series is present."""
+    errs: list[str] = []
+    valid_t90_statuses = {"converged", "not_converged", "right_censored"}
+    b_status = bt.get("status")
+    if not isinstance(b_status, str) or b_status not in valid_t90_statuses:
+        errs.append(f"{label}: invalid status={b_status!r}")
+        return errs
+    if require_converged and b_status != "converged":
+        errs.append(f"{label}: formal full baseline requires converged T90, got status='{b_status}'")
+    b_f = bt.get("t90_frames")
+    if b_status == "converged":
+        if not is_strict_int(b_f) or b_f < 1 or b_f > 32:
+            errs.append(f"{label}: invalid converged t90_frames={b_f!r}")
+    elif b_f is not None:
+        errs.append(f"{label}: non-converged T90 must have t90_frames=null, got {b_f!r}")
+
+    series_raw = bt.get("step_series")
+    if series_raw is None:
+        if require_full_curve:
+            errs.append(f"{label}: missing required step_series (1..34)")
+        return errs
+    if not isinstance(series_raw, list):
+        errs.append(f"{label}: step_series must be a list, got {type(series_raw).__name__}")
+        return errs
+    if require_full_curve and len(series_raw) != 34:
+        errs.append(f"{label}: step_series must contain exact 34 steps (1..34), got {len(series_raw)}")
+        return errs
+    if not series_raw:
+        errs.append(f"{label}: step_series must not be empty")
+        return errs
+
+    parsed_steps: list[tuple[int, float]] = []
+    seen_steps: set[int] = set()
+    for s_idx, item in enumerate(series_raw):
+        if not isinstance(item, dict):
+            errs.append(f"{label}: step_series[{s_idx}] must be object")
+            return errs
+        st = item.get("step")
+        my = safe_float(item.get("mean_Y"))
+        if not is_strict_int(st) or st < 1 or st > 34:
+            errs.append(f"{label}: step_series[{s_idx}].step={st!r} outside 1..34")
+            return errs
+        if st in seen_steps:
+            errs.append(f"{label}: duplicate step_series step={st}")
+            return errs
+        if my is None:
+            errs.append(f"{label}: step_series[{s_idx}].mean_Y must be finite number, got {item.get('mean_Y')!r}")
+            return errs
+        seen_steps.add(st)
+        parsed_steps.append((st, my))
+
+    expected_steps = list(range(1, 35)) if require_full_curve else list(range(1, len(parsed_steps) + 1))
+    if sorted(seen_steps) != expected_steps:
+        errs.append(f"{label}: step_series steps {sorted(seen_steps)[:6]}.. do not form contiguous {expected_steps[0]}..{expected_steps[-1]}")
+        return errs
+
+    y0 = safe_float(bt.get("Y0"))
+    y1 = safe_float(bt.get("Y1"))
+    w_pt = safe_float(bt.get("white_point_W"))
+    y_ref_raw = bt.get("Y_ref_roi")
+    y_ref = safe_float(y_ref_raw) if y_ref_raw is not None else None
+    if y0 is None or y1 is None or w_pt is None or (y_ref_raw is not None and y_ref is None):
+        errs.append(f"{label}: missing/non-finite Y0, Y1, Y_ref_roi, or white_point_W for T90 recomputation")
+        return errs
+
+    recomp = compute_t90_metric(y0, y1, parsed_steps, w_pt, y_ref)
+    if recomp["status"] != b_status:
+        errs.append(f"{label}: status='{b_status}' contradicts recomputed step_series status='{recomp['status']}'")
+    if recomp["t90_frames"] != b_f:
+        errs.append(f"{label}: t90_frames={b_f!r} contradicts recomputed step_series t90_frames={recomp['t90_frames']!r}")
+    amp = safe_float(bt.get("response_amplitude"))
+    if amp is None or abs(amp - recomp["response_amplitude"]) > 1e-5:
+        errs.append(f"{label}: response_amplitude={bt.get('response_amplitude')!r} != recomputed {recomp['response_amplitude']:.6g}")
+    sb_raw = bt.get("steady_bias_vs_ref")
+    if recomp["steady_bias_vs_ref"] is None:
+        if sb_raw is not None:
+            errs.append(f"{label}: steady_bias_vs_ref should be null, got {sb_raw!r}")
+    else:
+        sb = safe_float(sb_raw)
+        if sb is None or abs(sb - recomp["steady_bias_vs_ref"]) > 1e-4:
+            errs.append(f"{label}: steady_bias_vs_ref={sb_raw!r} != recomputed {recomp['steady_bias_vs_ref']:.6g}")
+    return errs
+
+
+def validate_full_baseline(
+    doc: Any,
+    *,
+    expected_profile: dict[str, Any] | None = None,
+    allow_unbaselined_initial: bool = True,
+) -> tuple[list[str], list[str]]:
+    """Standalone structural & self-consistency validator for formal full atlantis.gi_compare/1 baselines (Spec 0389 R2).
+    Returns (data_errors, compat_errors)."""
+    d_errs: list[str] = []
+    c_errs: list[str] = []
+
+    if not isinstance(doc, dict):
+        return ["Baseline root must be a JSON object"], []
+    if doc.get("schema") != COMPARE_SCHEMA:
+        d_errs.append(f"Baseline schema={doc.get('schema')!r} != '{COMPARE_SCHEMA}'")
+    if doc.get("profile") != "full":
+        d_errs.append(f"Formal baseline profile={doc.get('profile')!r} != 'full'")
+    if doc.get("tool_status") != "pass":
+        d_errs.append(f"Baseline tool_status={doc.get('tool_status')!r} != 'pass'")
+    if doc.get("reference_status") != "ok":
+        d_errs.append(f"Baseline reference_status={doc.get('reference_status')!r} != 'ok'")
+    if not is_strict_int(doc.get("exit_code")) or doc.get("exit_code") != 0:
+        d_errs.append(f"Baseline exit_code={doc.get('exit_code')!r} != 0")
+
+    rev = doc.get("revision")
+    if not is_nonempty_str(rev) or str(rev).strip().lower() == "unknown":
+        d_errs.append(f"Baseline revision must be a real non-empty revision, got {rev!r}")
+    elif expected_profile and rev != expected_profile.get("revision"):
+        d_errs.append(f"Baseline revision='{rev}' != expected '{expected_profile.get('revision')}'")
+
+    q_st = doc.get("quality_status")
+    allowed_q = ("pass", "unbaselined") if allow_unbaselined_initial else ("pass",)
+    if q_st not in allowed_q:
+        d_errs.append(f"Baseline quality_status={q_st!r} not in {allowed_q}")
+
+    fails = doc.get("failures")
+    if not isinstance(fails, dict):
+        d_errs.append("Baseline failures must be an object")
+    else:
+        for fk in ("data_errors", "invariant_failures", "regression_failures", "uncertainty_failures", "baseline_failures"):
+            fv = fails.get(fk)
+            if not isinstance(fv, list) or len(fv) != 0:
+                d_errs.append(f"Baseline failures.{fk} must be empty list, got {fv!r}")
+
+    for hit in find_unsafe_paths(doc):
+        d_errs.append(f"Unsafe path in baseline: {hit}")
+
+    cases = doc.get("cases")
+    if not isinstance(cases, list):
+        d_errs.append("Baseline cases must be a list")
+        return d_errs, c_errs
+
+    expected_logical: set[tuple[str, str, str]] = {
+        (ck[0], ck[1], vname)
+        for ck, cspec in FULL_EXPECTED["cases"].items()
+        for vname in cspec["variants"]
+    }
+    seen_logical: set[tuple[str, str, str]] = set()
+    rows_by_logical: dict[tuple[str, str, str], dict[str, Any]] = {}
+    run_id_tuple: tuple[str, ...] | None = None
+    prev_by_cam: dict[tuple[str, str], dict[str, Any]] = {}
+
+    for idx, row in enumerate(cases):
+        lbl = f"baseline cases[{idx}]"
+        if not isinstance(row, dict):
+            d_errs.append(f"{lbl}: expected object")
+            continue
+        cname, cam, var = row.get("case"), row.get("camera"), row.get("variant")
+        if not (is_nonempty_str(cname) and is_nonempty_str(cam) and is_nonempty_str(var)):
+            d_errs.append(f"{lbl}: missing case/camera/variant")
+            continue
+        lid = (str(cname), str(cam), str(var))
+        if lid in seen_logical:
+            d_errs.append(f"{lbl}: duplicate logical row {lid}")
+            continue
+        seen_logical.add(lid)
+        rows_by_logical[lid] = row
+
+        if q_st == "unbaselined" and row.get("baseline_delta") is not None:
+            d_errs.append(f"{lbl}: unbaselined initial freeze must have baseline_delta=null")
+
+        ec = row.get("effective_config")
+        if not isinstance(ec, dict):
+            d_errs.append(f"{lbl}: missing effective_config object")
+            continue
+        ve_d, ve_i = validate_variant_effective_config(
+            str(var), ec, require_active_surfels=True, require_frozen_diag=True
+        )
+        d_errs.extend(f"{lbl}: {m}" for m in ve_d)
+        d_errs.extend(f"{lbl}: {m}" for m in ve_i)
+
+        if is_nonempty_str(rev) and ec.get("git_sha") != rev:
+            d_errs.append(f"{lbl}: effective_config.git_sha={ec.get('git_sha')!r} != top-level revision={rev!r}")
+
+        cur_run_id = tuple(str(ec.get(k, "")) for k in RUN_IDENTITY_KEYS)
+        if run_id_tuple is None:
+            run_id_tuple = cur_run_id
+        elif cur_run_id != run_id_tuple:
+            d_errs.append(f"{lbl}: inconsistent hardware/build provenance across baseline rows")
+
+        if expected_profile:
+            for pk in ("gpu_name", "driver_info", "platform", "build_config"):
+                if ec.get(pk) != expected_profile.get(pk):
+                    d_errs.append(f"{lbl}: effective_config.{pk}={ec.get(pk)!r} != approved '{expected_profile.get(pk)}'")
+
+        w_val, h_val, f_val = row.get("width"), row.get("height"), row.get("frame")
+        if not (is_strict_int(w_val) and w_val > 0 and is_strict_int(h_val) and h_val > 0):
+            d_errs.append(f"{lbl}: invalid width/height ({w_val!r}, {h_val!r})")
+        elif row.get("resolution") != f"{w_val}x{h_val}":
+            d_errs.append(f"{lbl}: resolution={row.get('resolution')!r} != '{w_val}x{h_val}'")
+        if not is_strict_int(f_val) or f_val != 32:
+            d_errs.append(f"{lbl}: full baseline row frame={f_val!r} != 32")
+
+        _, mk_d, mk_c = _validate_match_key(row, lbl)
+        if mk_d:
+            d_errs.append(mk_d)
+        if mk_c:
+            c_errs.append(mk_c)
+
+        m = row.get("metrics")
+        if not isinstance(m, dict):
+            d_errs.append(f"{lbl}: missing metrics object")
+            continue
+        vp = m.get("valid_pixels")
+        if not is_strict_int(vp) or vp <= 0:
+            d_errs.append(f"{lbl}: metrics.valid_pixels={vp!r} must be positive int")
+        req_pos = ("ref_mean_Y", "white_point_W", "ref_max_abs")
+        req_nonneg = ("gpu_mean_Y", "rgb_nrmse", "rgb_mae", "rgb_mae_over_W", "max_abs_err", "gpu_max_abs",
+                      "local_lum_err_p50", "local_lum_err_p95", "local_lum_err_p99")
+        m_vals: dict[str, float] = {}
+        for rk in (*req_pos, *req_nonneg, "luminance_bias"):
+            fv = safe_float(m.get(rk))
+            if fv is None:
+                d_errs.append(f"{lbl}: metrics.{rk} must be finite number, got {m.get(rk)!r}")
+            else:
+                m_vals[rk] = fv
+                if rk in req_pos and fv <= 0.0:
+                    d_errs.append(f"{lbl}: metrics.{rk}={fv} must be > 0")
+                elif rk in req_nonneg and fv < 0.0:
+                    d_errs.append(f"{lbl}: metrics.{rk}={fv} must be >= 0")
+
+        grgb = m.get("gpu_mean_rgb")
+        if not (isinstance(grgb, list) and len(grgb) == 3 and all(safe_float(x) is not None for x in grgb)):
+            d_errs.append(f"{lbl}: metrics.gpu_mean_rgb must be 3 finite numbers")
+        elif "gpu_mean_Y" in m_vals:
+            gy_calc = lum(float(grgb[0]), float(grgb[1]), float(grgb[2]))
+            if abs(gy_calc - m_vals["gpu_mean_Y"]) > max(1e-5, 1e-4 * abs(m_vals["gpu_mean_Y"])):
+                d_errs.append(f"{lbl}: lum(gpu_mean_rgb)={gy_calc:.6g} != gpu_mean_Y={m_vals['gpu_mean_Y']:.6g}")
+
+        if "ref_mean_Y" in m_vals and "gpu_mean_Y" in m_vals and "luminance_bias" in m_vals:
+            exp_bias = (m_vals["gpu_mean_Y"] - m_vals["ref_mean_Y"]) / m_vals["ref_mean_Y"]
+            if abs(exp_bias - m_vals["luminance_bias"]) > 1e-4:
+                d_errs.append(f"{lbl}: luminance_bias={m_vals['luminance_bias']:.6g} != (gpu-ref)/ref={exp_bias:.6g}")
+
+        if "rgb_mae" in m_vals and "white_point_W" in m_vals and "rgb_mae_over_W" in m_vals:
+            exp_mw = m_vals["rgb_mae"] / m_vals["white_point_W"]
+            if abs(exp_mw - m_vals["rgb_mae_over_W"]) > 1e-4:
+                d_errs.append(f"{lbl}: rgb_mae_over_W={m_vals['rgb_mae_over_W']:.6g} != rgb_mae/W={exp_mw:.6g}")
+
+        if all(k in m_vals for k in ("local_lum_err_p50", "local_lum_err_p95", "local_lum_err_p99")):
+            if not (m_vals["local_lum_err_p50"] <= m_vals["local_lum_err_p95"] + 1e-9 <= m_vals["local_lum_err_p99"] + 2e-9):
+                d_errs.append(f"{lbl}: non-monotone local_lum_err quantiles")
+
+        cpx = m.get("contact_pixels")
+        if not is_strict_int(cpx) or cpx < 0:
+            d_errs.append(f"{lbl}: metrics.contact_pixels must be int >= 0, got {cpx!r}")
+        elif cpx > 0:
+            cmae, cmaew = safe_float(m.get("contact_mae")), safe_float(m.get("contact_mae_over_W"))
+            if cmae is None or cmaew is None or cmae < 0.0 or cmaew < 0.0:
+                d_errs.append(f"{lbl}: contact_pixels={cpx} requires finite non-negative contact_mae and contact_mae_over_W")
+            elif "white_point_W" in m_vals and abs(cmae / m_vals["white_point_W"] - cmaew) > 1e-4:
+                d_errs.append(f"{lbl}: contact_mae_over_W={cmaew:.6g} != contact_mae/W")
+        else:
+            if m.get("contact_mae") is not None or m.get("contact_mae_over_W") is not None:
+                d_errs.append(f"{lbl}: contact_pixels=0 must have null contact_mae/contact_mae_over_W")
+
+        dpx = m.get("dark_pixels")
+        if not is_strict_int(dpx) or dpx < 0:
+            d_errs.append(f"{lbl}: metrics.dark_pixels must be int >= 0, got {dpx!r}")
+        elif dpx > 0:
+            dm, dp95 = safe_float(m.get("dark_excess_mean")), safe_float(m.get("dark_excess_p95"))
+            if dm is None or dp95 is None or dm < 0.0 or dp95 < 0.0:
+                d_errs.append(f"{lbl}: dark_pixels={dpx} requires finite non-negative dark_excess_mean and dark_excess_p95")
+        else:
+            if m.get("dark_excess_mean") is not None or m.get("dark_excess_p95") is not None:
+                d_errs.append(f"{lbl}: dark_pixels=0 must have null dark_excess_mean/dark_excess_p95")
+
+        cov = m.get("coverage")
+        if not isinstance(cov, dict):
+            d_errs.append(f"{lbl}: missing metrics.coverage object")
+        else:
+            ws_px = cov.get("ws_gt_0_05_pixels")
+            wsr = safe_float(cov.get("ws_gt_0_05_ratio"))
+            mws = safe_float(cov.get("mean_ws"))
+            mww = safe_float(cov.get("mean_ww"))
+            uncov = cov.get("uncovered_pixels")
+            if not is_strict_int(ws_px) or ws_px < 0 or (is_strict_int(vp) and ws_px > vp):
+                d_errs.append(f"{lbl}: invalid coverage.ws_gt_0_05_pixels={ws_px!r}")
+            if wsr is None or wsr < 0.0 or wsr > 1.0:
+                d_errs.append(f"{lbl}: invalid coverage.ws_gt_0_05_ratio={cov.get('ws_gt_0_05_ratio')!r}")
+            else:
+                if is_strict_int(vp) and vp > 0 and is_strict_int(ws_px) and abs(ws_px / float(vp) - wsr) > 1e-5:
+                    d_errs.append(f"{lbl}: coverage.ws_gt_0_05_ratio={wsr:.6g} != ws_gt_0_05_pixels/valid_pixels")
+                if str(var).startswith("S-") and wsr <= 0.0:
+                    d_errs.append(f"{lbl}: surfel variant must have ws_gt_0_05_ratio > 0")
+            if mws is None or mws < 0.0 or mws > 1.005 or mww is None or mww < 0.0 or mww > 1.005:
+                d_errs.append(f"{lbl}: invalid coverage mean_ws={cov.get('mean_ws')!r}/mean_ww={cov.get('mean_ww')!r}")
+            elif mws + mww > 1.005:
+                d_errs.append(f"{lbl}: coverage mean_ws+mean_ww={mws + mww:.6g} > 1.005")
+            if not is_strict_int(uncov) or uncov < 0:
+                d_errs.append(f"{lbl}: invalid coverage.uncovered_pixels={uncov!r}")
+
+        unc = row.get("uncertainty")
+        if not isinstance(unc, dict) or unc.get("status") != "converged":
+            st_val = unc.get("status") if isinstance(unc, dict) else None
+            d_errs.append(f"{lbl}: uncertainty.status={st_val!r} != 'converged'")
+        else:
+            uval = safe_float(unc.get("U"))
+            ldiff = safe_float(unc.get("full_lum_rel_diff"))
+            rfail = unc.get("region_failed")
+            if uval is None or uval < 0.0 or uval > 0.05:
+                d_errs.append(f"{lbl}: uncertainty.U={unc.get('U')!r} outside [0, 0.05]")
+            if ldiff is None or ldiff < 0.0 or ldiff > 0.01:
+                d_errs.append(f"{lbl}: uncertainty.full_lum_rel_diff={unc.get('full_lum_rel_diff')!r} outside [0, 0.01]")
+            if not isinstance(rfail, list) or len(rfail) != 0:
+                d_errs.append(f"{lbl}: uncertainty.region_failed must be empty list, got {rfail!r}")
+
+        aln = row.get("alignment")
+        if not isinstance(aln, dict):
+            d_errs.append(f"{lbl}: missing alignment object")
+        else:
+            imr = safe_float(aln.get("interior_match_rate"))
+            if imr is None or imr < 0.995 or imr > 1.0:
+                d_errs.append(f"{lbl}: alignment.interior_match_rate={aln.get('interior_match_rate')!r} < 0.995")
+
+        temp = row.get("temporal")
+        if not isinstance(temp, dict):
+            d_errs.append(f"{lbl}: missing temporal object")
+        else:
+            if temp.get("frames_present") != FULL_CAPTURE_FRAMES:
+                d_errs.append(f"{lbl}: temporal.frames_present={temp.get('frames_present')!r} != {FULL_CAPTURE_FRAMES}")
+            if temp.get("trailing_frame_count") != len(TRAILING_FRAMES):
+                d_errs.append(f"{lbl}: temporal.trailing_frame_count={temp.get('trailing_frame_count')!r} != 8")
+            jit = safe_float(temp.get("static_jitter_over_W"))
+            if jit is None or jit < 0.0:
+                d_errs.append(f"{lbl}: temporal.static_jitter_over_W must be finite >= 0")
+            fser = temp.get("frame_series")
+            if not isinstance(fser, list) or len(fser) != len(FULL_CAPTURE_FRAMES):
+                d_errs.append(f"{lbl}: temporal.frame_series must have {len(FULL_CAPTURE_FRAMES)} frames")
+            else:
+                ser_frames = []
+                ser_ys = []
+                ser_ok = True
+                for si, entry in enumerate(fser):
+                    if not isinstance(entry, dict) or not is_strict_int(entry.get("frame")) or safe_float(entry.get("mean_Y")) is None:
+                        d_errs.append(f"{lbl}: malformed temporal.frame_series[{si}]")
+                        ser_ok = False
+                        break
+                    ser_frames.append(int(entry["frame"]))
+                    ser_ys.append(float(entry["mean_Y"]))
+                if ser_ok:
+                    if ser_frames != FULL_CAPTURE_FRAMES:
+                        d_errs.append(f"{lbl}: temporal.frame_series frame indices {ser_frames} != {FULL_CAPTURE_FRAMES}")
+                    elif "gpu_mean_Y" in m_vals and abs(ser_ys[-1] - m_vals["gpu_mean_Y"]) > max(1e-5, 1e-4 * abs(m_vals["gpu_mean_Y"])):
+                        d_errs.append(f"{lbl}: frame_series[-1].mean_Y={ser_ys[-1]:.6g} != gpu_mean_Y={m_vals['gpu_mean_Y']:.6g}")
+                    if ser_ok and "ref_mean_Y" in m_vals:
+                        trail_ys = [y for f_i, y in zip(ser_frames, ser_ys) if 25 <= f_i <= 32]
+                        if len(trail_ys) == 8:
+                            l8b = safe_float(temp.get("last8_mean_bias"))
+                            exp_l8b = (sum(trail_ys) / 8.0 - m_vals["ref_mean_Y"]) / m_vals["ref_mean_Y"]
+                            if l8b is None or abs(l8b - exp_l8b) > 2e-4:
+                                d_errs.append(f"{lbl}: temporal.last8_mean_bias={temp.get('last8_mean_bias')!r} != {exp_l8b:.6g}")
+
+        dp = row.get("delta_from_prev")
+        prev_row = prev_by_cam.get((str(cname), str(cam)))
+        if prev_row is not None and dp is not None:
+            if not isinstance(dp, dict) or dp.get("from_variant") != prev_row.get("variant"):
+                d_errs.append(f"{lbl}: delta_from_prev.from_variant mismatch")
+            else:
+                pm = prev_row.get("metrics") or {}
+                for dk, mk_name in (("delta_nrmse", "rgb_nrmse"), ("delta_bias", "luminance_bias")):
+                    dv = safe_float(dp.get(dk))
+                    cv_f, pv_f = safe_float(m.get(mk_name)), safe_float(pm.get(mk_name))
+                    if cv_f is not None and pv_f is not None and (dv is None or abs(dv - (cv_f - pv_f)) > 1e-5):
+                        d_errs.append(f"{lbl}: delta_from_prev.{dk}={dp.get(dk)!r} != {cv_f - pv_f:.6g}")
+        prev_by_cam[(str(cname), str(cam))] = row
+
+    missing_logical = sorted(expected_logical - seen_logical)
+    extra_logical = sorted(seen_logical - expected_logical)
+    if missing_logical:
+        d_errs.append(f"Baseline missing expected full rows: {missing_logical[:5]} (total {len(missing_logical)})")
+    if extra_logical:
+        d_errs.append(f"Baseline contains unexpected rows: {extra_logical[:5]} (total {len(extra_logical)})")
+
+    kl = doc.get("known_limitations")
+    if not isinstance(kl, list) or not any(isinstance(item, dict) and item.get("id") == "KL-1" for item in kl):
+        d_errs.append("Full baseline missing required KL-1 entry in known_limitations")
+
+    # Controls validation: exact 3 unique passing controls with recomputed arithmetic.
+    ctrls = doc.get("controls")
+    if not isinstance(ctrls, list):
+        d_errs.append("Baseline controls must be a list")
+    else:
+        seen_ctrls: set[tuple[str, str, str, str]] = set()
+        for idx, c in enumerate(ctrls):
+            clbl = f"baseline controls[{idx}]"
+            if not isinstance(c, dict):
+                d_errs.append(f"{clbl}: expected object")
+                continue
+            ckey_parts = tuple(c.get(k) for k in ("kind", "case", "camera", "variant"))
+            if not all(is_nonempty_str(x) for x in ckey_parts):
+                d_errs.append(f"{clbl}: missing kind/case/camera/variant")
+                continue
+            ckey = (str(ckey_parts[0]), str(ckey_parts[1]), str(ckey_parts[2]), str(ckey_parts[3]))
+            if ckey in seen_ctrls:
+                d_errs.append(f"{clbl}: duplicate control {ckey}")
+                continue
+            seen_ctrls.add(ckey)
+            if c.get("status") != "pass":
+                d_errs.append(f"{clbl}: control status={c.get('status')!r} != 'pass'")
+            if ckey[0] == "zero_light":
+                for zk in ("max_abs_err", "ref_max_abs", "gpu_max_abs"):
+                    zv = safe_float(c.get(zk))
+                    if zv is None or zv < 0.0 or zv > 1e-5:
+                        d_errs.append(f"{clbl}: {zk}={c.get(zk)!r} outside [0, 1e-5]")
+            elif ckey[0] == "constant_field":
+                l0 = safe_float(c.get("L0"))
+                exp_y = safe_float(c.get("expected_white_Y"))
+                obs_y = safe_float(c.get("observed_white_Y"))
+                obs_rgb = c.get("observed_white_rgb")
+                if l0 is None or abs(l0 - 1.75) > 1e-6:
+                    d_errs.append(f"{clbl}: constant_field L0={c.get('L0')!r} != 1.75")
+                else:
+                    target = 0.73 * l0
+                    if exp_y is None or abs(exp_y - target) > 1e-5:
+                        d_errs.append(f"{clbl}: expected_white_Y={c.get('expected_white_Y')!r} != 0.73*L0={target:.6g}")
+                    if not (isinstance(obs_rgb, list) and len(obs_rgb) == 3 and all(safe_float(x) is not None for x in obs_rgb)):
+                        d_errs.append(f"{clbl}: observed_white_rgb must be 3 finite numbers")
+                    else:
+                        tol_c = max(0.01, 0.02 * target)
+                        if max(abs(float(ch) - target) for ch in obs_rgb) > tol_c:
+                            d_errs.append(f"{clbl}: observed_white_rgb exceeds tolerance {tol_c:.5f}")
+                        if obs_y is None or abs(lum(float(obs_rgb[0]), float(obs_rgb[1]), float(obs_rgb[2])) - obs_y) > 1e-5:
+                            d_errs.append(f"{clbl}: observed_white_Y contradicts observed_white_rgb")
+            elif ckey[0] == "light_scale_2x":
+                g2 = safe_float(c.get("gpu_2x_Y"))
+                r2 = safe_float(c.get("ref_2x_Y"))
+                gr = safe_float(c.get("gpu_ratio_2x_over_1x"))
+                rr = safe_float(c.get("ref_ratio_2x_over_1x"))
+                if any(v is None for v in (g2, r2, gr, rr)):
+                    d_errs.append(f"{clbl}: missing/non-finite 2x scaling fields")
+                else:
+                    assert g2 is not None and r2 is not None and gr is not None and rr is not None
+                    if abs(gr - 2.0) > 0.15 or abs(rr - 2.0) > 0.15:
+                        d_errs.append(f"{clbl}: 2x ratios gpu={gr:.4f}, ref={rr:.4f} outside [1.85, 2.15]")
+                    anchor = rows_by_logical.get(("cornell", "front", "W-ROMA"))
+                    if anchor and isinstance(anchor.get("metrics"), dict):
+                        g1 = safe_float(anchor["metrics"].get("gpu_mean_Y"))
+                        r1 = safe_float(anchor["metrics"].get("ref_mean_Y"))
+                        if g1 and g1 > 1e-8 and abs((g2 / g1) - gr) > 1e-4:
+                            d_errs.append(f"{clbl}: gpu_ratio_2x_over_1x={gr:.6g} != gpu_2x_Y/anchor={g2 / g1:.6g}")
+                        if r1 and r1 > 1e-8 and abs((r2 / r1) - rr) > 1e-4:
+                            d_errs.append(f"{clbl}: ref_ratio_2x_over_1x={rr:.6g} != ref_2x_Y/anchor={r2 / r1:.6g}")
+        missing_c = sorted(FULL_EXPECTED["controls"] - seen_ctrls)
+        extra_c = sorted(seen_ctrls - FULL_EXPECTED["controls"])
+        if missing_c:
+            d_errs.append(f"Baseline missing expected controls: {missing_c}")
+        if extra_c:
+            d_errs.append(f"Baseline contains unexpected controls: {extra_c}")
+
+    # T90 validation: exact unique cornell_light_step/front/S-ADAPT with recomputed 1..34 curve.
+    t90_raw = doc.get("t90_experiments")
+    if not isinstance(t90_raw, list):
+        d_errs.append("Baseline t90_experiments must be a list")
+    else:
+        seen_t90: set[tuple[str, str, str]] = set()
+        for idx, bt in enumerate(t90_raw):
+            tlbl = f"baseline t90_experiments[{idx}]"
+            if not isinstance(bt, dict):
+                d_errs.append(f"{tlbl}: expected object")
+                continue
+            tk_parts = (bt.get("case"), bt.get("camera"), bt.get("variant"))
+            if not all(is_nonempty_str(x) for x in tk_parts):
+                d_errs.append(f"{tlbl}: missing case/camera/variant")
+                continue
+            t_id = (str(tk_parts[0]), str(tk_parts[1]), str(tk_parts[2]))
+            if t_id in seen_t90:
+                d_errs.append(f"{tlbl}: duplicate T90 logical entry {t_id}")
+                continue
+            seen_t90.add(t_id)
+            _, tk_d, tk_c = _validate_t90_key(bt, tlbl)
+            if tk_d:
+                d_errs.append(tk_d)
+            if tk_c:
+                c_errs.append(tk_c)
+            d_errs.extend(_validate_t90_entry_structure(bt, tlbl, require_converged=True, require_full_curve=True))
+            ec_t = bt.get("effective_config")
+            if isinstance(ec_t, dict) and run_id_tuple is not None:
+                t_run_id = tuple(str(ec_t.get(k, "")) for k in RUN_IDENTITY_KEYS)
+                if t_run_id != run_id_tuple:
+                    d_errs.append(f"{tlbl}: T90 hardware/build provenance does not match case rows")
+        missing_t = sorted(FULL_EXPECTED["t90"] - seen_t90)
+        extra_t = sorted(seen_t90 - FULL_EXPECTED["t90"])
+        if missing_t:
+            d_errs.append(f"Baseline missing expected T90 experiments: {missing_t}")
+        if extra_t:
+            d_errs.append(f"Baseline contains unexpected T90 experiments: {extra_t}")
+
+    return d_errs, c_errs
+
+
+def compare_against_baseline_detailed(
     rows: list[dict[str, Any]],
     t90_list: list[dict[str, Any]],
     baseline_path: pathlib.Path,
     require_baseline: bool,
-) -> tuple[str, list[str], list[str], list[str]]:
-    """Returns (quality_status, data_errors, regression_failures, baseline_compat_failures) (Spec 0374/0383 R1)."""
+    *,
+    current_profile: str = "partial",
+) -> tuple[str, list[str], list[str], list[str], bool]:
+    """Returns (quality_status, data_errors, regression_failures, baseline_compat_failures, baseline_approved)."""
     if not baseline_path.is_file():
         if require_baseline:
             return (
@@ -1348,68 +2030,98 @@ def compare_against_baseline(
                 [],
                 [],
                 [f"Required baseline file not found: {baseline_path}"],
+                False,
             )
-        return "unbaselined", [], [], []
+        return "unbaselined", [], [], [], False
+
+    approved_ok, approved_errs, approved_spec = verify_approved_baseline_file(baseline_path)
+    data_errs: list[str] = list(approved_errs)
 
     bdoc, jerr = load_json_strict(baseline_path)
     if jerr or not isinstance(bdoc, dict) or bdoc.get("schema") != COMPARE_SCHEMA or not isinstance(bdoc.get("cases"), list):
-        return "unbaselined", [jerr or f"Invalid baseline schema/structure in {baseline_path}"], [], []
+        data_errs.append(jerr or f"Invalid baseline schema/structure in {baseline_path}")
+        return "unbaselined", data_errs, [], [], False
 
     b_t90_raw = bdoc.get("t90_experiments", [])
     if not isinstance(b_t90_raw, list):
-        return "unbaselined", [f"Invalid baseline t90_experiments in {baseline_path}"], [], []
+        data_errs.append(f"Invalid baseline t90_experiments in {baseline_path}")
+        return "unbaselined", data_errs, [], [], False
+
+    compat_fails: list[str] = []
+    b_profile = bdoc.get("profile")
+    if current_profile == "full" and b_profile != "full":
+        compat_fails.append(f"Full run cannot be gated against non-full baseline profile='{b_profile}'")
+    if b_profile == "full":
+        vf_d, vf_c = validate_full_baseline(bdoc, expected_profile=approved_spec, allow_unbaselined_initial=True)
+        data_errs.extend(vf_d)
+        compat_fails.extend(vf_c)
+    else:
+        for hit in find_unsafe_paths(bdoc, reject_parent_escape=False):
+            data_errs.append(f"Unsafe path in baseline: {hit}")
 
     b_rev = bdoc.get("revision", "unknown")
     b_map: dict[tuple[Any, ...], dict[str, Any]] = {}
-    compat_fails: list[str] = []
+    seen_logical_b: set[tuple[str, str, str]] = set()
     for idx, br in enumerate(bdoc["cases"]):
         if not isinstance(br, dict):
-            return "unbaselined", [f"Invalid baseline cases[{idx}]: expected object, got {type(br).__name__}"], [], []
+            data_errs.append(f"Invalid baseline cases[{idx}]: expected object, got {type(br).__name__}")
+            continue
         if not isinstance(br.get("effective_config"), dict):
-            return "unbaselined", [f"Invalid baseline cases[{idx}]: missing effective_config object"], [], []
+            data_errs.append(f"Invalid baseline cases[{idx}]: missing effective_config object")
+            continue
         if not isinstance(br.get("metrics"), dict):
-            return "unbaselined", [f"Invalid baseline cases[{idx}]: missing metrics object"], [], []
+            data_errs.append(f"Invalid baseline cases[{idx}]: missing metrics object")
+            continue
+        if is_nonempty_str(br.get("case")) and is_nonempty_str(br.get("camera")) and is_nonempty_str(br.get("variant")):
+            lid = (str(br["case"]), str(br["camera"]), str(br["variant"]))
+            if lid in seen_logical_b:
+                data_errs.append(f"Duplicate baseline logical row at cases[{idx}]: {lid}")
+                continue
+            seen_logical_b.add(lid)
         key, derr, cerr = _validate_match_key(br, f"baseline cases[{idx}]")
         if derr:
-            return "unbaselined", [derr], [], []
+            data_errs.append(derr)
+            continue
         if cerr or key is None:
             compat_fails.append(cerr or f"baseline cases[{idx}]: incomplete provenance")
             continue
         if key in b_map:
-            return "unbaselined", [f"Duplicate baseline row key at cases[{idx}]: {br.get('case')}/{br.get('camera')}/{br.get('variant')}"], [], []
+            data_errs.append(f"Duplicate baseline row key at cases[{idx}]: {br.get('case')}/{br.get('camera')}/{br.get('variant')}")
+            continue
         b_map[key] = br
 
-    valid_t90_statuses = {"converged", "not_converged", "right_censored"}
     bt90_map: dict[tuple[Any, ...], dict[str, Any]] = {}
     for idx, bt in enumerate(b_t90_raw):
         if not isinstance(bt, dict):
-            return "unbaselined", [f"Invalid baseline t90_experiments[{idx}]: expected object"], [], []
-        b_status = bt.get("status")
-        if b_status not in valid_t90_statuses:
-            return "unbaselined", [f"Invalid or missing baseline t90_experiments[{idx}].status={b_status!r}"], [], []
-        b_f = bt.get("t90_frames")
-        if b_status == "converged":
-            if not is_strict_int(b_f) or b_f < 1 or b_f > 32:
-                return "unbaselined", [f"Invalid converged baseline t90_experiments[{idx}].t90_frames={b_f!r}"], [], []
-        elif b_f is not None:
-            return "unbaselined", [f"Non-converged baseline t90_experiments[{idx}] must have t90_frames=null, got {b_f!r}"], [], []
+            data_errs.append(f"Invalid baseline t90_experiments[{idx}]: expected object")
+            continue
+        t_errs = _validate_t90_entry_structure(
+            bt, f"baseline t90_experiments[{idx}]", require_converged=False, require_full_curve=(b_profile == "full")
+        )
+        if t_errs:
+            data_errs.extend(t_errs)
+            continue
         tk, derr, cerr = _validate_t90_key(bt, f"baseline t90_experiments[{idx}]")
         if derr:
-            return "unbaselined", [derr], [], []
+            data_errs.append(derr)
+            continue
         if cerr or tk is None:
             compat_fails.append(cerr or f"baseline t90_experiments[{idx}]: incomplete provenance")
             continue
         if tk in bt90_map:
-            return "unbaselined", [f"Duplicate baseline T90 entry at t90_experiments[{idx}]"], [], []
+            data_errs.append(f"Duplicate baseline T90 entry at t90_experiments[{idx}]")
+            continue
         bt90_map[tk] = bt
 
     reg_fails: list[str] = []
-    matched_any = False
+    matched_case_rows = 0
+    matched_t90_rows = 0
 
     for r in rows:
         key, derr, cerr = _validate_match_key(r, f"{r.get('case')}/{r.get('camera')}/{r.get('variant')}")
         if derr:
-            return "unbaselined", [derr], [], []
+            data_errs.append(derr)
+            continue
         if cerr or key is None:
             r["baseline_delta"] = {"matched": False, "baseline_revision": b_rev, "reason": "incomplete_current_provenance"}
             compat_fails.append(cerr or f"{r.get('case')}/{r.get('camera')}/{r.get('variant')}: incomplete provenance")
@@ -1419,7 +2131,7 @@ def compare_against_baseline(
             r["baseline_delta"] = {"matched": False, "baseline_revision": b_rev, "reason": "no_matching_baseline_row"}
             compat_fails.append(f"{r['case']}/{r['camera']}/{r['variant']}: no compatible baseline row")
             continue
-        matched_any = True
+        matched_case_rows += 1
         cm = r["metrics"]
         bm = br["metrics"]
         ct = r.get("temporal") if isinstance(r.get("temporal"), dict) else {}
@@ -1430,25 +2142,33 @@ def compare_against_baseline(
         def check_gt(label: str, cur: Any, base: Any, abs_floor: float, rel_frac: float) -> None:
             if cur is None:
                 return
-            if not is_strict_num(base):
+            cf = safe_float(cur)
+            bf = safe_float(base)
+            if cf is None:
+                data_errs.append(f"{r['case']}/{r['camera']}/{r['variant']}: current metric {label}={cur!r} is non-numeric")
+                return
+            if bf is None:
                 missing_metrics.append(label)
                 return
-            limit = float(base) + max(abs_floor, rel_frac * float(base))
-            if float(cur) > limit:
-                breaches.append(f"{label} {float(cur):.6f} > limit {limit:.6f} (base={float(base):.6f})")
+            limit = bf + max(abs_floor, rel_frac * bf)
+            if cf > limit:
+                breaches.append(f"{label} {cf:.6f} > limit {limit:.6f} (base={bf:.6f})")
 
         check_gt("rgb_nrmse", cm.get("rgb_nrmse"), bm.get("rgb_nrmse"), 0.01, 0.05)
         cb, bb = cm.get("luminance_bias"), bm.get("luminance_bias")
         if cb is not None:
-            if not is_strict_num(bb):
+            cbf, bbf = safe_float(cb), safe_float(bb)
+            if cbf is None:
+                data_errs.append(f"{r['case']}/{r['camera']}/{r['variant']}: current luminance_bias={cb!r} is non-numeric")
+            elif bbf is None:
                 missing_metrics.append("luminance_bias")
-            elif abs(float(cb)) > abs(float(bb)) + 0.02:
-                breaches.append(f"|luminance_bias| {abs(float(cb)):.6f} > limit {abs(float(bb)) + 0.02:.6f} (base={float(bb):.6f})")
+            elif abs(cbf) > abs(bbf) + 0.02:
+                breaches.append(f"|luminance_bias| {abs(cbf):.6f} > limit {abs(bbf) + 0.02:.6f} (base={bbf:.6f})")
         check_gt("contact_mae_over_W", cm.get("contact_mae_over_W"), bm.get("contact_mae_over_W"), 0.005, 0.10)
         check_gt("dark_excess_mean", cm.get("dark_excess_mean"), bm.get("dark_excess_mean"), 0.005, 0.10)
         check_gt("static_jitter_over_W", ct.get("static_jitter_over_W"), bt.get("static_jitter_over_W"), 0.002, 0.10)
 
-        # Preserve every confirmed regression even when a sibling metric is missing on the same row (Spec 0383 R1 / P0-2).
+        # Preserve every confirmed regression even when a sibling metric is missing on the same row (Spec 0383/0389).
         for bmsg in breaches:
             reg_fails.append(f"{r['case']}/{r['camera']}/{r['variant']}: {bmsg}")
 
@@ -1468,6 +2188,7 @@ def compare_against_baseline(
         r["baseline_delta"] = {
             "matched": True,
             "baseline_revision": b_rev,
+            "baseline_approved": approved_ok,
             "delta_nrmse": (float(cm["rgb_nrmse"]) - float(bm["rgb_nrmse"]))
             if (is_strict_num(cm.get("rgb_nrmse")) and is_strict_num(bm.get("rgb_nrmse")))
             else None,
@@ -1489,7 +2210,8 @@ def compare_against_baseline(
     for t in t90_list:
         tk, derr, cerr = _validate_t90_key(t, f"T90 {t.get('case')}/{t.get('camera')}/{t.get('variant')}")
         if derr:
-            return "unbaselined", [derr], [], []
+            data_errs.append(derr)
+            continue
         if cerr or tk is None:
             compat_fails.append(cerr or f"T90 {t.get('case')}/{t.get('camera')}/{t.get('variant')}: incomplete provenance")
             continue
@@ -1497,7 +2219,7 @@ def compare_against_baseline(
         if bt is None:
             compat_fails.append(f"T90 {t.get('case')}/{t.get('camera')}/{t.get('variant')}: no compatible baseline T90 entry")
             continue
-        matched_any = True
+        matched_t90_rows += 1
         b_status = bt["status"]
         b_f = bt.get("t90_frames")
         c_status = t.get("status")
@@ -1515,13 +2237,35 @@ def compare_against_baseline(
                 f"T90 {t.get('case')}: non-converged baseline ({b_status}) cannot sign off non-converged run ({c_status})"
             )
 
+    # Zero-match guard (Spec 0389 R1 / A04): require_baseline cannot succeed with zero matched normal case rows.
+    if require_baseline and matched_case_rows == 0 and not compat_fails:
+        compat_fails.append("No comparable GPU case rows matched baseline under --require-baseline")
+
+    if data_errs:
+        q_out = "fail" if reg_fails else ("baseline_missing_or_incompatible" if (compat_fails and require_baseline) else "unbaselined")
+        return q_out, data_errs, reg_fails, (compat_fails if require_baseline else []), approved_ok
     if reg_fails:
-        return "fail", [], reg_fails, compat_fails if require_baseline else []
+        return "fail", [], reg_fails, (compat_fails if require_baseline else []), approved_ok
     if compat_fails and require_baseline:
-        return "baseline_missing_or_incompatible", [], [], compat_fails
-    if matched_any and not compat_fails:
-        return "pass", [], [], []
-    return "unbaselined", [], [], []
+        return "baseline_missing_or_incompatible", [], [], compat_fails, approved_ok
+    if (matched_case_rows > 0 or matched_t90_rows > 0) and not compat_fails:
+        return "pass", [], [], [], approved_ok
+    return "unbaselined", [], [], [], approved_ok
+
+
+def compare_against_baseline(
+    rows: list[dict[str, Any]],
+    t90_list: list[dict[str, Any]],
+    baseline_path: pathlib.Path,
+    require_baseline: bool,
+    *,
+    current_profile: str = "partial",
+) -> tuple[str, list[str], list[str], list[str]]:
+    """Returns (quality_status, data_errors, regression_failures, baseline_compat_failures) (Spec 0374/0383/0389)."""
+    q_st, d_err, r_err, c_err, _ = compare_against_baseline_detailed(
+        rows, t90_list, baseline_path, require_baseline, current_profile=current_profile
+    )
+    return q_st, d_err, r_err, c_err
 
 
 def fmt_opt(val: float | None, pct: bool = False, digits: int = 4) -> str:
@@ -1545,12 +2289,11 @@ KL1_NUMBERS = "CPU model E_vox/E_ana: 48^3 ~1.4, 96^3 ~1.18, 192^3 ~1.1"
 def bom_info(gen: dict[str, Any]) -> dict[str, Any]:
     """Row-level BOM annotation (Spec 0379/0383); exports exact voxel_size_xyz when available alongside nominal_voxel_m."""
     roma = gen.get("roma_resolution")
-    roma_ok = isinstance(roma, int) and not isinstance(roma, bool) and roma > 0
-    dims, spacing = gen.get("probe_dims"), gen.get("probe_spacing")
+    roma_ok = is_strict_int(roma) and roma > 0
+    dims, spacing = gen.get("probe_dims"), safe_float(gen.get("probe_spacing"))
     voxel = None
-    if (roma_ok and isinstance(dims, list) and dims and isinstance(dims[0], (int, float)) and not isinstance(dims[0], bool)
-            and isinstance(spacing, (int, float)) and not isinstance(spacing, bool) and spacing > 0):
-        voxel = round(dims[0] * spacing / roma, 4)
+    if roma_ok and isinstance(dims, list) and dims and is_strict_num(dims[0]) and spacing is not None and spacing > 0.0:
+        voxel = round(float(dims[0]) * spacing / roma, 4)
     out: dict[str, Any] = {"roma_resolution": roma if roma_ok else None, "nominal_voxel_m": voxel}
 
     vhe, vhe_err = _parse_pos_float3(gen.get("volume_half_extents"))
@@ -1722,6 +2465,7 @@ def evaluate_root(
     deferred_light_steps: list[dict[str, Any]] = []
     deferred_scale2: list[dict[str, Any]] = []
     detected_revision = revision or "unknown"
+    run_identity: dict[str, str] | None = None
 
     observed_cases: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -1873,6 +2617,7 @@ def evaluate_root(
         obs_cam = observed_cases.setdefault((case_name, camera_name), {"seeds": len(refs), "alignment": align_info is not None, "variants": {}})
         world_gi_by_trace: dict[int, array.array] = {}
         prev_by_cam: dict[str, Any] | None = None
+        cam_grid_ref: dict[str, Any] | None = None
 
         for vdir in variant_dirs:
             if vdir.name not in VARIANT_CONTRACTS:
@@ -1941,22 +2686,72 @@ def evaluate_root(
                 continue
             loaded_frames.sort(key=lambda x: x[0])
 
-            # Validate effective_config on EVERY captured frame (P1-5, P1-7, P2-8).
+            # Validate effective_config & 4-layer consistency on EVERY captured frame (Spec 0389 R1 / P0-1).
             final_fnum, final_dir, final_m, final_gi = loaded_frames[-1]
             gen = final_m["generation"]
             seq_kind = gen.get("light_sequence", "static")
+            exp_var_cfg = exp_cam["variants"].get(vdir.name) if (exp_cam and isinstance(exp_cam.get("variants"), dict)) else None
             all_frame_data_errs: list[str] = []
             all_frame_inv_errs: list[str] = []
+            seq_anchor_gen: dict[str, Any] | None = None
+            seq_anchor_name = ""
             for fnum, fdir, fm, _ in loaded_frames:
                 fg = fm["generation"]
-                if fg.get("light_sequence", "static") != seq_kind:
-                    all_frame_data_errs.append(f"{fdir}: light_sequence '{fg.get('light_sequence')}' != '{seq_kind}'")
+                fnames = {f["name"] for f in fm.get("files", []) if isinstance(f, dict) and "name" in f}
+                frame_has_diag = bool({"ws.f32.bin", "ww.f32.bin", "surfel_gi.f32.bin"} & fnames)
                 is_final_frame = (fnum == final_fnum)
-                d_e, i_e = validate_variant_effective_config(vdir.name, fg, require_active_surfels=is_final_frame)
+                need_frozen_diag = frame_has_diag or (
+                    is_final_frame
+                    and seq_kind != "light-step"
+                    and fg.get("constant_field_override") is None
+                    and light_scale > 0.0
+                    and (
+                        (exp_var_cfg is not None and bool(exp_var_cfg.get("diagnostics", False)))
+                        or vdir.name.startswith("S-")
+                    )
+                )
+                d_e, i_e = validate_variant_effective_config(
+                    vdir.name, fg, require_active_surfels=is_final_frame, require_frozen_diag=need_frozen_diag
+                )
                 for msg in d_e:
                     all_frame_data_errs.append(f"{fdir.name}: {msg}")
                 for msg in i_e:
                     all_frame_inv_errs.append(f"{fdir.name}: {msg}")
+
+                # Layer 2: Per-sequence invariance across all frames in this variant directory.
+                if seq_anchor_gen is None:
+                    seq_anchor_gen = fg
+                    seq_anchor_name = fdir.name
+                else:
+                    for skey in SEQ_INVARIANT_KEYS:
+                        if (skey in seq_anchor_gen or skey in fg) and fg.get(skey) != seq_anchor_gen.get(skey):
+                            all_frame_data_errs.append(
+                                f"{fdir.name}: sequence mismatch on '{skey}' ({fg.get(skey)!r} != {seq_anchor_name} {seq_anchor_gen.get(skey)!r})"
+                            )
+
+                # Layer 1: Per-run hardware/build/revision consistency across all rows, controls, and light-step.
+                cur_id = {k: str(fg.get(k, "")) for k in RUN_IDENTITY_KEYS}
+                if all(is_nonempty_str(v) for v in cur_id.values()):
+                    if run_identity is None:
+                        run_identity = cur_id
+                    else:
+                        for rk in RUN_IDENTITY_KEYS:
+                            if cur_id[rk] != run_identity[rk]:
+                                all_frame_data_errs.append(
+                                    f"{fdir.name}: per-run mismatch on '{rk}' ({cur_id[rk]!r} != run {run_identity[rk]!r})"
+                                )
+
+            # Layer 3: Per-case/camera grid consistency across variants under the same (case, camera).
+            if not all_frame_data_errs:
+                cur_grid = {gk: gen.get(gk) for gk in GRID_KEYS if gk in gen}
+                if cam_grid_ref is None:
+                    cam_grid_ref = cur_grid
+                else:
+                    for gk in GRID_KEYS:
+                        if (gk in cam_grid_ref or gk in cur_grid) and cur_grid.get(gk) != cam_grid_ref.get(gk):
+                            all_frame_data_errs.append(
+                                f"{final_dir.name}: per-case/camera grid mismatch on '{gk}' ({cur_grid.get(gk)!r} != {cam_grid_ref.get(gk)!r})"
+                            )
 
             if all_frame_data_errs:
                 for msg in all_frame_data_errs:
@@ -1976,7 +2771,10 @@ def evaluate_root(
                         "camera": camera_name,
                         "variant": vdir.name,
                         "input_id": ref_input_id,
+                        "ref_input": ref_input,
                         "resolution": f"{w}x{h}",
+                        "width": w,
+                        "height": h,
                         "effective_config": gen,
                         "frames": [(f, arr) for f, _, _, arr in loaded_frames],
                         "mask": ref0_mask,
@@ -2192,7 +2990,14 @@ def evaluate_root(
             }
 
             if light_scale == 2.0 and case_name.endswith("_light2"):
-                deferred_scale2.append(row)
+                deferred_scale2.append(
+                    {
+                        "row": row,
+                        "ref_input": ref_input,
+                        "mask": ref0_mask,
+                        "surface_ids": ref0_sid,
+                    }
+                )
                 continue
 
             obs_cam["variants"][vdir.name] = {"frames": [f for f, _, _, _ in loaded_frames], "diagnostics": ws_arr is not None and ww_arr is not None}
@@ -2201,6 +3006,7 @@ def evaluate_root(
             if light_scale == 1.0:
                 steady_cache[(case_name, camera_name, vdir.name)] = {
                     "row": row,
+                    "ref_input": ref_input,
                     "frames": [(f, arr) for f, _, _, arr in loaded_frames],
                     "ref_rgb": ref_rgb,
                     "mask": ref0_mask,
@@ -2208,8 +3014,32 @@ def evaluate_root(
                     "region_ids": region_ids,
                 }
 
-    # Evaluate deferred 2x light-scale controls: MUST have paired 1x anchor at matching frame (P1-6).
-    for row2 in deferred_scale2:
+    def _check_anchor_compat(
+        label: str,
+        exp_inp: dict[str, Any],
+        exp_ec: dict[str, Any],
+        exp_mask: bytes,
+        exp_sid: array.array,
+        st_entry: dict[str, Any],
+    ) -> list[str]:
+        """Layer 4: Cross-experiment anchor compatibility (device, projection, geometry, mask, policies, grid)."""
+        errs: list[str] = []
+        anc_inp = st_entry["ref_input"]
+        anc_ec = st_entry["row"]["effective_config"]
+        for ik in ("width", "height", "view_matrix", "projection_matrix", "near_z", "far_z",
+                   "geometry_digest", "material_policy", "normal_policy", "integrator_model", "direct_light_policy"):
+            if exp_inp.get(ik) != anc_inp.get(ik):
+                errs.append(f"{label}: anchor mismatch on input.{ik}")
+        if exp_mask != st_entry["mask"] or exp_sid != st_entry["surface_ids"]:
+            errs.append(f"{label}: anchor geometry/mask/surface_id pixel mismatch")
+        for ek in (*RUN_IDENTITY_KEYS, *GRID_KEYS):
+            if (ek in exp_ec or ek in anc_ec) and exp_ec.get(ek) != anc_ec.get(ek):
+                errs.append(f"{label}: anchor mismatch on effective_config.{ek} ({exp_ec.get(ek)!r} != {anc_ec.get(ek)!r})")
+        return errs
+
+    # Evaluate deferred 2x light-scale controls: MUST have paired 1x anchor at matching frame & compatible geometry/grid (Spec 0389 R1).
+    for item2 in deferred_scale2:
+        row2 = item2["row"]
         base_case = row2["case"][: -len("_light2")]
         st = steady_cache.get((base_case, row2["camera"], row2["variant"]))
         ctrl: dict[str, Any] = {
@@ -2226,6 +3056,18 @@ def evaluate_root(
         if st is None:
             invariant_failures.append(f"{row2['case']}/{row2['camera']}/{row2['variant']}: missing paired 1x anchor '{base_case}'")
         else:
+            anc_errs = _check_anchor_compat(
+                f"{row2['case']}/{row2['camera']}/{row2['variant']}",
+                item2["ref_input"],
+                row2["effective_config"],
+                item2["mask"],
+                item2["surface_ids"],
+                st,
+            )
+            if anc_errs:
+                data_errors.extend(anc_errs)
+                controls.append(ctrl)
+                continue
             st_frames = dict(st["frames"])
             target_f = row2["frame"]
             anchor_arr = st_frames.get(target_f)
@@ -2310,6 +3152,20 @@ def evaluate_root(
             continue
 
         st_map = dict(st["frames"])
+        anc_errs = _check_anchor_compat(
+            f"{ls['case']}/{ls['camera']}/{ls['variant']}",
+            ls["ref_input"],
+            ls["effective_config"],
+            msk,
+            sids,
+            st,
+        )
+        st_roi_id = st["region_ids"].get("back_wall", -1)
+        if st_roi_id != roi_id:
+            anc_errs.append(f"{ls['case']}: back_wall region_id={roi_id} != anchor {st_roi_id}")
+        if anc_errs:
+            data_errors.extend(anc_errs)
+            continue
         if not all(f in st_map for f in TRAILING_FRAMES):
             data_errors.append(f"{ls['case']}: steady-state anchor '{base_case}' missing full trailing frames 25..32 for T90 Y1")
             continue
@@ -2364,22 +3220,39 @@ def evaluate_root(
     for req_t90 in sorted(exp_t90 - obs_t90):
         data_errors.append(f"Missing expected {profile} T90 experiment {req_t90}")
 
+    if profile == "full":
+        exp_row_ids = {(ck[0], ck[1], vn) for ck, cs in exp_cases.items() for vn in cs.get("variants", {})}
+        seen_row_ids: set[tuple[str, str, str]] = set()
+        for r in rows:
+            rid = (r["case"], r["camera"], r["variant"])
+            if rid in seen_row_ids:
+                data_errors.append(f"Duplicate full row identity: {rid}")
+            seen_row_ids.add(rid)
+        for extra_rid in sorted(seen_row_ids - exp_row_ids):
+            data_errors.append(f"Unexpected extra row in full profile: {extra_rid}")
+        for extra_ctrl in sorted(obs_controls - exp_controls):
+            data_errors.append(f"Unexpected extra control in full profile: {extra_ctrl}")
+        for extra_t90 in sorted(obs_t90 - exp_t90):
+            data_errors.append(f"Unexpected extra T90 in full profile: {extra_t90}")
+
     if not rows and not controls and not t90_experiments and not data_errors:
         data_errors.append("No valid GPU comparison rows produced")
 
     # Baseline comparison (if supplied or required).
     quality_status = "unbaselined"
     regression_failures: list[str] = []
+    baseline_approved: bool | None = None
     if baseline_path is not None:
-        quality_status, b_data, regression_failures, baseline_compat_failures = compare_against_baseline(
-            rows, t90_experiments, baseline_path, require_baseline
+        quality_status, b_data, regression_failures, baseline_compat_failures, b_ok = compare_against_baseline_detailed(
+            rows, t90_experiments, baseline_path, require_baseline, current_profile=profile
         )
+        baseline_approved = b_ok
         data_errors.extend(b_data)
     elif require_baseline:
         quality_status = "baseline_missing_or_incompatible"
         baseline_compat_failures.append("--require-baseline specified without --baseline <path>")
 
-    # Exit-code priority strictly 2 -> 1 -> 3 -> 0 (Spec 0371 R1 / Spec 0374 R4).
+    # Exit-code priority strictly 2 -> 1 -> 3 -> 0 (Spec 0371/0374/0389 R3).
     if data_errors:
         exit_code = 2
     elif invariant_failures or regression_failures:
@@ -2396,6 +3269,21 @@ def evaluate_root(
     else:
         ref_status = "ok"
 
+    if exit_code == 2:
+        signoff_status = "error"
+    elif exit_code == 1:
+        signoff_status = "fail"
+    elif exit_code == 3:
+        signoff_status = "not_qualified"
+    elif profile == "smoke":
+        signoff_status = "smoke_only"
+    elif profile == "partial":
+        signoff_status = "partial_only"
+    elif quality_status == "pass" and baseline_approved is True:
+        signoff_status = "pass"
+    else:
+        signoff_status = "diagnostic_only"
+
     summary = {
         "schema": COMPARE_SCHEMA,
         "run_id": run_id or datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
@@ -2404,6 +3292,8 @@ def evaluate_root(
         "tool_status": "fail" if (data_errors or invariant_failures) else "pass",
         "reference_status": ref_status,
         "quality_status": quality_status,
+        "baseline_approved": baseline_approved,
+        "signoff_status": signoff_status,
         "exit_code": exit_code,
         "cases": rows,
         "known_limitations": known_limitations(rows),
@@ -2418,12 +3308,11 @@ def evaluate_root(
         },
     }
 
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-
     md = [
         f"# GI Algorithm Reference Comparison Summary ({profile})",
         f"- Run: `{summary['run_id']}` | Rev: `{summary['revision']}` | Profile: `{profile}` | "
-        f"Tool: `{summary['tool_status']}` | Reference: `{ref_status}` | Quality: `{quality_status}` | Exit: `{exit_code}`",
+        f"Sign-off: `{signoff_status}` | Tool: `{summary['tool_status']}` | Reference: `{ref_status}` | "
+        f"Quality: `{quality_status}` | Approved Baseline: `{baseline_approved}` | Exit: `{exit_code}`",
         "",
         "| Case / Camera | Res | BOM | Variant | Frame | Valid px | Ref Y | GPU Y | NRMSE | Bias | Contact MAE/W | Dark Exc | Jitter/W | ws>0.05 | U (2-seed) |",
         "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -2478,7 +3367,9 @@ def evaluate_root(
             for item in items:
                 md.append(f"- **[{tag}]** {item}")
     md_text = "\n".join(md) + "\n"
-    (out_dir / "summary.md").write_text(md_text, encoding="utf-8")
+    # Atomic publish with summary.json committed last so interrupted runs never leave a stale pass summary (Spec 0389 R3).
+    write_text_atomic(out_dir / "summary.md", md_text)
+    write_text_atomic(out_dir / "summary.json", json.dumps(summary, indent=2) + "\n")
     if not quiet:
         print(md_text)
     return summary, exit_code
@@ -2495,16 +3386,20 @@ def main() -> int:
     parser.add_argument("--baseline", default=None, help="Optional approved summary.json baseline path")
     parser.add_argument("--require-baseline", action="store_true", help="Exit 3 if baseline missing or incompatible")
     args = parser.parse_args()
-    _, rc = evaluate_root(
-        pathlib.Path(args.input),
-        pathlib.Path(args.out),
-        profile=args.profile,
-        run_id=args.run_id,
-        revision=args.revision,
-        repro_path=pathlib.Path(args.repro) if args.repro else None,
-        baseline_path=pathlib.Path(args.baseline) if args.baseline else None,
-        require_baseline=args.require_baseline,
-    )
+    try:
+        _, rc = evaluate_root(
+            pathlib.Path(args.input),
+            pathlib.Path(args.out),
+            profile=args.profile,
+            run_id=args.run_id,
+            revision=args.revision,
+            repro_path=pathlib.Path(args.repro) if args.repro else None,
+            baseline_path=pathlib.Path(args.baseline) if args.baseline else None,
+            require_baseline=args.require_baseline,
+        )
+    except OSError as exc:
+        print(f"compare.py I/O error: {exc}", file=sys.stderr)
+        return 2
     return rc
 
 

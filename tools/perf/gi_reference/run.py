@@ -31,8 +31,63 @@ from compare import (  # noqa: E402
     is_primary_mask,
     load_manifest,
     read_checked_array,
+    write_text_atomic,
 )
 from report import generate_report  # noqa: E402
+
+
+class OutputDirLockError(RuntimeError):
+    """Raised when exclusive cross-process ownership of --out cannot be acquired."""
+
+
+class OutputDirLock:
+    """Exclusive cross-process lock placed beside --out so concurrent runs never interleave (Spec 0389 R3)."""
+
+    def __init__(self, out_root: pathlib.Path, run_id: str) -> None:
+        self.out_root = out_root.resolve()
+        self.run_id = run_id
+        self.lock_path = self.out_root.parent / f".{self.out_root.name}.atlantis_gi_ref.lock"
+        self.owner_payload = json.dumps({"pid": os.getpid(), "run_id": run_id, "target": str(self.out_root)}) + "\n"
+        self._acquired = False
+
+    def acquire(self) -> None:
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError as exc:
+            holder = ""
+            try:
+                holder = self.lock_path.read_text(encoding="utf-8").strip()
+            except OSError:
+                pass
+            raise OutputDirLockError(
+                f"--out directory is locked by another active run ({self.lock_path}): {holder or 'lock exists'}"
+            ) from exc
+        except OSError as exc:
+            raise OutputDirLockError(f"cannot create output lock {self.lock_path}: {exc}") from exc
+        try:
+            os.write(fd, self.owner_payload.encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        self._acquired = True
+
+    def release(self) -> None:
+        if not self._acquired:
+            return
+        self._acquired = False
+        try:
+            if self.lock_path.is_file() and self.lock_path.read_text(encoding="utf-8") == self.owner_payload:
+                self.lock_path.unlink()
+        except OSError:
+            pass
+
+    def __enter__(self) -> OutputDirLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.release()
 
 PBR_MATERIAL_DEMO_GUID = "780ac134-4b99-423c-a89c-3b4f19b73b85"
 SEED_A = 20261220
@@ -301,14 +356,6 @@ def main() -> int:
     args = parser.parse_args()
 
     out_root = pathlib.Path(args.out).resolve()
-    if out_root.exists():
-        if not out_root.is_dir():
-            print(f"run.py error: --out is not a directory: {out_root}", file=sys.stderr)
-            return 2
-        if any(out_root.iterdir()):
-            print(f"run.py error: --out directory must be empty to prevent stale-artifact contamination: {out_root}", file=sys.stderr)
-            return 2
-
     if args.width <= 0 or args.height <= 0 or args.width * args.height > 67_108_864:
         print(f"run.py error: invalid dimensions {args.width}x{args.height}", file=sys.stderr)
         return 2
@@ -331,10 +378,35 @@ def main() -> int:
             return 2
         case_filter = set(tokens)
 
+    run_id = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-p{os.getpid()}"
+    lock = OutputDirLock(out_root, run_id)
+    try:
+        lock.acquire()
+    except OutputDirLockError as exc:
+        print(f"run.py error: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        return _run_locked(args, out_root, run_id, case_filter)
+    except OSError as exc:
+        print(f"run.py I/O error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        lock.release()
+
+
+def _run_locked(args: argparse.Namespace, out_root: pathlib.Path, run_id: str, case_filter: set[str] | None) -> int:
+    if out_root.exists():
+        if not out_root.is_dir():
+            print(f"run.py error: --out is not a directory: {out_root}", file=sys.stderr)
+            return 2
+        if any(out_root.iterdir()):
+            print(f"run.py error: --out directory must be empty to prevent stale-artifact contamination: {out_root}", file=sys.stderr)
+            return 2
+
     out_root.mkdir(parents=True, exist_ok=True)
     build_dir = pathlib.Path(args.build_dir).resolve()
     git_sha = detect_git_sha()
-    run_id = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     effective_profile = "partial" if case_filter is not None else args.profile
 
     records: list[dict[str, Any]] = []
@@ -357,7 +429,7 @@ def main() -> int:
             "commands": records,
             "errors": data_failures,
         }
-        (out_root / "repro.json").write_text(json.dumps(repro, indent=2) + "\n", encoding="utf-8")
+        write_text_atomic(out_root / "repro.json", json.dumps(repro, indent=2) + "\n")
         evaluate_root(out_root, out_root, profile=effective_profile, run_id=run_id, revision=git_sha, external_failures=data_failures)
         return 2
 
@@ -576,7 +648,7 @@ def main() -> int:
         "commands": records,
     }
     repro_path = out_root / "repro.json"
-    repro_path.write_text(json.dumps(repro, indent=2) + "\n", encoding="utf-8")
+    write_text_atomic(repro_path, json.dumps(repro, indent=2) + "\n")
 
     summary, rc = evaluate_root(
         out_root,
@@ -591,7 +663,10 @@ def main() -> int:
         external_invariant_failures=invariant_failures,
     )
     generate_report(out_root / "summary.json", out_root, repro_path=repro_path)
-    print(f"GI reference run complete: profile={effective_profile} exit={rc} report={out_root / 'index.html'}")
+    # Re-publish summary.json atomically last so consumers observe a completed artifact set (Spec 0389 R3).
+    write_text_atomic(out_root / "summary.json", json.dumps(summary, indent=2) + "\n")
+    signoff = summary.get("signoff_status", "unknown")
+    print(f"GI reference run finished: profile={effective_profile} signoff={signoff} exit={rc} report={out_root / 'index.html'}")
     return rc
 
 
